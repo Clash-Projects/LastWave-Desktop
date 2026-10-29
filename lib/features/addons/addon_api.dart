@@ -984,9 +984,16 @@ class AddonApi implements LosslessSource {
         s.split(' ').where((t) => t.isNotEmpty && !stop.contains(t)).toSet();
     final ta = toks(a);
     final tb = toks(b);
+    // A one-letter word is an initial: YouTube bills "Unicorn on K" where
+    // the catalog has "Unicorn On Ketamine" (the phone's matcher drops it).
+    bool covers(Set<String> big, Set<String> small) => small.every((s) =>
+        big.contains(s) ||
+        // An initial only inside a longer name: a one-letter artist ("V")
+        // would otherwise cover any artist with a word starting with it.
+        (s.length == 1 && small.length > 1 && big.any((w) => w.startsWith(s))));
     return ta.isNotEmpty &&
         tb.isNotEmpty &&
-        (tb.containsAll(ta) || ta.containsAll(tb));
+        (covers(tb, ta) || covers(ta, tb));
   }
 
   // -- stream URL ------------------------------------------------------------------
