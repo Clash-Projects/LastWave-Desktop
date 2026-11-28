@@ -277,7 +277,7 @@
             use:clampSubmenu
             onpointerenter={clearTimers}
             onpointerleave={scheduleCloseSubmenu}
-            class="absolute top-[-4px] right-full z-50 w-[240px] pr-1.5"
+            class="absolute top-[-4px] right-full z-50 w-[240px] pr-2.5"
           >
             <div class="now-playing-flyout">
               <div class="flyout-scroll max-h-[352px] overflow-y-auto">
@@ -335,7 +335,7 @@
             use:clampSubmenu
             onpointerenter={clearTimers}
             onpointerleave={scheduleCloseSubmenu}
-            class="absolute top-[-4px] right-full z-50 w-[184px] pr-1.5"
+            class="absolute top-[-4px] right-full z-50 w-[184px] pr-2.5"
           >
             <div class="now-playing-flyout">
               <button
@@ -395,7 +395,7 @@
             use:clampSubmenu
             onpointerenter={clearTimers}
             onpointerleave={scheduleCloseSubmenu}
-            class="absolute top-[-4px] right-full z-50 w-[208px] pr-1.5"
+            class="absolute top-[-4px] right-full z-50 w-[208px] pr-2.5"
           >
             <div class="now-playing-flyout">
               <div class="flyout-scroll max-h-[332px] overflow-y-auto">
@@ -446,7 +446,7 @@
             use:clampSubmenu
             onpointerenter={clearTimers}
             onpointerleave={scheduleCloseSubmenu}
-            class="absolute top-[-4px] right-full z-50 w-[196px] pr-1.5"
+            class="absolute top-[-4px] right-full z-50 w-[196px] pr-2.5"
           >
             <div class="now-playing-flyout">
               {#each LYRICS_TEXT_SCALES as item (item.scale)}
@@ -495,7 +495,7 @@
             use:clampSubmenu
             onpointerenter={clearTimers}
             onpointerleave={scheduleCloseSubmenu}
-            class="absolute top-[-4px] right-full z-50 w-[216px] pr-1.5"
+            class="absolute top-[-4px] right-full z-50 w-[216px] pr-2.5"
           >
             <div class="now-playing-flyout max-h-[340px] overflow-y-auto">
               {#each LYRICS_ANIMATION_OPTIONS as anim (anim.id)}

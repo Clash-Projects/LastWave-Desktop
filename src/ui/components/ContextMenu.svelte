@@ -379,7 +379,7 @@
           use:clampSubmenu
           onpointerenter={cancelSubmenuTimers}
           onpointerleave={scheduleCloseSubmenu}
-          class="absolute z-20 w-[236px] {submenuOpenUp ? 'bottom-[-4px]' : 'top-[-4px]'} {submenuFlipLeft ? 'right-full pr-1.5' : 'left-full pl-1.5'}"
+          class="absolute z-20 w-[236px] {submenuOpenUp ? 'bottom-[-4px]' : 'top-[-4px]'} {submenuFlipLeft ? 'right-full pr-2.5' : 'left-full pl-2.5'}"
         >
           <div class="lw-flyout-surface max-h-[300px] overflow-y-auto">
             {#each customPlaylists as pl (pl.id)}

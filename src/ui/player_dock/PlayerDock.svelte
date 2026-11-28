@@ -652,7 +652,7 @@
               use:clampSubmenu
               onpointerenter={keepDockSubmenu}
               onpointerleave={scheduleCloseDockSubmenu}
-              class="absolute right-full bottom-[-4px] z-50 w-[264px] pr-1.5"
+              class="absolute right-full bottom-[-4px] z-50 w-[264px] pr-2.5"
             >
               <div class="lw-flyout-surface max-h-[340px] overflow-y-auto">
                 <button
@@ -754,7 +754,7 @@
               use:clampSubmenu
               onpointerenter={keepDockSubmenu}
               onpointerleave={scheduleCloseDockSubmenu}
-              class="absolute right-full bottom-[-4px] z-50 w-[196px] pr-1.5"
+              class="absolute right-full bottom-[-4px] z-50 w-[196px] pr-2.5"
             >
               <div class="lw-flyout-surface">
                 <button
