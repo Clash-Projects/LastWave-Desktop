@@ -215,7 +215,7 @@
       background: color-mix(in srgb, var(--lw-text-primary) 4%, transparent);
     }
     .rail-item[data-active="false"]:hover .rail-icon {
-      transform: scale(1.03);
+      -webkit-text-stroke-width: .3px;
     }
   }
 </style>
