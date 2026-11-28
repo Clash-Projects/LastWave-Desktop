@@ -37,8 +37,9 @@
   let closeSubmenuTimer: ReturnType<typeof setTimeout> | null = null;
 
   $effect(() => {
+    void contextMenu.revision;
+    submenuOpen = false;
     if (!contextMenu.open || !menu) {
-      submenuOpen = false;
       return;
     }
     const focused = document.activeElement;
@@ -263,6 +264,7 @@
 />
 
 {#if track}
+  {#key contextMenu.revision}
   <div
     role="menu"
     aria-label="Track actions"
@@ -527,6 +529,7 @@
       {/each}
     {/if}
   </div>
+  {/key}
 {/if}
 
 <!-- Track Properties dialog (matches showWaveTrackProperties in menus.dart) -->

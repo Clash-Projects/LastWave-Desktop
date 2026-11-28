@@ -7,6 +7,7 @@ export interface TrackContextMenuOptions {
 
 class ContextMenuState {
   open = $state(false);
+  revision = $state(0);
   x = $state(0);
   y = $state(0);
   track = $state<Track | null>(null);
@@ -39,6 +40,7 @@ class ContextMenuState {
     this.onRemove = options?.onRemove;
     this.x = Math.max(8, Math.min(rawX, vw - 248));
     this.y = Math.max(8, Math.min(rawY, vh - 360));
+    this.revision += 1;
     this.open = true;
   }
 
