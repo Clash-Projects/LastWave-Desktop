@@ -674,20 +674,40 @@
     box-sizing: border-box;
     border-radius: 14px;
     padding: 4px;
+    border: 1px solid transparent;
+    color: var(--lw-text-primary);
+    scrollbar-width: none;
+  }
+
+  .now-playing-flyout:not(.lw-has-cascade) {
+    background: rgba(20, 20, 24, 0.72);
+    border-color: rgba(255, 255, 255, 0.14);
+    box-shadow: var(--lw-shadow-flyout);
+    backdrop-filter: blur(30px) saturate(1.2);
+    -webkit-backdrop-filter: blur(30px) saturate(1.2);
+  }
+
+  /* Paint the root flyout's blur on ::before so it doesn't create a backdrop root that blocks nested submenus. */
+  .now-playing-flyout.lw-has-cascade::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    pointer-events: none;
     background: rgba(20, 20, 24, 0.72);
     border: 1px solid rgba(255, 255, 255, 0.14);
     box-shadow: var(--lw-shadow-flyout);
-    color: var(--lw-text-primary);
     backdrop-filter: blur(30px) saturate(1.2);
     -webkit-backdrop-filter: blur(30px) saturate(1.2);
-    scrollbar-width: none;
   }
 
   .now-playing-flyout::-webkit-scrollbar {
     display: none;
   }
 
-  :global(:root[data-theme="light"]) .now-playing-flyout {
+  :global(:root[data-theme="light"]) .now-playing-flyout:not(.lw-has-cascade),
+  :global(:root[data-theme="light"]) .now-playing-flyout.lw-has-cascade::before {
     background: rgba(245, 245, 247, 0.84);
     border-color: rgba(0, 0, 0, 0.10);
   }
