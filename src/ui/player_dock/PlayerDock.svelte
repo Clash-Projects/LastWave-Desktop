@@ -955,7 +955,7 @@
     align-items: center;
     justify-content: center;
     border-radius: 10px;
-    color: color-mix(in srgb, var(--lw-text-primary) 87%, transparent);
+    color: var(--lw-text-secondary);
     cursor: pointer;
     transition:
       color var(--lw-motion-fast) ease,
@@ -966,7 +966,7 @@
     scale: 1.2;
   }
   .dock-glyph.dock-large {
-    color: var(--lw-text-primary);
+    color: var(--lw-text-secondary);
   }
   .dock-glyph[aria-pressed="true"] {
     color: var(--lw-accent);
@@ -1130,12 +1130,11 @@
 
   /* Rectangular overline quality badge matching _QualityFlyout in player_dock.dart */
   .dock-quality-badge {
-    padding: 3.5px 7px;
+    padding: 4px 7px;
     margin-right: 4px;
     border: 1px solid color-mix(in srgb, var(--lw-text-primary) 12%, transparent);
-    border-radius: 6px;
-    background: color-mix(in srgb, var(--lw-text-primary) 6%, transparent);
-    color: color-mix(in srgb, var(--lw-text-primary) 82%, transparent);
+    border-radius: 666px;
+    color: var(--lw-text-secondary);
     font-size: 9px;
     font-weight: 700;
     letter-spacing: 0.8px;
@@ -1165,7 +1164,6 @@
   @media (hover: hover) and (pointer: fine) {
     .dock-glyph:not(:disabled):hover {
       color: var(--lw-text-primary);
-      /* background: var(--lw-wash-hover); */
     }
     .dock-glyph[aria-pressed="true"]:hover {
       color: var(--lw-accent);
