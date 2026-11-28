@@ -309,8 +309,15 @@ impl SpectrumStreamController {
         if std::thread::Builder::new()
             .name("lw-spectrum-symphonia".to_string())
             .spawn(move || {
+                struct RunningGuard<'a>(&'a AtomicBool);
+                impl Drop for RunningGuard<'_> {
+                    fn drop(&mut self) {
+                        self.0.store(false, Ordering::SeqCst);
+                    }
+                }
+                let guard = RunningGuard(&ctrl.running);
                 ctrl.run_decode_loop(&stop);
-                ctrl.running.store(false, Ordering::SeqCst);
+                drop(guard);
                 if ctrl.worker_gen.load(Ordering::SeqCst) == gen
                     && ctrl.is_playing.load(Ordering::SeqCst)
                     && ctrl.has_subscribers()
@@ -460,20 +467,46 @@ fn is_hls_stream(url: &str, mime_type: &str) -> bool {
         || lower_mime.contains("application/x-mpegurl")
 }
 
+fn infer_extension_from_mime(clean_mime: &str) -> Option<&'static str> {
+    // InnerTube returns "audio/webm" on extensionless URLs, while Symphonia's
+    // MkvReader only lists "video/webm" in its MIME descriptors.
+    match clean_mime {
+        "audio/webm" | "video/webm" => Some("webm"),
+        "audio/x-matroska" | "video/x-matroska" | "audio/matroska" => Some("mkv"),
+        "audio/mp4" | "audio/m4a" | "audio/x-m4a" => Some("mp4"),
+        "audio/aac" | "audio/aacp" | "audio/x-aac" => Some("aac"),
+        "audio/ogg" | "application/ogg" => Some("ogg"),
+        "audio/opus" => Some("opus"),
+        "audio/flac" | "audio/x-flac" => Some("flac"),
+        "audio/mpeg" | "audio/mp3" => Some("mp3"),
+        "audio/wav" | "audio/x-wav" | "audio/wave" => Some("wav"),
+        "audio/aiff" | "audio/x-aiff" => Some("aiff"),
+        _ => None,
+    }
+}
+
 fn build_hint(url: &str, mime_type: &str) -> Hint {
     let mut hint = Hint::new();
-    let clean_mime = mime_type.split(';').next().unwrap_or("").trim();
+    let clean_mime = mime_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
     if !clean_mime.is_empty() {
-        hint.mime_type(clean_mime);
+        hint.mime_type(&clean_mime);
     }
+
     let path_part = url.split('?').next().unwrap_or(url);
-    if let Some(ext) = std::path::Path::new(path_part)
+    let url_ext = std::path::Path::new(path_part)
         .extension()
         .and_then(|e| e.to_str())
-    {
-        if !ext.is_empty() {
-            hint.with_extension(ext);
-        }
+        .filter(|e| !e.is_empty());
+
+    if let Some(ext) = url_ext {
+        hint.with_extension(ext);
+    } else if let Some(ext) = infer_extension_from_mime(&clean_mime) {
+        hint.with_extension(ext);
     }
     hint
 }
@@ -504,7 +537,7 @@ fn run_http<F, T>(rt: &tokio::runtime::Runtime, fut: F) -> io::Result<T>
 where
     F: std::future::Future<Output = Result<T, reqwest::Error>>,
 {
-    match rt.block_on(tokio::time::timeout(HTTP_IO_TIMEOUT, fut)) {
+    match rt.block_on(async move { tokio::time::timeout(HTTP_IO_TIMEOUT, fut).await }) {
         Ok(Ok(val)) => Ok(val),
         Ok(Err(e)) => Err(io::Error::other(e)),
         Err(_) => Err(io::Error::new(io::ErrorKind::TimedOut, "http timeout")),
@@ -1060,6 +1093,7 @@ struct ContainerDecoder {
     pcm_ring: VecDeque<f32>,
     interleaved_scratch: Vec<f32>,
     eof: bool,
+    seek_supported: bool,
 }
 
 impl ContainerDecoder {
@@ -1075,7 +1109,7 @@ impl ContainerDecoder {
             let file = File::open(path).ok()?;
             Box::new(file)
         } else if is_hls_stream(url, mime_type) {
-            let hls = HlsMediaSource::open(url, request_headers, stop).ok()?;
+            let hls = HlsMediaSource::open(url, request_headers, Arc::clone(&stop)).ok()?;
             hls_ext = hls.first_ext.clone();
             Box::new(hls)
         } else {
@@ -1084,7 +1118,7 @@ impl ContainerDecoder {
             let mut sniff = [0u8; 7];
             let sniff_n = http.read(&mut sniff).unwrap_or(0);
             if sniff[..sniff_n].starts_with(b"#EXTM3U") {
-                let hls = HlsMediaSource::open(url, request_headers, stop).ok()?;
+                let hls = HlsMediaSource::open(url, request_headers, Arc::clone(&stop)).ok()?;
                 hls_ext = hls.first_ext.clone();
                 Box::new(hls)
             } else if http.seek(SeekFrom::Start(0)).is_ok() {
@@ -1094,7 +1128,7 @@ impl ContainerDecoder {
             }
         };
 
-        let mut hint = if let Some(ext) = hls_ext {
+        let hint = if let Some(ext) = hls_ext {
             let mut h = Hint::new();
             h.with_extension(&ext);
             h
@@ -1111,14 +1145,27 @@ impl ContainerDecoder {
         ) {
             Ok(fmt) => fmt,
             Err(_) => {
-                // Retry with clean hint for extensionless / mislabeled streams if local/paged.
+                // Retry with clean hint for extensionless / mislabeled streams if local/paged HTTP.
                 if let Some(path) = local_path_from_url(url) {
                     let file = File::open(path).ok()?;
                     let mss2 = MediaSourceStream::new(Box::new(file), Default::default());
-                    hint = Hint::new();
                     symphonia::default::get_probe()
                         .probe(
-                            &hint,
+                            &Hint::new(),
+                            mss2,
+                            FormatOptions::default(),
+                            MetadataOptions::default(),
+                        )
+                        .ok()?
+                } else if !is_hls_stream(url, mime_type) {
+                    let http2 = HttpMediaSource::open(url, request_headers, Arc::clone(&stop)).ok()?;
+                    if !http2.is_seekable() {
+                        return None;
+                    }
+                    let mss2 = MediaSourceStream::new(Box::new(http2), Default::default());
+                    symphonia::default::get_probe()
+                        .probe(
+                            &Hint::new(),
                             mss2,
                             FormatOptions::default(),
                             MetadataOptions::default(),
@@ -1156,6 +1203,7 @@ impl ContainerDecoder {
             pcm_ring: VecDeque::with_capacity(PCM_RING_CAP),
             interleaved_scratch: Vec::with_capacity(4096),
             eof: false,
+            seek_supported: true,
         };
 
         if start_sec > 0.5 {
@@ -1165,6 +1213,9 @@ impl ContainerDecoder {
     }
 
     fn seek_to(&mut self, sec: f64) {
+        if !self.seek_supported {
+            return;
+        }
         let Some(time) = Time::try_from_secs_f64(sec.max(0.0)) else {
             return;
         };
@@ -1183,6 +1234,8 @@ impl ContainerDecoder {
             self.pcm_ring.clear();
             self.decoded_sec = sec.max(0.0);
             self.eof = false;
+        } else {
+            self.seek_supported = false;
         }
     }
 
@@ -1191,8 +1244,9 @@ impl ContainerDecoder {
             return;
         }
 
-        if target_sec > self.decoded_sec + SEEK_RESYNC_AHEAD_SEC
-            || target_sec + SEEK_RESYNC_BEHIND_SEC < self.decoded_sec
+        if self.seek_supported
+            && (target_sec > self.decoded_sec + SEEK_RESYNC_AHEAD_SEC
+                || target_sec + SEEK_RESYNC_BEHIND_SEC < self.decoded_sec)
         {
             self.seek_to(target_sec);
         }
@@ -1604,5 +1658,27 @@ mod tests {
             assert_eq!(p, PathBuf::from(r"C:\My Music\Track 01.flac"));
         }
         assert!(local_path_from_url("https://example.com/audio.webm").is_none());
+    }
+
+    #[test]
+    fn build_hint_maps_audio_webm_extensionless_urls() {
+        assert_eq!(infer_extension_from_mime("audio/webm"), Some("webm"));
+        assert_eq!(infer_extension_from_mime("audio/mp4"), Some("mp4"));
+        assert_eq!(infer_extension_from_mime("audio/aac"), Some("aac"));
+        let _hint = build_hint(
+            "https://rr1---sn-example.googlevideo.com/videoplayback?itag=251&mime=audio/webm",
+            "audio/webm; codecs=\"opus\"",
+        );
+    }
+
+    #[test]
+    fn run_http_works_from_plain_os_thread() {
+        let rt = spectrum_http_runtime().expect("runtime");
+        let res = std::thread::spawn(move || {
+            run_http(rt, async { Ok::<_, reqwest::Error>(42u32) })
+        })
+        .join()
+        .expect("thread panicked");
+        assert_eq!(res.unwrap(), 42);
     }
 }

@@ -416,6 +416,7 @@ class PluginManager {
         const maybeCleanup = fn(window.LastWave, id);
         this.scriptCleanups.set(id, typeof maybeCleanup === 'function' ? maybeCleanup : () => {});
       } catch (err) {
+        console.error('[LastWave] Plugin script execution error:', id, err);
         p.error = err instanceof Error ? err.message : 'Theme script execution failed';
       }
     }

@@ -228,10 +228,14 @@ pub async fn player_cycle_speed(state: State<'_, AppState>) -> Result<(), String
 }
 
 #[tauri::command]
-pub fn player_set_sleep_timer(state: State<'_, AppState>, minutes: Option<u64>) {
+pub async fn player_set_sleep_timer(
+    state: State<'_, AppState>,
+    minutes: Option<u64>,
+) -> Result<(), String> {
     state
         .playback
         .set_sleep_timer(minutes.map(|m| Duration::from_secs(m.saturating_mul(60))));
+    Ok(())
 }
 
 #[tauri::command]

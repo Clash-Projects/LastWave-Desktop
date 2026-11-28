@@ -337,7 +337,10 @@ pub fn library_downloads_all(state: State<'_, AppState>) -> Vec<DownloadEntry> {
 }
 
 #[tauri::command]
-pub fn library_downloads_enqueue(state: State<'_, AppState>, args: DownloadEnqueueArgs) {
+pub async fn library_downloads_enqueue(
+    state: State<'_, AppState>,
+    args: DownloadEnqueueArgs,
+) -> Result<(), String> {
     let downloads = Arc::clone(&state.downloads);
     let req = DownloadTrackRequest {
         title: args.title,
@@ -351,6 +354,7 @@ pub fn library_downloads_enqueue(state: State<'_, AppState>, args: DownloadEnque
         let resolver = NoopDownloadStreamResolver;
         downloads.download_track(&resolver, req).await;
     });
+    Ok(())
 }
 
 #[tauri::command]

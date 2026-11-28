@@ -194,7 +194,7 @@
           {#if floatDock}
             <div class="pointer-events-auto absolute inset-x-0 bottom-0 z-20">
               {#if uiSlots.playerBarOverride}
-                <div data-lw="player-bar" class="h-[var(--lw-dock-h,68px)] w-full flex-none">
+                <div data-lw="player-bar" class="relative z-20 h-[var(--lw-dock-h,68px)] w-full flex-none">
                   <CustomAppHost app={uiSlots.playerBarOverride} />
                 </div>
               {:else}
@@ -208,7 +208,7 @@
       <WidgetSandboxHost />
       {#if !floatDock && !isImmersive}
         {#if uiSlots.playerBarOverride}
-          <div data-lw="player-bar" class="h-[var(--lw-dock-h,68px)] w-full flex-none">
+          <div data-lw="player-bar" class="relative z-20 h-[var(--lw-dock-h,68px)] w-full flex-none">
             <CustomAppHost app={uiSlots.playerBarOverride} />
           </div>
         {:else}

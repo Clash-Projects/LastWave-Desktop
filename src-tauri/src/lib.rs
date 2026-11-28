@@ -20,15 +20,141 @@ use crate::storage::diagnostics_log::DiagnosticsLog;
 
 static ALLOW_EXIT: AtomicBool = AtomicBool::new(false);
 static TRAY_READY: AtomicBool = AtomicBool::new(false);
+static SHUTDOWN_STARTED: AtomicBool = AtomicBool::new(false);
 
 const INSTANCE_PORT_FILENAME: &str = "instance.port";
 
 fn install_panic_hook() {
     let prev = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        DiagnosticsLog::info(&format!("ERROR panic: {info}"));
+        let thread = std::thread::current();
+        let tname = thread.name().unwrap_or("<unnamed>");
+        let bt = std::backtrace::Backtrace::force_capture();
+        let summary = format!("thread={tname} {info}");
+        let details = format!("Backtrace:\n{bt}");
+        DiagnosticsLog::record_crash("panic", &summary, &details);
         prev(info);
     }));
+}
+
+#[cfg(windows)]
+mod native_crash {
+    use std::ffi::c_void;
+    use std::ptr;
+
+    use crate::storage::diagnostics_log::DiagnosticsLog;
+
+    #[repr(C)]
+    struct ExceptionRecord {
+        exception_code: u32,
+        exception_flags: u32,
+        exception_record: *const ExceptionRecord,
+        exception_address: *const c_void,
+        number_parameters: u32,
+        exception_information: [usize; 15],
+    }
+
+    #[repr(C)]
+    pub struct ExceptionPointers {
+        exception_record: *const ExceptionRecord,
+        context_record: *const c_void,
+    }
+
+    type UnhandledExceptionFilter =
+        unsafe extern "system" fn(exception_info: *const ExceptionPointers) -> i32;
+
+    const EXCEPTION_CONTINUE_SEARCH: i32 = 0;
+    const GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS: u32 = 0x00000004;
+    const GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT: u32 = 0x00000002;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetUnhandledExceptionFilter(
+            lp_top_level_exception_filter: Option<UnhandledExceptionFilter>,
+        ) -> Option<UnhandledExceptionFilter>;
+        fn RtlCaptureStackBackTrace(
+            frames_to_skip: u32,
+            frames_to_capture: u32,
+            back_trace: *mut *mut c_void,
+            back_trace_hash: *mut u32,
+        ) -> u16;
+        fn GetModuleHandleExW(
+            dw_flags: u32,
+            lp_module_name: *const u16,
+            ph_module: *mut *mut c_void,
+        ) -> i32;
+        fn GetModuleFileNameW(h_module: *mut c_void, lp_filename: *mut u16, n_size: u32) -> u32;
+    }
+
+    fn describe_addr(addr: usize) -> String {
+        if addr == 0 {
+            return "0x0".to_string();
+        }
+        let mut hmod: *mut c_void = ptr::null_mut();
+        let ok = unsafe {
+            GetModuleHandleExW(
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
+                    | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                addr as *const u16,
+                &mut hmod,
+            )
+        };
+        if ok == 0 || hmod.is_null() {
+            return format!("0x{addr:016x}");
+        }
+        let mut buf = [0u16; 260];
+        let len = unsafe { GetModuleFileNameW(hmod, buf.as_mut_ptr(), buf.len() as u32) };
+        let module = if len > 0 {
+            let full = String::from_utf16_lossy(&buf[..len as usize]);
+            full.rsplit(['\\', '/']).next().unwrap_or("?").to_string()
+        } else {
+            "?".to_string()
+        };
+        let base = hmod as usize;
+        format!("{module}+0x{:x} (0x{addr:016x})", addr.saturating_sub(base))
+    }
+
+    unsafe extern "system" fn unhandled_filter(info: *const ExceptionPointers) -> i32 {
+        if info.is_null() {
+            return EXCEPTION_CONTINUE_SEARCH;
+        }
+        let rec = (*info).exception_record;
+        if rec.is_null() {
+            return EXCEPTION_CONTINUE_SEARCH;
+        }
+        let code = (*rec).exception_code;
+        let flags = (*rec).exception_flags;
+        let fault = describe_addr((*rec).exception_address as usize);
+
+        let mut frames = [ptr::null_mut::<c_void>(); 24];
+        let count = RtlCaptureStackBackTrace(0, frames.len() as u32, frames.as_mut_ptr(), ptr::null_mut());
+        let mut stack_lines = String::new();
+        for (idx, &f) in frames[..count as usize].iter().enumerate() {
+            stack_lines.push_str(&format!("  #{idx:02} {}\n", describe_addr(f as usize)));
+        }
+
+        let tname = std::thread::current()
+            .name()
+            .unwrap_or("<unnamed>")
+            .to_string();
+        let summary = format!(
+            "thread={tname} exception=0x{code:08X} flags=0x{flags:08X} fault={fault}"
+        );
+        let details = format!("Native stack frames:\n{stack_lines}");
+        DiagnosticsLog::record_crash("native", &summary, &details);
+        EXCEPTION_CONTINUE_SEARCH
+    }
+
+    pub fn install() {
+        unsafe {
+            SetUnhandledExceptionFilter(Some(unhandled_filter));
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod native_crash {
+    pub fn install() {}
 }
 
 fn instance_port_path(app_support_dir: &Path) -> PathBuf {
@@ -168,11 +294,27 @@ fn show_or_recreate_main_window(app: &tauri::AppHandle) {
 }
 
 fn shutdown_audio_and_resources(app: &tauri::AppHandle) {
+    if SHUTDOWN_STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
     let state = app.state::<AppState>();
     let _ = std::fs::remove_file(instance_port_path(&state.app_support_dir));
     state.spectrum.unsubscribe(None);
-    state.playback.shutdown_sync();
-    state.audio_output.dispose();
+
+    let playback = Arc::clone(&state.playback);
+    let audio_output = Arc::clone(&state.audio_output);
+    let (done_tx, done_rx) = std::sync::mpsc::sync_channel::<()>(1);
+    let _ = std::thread::Builder::new()
+        .name("lw-shutdown".to_string())
+        .spawn(move || {
+            playback.shutdown_sync();
+            audio_output.dispose();
+            let _ = done_tx.send(());
+        });
+    // Wait briefly for healthy local teardown without ever stalling the UI message loop
+    // if libmpv is waiting on a remote TCP socket or audio driver.
+    let _ = done_rx.recv_timeout(Duration::from_millis(500));
+
     let discord = Arc::clone(&state.discord_presence);
     tauri::async_runtime::spawn(async move {
         discord.shutdown().await;
@@ -191,6 +333,7 @@ pub fn run() {
     let support_dir = AppState::default_app_support_dir();
     let app_state = AppState::new(support_dir.clone());
     install_panic_hook();
+    native_crash::install();
 
     let Some(_instance_guard) = acquire_single_instance(&support_dir) else {
         DiagnosticsLog::mark_clean_exit();

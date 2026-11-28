@@ -297,11 +297,17 @@ pub fn diagnostics_export_logs(state: State<'_, AppState>) -> Result<String, Str
     let cache_stats = state.db.cache_stats();
     let cache_entries: i64 = cache_stats.values().map(|s| s.entries).sum();
 
+    let crash_files: Vec<String> = crate::storage::diagnostics_log::DiagnosticsLog::crash_files()
+        .into_iter()
+        .filter_map(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_string))
+        .collect();
     let report = format!(
         "LastWave Desktop Diagnostics\n\
          Version: {APP_VERSION}\n\
          OS: {} ({})\n\
          App Support Dir: {}\n\
+         Previous Exit Clean: {}\n\
+         Crash Reports: {}\n\
          Quality: lossless_quality={} prefer_lossless={}\n\
          Audio Output: selected={} exclusive={} bit_perfect={} devices={}\n\
          Stats & Cache: local_plays={recent_plays_count} cache_entries={}\n\
@@ -311,6 +317,12 @@ pub fn diagnostics_export_logs(state: State<'_, AppState>) -> Result<String, Str
         std::env::consts::OS,
         std::env::consts::ARCH,
         state.app_support_dir.display(),
+        crate::storage::diagnostics_log::DiagnosticsLog::previous_exit_clean(),
+        if crash_files.is_empty() {
+            "<none>".to_string()
+        } else {
+            crash_files.join(", ")
+        },
         state.prefs.lossless_quality(),
         state.prefs.prefer_lossless(),
         audio.selected_id,

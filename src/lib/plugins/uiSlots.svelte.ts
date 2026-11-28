@@ -15,9 +15,11 @@ function sanitizeSvg(raw: string): string {
 function buildSvgMaskUrl(svg: string): string | null {
   if (!/fill\s*=\s*["']currentColor["']/i.test(svg)) return null;
   if (/stroke\s*=\s*["']#(?!000|fff)/i.test(svg)) return null;
-  const encoded = encodeURIComponent(
-    svg.replace(/fill\s*=\s*["']currentColor["']/gi, 'fill="#000"')
-  );
+  let normalized = svg.replace(/fill\s*=\s*["']currentColor["']/gi, 'fill="#000"');
+  if (!/<svg\b[^>]*\bxmlns\s*=/i.test(normalized)) {
+    normalized = normalized.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+  }
+  const encoded = encodeURIComponent(normalized);
   return `url("data:image/svg+xml,${encoded}")`;
 }
 

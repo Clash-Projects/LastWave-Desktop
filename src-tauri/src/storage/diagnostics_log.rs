@@ -11,14 +11,19 @@ use crate::models::app_info::APP_VERSION;
 /// Runs kept on disk (this one included).
 pub const MAX_FILES: usize = 5;
 
+/// Crash reports kept on disk separately from normal session logs.
+pub const MAX_CRASH_FILES: usize = 10;
+
 /// Cap per file; the trail rotates into a new file when it is reached.
 pub const MAX_BYTES_PER_FILE: usize = 2 << 20;
 
 const PREFIX: &str = "session-";
+const CRASH_PREFIX: &str = "crash-";
 
 static VERBOSE: AtomicBool = AtomicBool::new(false);
 static PREVIOUS_EXIT_CLEAN: AtomicBool = AtomicBool::new(true);
 static STATE: OnceLock<Mutex<DiagnosticsLogger>> = OnceLock::new();
+static LOG_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 fn state() -> &'static Mutex<DiagnosticsLogger> {
     STATE.get_or_init(|| Mutex::new(DiagnosticsLogger::new()))
@@ -191,6 +196,13 @@ impl DiagnosticsLogger {
                     self.failed = true;
                     return;
                 }
+                if line.contains("ERROR")
+                    || line.contains("CRASH")
+                    || line.contains("FRONTEND_")
+                    || line.contains("panic")
+                {
+                    let _ = f.flush();
+                }
                 self.bytes += text.len();
                 if self.bytes >= MAX_BYTES_PER_FILE {
                     self.open(self.rotation + 1);
@@ -295,11 +307,98 @@ impl DiagnosticsLog {
     /// Point the sink at `dir` (app support `logs/`) and open this run's file.
     /// Lines written before `init` are dropped.
     pub fn init(dir: &Path, verbose: bool) {
+        let _ = LOG_DIR.set(dir.to_path_buf());
         VERBOSE.store(verbose, Ordering::Relaxed);
         if let Ok(mut guard) = state().lock() {
             guard.init(dir, verbose);
             PREVIOUS_EXIT_CLEAN.store(guard.previous_exit_clean(), Ordering::Relaxed);
         }
+    }
+
+    /// Best-effort log directory lookup that works even without locking `STATE`
+    /// (for panic / native exception handlers).
+    pub fn log_directory_lockfree() -> Option<PathBuf> {
+        LOG_DIR.get().cloned().or_else(Self::directory)
+    }
+
+    /// Persists a dedicated flushed crash report (`logs/crash-<kind>-<stamp>-<pid>.log`)
+    /// without blocking on `STATE` if the crashing thread held the logger lock, and
+    /// mirrors the summary to the active session log via `try_lock`.
+    pub fn record_crash(kind: &str, summary: &str, details: &str) -> Option<PathBuf> {
+        let dir = Self::log_directory_lockfree()?;
+        let _ = fs::create_dir_all(&dir);
+        let safe_kind: String = kind
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        let filename = format!(
+            "{CRASH_PREFIX}{safe_kind}-{}-{}.log",
+            stamp(Local::now()),
+            std::process::id()
+        );
+        let path = dir.join(filename);
+        let body = format!(
+            "{}CRASH kind={kind} version={APP_VERSION} mode={} os={} arch={} pid={}\n{}\n\n{}\n",
+            iso_now(),
+            mode(),
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            std::process::id(),
+            summary,
+            details
+        );
+        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&path) {
+            let _ = f.write_all(body.as_bytes());
+            let _ = f.flush();
+        }
+        Self::prune_crash_files(&dir, MAX_CRASH_FILES);
+
+        if let Ok(mut guard) = state().try_lock() {
+            guard.info(&format!("ERROR CRASH({kind}): {summary} -> {}", path.display()));
+        }
+        Some(path)
+    }
+
+    fn prune_crash_files(dir: &Path, keep: usize) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        let mut files: Vec<PathBuf> = entries
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| {
+                p.is_file()
+                    && p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with(CRASH_PREFIX))
+            })
+            .collect();
+        files.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
+        for old in files.into_iter().skip(keep) {
+            let _ = fs::remove_file(old);
+        }
+    }
+
+    /// Crash reports on disk, newest first.
+    pub fn crash_files() -> Vec<PathBuf> {
+        let Some(dir) = Self::log_directory_lockfree() else {
+            return Vec::new();
+        };
+        let Ok(entries) = fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        let mut files: Vec<PathBuf> = entries
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| {
+                p.is_file()
+                    && p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with(CRASH_PREFIX))
+            })
+            .collect();
+        files.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
+        files
     }
 
     /// Always recorded.
@@ -467,6 +566,24 @@ mod tests {
         logger.init(&dir, false);
         // 4 pruned old files + 1 current file = MAX_FILES (5).
         assert_eq!(logger.session_files().len(), MAX_FILES);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn record_crash_writes_separate_flushed_crash_logs() {
+        let dir = temp_dir("crash_logs");
+        let _ = fs::write(dir.join("crash-panic-20260101-000000-1.log"), "old\n");
+        let path = dir.join("crash-panic-20260102-000000-2.log");
+        fs::write(&path, "CRASH test\n").unwrap();
+
+        let mut logger = DiagnosticsLogger::new();
+        logger.init(&dir, false);
+        // Normal session pruning must not delete crash-*.log files.
+        assert!(path.exists());
+        DiagnosticsLog::prune_crash_files(&dir, 1);
+        assert!(path.exists());
+        assert!(!dir.join("crash-panic-20260101-000000-1.log").exists());
 
         let _ = fs::remove_dir_all(&dir);
     }

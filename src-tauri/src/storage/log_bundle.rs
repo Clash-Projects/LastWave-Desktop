@@ -76,6 +76,15 @@ impl LogBundle {
                 out.insert(format!("logs/{name}"), Self::redact(&read_lossy(&file)));
             }
         }
+        for file in DiagnosticsLog::crash_files() {
+            if let Some(name) = file.file_name().and_then(|n| n.to_str()) {
+                out.insert(format!("logs/{name}"), Self::redact(&read_lossy(&file)));
+            }
+        }
+        let dumps = collect_crash_dump_summary();
+        if !dumps.is_empty() {
+            out.insert("crash-trail/system-dumps.txt".to_string(), dumps);
+        }
         if let Some(trail) = TraceCrumb::path() {
             if trail.exists() {
                 out.insert(
@@ -178,6 +187,39 @@ fn read_lossy(path: &Path) -> String {
         Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
         Err(_) => String::new(),
     }
+}
+
+fn collect_crash_dump_summary() -> String {
+    let mut lines = Vec::new();
+    if let Some(local_app_data) = dirs::data_local_dir() {
+        let dump_dir = local_app_data.join("CrashDumps");
+        if let Ok(entries) = fs::read_dir(&dump_dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                let name = p
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if name.contains("lastwave") {
+                    if let Ok(meta) = entry.metadata() {
+                        let modified = meta
+                            .modified()
+                            .ok()
+                            .map(|t| DateTime::<Local>::from(t).to_rfc3339())
+                            .unwrap_or_else(|| "unknown".to_string());
+                        lines.push(format!(
+                            "dump={} bytes={} modified={}",
+                            p.display(),
+                            meta.len(),
+                            modified
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    lines.join("\n")
 }
 
 #[cfg(test)]
