@@ -695,7 +695,7 @@
   .now-playing-flyout.lw-has-cascade::before {
     content: "";
     position: absolute;
-    inset: 0;
+    inset: -1px;
     z-index: -1;
     border-radius: inherit;
     pointer-events: none;

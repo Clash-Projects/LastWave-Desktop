@@ -494,7 +494,7 @@ dialog[open]::backdrop {
 .lw-flyout-surface.lw-has-cascade::before {
   content: "";
   position: absolute;
-  inset: 0;
+  inset: -1px;
   z-index: -1;
   border-radius: inherit;
   pointer-events: none;
@@ -646,6 +646,29 @@ dialog[open]::backdrop {
 .lw-popover.lw-has-cascade {
   overflow: visible;
   max-height: none;
+  transition: transform var(--lw-motion-fast) var(--ease-wave),
+    display var(--lw-motion-fast), overlay var(--lw-motion-fast);
+  transition-behavior: allow-discrete;
+}
+
+.lw-popover.lw-has-cascade[data-open="true"] {
+  transition-duration: var(--lw-motion-normal);
+}
+
+.lw-popover.lw-has-cascade > * {
+  opacity: 0;
+  transition: opacity var(--lw-motion-fast) var(--ease-wave);
+}
+
+.lw-popover.lw-has-cascade[data-open="true"] > * {
+  opacity: 1;
+  transition-duration: var(--lw-motion-normal);
+}
+
+@starting-style {
+  .lw-popover.lw-has-cascade[data-open="true"] > * {
+    opacity: 0;
+  }
 }
 
 .lw-tooltip {
@@ -697,6 +720,9 @@ dialog[open]::backdrop {
   .lw-popover[data-open="true"] {
     opacity: 0;
     transform: var(--lw-popover-closed-transform);
+  }
+  .lw-popover.lw-has-cascade[data-open="true"] {
+    opacity: 1;
   }
   .lw-tooltip:popover-open,
   .lw-tooltip[data-open="true"] {
