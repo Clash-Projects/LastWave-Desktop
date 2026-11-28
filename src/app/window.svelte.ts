@@ -63,12 +63,20 @@ class WindowState {
     });
   }
 
-  toggleFullscreen() {
-    this.isFullscreen = !this.isFullscreen;
-    if (typeof document !== 'undefined') {
-      if (this.isFullscreen && !document.fullscreenElement) {
+  async toggleFullscreen() {
+    const next = !this.isFullscreen;
+    this.isFullscreen = next;
+    if (isTauriRuntime()) {
+      try {
+        const { getCurrentWindow } = await import('@tauri-apps/api/window');
+        await getCurrentWindow().setFullscreen(next);
+      } catch {
+        // Ignore if window fullscreen is unavailable
+      }
+    } else if (typeof document !== 'undefined') {
+      if (next && !document.fullscreenElement) {
         document.documentElement.requestFullscreen?.().catch(() => {});
-      } else if (!this.isFullscreen && document.fullscreenElement) {
+      } else if (!next && document.fullscreenElement) {
         document.exitFullscreen?.().catch(() => {});
       }
     }
