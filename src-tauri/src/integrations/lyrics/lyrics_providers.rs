@@ -13,6 +13,7 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::Sha256;
+use unicode_normalization::UnicodeNormalization;
 use url::Url;
 
 use crate::models::lyrics_models::{
@@ -620,6 +621,56 @@ pub struct LrcRedHit {
     pub lyrics_url: Option<String>,
 }
 
+impl LrcRedHit {
+    fn from_value(item: &Value) -> Option<Self> {
+        let obj = item.as_object()?;
+        let str_field = |keys: &[&str]| -> Option<String> {
+            keys.iter().find_map(|k| {
+                obj.get(*k)
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            })
+        };
+        let duration = obj.get("duration").and_then(|v| match v {
+            Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|f| f.round() as i64)),
+            Value::String(s) => s.trim().parse::<f64>().ok().map(|f| f.round() as i64),
+            _ => None,
+        });
+        Some(Self {
+            track_name: str_field(&["track_name", "trackName", "title"]),
+            artist_name: str_field(&["artist_name", "artistName", "artist"]),
+            album_name: str_field(&["album_name", "albumName", "album"]),
+            duration,
+            isrc: str_field(&["isrc"]),
+            timing_type: str_field(&["timing_type", "timingType", "syncType"]),
+            lyrics_url: str_field(&["lyricsUrl", "lyrics_url", "url"]),
+        })
+    }
+}
+
+fn lrc_red_titles_exact(a: &str, b: &str) -> bool {
+    if a.eq_ignore_ascii_case(b) {
+        return true;
+    }
+    let na = strip_leading_artist_prefix(a);
+    let nb = strip_leading_artist_prefix(b);
+    let fold = |s: &str| -> String {
+        s.nfd()
+            .filter(|c| !unicode_normalization::char::is_combining_mark(*c))
+            .filter(|c| c.is_alphanumeric() || c.is_whitespace())
+            .collect::<String>()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    };
+    let fa = fold(a);
+    let fb = fold(b);
+    (!fa.is_empty() && fa == fb) || (!na.is_empty() && fold(&na) == fold(&nb))
+}
+
 pub fn score_lrc_red_hit(
     hit: &LrcRedHit,
     title: &str,
@@ -629,7 +680,7 @@ pub fn score_lrc_red_hit(
     let mut score = 0;
     let cand_title = lyrics_for_search_title(hit.track_name.as_deref().unwrap_or(""));
     let req_title = lyrics_for_search_title(title);
-    if cand_title.eq_ignore_ascii_case(&req_title) {
+    if !cand_title.is_empty() && !req_title.is_empty() && lrc_red_titles_exact(&cand_title, &req_title) {
         score += 3;
     } else if lyrics_titles_match_strict(&cand_title, &req_title) {
         score += 1;
@@ -679,9 +730,19 @@ pub fn select_lrc_red_best(
     if hits.is_empty() {
         return None;
     }
+    let req_artist = lyrics_for_search_artist(artist);
     let mut scored: Vec<(LrcRedHit, i32)> = Vec::new();
     for hit in hits {
-        if !lyrics_same_version(title, hit.track_name.as_deref().unwrap_or("")) {
+        let hit_title = hit.track_name.as_deref().unwrap_or("");
+        if !lyrics_same_version(title, hit_title) {
+            continue;
+        }
+        let cand_artist = lyrics_for_search_artist(hit.artist_name.as_deref().unwrap_or(""));
+        if !req_artist.is_empty()
+            && !cand_artist.is_empty()
+            && !cand_artist.eq_ignore_ascii_case(&req_artist)
+            && !lyrics_artists_match_strict(&cand_artist, &req_artist)
+        {
             continue;
         }
         let score = score_lrc_red_hit(hit, title, artist, duration_seconds);
@@ -696,7 +757,7 @@ pub fn select_lrc_red_best(
                     .0
                     .timing_type
                     .as_deref()
-                    .is_some_and(|t| t.eq_ignore_ascii_case("word"))
+                    .is_some_and(|t| t.eq_ignore_ascii_case("word") || t.eq_ignore_ascii_case("syllable"))
                 {
                     0
                 } else {
@@ -706,7 +767,7 @@ pub fn select_lrc_red_best(
                     .0
                     .timing_type
                     .as_deref()
-                    .is_some_and(|t| t.eq_ignore_ascii_case("word"))
+                    .is_some_and(|t| t.eq_ignore_ascii_case("word") || t.eq_ignore_ascii_case("syllable"))
                 {
                     0
                 } else {
@@ -726,6 +787,7 @@ async fn query_lrc_red(client: &Client, params: &[(&str, String)]) -> Vec<LrcRed
     let Ok(resp) = client
         .get(LRC_RED_BASE)
         .query(params)
+        .header(USER_AGENT, LASTWAVE_UA)
         .header(ACCEPT, "application/json")
         .send()
         .await
@@ -738,10 +800,7 @@ async fn query_lrc_red(client: &Client, params: &[(&str, String)]) -> Vec<LrcRed
     let Some(results) = val.get("results").and_then(Value::as_array) else {
         return Vec::new();
     };
-    results
-        .iter()
-        .filter_map(|item| serde_json::from_value::<LrcRedHit>(item.clone()).ok())
-        .collect()
+    results.iter().filter_map(LrcRedHit::from_value).collect()
 }
 
 pub async fn identify_lrc_red(
@@ -757,7 +816,7 @@ pub async fn identify_lrc_red(
         hits.sort_by_key(|h| {
             if h.timing_type
                 .as_deref()
-                .is_some_and(|t| t.eq_ignore_ascii_case("word"))
+                .is_some_and(|t| t.eq_ignore_ascii_case("word") || t.eq_ignore_ascii_case("syllable"))
             {
                 0
             } else {
@@ -771,6 +830,10 @@ pub async fn identify_lrc_red(
     if title.trim().is_empty() {
         return None;
     }
+
+    let clean_t = lyrics_for_search_title(title);
+    let clean_a = lyrics_for_search_artist(artist);
+
     let mut shaped = vec![
         ("track", title.trim().to_string()),
         ("artist", artist.trim().to_string()),
@@ -785,36 +848,88 @@ pub async fn identify_lrc_red(
     if let Some(best) = select_lrc_red_best(&hits, title, artist, duration_seconds) {
         return Some(best);
     }
-    let q = if artist.trim().is_empty() {
+
+    // Retry shaped query with cleaned title/artist and without noisy YouTube album tags
+    if clean_t != title.trim() || clean_a != artist.trim() || album.is_some_and(|a| !a.trim().is_empty()) {
+        let mut clean_shaped = vec![
+            ("track", clean_t.clone()),
+            ("artist", clean_a.clone()),
+        ];
+        if let Some(dur) = duration_seconds.filter(|&d| d > 0) {
+            clean_shaped.push(("duration", dur.to_string()));
+        }
+        let clean_hits = query_lrc_red(client, &clean_shaped).await;
+        if let Some(best) = select_lrc_red_best(&clean_hits, title, artist, duration_seconds) {
+            return Some(best);
+        }
+    }
+
+    let mut queries = Vec::new();
+    let q_clean = if clean_a.is_empty() {
+        clean_t.clone()
+    } else {
+        format!("{clean_a} - {clean_t}")
+    };
+    queries.push(q_clean.clone());
+
+    let q_raw = if artist.trim().is_empty() {
         title.trim().to_string()
     } else {
         format!("{} - {}", artist.trim(), title.trim())
     };
-    let fallback_hits = query_lrc_red(client, &[("q", q)]).await;
-    select_lrc_red_best(&fallback_hits, title, artist, duration_seconds)
+    if q_raw != q_clean {
+        queries.push(q_raw);
+    }
+
+    if let Some(primary_artist) = clean_a
+        .split([',', '&', '/', ';'])
+        .map(str::trim)
+        .find(|s| !s.is_empty() && *s != clean_a)
+    {
+        queries.push(format!("{primary_artist} - {clean_t}"));
+    }
+
+    for q in queries {
+        let fallback_hits = query_lrc_red(client, &[("q", q)]).await;
+        if let Some(best) = select_lrc_red_best(&fallback_hits, title, artist, duration_seconds) {
+            return Some(best);
+        }
+    }
+    None
 }
 
-pub async fn fetch_lrc_red_lines(client: &Client, hit: &LrcRedHit) -> Option<Vec<LyricLine>> {
+async fn fetch_lrc_red_document(client: &Client, hit: &LrcRedHit) -> Option<(Vec<LyricLine>, bool)> {
     let url = hit.lyrics_url.as_deref()?.trim();
     if url.is_empty() {
         return None;
     }
     let resp = client
         .get(url)
-        .header(ACCEPT, "application/xml, text/xml, */*")
+        .header(USER_AGENT, LASTWAVE_UA)
+        .header(ACCEPT, "application/xml, text/xml, text/plain, */*")
         .send()
         .await
         .ok()?;
-    let ttml = resp.text().await.ok()?;
-    if ttml.trim().is_empty() {
+    let body = resp.text().await.ok()?;
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
         return None;
     }
-    let lines = parse_ttml(&ttml);
-    if lines.is_empty() {
-        None
-    } else {
-        Some(lines)
+    let ttml_lines = parse_ttml(trimmed);
+    if !ttml_lines.is_empty() {
+        let has_words = ttml_lines.iter().any(|l| l.has_syllables());
+        return Some((ttml_lines, has_words));
     }
+    let parsed = parse_better_document(trimmed)?;
+    if parsed.is_empty() {
+        return None;
+    }
+    let payload = unwrap_better_payload(trimmed).unwrap_or_else(|| trimmed.to_string());
+    Some((parsed, better_has_word_timing(&payload)))
+}
+
+pub async fn fetch_lrc_red_lines(client: &Client, hit: &LrcRedHit) -> Option<Vec<LyricLine>> {
+    fetch_lrc_red_document(client, hit).await.map(|(lines, _)| lines)
 }
 
 pub async fn fetch_lrc_red(
@@ -826,14 +941,27 @@ pub async fn fetch_lrc_red(
     isrc: Option<&str>,
 ) -> Option<LyricsResult> {
     let hit = identify_lrc_red(client, title, artist, album, duration_seconds, isrc).await?;
-    let lines = fetch_lrc_red_lines(client, &hit).await?;
-    if !lyrics_plausible_duration(&lines, duration_seconds) {
+    let (raw_lines, doc_has_words) = fetch_lrc_red_document(client, &hit).await?;
+    if !lyrics_plausible_duration(&raw_lines, duration_seconds) {
         return None;
     }
-    let word_synced = hit
-        .timing_type
-        .as_deref()
-        .is_some_and(|t| t.eq_ignore_ascii_case("word"));
+    let word_synced = match hit.timing_type.as_deref().map(str::trim) {
+        Some(t) if !t.is_empty() => {
+            t.eq_ignore_ascii_case("word") || t.eq_ignore_ascii_case("syllable")
+        }
+        _ => doc_has_words,
+    };
+    let lines: Vec<LyricLine> = if word_synced {
+        raw_lines
+    } else {
+        raw_lines
+            .into_iter()
+            .map(|l| LyricLine {
+                syllables: Vec::new(),
+                ..l
+            })
+            .collect()
+    };
     let plain_lyrics = lines
         .iter()
         .map(|l| l.text.as_str())
@@ -1693,19 +1821,38 @@ pub async fn fetch_bini_lyrics(
         .text()
         .await
         .ok()?;
-    if xml.is_empty() {
+    if xml.trim().is_empty() {
         return None;
     }
-    let lines = parse_ttml(&xml);
+    let ttml_lines = parse_ttml(&xml);
+    let (lines, word_synced) = if !ttml_lines.is_empty() {
+        let ws = ttml_lines.iter().any(|l| l.has_syllables());
+        (ttml_lines, ws)
+    } else {
+        let parsed = parse_better_document(&xml)?;
+        let payload = unwrap_better_payload(&xml).unwrap_or_else(|| xml.trim().to_string());
+        let ws = better_has_word_timing(&payload);
+        (parsed, ws)
+    };
     if !lines.is_empty() && lyrics_plausible_duration(&lines, duration_seconds) {
-        let word_synced = lines.iter().any(|l| l.has_syllables());
-        let plain_lyrics = lines
+        let clean_lines: Vec<LyricLine> = if word_synced {
+            lines
+        } else {
+            lines
+                .into_iter()
+                .map(|l| LyricLine {
+                    syllables: Vec::new(),
+                    ..l
+                })
+                .collect()
+        };
+        let plain_lyrics = clean_lines
             .iter()
             .map(|l| l.text.as_str())
             .collect::<Vec<_>>()
             .join("\n");
         return Some(LyricsResult {
-            lines,
+            lines: clean_lines,
             is_synced: true,
             is_word_synced: word_synced,
             plain_lyrics,
@@ -2361,5 +2508,36 @@ mod tests {
         ];
         let best = select_lrc_red_best(&hits, "Song", "Artist", Some(200)).unwrap();
         assert_eq!(best.timing_type.as_deref(), Some("word"));
+
+        // Soundtrack `(From "...")` & YouTube pipe titles match `lrc.red` while wrong artist rejects
+        let soundtrack_hits = vec![
+            LrcRedHit::from_value(&serde_json::json!({
+                "track_name": "Kesariya (From \"Brahmastra\")",
+                "artist_name": "Pritam, Arijit Singh, Amitabh Bhattacharya",
+                "duration": 268.4,
+                "timing_type": "word",
+                "lyricsUrl": "https://lrc.red/s/INS182202145.ttml"
+            }))
+            .unwrap(),
+            LrcRedHit::from_value(&serde_json::json!({
+                "track_name": "Kesariya",
+                "artist_name": "Random Cover Singer",
+                "duration": 252,
+                "timing_type": "word",
+                "lyricsUrl": "https://lrc.red/s/COVER.ttml"
+            }))
+            .unwrap(),
+        ];
+        let matched = select_lrc_red_best(
+            &soundtrack_hits,
+            "Lyrical: Kesariya | Brahmāstra | Ranbir Kapoor",
+            "Arijit Singh - Topic",
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            matched.lyrics_url.as_deref(),
+            Some("https://lrc.red/s/INS182202145.ttml")
+        );
     }
 }

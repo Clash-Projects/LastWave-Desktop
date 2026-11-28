@@ -1,3 +1,4 @@
+import { untrack } from 'svelte';
 import { ipcInvoke, ipcListen, isTauriRuntime } from '$src/lib/ipc';
 import { needsRomanization } from '$src/features/lyrics/lyricAdapter';
 import { playerStore } from './player.svelte';
@@ -265,6 +266,7 @@ class FeaturesStore {
   toasts = $state<ToastMessage[]>([]);
 
   private lyricsInFlight = new Set<string>();
+  private lyricsInFlightSig = new Map<string, string>();
   private lyricsRequestIds: Record<string, string> = {};
   private loadedOffsets = new Set<string>();
   private translationMemory = new Map<string, Array<string | null>>();
@@ -340,6 +342,10 @@ class FeaturesStore {
     }
     if (typeof all.headphoneProfile === 'string' && all.headphoneProfile) {
       this.headphoneProfile = all.headphoneProfile;
+    }
+    const cur = playerStore.currentTrack;
+    if (cur && this.lyricsByTrack[cur.id]) {
+      void this.enrichLyricsForTrack(cur.id);
     }
   }
 
@@ -667,7 +673,15 @@ class FeaturesStore {
         }
       }
       const latest = this.lyricsByTrack[trackId];
-      if (translated && latest && latest.lines.length === translated.length) {
+      const latestFp = latest?.lines.map((l) => l.text).join('\n');
+      const currentTarget = this.showTranslation ? this.lyricsTranslationLang : 'off';
+      if (
+        translated &&
+        latest &&
+        latestFp === fp &&
+        currentTarget === targetLang &&
+        latest.lines.length === translated.length
+      ) {
         const nextLines = latest.lines.map((l, idx) => ({
           ...l,
           translation: translated![idx] ?? undefined,
@@ -700,7 +714,8 @@ class FeaturesStore {
           }
         }
         const latest = this.lyricsByTrack[trackId];
-        if (romanized && latest && latest.lines.length === romanized.length) {
+        const latestFp = latest?.lines.map((l) => l.text).join('\n');
+        if (romanized && latest && latestFp === fp && latest.lines.length === romanized.length) {
           const nextLines = latest.lines.map((l, idx) => ({
             ...l,
             romanized: l.romanized || romanized![idx] || undefined,
@@ -718,30 +733,49 @@ class FeaturesStore {
     track: Track,
     opts?: { forceRefresh?: boolean; providerId?: string; durationOverrideSec?: number }
   ) {
-    const force = Boolean(opts?.forceRefresh);
-    const providerId = opts?.providerId ?? this.getEffectiveProviderId(track.id);
-    const excludes = this.lyricsExcludedProviders[track.id] ?? [];
-    if (!isTauriRuntime() || !track.id) return;
-    if (!force && (this.lyricsByTrack[track.id] || this.lyricsInFlight.has(track.id))) {
-      return;
-    }
+    const prep = untrack(() => {
+      if (!isTauriRuntime() || !track.id) return null;
+      const force = Boolean(opts?.forceRefresh);
+      const providerId = opts?.providerId ?? this.getEffectiveProviderId(track.id);
+      const excludes = this.lyricsExcludedProviders[track.id] ?? [];
+      if (!force && (this.lyricsByTrack[track.id] || this.lyricsInFlight.has(track.id))) {
+        return null;
+      }
 
-    void this.loadLyricsOffset(track.id);
+      const liveDur =
+        opts?.durationOverrideSec ??
+        (playerStore.currentTrack?.id === track.id && playerStore.durationSec > 0
+          ? playerStore.durationSec
+          : track.durationSec);
+      const durSec = liveDur > 0 ? Math.round(liveDur) : 0;
+      const wordByWord = this.wordByWord;
+      const inflightSig = `${providerId}|${excludes.join(',')}|${durSec}|${wordByWord}`;
+      if (this.lyricsInFlightSig.get(track.id) === inflightSig) {
+        return null;
+      }
 
-    const liveDur =
-      opts?.durationOverrideSec ??
-      (playerStore.currentTrack?.id === track.id && playerStore.durationSec > 0
-        ? playerStore.durationSec
-        : track.durationSec);
-    const durSec = liveDur > 0 ? Math.round(liveDur) : 0;
+      void this.loadLyricsOffset(track.id);
 
-    const reqId = `${track.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    this.lyricsRequestIds[track.id] = reqId;
-    this.lyricsInFlight.add(track.id);
-    this.lyricsLoading = true;
-    const nextErrs = { ...this.lyricsErrorByTrack };
-    delete nextErrs[track.id];
-    this.lyricsErrorByTrack = nextErrs;
+      const reqId = `${track.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      this.lyricsRequestIds[track.id] = reqId;
+      this.lyricsInFlight.add(track.id);
+      this.lyricsInFlightSig.set(track.id, inflightSig);
+      this.lyricsLoading = true;
+      if (durSec > 0 && this.lyricsFetchedDurationSec[track.id] !== durSec) {
+        this.lyricsFetchedDurationSec = {
+          ...this.lyricsFetchedDurationSec,
+          [track.id]: durSec,
+        };
+      }
+      if (track.id in this.lyricsErrorByTrack) {
+        const nextErrs = { ...this.lyricsErrorByTrack };
+        delete nextErrs[track.id];
+        this.lyricsErrorByTrack = nextErrs;
+      }
+      return { force, providerId, excludes, durSec, wordByWord, reqId };
+    });
+    if (!prep) return;
+    const { force, providerId, excludes, durSec, wordByWord, reqId } = prep;
 
     try {
       const res = await ipcInvoke<BackendLyricsResult>('lyrics_fetch', {
@@ -750,7 +784,7 @@ class FeaturesStore {
         album: track.album,
         durationSeconds: durSec > 0 ? durSec : null,
         forceRefresh: force,
-        wordByWord: this.wordByWord,
+        wordByWord,
         videoId: track.videoId || null,
         preferredProviderId: providerId,
         excludeProviderIds: excludes,
@@ -758,10 +792,12 @@ class FeaturesStore {
         requestId: reqId,
       });
       if (this.lyricsRequestIds[track.id] !== reqId) return;
-      this.lyricsFetchedDurationSec = {
-        ...this.lyricsFetchedDurationSec,
-        [track.id]: durSec,
-      };
+      if (this.lyricsFetchedDurationSec[track.id] !== durSec) {
+        this.lyricsFetchedDurationSec = {
+          ...this.lyricsFetchedDurationSec,
+          [track.id]: durSec,
+        };
+      }
       if (!res) return;
       this.applyBackendLyricsResult(track.id, res, providerId);
     } catch (err) {
@@ -774,6 +810,7 @@ class FeaturesStore {
     } finally {
       if (this.lyricsRequestIds[track.id] === reqId) {
         this.lyricsInFlight.delete(track.id);
+        this.lyricsInFlightSig.delete(track.id);
         this.lyricsLoading = this.lyricsInFlight.size > 0;
       }
     }
@@ -867,12 +904,25 @@ class FeaturesStore {
   }
 
   setLyricsTranslationLang(lang: string) {
+    const prevLang = this.lyricsTranslationLang;
     this.lyricsTranslationLang = lang;
     this.showTranslation = lang !== 'off';
     settingsStore.saveStringPref('lw_lyrics_translation', lang);
     const cur = playerStore.currentTrack;
-    if (cur && lang !== 'off') {
-      void this.enrichLyricsForTrack(cur.id);
+    if (cur) {
+      const doc = this.lyricsByTrack[cur.id];
+      if (doc && prevLang !== lang) {
+        this.lyricsByTrack = {
+          ...this.lyricsByTrack,
+          [cur.id]: {
+            ...doc,
+            lines: doc.lines.map((l) => ({ ...l, translation: undefined })),
+          },
+        };
+      }
+      if (lang !== 'off') {
+        void this.enrichLyricsForTrack(cur.id);
+      }
     }
   }
 

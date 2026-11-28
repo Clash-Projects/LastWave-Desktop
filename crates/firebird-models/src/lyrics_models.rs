@@ -1488,10 +1488,19 @@ pub fn lyrics_artists_match_strict(candidate_artist: &str, request_artist: &str)
 /// [`lyrics_same_version`] can reject the wrong cut.
 pub fn lyrics_for_search_title(raw: &str) -> String {
     static SEARCH_WS: OnceLock<Regex> = OnceLock::new();
-    static SEARCH_CREDITS: OnceLock<[Regex; 4]> = OnceLock::new();
+    static SEARCH_LEAD_TAG: OnceLock<Regex> = OnceLock::new();
+    static SEARCH_PIPE_TAIL: OnceLock<Regex> = OnceLock::new();
+    static SEARCH_CREDITS: OnceLock<[Regex; 5]> = OnceLock::new();
     static TRAILING_DASH_COMMA: OnceLock<Regex> = OnceLock::new();
 
     let ws = SEARCH_WS.get_or_init(|| Regex::new(r"\s+").expect("ws"));
+    let lead_tag = SEARCH_LEAD_TAG.get_or_init(|| {
+        Regex::new(
+            r"(?i)^\s*(?:full\s+(?:video|song|audio)(?:\s+song)?|lyrical(?:\s+video|\s+song)?|official\s+(?:music\s+)?(?:video|audio|lyric\s+video))\s*[:\-–—|]\s*",
+        )
+        .expect("lead_tag")
+    });
+    let pipe_tail = SEARCH_PIPE_TAIL.get_or_init(|| Regex::new(r"\s+\|\s+.*$").expect("pipe_tail"));
     let credits = SEARCH_CREDITS.get_or_init(|| {
         [
             Regex::new(r"(?i)\s*[(\[]\s*(feat|ft|featuring|with)\b[^)\]]*[)\]]").expect("c0"),
@@ -1501,12 +1510,17 @@ pub fn lyrics_for_search_title(raw: &str) -> String {
             )
             .expect("c2"),
             Regex::new(r"(?i)\s*[(\[]\s*official\s*[)\]]").expect("c3"),
+            Regex::new(
+                r#"(?i)\s*[(\[]\s*from\s+(?:the\s+(?:motion\s+picture|original\s+soundtrack|film|movie)\s+)?["'“”‘’]?[^)\]]+?[)\]]"#,
+            )
+            .expect("c4"),
         ]
     });
     let trailing_punct =
         TRAILING_DASH_COMMA.get_or_init(|| Regex::new(r"[,–—-]+$").expect("trailing_punct"));
 
-    let mut name = raw.to_string();
+    let mut name = lead_tag.replace_all(raw, "").into_owned();
+    name = pipe_tail.replace_all(&name, "").into_owned();
     for pattern in credits {
         name = pattern.replace_all(&name, " ").into_owned();
     }

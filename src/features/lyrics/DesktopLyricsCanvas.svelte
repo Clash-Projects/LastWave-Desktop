@@ -17,12 +17,14 @@
     level="l3"
     class="rounded-[12px] border border-[var(--lw-outline)] bg-[var(--lw-panel-translucent)] px-5 py-3 text-center shadow-[var(--lw-shadow-flyout)]"
   >
-    <div class="text-[18px] font-bold text-[var(--lw-text-primary)]">{activeLine.text}</div>
-    {#if featuresStore.showRomanized && activeLine.romanized}
-      <div class="mt-0.5 text-[12.5px] italic text-[var(--lw-text-secondary)]">{activeLine.romanized}</div>
-    {/if}
-    {#if featuresStore.showTranslation && activeLine.translation}
-      <div class="mt-0.5 text-[13px] text-[var(--lw-text-secondary)]">{activeLine.translation}</div>
-    {/if}
+    {#key activeIdx}
+      <div dir="auto" class="text-[18px] font-bold text-[var(--lw-text-primary)]">{activeLine.text}</div>
+      {#if featuresStore.showRomanized && activeLine.romanized}
+        <div dir="ltr" class="mt-0.5 text-[12.5px] italic text-[var(--lw-text-secondary)]">{activeLine.romanized}</div>
+      {/if}
+      {#if featuresStore.showTranslation && activeLine.translation}
+        <div dir="ltr" class="mt-0.5 text-[13px] text-[var(--lw-text-secondary)]">{activeLine.translation}</div>
+      {/if}
+    {/key}
   </WaveHaze>
 {/if}

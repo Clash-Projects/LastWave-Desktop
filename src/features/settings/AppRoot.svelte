@@ -1,11 +1,14 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import AuthGate from '$src/app/AuthGate.svelte';
   import { attachWindowLifecycle } from '$src/app/windowLifecycle';
   import { lyricsPlausibleDuration } from '$src/features/lyrics/lyricAdapter';
   import { ipcInvoke, ipcListen, isTauriRuntime } from '$src/lib/ipc';
   import { pluginManager } from '$src/lib/plugins/pluginManager.svelte';
-  import { featuresStore } from '$src/state/features.svelte';
+  import {
+    featuresStore,
+    lyricsSourceToProviderId,
+  } from '$src/state/features.svelte';
   import { libraryStore } from '$src/state/library.svelte';
   import { playerStore } from '$src/state/player.svelte';
   import { settingsStore } from '$src/state/settings.svelte';
@@ -59,7 +62,9 @@
   $effect(() => {
     const current = playerStore.currentTrack;
     if (current) {
-      void featuresStore.fetchLyricsForTrack(current);
+      untrack(() => {
+        void featuresStore.fetchLyricsForTrack(current);
+      });
     }
   });
 
@@ -71,21 +76,29 @@
     const fetchedDur = featuresStore.lyricsFetchedDurationSec[current.id];
     if (fetchedDur === undefined || fetchedDur > 0) return;
     const doc = featuresStore.lyricsByTrack[current.id];
+    const resolvedProv = doc?.provider ? lyricsSourceToProviderId(doc.provider) : null;
+    const isYtFallbackOnAuto =
+      featuresStore.getEffectiveProviderId(current.id) === 'auto' &&
+      (resolvedProv === 'youtube_captions' || resolvedProv === 'youtube_music');
     const needsRefetch =
       !doc ||
       (!doc.isInstrumental && doc.lines.length === 0) ||
+      !doc.synced ||
+      isYtFallbackOnAuto ||
       (doc.synced && !lyricsPlausibleDuration(doc.lines, durSec));
-    if (needsRefetch) {
-      void featuresStore.fetchLyricsForTrack(current, {
-        forceRefresh: true,
-        durationOverrideSec: durSec,
-      });
-    } else {
-      featuresStore.lyricsFetchedDurationSec = {
-        ...featuresStore.lyricsFetchedDurationSec,
-        [current.id]: durSec,
-      };
-    }
+    untrack(() => {
+      if (needsRefetch) {
+        void featuresStore.fetchLyricsForTrack(current, {
+          forceRefresh: true,
+          durationOverrideSec: durSec,
+        });
+      } else {
+        featuresStore.lyricsFetchedDurationSec = {
+          ...featuresStore.lyricsFetchedDurationSec,
+          [current.id]: durSec,
+        };
+      }
+    });
   });
 
   onMount(() => {

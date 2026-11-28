@@ -30,12 +30,31 @@ use crate::storage::lyrics_snapshot::{
 use super::lyrics_providers::{
     fetch_better_lyrics, fetch_bini_lyrics, fetch_genius_lyrics, fetch_kugou,
     fetch_lastwave_lyrics, fetch_lrc_red, fetch_lyrics_plus, fetch_megalobiz_lyrics,
-    fetch_musixmatch, fetch_portato_lyrics, fetch_unison_lyrics, LyricsProviderId,
+    fetch_musixmatch, fetch_portato_lyrics, fetch_unison_lyrics, lyrics_source_to_provider_id,
+    LyricsProviderId,
 };
 
 const DESKTOP_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
     (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
 
+static CLEAN_LEAD_TAG_RE: LazyLock<Regex> = LazyLock::new(|| {
+    RegexBuilder::new(
+        r"^\s*(?:full\s+(?:video|song|audio)(?:\s+song)?|lyrical(?:\s+video|\s+song)?|official\s+(?:music\s+)?(?:video|audio|lyric\s+video))\s*[:\-–—|]\s*",
+    )
+    .case_insensitive(true)
+    .build()
+    .unwrap()
+});
+static CLEAN_PIPE_TAIL_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\s+\|\s+.*$").unwrap());
+static CLEAN_FROM_PAREN_RE: LazyLock<Regex> = LazyLock::new(|| {
+    RegexBuilder::new(
+        r#"\s*[\(\[]\s*from\s+(?:the\s+(?:motion\s+picture|original\s+soundtrack|film|movie)\s+)?["'“”‘’]?[^\)\]]+[\)\]]"#,
+    )
+    .case_insensitive(true)
+    .build()
+    .unwrap()
+});
 static CLEAN_PAREN_RE: LazyLock<Regex> = LazyLock::new(|| {
     RegexBuilder::new(
         r"\s*\([^)]*(?:official|video|audio|remaster|feat\b|ft\.?|featuring\b|live|version|edit|visualizer|lyrics?|hd|hq|4k|1080p|mv|m/v|full\s*song|full\s*video|full\s*audio|explicit|clean|deluxe|bonus|with|prod)[^)]*\)",
@@ -133,7 +152,10 @@ fn strip_combining_marks(s: &str) -> String {
 }
 
 pub fn clean_song_title(title: &str) -> String {
-    let mut t = CLEAN_PAREN_RE.replace_all(title, "").into_owned();
+    let mut t = CLEAN_LEAD_TAG_RE.replace_all(title, "").into_owned();
+    t = CLEAN_PIPE_TAIL_RE.replace_all(&t, "").into_owned();
+    t = CLEAN_FROM_PAREN_RE.replace_all(&t, "").into_owned();
+    t = CLEAN_PAREN_RE.replace_all(&t, "").into_owned();
     t = CLEAN_BRACKET_RE.replace_all(&t, "").into_owned();
     t = CLEAN_DASH_RE.replace_all(&t, "").into_owned();
     t = CLEAN_FEAT_TAIL_RE.replace_all(&t, "").into_owned();
@@ -464,8 +486,8 @@ pub trait LyricsProviderFetcher: Send + Sync {
 const MAX_CACHE_ENTRIES: usize = 50;
 
 const RACE_WAVES: &[&[&str]] = &[
-    &["lastwave", "apple_music", "lrclib"],
-    &["lrc_red", "better_lyrics", "lyrics_plus", "unison"],
+    &["lastwave", "lrc_red", "apple_music", "lrclib"],
+    &["better_lyrics", "lyrics_plus", "unison"],
     &["better_lyrics_portato", "bini_lyrics", "kugou"],
 ];
 
@@ -663,7 +685,14 @@ impl LyricsRepository {
         if !force_refresh {
             if let Some(raw_cached) = self.lookup(&key).await {
                 let cached = strip_lyric_credit_lines(&raw_cached, title, artist);
-                if !word_by_word || cached.is_word_synced || cached.is_instrumental {
+                let is_yt_fallback = matches!(
+                    lyrics_source_to_provider_id(&cached.source),
+                    Some("youtube_captions" | "youtube_music")
+                ) && preferred != LyricsProviderId::YoutubeCaptions
+                    && preferred != LyricsProviderId::YoutubeMusic;
+                if !is_yt_fallback
+                    && (!word_by_word || cached.is_word_synced || cached.is_instrumental)
+                {
                     let disp = lyrics_for_display_mode(&cached, word_by_word);
                     on_partial(disp.clone());
                     return disp;
@@ -1133,6 +1162,18 @@ impl LyricsRepository {
             return true;
         }
         if !new_res.is_synced && current.is_synced {
+            return false;
+        }
+
+        // Dedicated synced lyric catalogues always outrank auto-generated YouTube video captions.
+        let new_yt_cap =
+            lyrics_source_to_provider_id(&new_res.source) == Some("youtube_captions");
+        let cur_yt_cap =
+            lyrics_source_to_provider_id(&current.source) == Some("youtube_captions");
+        if !new_yt_cap && cur_yt_cap {
+            return true;
+        }
+        if new_yt_cap && !cur_yt_cap {
             return false;
         }
 
@@ -1824,6 +1865,10 @@ mod tests {
     #[test]
     fn title_and_artist_matching_prevent_false_positives() {
         assert!(lyrics_titles_match("All Caps [Official Audio]", "ALL CAPS"));
+        assert!(lyrics_titles_match(
+            "Kesariya | Brahmāstra | Ranbir Kapoor",
+            "Kesariya (From \"Brahmastra\")"
+        ));
         assert!(!lyrics_titles_match("All", "All Caps"));
         assert!(lyrics_artists_match(
             "The Weeknd feat. Daft Punk",
@@ -1855,5 +1900,55 @@ mod tests {
         assert!(res.is_word_synced);
         assert_eq!(res.lines[0].text, "conversation now");
         assert_eq!(res.lines[0].syllables.len(), 3);
+    }
+
+    #[test]
+    fn synced_catalogue_outranks_longer_youtube_captions() {
+        let lrc_red_line = LyricsResult {
+            lines: vec![
+                LyricLine {
+                    time_ms: 10_000,
+                    duration_ms: 3000,
+                    text: "Real verse one".into(),
+                    ..Default::default()
+                },
+                LyricLine {
+                    time_ms: 14_000,
+                    duration_ms: 3000,
+                    text: "Real verse two".into(),
+                    ..Default::default()
+                },
+            ],
+            is_synced: true,
+            is_word_synced: false,
+            plain_lyrics: "Real verse one\nReal verse two".into(),
+            source: "Lrc.Red (Line-Sync)".into(),
+            ..Default::default()
+        };
+        let yt_captions = LyricsResult {
+            lines: (0..15)
+                .map(|i| LyricLine {
+                    time_ms: i * 3000,
+                    duration_ms: 2500,
+                    text: format!("Spoken music video dialogue line number {i} with extra words"),
+                    ..Default::default()
+                })
+                .collect(),
+            is_synced: true,
+            is_word_synced: false,
+            plain_lyrics: "Spoken music video dialogue...".repeat(12),
+            source: "YouTube Captions".into(),
+            ..Default::default()
+        };
+        assert!(LyricsRepository::is_better_candidate(
+            &lrc_red_line,
+            &yt_captions,
+            "Song"
+        ));
+        assert!(!LyricsRepository::is_better_candidate(
+            &yt_captions,
+            &lrc_red_line,
+            "Song"
+        ));
     }
 }

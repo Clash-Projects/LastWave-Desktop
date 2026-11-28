@@ -122,16 +122,37 @@ class PlayerStore {
           this.queue = incoming;
         }
       }
+      const incomingCurrent =
+        Array.isArray(snap.queue) && typeof snap.currentIndex === 'number'
+          ? snap.queue[snap.currentIndex]
+          : snap.current;
+      const incomingId = incomingCurrent?.videoId || incomingCurrent?.playbackUrl || '';
+      const sameTrack = !incomingId || incomingId === this.currentTrack?.id;
+      const wasContinuous =
+        sameTrack &&
+        Boolean(snap.isPlaying) &&
+        this.isPlaying &&
+        !snap.isBuffering &&
+        !this.isBuffering &&
+        !this.seeking &&
+        this.snapAnchorTime > 0;
+
       if (typeof snap.isPlaying === 'boolean') this.isPlaying = snap.isPlaying;
       if (typeof snap.isBuffering === 'boolean') this.isBuffering = snap.isBuffering;
       if (typeof snap.durationMs === 'number' && snap.durationMs > 0) {
         this.backendDurationSec = snap.durationMs / 1000;
       }
       if (typeof snap.positionMs === 'number') {
-        this.snapAnchorMs = snap.positionMs;
-        this.snapAnchorTime = performance.now();
-        if (!this.seeking) {
-          this.positionSec = snap.positionMs / 1000;
+        const now = performance.now();
+        const predictedMs =
+          this.snapAnchorMs + (now - this.snapAnchorTime) * (snap.speed && snap.speed > 0 ? snap.speed : this.speed);
+        // Ignore routine <=220ms snapshot/poll lag during continuous playback so seekbar & lyrics never step backward.
+        if (!wasContinuous || Math.abs(snap.positionMs - predictedMs) > 220) {
+          this.snapAnchorMs = snap.positionMs;
+          this.snapAnchorTime = now;
+          if (!this.seeking) {
+            this.positionSec = snap.positionMs / 1000;
+          }
         }
       }
       if (typeof snap.volume === 'number') {

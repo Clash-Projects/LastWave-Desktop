@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::LazyLock;
 
+use futures_util::stream::{self, StreamExt};
 use regex::Regex;
 use reqwest::header::{ACCEPT, USER_AGENT};
 use reqwest::Client;
@@ -14,10 +15,13 @@ use crate::extractor::http_client::HttpClientFactory;
 use crate::storage::prefs::LYRICS_TRANSLATION_OPTIONS;
 
 const TRANSLATE_ENDPOINT: &str = "https://translate.googleapis.com/translate_a/single";
-const MAX_BATCH_CHARS: usize = 3500;
+const MAX_BATCH_CHARS: usize = 3200;
+const FALLBACK_CONCURRENCY: usize = 6;
 
 static MARKER_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("\u{E000}[^\u{E001}]*\u{E001}").expect("valid marker regex"));
+static ROMAN_MARKER_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\[\s*\d{4}\s*\]").expect("valid roman marker regex"));
 
 /// One translate request for the lines of the track that is open.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -76,83 +80,115 @@ impl LyricsTranslator {
             }
         }
 
-        let slots: Vec<usize> = lines
-            .iter()
-            .enumerate()
-            .filter_map(|(i, l)| {
-                let t = l.trim();
-                if !t.is_empty() && needs_romanization(t) {
-                    Some(i)
-                } else {
-                    None
-                }
-            })
-            .collect();
+        let mut unique_texts: Vec<String> = Vec::new();
+        let mut unique_index_by_text: HashMap<String, usize> = HashMap::new();
+        let mut slot_to_unique: Vec<(usize, usize)> = Vec::new();
+        for (i, l) in lines.iter().enumerate() {
+            let t = l.trim();
+            if t.is_empty() || !needs_romanization(t) {
+                continue;
+            }
+            let uidx = *unique_index_by_text.entry(t.to_string()).or_insert_with(|| {
+                let idx = unique_texts.len();
+                unique_texts.push(t.to_string());
+                idx
+            });
+            slot_to_unique.push((i, uidx));
+        }
 
         let mut out = vec![None; lines.len()];
-        if slots.is_empty() {
+        if unique_texts.is_empty() {
             let mut guard = self.roman_memory.lock().await;
             guard.insert(cache_key, out.clone());
             return out;
         }
 
+        let mut unique_resolved: Vec<Option<String>> = vec![None; unique_texts.len()];
         let mut start = 0;
-        while start < slots.len() {
+        while start < unique_texts.len() {
             let mut end = start;
             let mut length = 0usize;
-            while end < slots.len() {
-                let added = lines[slots[end]].chars().count() + 4;
+            while end < unique_texts.len() {
+                let added = unique_texts[end].chars().count() + 10;
                 if end > start && length + added > MAX_BATCH_CHARS {
                     break;
                 }
                 length += added;
                 end += 1;
             }
-            let slice = &slots[start..end];
-            let batch_inputs: Vec<&str> = slice.iter().map(|&idx| lines[idx].as_str()).collect();
+            let batch_inputs: Vec<&str> = unique_texts[start..end]
+                .iter()
+                .map(String::as_str)
+                .collect();
 
-            // Fast path: newline-joined `dt=rm` preserves `\n` line boundaries in ~120ms.
             let mut resolved = self.romanize_batch(&batch_inputs).await;
-            if resolved.as_ref().is_none_or(|v| v.len() != slice.len()) {
-                // Deterministic fallback: individual line requests in small concurrent chunks.
-                let mut per_line = Vec::with_capacity(slice.len());
-                for &slot_idx in slice {
-                    let single = self
-                        .romanize_single(lines[slot_idx].trim())
-                        .await
-                        .unwrap_or_default();
-                    per_line.push(single);
+            if resolved
+                .as_ref()
+                .is_none_or(|v| v.len() != batch_inputs.len())
+            {
+                let owned_batch: Vec<(usize, String)> = batch_inputs
+                    .iter()
+                    .enumerate()
+                    .map(|(offset, s)| (offset, (*s).to_string()))
+                    .collect();
+                let pairs: Vec<(usize, String)> = stream::iter(owned_batch)
+                    .map(|(offset, text)| async move {
+                        let single = self.romanize_single(&text).await.unwrap_or_default();
+                        (offset, single)
+                    })
+                    .buffer_unordered(FALLBACK_CONCURRENCY)
+                    .collect()
+                    .await;
+                let mut per_line = vec![String::new(); batch_inputs.len()];
+                for (offset, val) in pairs {
+                    per_line[offset] = val;
                 }
                 resolved = Some(per_line);
             }
 
             if let Some(romanized) = resolved {
-                for (i, &slot_idx) in slice.iter().enumerate() {
-                    if let Some(raw) = romanized.get(i) {
-                        let text = raw.trim();
-                        let original = lines[slot_idx].trim();
-                        if !text.is_empty() && !text.eq_ignore_ascii_case(original) {
-                            out[slot_idx] = Some(text.to_string());
-                        }
+                for (offset, raw) in romanized.into_iter().enumerate() {
+                    let uidx = start + offset;
+                    let text = raw.trim();
+                    let original = unique_texts[uidx].as_str();
+                    if !text.is_empty() && !text.eq_ignore_ascii_case(original) {
+                        unique_resolved[uidx] = Some(text.to_string());
                     }
                 }
             }
             start = end;
         }
 
-        let mut guard = self.roman_memory.lock().await;
-        guard.insert(cache_key, out.clone());
+        for (slot_idx, uidx) in slot_to_unique {
+            out[slot_idx] = unique_resolved[uidx].clone();
+        }
+
+        if out.iter().any(Option::is_some) {
+            let mut guard = self.roman_memory.lock().await;
+            guard.insert(cache_key, out.clone());
+        }
         out
     }
 
     async fn romanize_batch(&self, texts: &[&str]) -> Option<Vec<String>> {
-        let joined_input = texts
-            .iter()
-            .map(|s| s.replace('\n', " ").trim().to_string())
-            .collect::<Vec<_>>()
-            .join("\n");
-        let raw = self.fetch_dt_rm(&joined_input).await?;
-        let parts: Vec<String> = raw.split('\n').map(|s| s.trim().to_string()).collect();
+        if texts.is_empty() {
+            return Some(Vec::new());
+        }
+        if texts.len() == 1 {
+            return self.romanize_single(texts[0]).await.map(|s| vec![s]);
+        }
+        let payload = build_roman_batch_payload(texts);
+        let raw = self.fetch_dt_rm(&payload).await?;
+        let parts: Vec<String> = ROMAN_MARKER_RE
+            .split(&raw)
+            .map(|s| {
+                s.lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect();
         if parts.len() == texts.len() {
             Some(parts)
         } else {
@@ -220,75 +256,186 @@ impl LyricsTranslator {
             }
         }
 
-        let slots: Vec<usize> = lines
-            .iter()
-            .enumerate()
-            .filter_map(|(i, l)| if l.trim().is_empty() { None } else { Some(i) })
-            .collect();
+        let mut unique_texts: Vec<String> = Vec::new();
+        let mut unique_index_by_text: HashMap<String, usize> = HashMap::new();
+        let mut slot_to_unique: Vec<(usize, usize)> = Vec::new();
+        for (i, l) in lines.iter().enumerate() {
+            let t = l.trim();
+            if t.is_empty() || !has_translatable_letters(t) {
+                continue;
+            }
+            let uidx = *unique_index_by_text.entry(t.to_string()).or_insert_with(|| {
+                let idx = unique_texts.len();
+                unique_texts.push(t.to_string());
+                idx
+            });
+            slot_to_unique.push((i, uidx));
+        }
+
         let mut out = vec![None; lines.len()];
-        if slots.is_empty() {
+        if unique_texts.is_empty() {
             return out;
         }
 
+        let mut unique_resolved: Vec<Option<String>> = vec![None; unique_texts.len()];
         let mut start = 0;
-        while start < slots.len() {
+        while start < unique_texts.len() {
             let mut end = start;
             let mut length = 0usize;
-            while end < slots.len() {
-                let added = lines[slots[end]].chars().count() + 8;
+            while end < unique_texts.len() {
+                let added = unique_texts[end].chars().count() + 8;
                 if end > start && length + added > MAX_BATCH_CHARS {
                     break;
                 }
                 length += added;
                 end += 1;
             }
-            let slice = &slots[start..end];
-            let batch_inputs: Vec<&str> = slice.iter().map(|&idx| lines[idx].as_str()).collect();
-            let Some(translated) = self.batch(&batch_inputs, target).await else {
-                return out;
-            };
-            if translated.len() != slice.len() {
-                return out;
-            }
-            for (i, &slot_idx) in slice.iter().enumerate() {
-                let text = translated[i].trim();
-                let original = lines[slot_idx].trim();
-                if text.is_empty() || text == original {
-                    continue;
+            let batch_inputs: Vec<&str> = unique_texts[start..end]
+                .iter()
+                .map(String::as_str)
+                .collect();
+
+            let mut translated = self.batch(&batch_inputs, target).await;
+            if translated
+                .as_ref()
+                .is_none_or(|v| v.len() != batch_inputs.len())
+            {
+                let owned_batch: Vec<(usize, String, String)> = batch_inputs
+                    .iter()
+                    .enumerate()
+                    .map(|(offset, s)| (offset, (*s).to_string(), target.to_string()))
+                    .collect();
+                let pairs: Vec<(usize, String)> = stream::iter(owned_batch)
+                    .map(|(offset, text, tgt)| async move {
+                        let single = self.translate_single(&text, &tgt).await.unwrap_or_default();
+                        (offset, single)
+                    })
+                    .buffer_unordered(FALLBACK_CONCURRENCY)
+                    .collect()
+                    .await;
+                let mut per_line = vec![String::new(); batch_inputs.len()];
+                for (offset, val) in pairs {
+                    per_line[offset] = val;
                 }
-                out[slot_idx] = Some(text.to_string());
+                translated = Some(per_line);
+            }
+
+            if let Some(items) = translated {
+                for (offset, raw) in items.into_iter().enumerate() {
+                    let uidx = start + offset;
+                    let text = raw.trim();
+                    let original = unique_texts[uidx].as_str();
+                    if !text.is_empty() && !text.eq_ignore_ascii_case(original) {
+                        unique_resolved[uidx] = Some(text.to_string());
+                    }
+                }
             }
             start = end;
         }
 
-        let mut guard = self.memory.lock().await;
-        guard.insert(cache_key, out.clone());
+        for (slot_idx, uidx) in slot_to_unique {
+            out[slot_idx] = unique_resolved[uidx].clone();
+        }
+
+        if out.iter().any(Option::is_some) {
+            let mut guard = self.memory.lock().await;
+            guard.insert(cache_key, out.clone());
+        }
         out
     }
 
     async fn batch(&self, texts: &[&str], target: &str) -> Option<Vec<String>> {
+        if texts.is_empty() {
+            return Some(Vec::new());
+        }
+        if texts.len() == 1 {
+            return self.translate_single(texts[0], target).await.map(|s| vec![s]);
+        }
         let payload = build_batch_payload(texts);
-        let form = [
-            ("client", "dict-chrome-ex"),
-            ("sl", "auto"),
-            ("tl", target),
-            ("dt", "t"),
-            ("q", payload.as_str()),
-        ];
+        for client_id in ["gtx", "dict-chrome-ex"] {
+            let Ok(resp) = self
+                .client
+                .post(TRANSLATE_ENDPOINT)
+                .query(&[
+                    ("client", client_id),
+                    ("sl", "auto"),
+                    ("tl", target),
+                    ("dt", "t"),
+                ])
+                .header(USER_AGENT, "LastWave/1.0")
+                .header(ACCEPT, "application/json")
+                .form(&[("q", payload.as_str())])
+                .send()
+                .await
+            else {
+                continue;
+            };
+            let Ok(body) = resp.text().await else {
+                continue;
+            };
+            if let Some(parsed) = parse_translate_response(&body, texts.len()) {
+                return Some(parsed);
+            }
+        }
+        None
+    }
 
+    async fn translate_single(&self, text: &str, target: &str) -> Option<String> {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
         let resp = self
             .client
             .post(TRANSLATE_ENDPOINT)
+            .query(&[
+                ("client", "gtx"),
+                ("sl", "auto"),
+                ("tl", target),
+                ("dt", "t"),
+            ])
             .header(USER_AGENT, "LastWave/1.0")
             .header(ACCEPT, "application/json")
-            .form(&form)
+            .form(&[("q", trimmed)])
             .send()
             .await
             .ok()?;
-
         let body = resp.text().await.ok()?;
-        parse_translate_response(&body, texts.len())
+        let root: Value = serde_json::from_str(&body).ok()?;
+        let segments = root.as_array()?.first()?.as_array()?;
+        let mut joined = String::new();
+        for seg in segments {
+            if let Some(part) = seg.as_array().and_then(|a| a.first()).and_then(Value::as_str) {
+                joined.push_str(part);
+            }
+        }
+        let clean = joined
+            .lines()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        if clean.is_empty() {
+            None
+        } else {
+            Some(clean)
+        }
     }
+}
+
+fn has_translatable_letters(text: &str) -> bool {
+    text.chars().any(char::is_alphabetic)
+}
+
+pub fn build_roman_batch_payload(texts: &[&str]) -> String {
+    let mut payload = String::new();
+    for (i, text) in texts.iter().enumerate() {
+        if i > 0 {
+            payload.push_str(&format!("\n[{i:04}]\n"));
+        }
+        payload.push_str(&text.replace('\n', " "));
+    }
+    payload
 }
 
 fn lines_fingerprint_hash(lines: &[String]) -> u64 {
@@ -331,7 +478,7 @@ pub fn parse_translate_response(body: &str, expected_count: usize) -> Option<Vec
         .split(&joined)
         .map(|s| s.trim().to_string())
         .collect();
-    if parts.len() != expected_count || parts.iter().any(|s| s.is_empty()) {
+    if parts.len() != expected_count || parts.iter().all(|s| s.is_empty()) {
         return None;
     }
     Some(parts)
@@ -440,5 +587,18 @@ mod tests {
         let key = lyrics_translation_key("k", "es", &lines).unwrap();
         assert_eq!(key.target, "es");
         assert_eq!(key.fingerprint, "Line 1");
+    }
+
+    #[test]
+    fn roman_batch_marker_split_preserves_lines() {
+        let payload = build_roman_batch_payload(&["こんにちは世界", "ありがとう"]);
+        assert!(payload.contains("[0001]"));
+        let fake_rm = r#"[[["hello\n","こんにちは世界\n"],["[0001]\n","[0001]\n"],["thanks","ありがとう"],[null,null,null,"Kon'nichiwa sekai [0001] arigatō"]]]"#;
+        let raw = parse_romanize_response(fake_rm).unwrap();
+        let parts: Vec<String> = ROMAN_MARKER_RE
+            .split(&raw)
+            .map(|s| s.trim().to_string())
+            .collect();
+        assert_eq!(parts, vec!["Kon'nichiwa sekai", "arigatō"]);
     }
 }

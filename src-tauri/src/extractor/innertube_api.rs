@@ -4213,7 +4213,16 @@ impl InnerTubeMusicApi {
                     .unwrap_or_default();
                 title.to_lowercase().contains("lyrics")
             })
-            .or_else(|| tabs.get(1))?;
+            .or_else(|| {
+                tabs.get(1).filter(|t| {
+                    let title = t
+                        .get("title")
+                        .and_then(|v| runs_text(v).or_else(|| v.as_str().map(str::to_string)))
+                        .unwrap_or_default()
+                        .to_lowercase();
+                    !title.contains("related") && !title.contains("up next")
+                })
+            })?;
 
         let ep = lyrics_tab
             .get("endpoint")

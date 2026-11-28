@@ -115,17 +115,24 @@
     }
   });
 
-  // Precision 60fps interpolated playback clock (`audioMs - offsetMs` matching OG Flutter!)
-  let playbackAnchor = $state.raw({
+  // Monotonic VSync playback clock matching OG Flutter `_syncPlaybackClock` & `_armLineTimer`:
+  // ignores routine <=160ms snapshot/poll jitter so karaoke wipe runs at pure 1.000x wall-clock speed.
+  let clockAnchor = {
     trackId: null as string | null,
     seekRev: 0,
     audioMs: 0,
-    sampledAt: 0,
+    wallMs: 0,
     playing: false,
     speed: 1,
-    revision: 0,
-  });
+  };
   let liveAudioMs = $state(0);
+  let lineTimer: ReturnType<typeof setTimeout> | null = null;
+  let lineTimerTargetMs = -1;
+
+  function currentClockAudioMs(now = performance.now()): number {
+    if (!clockAnchor.playing || clockAnchor.wallMs <= 0) return clockAnchor.audioMs;
+    return clockAnchor.audioMs + Math.max(0, now - clockAnchor.wallMs) * clockAnchor.speed;
+  }
 
   $effect(() => {
     const tid = track?.id ?? null;
@@ -134,69 +141,55 @@
     const playing = playbackAdvancing;
     const audioMs = playerStore.positionSec * 1000;
     const now = performance.now();
-    const prev = untrack(() => playbackAnchor);
-    const predicted = prev.audioMs + (prev.playing ? (now - prev.sampledAt) * prev.speed : 0);
-    const jumped =
-      tid !== prev.trackId ||
-      seekRev !== prev.seekRev ||
-      playing !== prev.playing ||
-      speed !== prev.speed ||
-      Math.abs(audioMs - predicted) > 500;
+    const predicted = currentClockAudioMs(now);
+    const hardChange =
+      tid !== clockAnchor.trackId ||
+      seekRev !== clockAnchor.seekRev ||
+      playing !== clockAnchor.playing ||
+      speed !== clockAnchor.speed;
+    const drifted = Math.abs(audioMs - predicted) > 160;
 
-    playbackAnchor = { trackId: tid, seekRev, audioMs, sampledAt: now, playing, speed, revision: prev.revision + Number(jumped) };
-    if (jumped || !playing) liveAudioMs = audioMs;
+    if (hardChange || !playing || drifted) {
+      clockAnchor = {
+        trackId: tid,
+        seekRev,
+        audioMs,
+        wallMs: now,
+        playing,
+        speed,
+      };
+      // Hysteresis: never step backward across a line boundary just crossed within 350ms
+      const prevLive = untrack(() => liveAudioMs);
+      if (!hardChange && playing && audioMs < prevLive && prevLive - audioMs <= 350) {
+        clockAnchor.audioMs = prevLive;
+      } else {
+        liveAudioMs = audioMs;
+      }
+    }
   });
 
   let untimed = $derived(!doc?.synced || (doc ? lyricsAreUntimed(doc.lines) : true));
-  let isWordKaraoke = $derived(Boolean(doc?.synced && !untimed && featuresStore.wordByWord));
+  // Matches OG Flutter `karaoke_lyrics_view.dart:3663`: only true word-synced sources run syllable wipe
+  let isWordKaraoke = $derived(
+    Boolean(doc?.synced && doc?.wordSynced && !untimed && featuresStore.wordByWord)
+  );
   let wordGroupsByLine = $derived(isWordKaraoke ? doc?.lines.map(lineWordsForKaraoke) ?? [] : []);
-  $effect(() => {
-    if (!playbackAdvancing || !doc?.synced || untimed) return;
-
-    let rafId = 0;
-    let lastFrame = performance.now();
-    let frameRevision = -1;
-    let lyricTime = 0;
-
-    const tick = (now: number) => {
-      const sample = playbackAnchor;
-      const target = sample.audioMs + Math.max(0, now - sample.sampledAt) * sample.speed;
-      if (frameRevision === sample.revision) {
-        const advance = Math.max(0, now - lastFrame) * sample.speed;
-        const predicted = lyricTime + advance;
-        // Ease into routine playback corrections without rewinding the words.
-        const correction = Math.max(-advance * 0.25, Math.min(advance * 0.25, target - predicted));
-        lyricTime = predicted + correction;
-      } else {
-        lyricTime = target;
-        frameRevision = sample.revision;
-      }
-      lastFrame = now;
-      liveAudioMs = lyricTime;
-      rafId = requestAnimationFrame(tick);
-    };
-
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  });
 
   // Effective lyrics timestamp (`audioMs - offsetMs` matching OG Flutter `karaoke_lyrics_view.dart`)
   let posMs = $derived(liveAudioMs - offsetMs);
   let activeIdx = $derived(doc ? activeLineIndex(doc.lines, posMs, doc.synced) : -1);
 
-  let timedWordEnds = $derived(doc?.lines.map((line) =>
-    line.words?.reduce((end, word) => Math.max(end, word.endMs), line.startMs) ?? line.startMs
-  ) ?? []);
-  let heldIdx = $derived(
-    isWordKaraoke && doc?.wordSynced && activeIdx > 0 && posMs < timedWordEnds[activeIdx - 1]
-      ? activeIdx - 1
-      : -1
+  let timedWordEnds = $derived(
+    doc?.lines.map(
+      (line) => line.words?.reduce((end, word) => Math.max(end, word.endMs), line.startMs) ?? line.startMs
+    ) ?? []
   );
-  let followIdx = $derived(heldIdx >= 0 ? heldIdx : activeIdx);
-  let instrumentalBreaks = $derived(doc?.lines.map((line, i, lines) => {
-    const start = i === 0 ? 0 : Math.max(timedWordEnds[i - 1], lines[i - 1].endMs);
-    return line.startMs - start >= (i === 0 ? 2500 : 3000) ? { start, end: line.startMs } : null;
-  }) ?? []);
+  let instrumentalBreaks = $derived(
+    doc?.lines.map((line, i, lines) => {
+      const start = i === 0 ? 0 : Math.max(timedWordEnds[i - 1], lines[i - 1].endMs);
+      return line.startMs - start >= (i === 0 ? 2500 : 3000) ? { start, end: line.startMs } : null;
+    }) ?? []
+  );
   let breakIdx = $derived.by(() => {
     if (untimed) return -1;
     const next = activeIdx + 1;
@@ -205,7 +198,70 @@
   });
   let breakProgress = $derived.by(() => {
     const gap = instrumentalBreaks[breakIdx];
-    return gap ? (posMs - gap.start) / (gap.end - gap.start) : 0;
+    return gap ? Math.max(0, Math.min(1, (posMs - gap.start) / Math.max(1, gap.end - gap.start))) : 0;
+  });
+
+  let needsContinuousTicker = $derived(
+    Boolean(
+      playbackAdvancing &&
+        doc?.synced &&
+        !untimed &&
+        (isWordKaraoke ||
+          breakIdx >= 0 ||
+          (!reduceMotion && (animStyle === 'hyper_warp' || animStyle === 'chaos_vortex')))
+    )
+  );
+
+  $effect(() => {
+    if (!needsContinuousTicker) return;
+    let rafId = 0;
+    const tick = (now: number) => {
+      liveAudioMs = currentClockAudioMs(now);
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  });
+
+  // Exact boundary timer for line-synced mode (0% idle 60fps churn, sub-ms cue flip matching Flutter `_armLineTimer`)
+  $effect(() => {
+    if (lineTimer) {
+      clearTimeout(lineTimer);
+      lineTimer = null;
+      lineTimerTargetMs = -1;
+    }
+    if (needsContinuousTicker || !playbackAdvancing || !doc?.synced || untimed) return;
+    const lines = doc.lines;
+    const curPos = liveAudioMs - offsetMs;
+    const nextLineIdx = activeIdx + 1;
+    let nextBoundaryMs: number | null = null;
+    if (nextLineIdx >= 0 && nextLineIdx < lines.length) {
+      const gap = instrumentalBreaks[nextLineIdx];
+      if (gap && curPos < gap.start) {
+        nextBoundaryMs = gap.start;
+      } else {
+        nextBoundaryMs = lines[nextLineIdx].startMs;
+      }
+    }
+    if (nextBoundaryMs === null) return;
+    const targetAudioMs = nextBoundaryMs + offsetMs;
+    const nowAudioMs = currentClockAudioMs();
+    const speed = clockAnchor.speed > 0 ? clockAnchor.speed : 1;
+    const delayMs = Math.max(4, Math.round((targetAudioMs - nowAudioMs) / speed));
+    if (delayMs > 180_000) return;
+    lineTimerTargetMs = targetAudioMs;
+    lineTimer = setTimeout(() => {
+      lineTimer = null;
+      if (playbackAdvancing && lineTimerTargetMs >= 0) {
+        liveAudioMs = Math.max(currentClockAudioMs(), lineTimerTargetMs);
+      }
+    }, delayMs);
+    return () => {
+      if (lineTimer) {
+        clearTimeout(lineTimer);
+        lineTimer = null;
+      }
+    };
   });
 
   // Spatial Duet roles
@@ -268,43 +324,88 @@
     }
   });
 
+  // Static enter/exit transform matching OG Flutter `_activeLineTransform` (transitions cleanly on line change only)
   function activeLineTransform(isRtl: boolean): string {
+    const dir = isRtl ? -1 : 1;
+    switch (animStyle) {
+      case 'kinetic_pop':
+        return 'scale3d(1.03, 1.03, 1)';
+      case 'neon_cyber':
+        return `scale3d(1.025, 1.025, 1) skewX(${(-3.15 * dir).toFixed(2)}deg)`;
+      case 'italic_wave':
+        return 'translate3d(0, -2px, 0) scale3d(1.025, 1.025, 1)';
+      case 'glitch_snap':
+        return 'scale3d(1.025, 1.025, 1)';
+      case 'elastic_tilt':
+        return `perspective(833px) rotateY(${(-3.72 * dir).toFixed(2)}deg) scale3d(1.03, 1.03, 1)`;
+      case 'karaoke_bounce':
+        return 'translate3d(0, -2px, 0) scale3d(1.02, 1.02, 1)';
+      case 'hyper_warp':
+        return 'perspective(714px) translate3d(0, -1.5px, 0) rotateX(-0.05rad) scale3d(1.02, 1.02, 1)';
+      case 'chaos_vortex':
+        return `perspective(625px) translate3d(0, -2px, 0) rotateY(${(0.05 * dir).toFixed(4)}rad) scale3d(1.02, 1.02, 1)`;
+      default:
+        return 'scale3d(1.02, 1.02, 1)';
+    }
+  }
+
+  // Continuous beat-paced 3D reactor matrix matching OG Flutter `_crazyReactorMatrix` (zero CSS transition conflict!)
+  function activeReactorTransform(isRtl: boolean): string {
+    if (reduceMotion) return 'none';
     const dir = isRtl ? -1 : 1;
     if (animStyle === 'hyper_warp') {
       const t = ((Math.max(0, posMs) % 3200) / 3200) * 2 * Math.PI;
-      const pulse = 1.02 * (1.008 + 0.01 * Math.sin(t * 2));
-      const ty = -1.5 - 1.5 * Math.cos(t * 2);
+      const pulse = 1.008 + 0.01 * Math.sin(t * 2);
+      const ty = -1.5 * Math.cos(t * 2);
       const rx = -0.04 + 0.03 * Math.cos(t);
       const ry = 0.04 * Math.sin(t) * dir;
       const rz = 0.01 * Math.sin(t * 2) * dir;
-      return `perspective(714px) translate3d(0, ${ty.toFixed(2)}px, 0) rotateX(${rx.toFixed(4)}rad) rotateY(${ry.toFixed(4)}rad) rotateZ(${rz.toFixed(4)}rad) scale(${pulse.toFixed(3)})`;
+      return `perspective(714px) translate3d(0, ${ty.toFixed(2)}px, 0) rotateX(${rx.toFixed(4)}rad) rotateY(${ry.toFixed(4)}rad) rotateZ(${rz.toFixed(4)}rad) scale3d(${pulse.toFixed(3)}, ${pulse.toFixed(3)}, 1)`;
     }
     if (animStyle === 'chaos_vortex') {
       const t = ((Math.max(0, posMs) % 2400) / 2400) * 2 * Math.PI;
-      const sx = 1.02 * (1.006 + 0.012 * Math.sin(t * 2));
-      const sy = 1.02 * (1.006 + 0.012 * Math.cos(t * 2));
-      const ty = -2.0 - 2.0 * Math.abs(Math.sin(t * 3));
+      const sx = 1.006 + 0.012 * Math.sin(t * 2);
+      const sy = 1.006 + 0.012 * Math.cos(t * 2);
+      const ty = -2.0 * Math.abs(Math.sin(t * 3));
       const skew = 0.03 * Math.cos(t * 2) * dir;
-      const ry = (0.05 + 0.06 * Math.sin(t)) * dir;
+      const ry = 0.06 * Math.sin(t) * dir;
       const rx = 0.04 * Math.cos(t);
       const rz = 0.016 * Math.sin(t * 2) * dir;
-      return `perspective(625px) translate3d(0, ${ty.toFixed(2)}px, 0) rotateY(${ry.toFixed(4)}rad) rotateX(${rx.toFixed(4)}rad) rotateZ(${rz.toFixed(4)}rad) skewX(${skew.toFixed(4)}rad) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`;
+      return `perspective(625px) translate3d(0, ${ty.toFixed(2)}px, 0) rotateY(${ry.toFixed(4)}rad) rotateX(${rx.toFixed(4)}rad) rotateZ(${rz.toFixed(4)}rad) skewX(${skew.toFixed(4)}rad) scale3d(${sx.toFixed(3)}, ${sy.toFixed(3)}, 1)`;
     }
+    return 'none';
+  }
+
+  // Cohesive word-level float for multi-syllable words so syllables never tear apart vertically
+  function multiSyllableWordTransform(syllables: LyricLine['words']): string {
+    if (reduceMotion || !syllables || syllables.length <= 1) return 'none';
+    const wStart = syllables[0].startMs;
+    const wEnd = syllables[syllables.length - 1].endMs;
+    if (posMs <= wStart || posMs >= wEnd) return 'none';
+    const dur = Math.max(1, wEnd - wStart);
+    const p = Math.max(0, Math.min(1, (posMs - wStart) / dur));
+    const amp = Math.min(1, Math.max(0.25, dur / 280));
+    const bounce = Math.sin(Math.PI * p) * amp;
     switch (animStyle) {
-      case 'kinetic_pop':
-        return 'scale(1.03)';
-      case 'neon_cyber':
-        return `scale(1.025) skewX(${(-3.15 * dir).toFixed(2)}deg)`;
-      case 'italic_wave':
-        return 'translate3d(0, -2px, 0) scale(1.025)';
-      case 'glitch_snap':
-        return 'scale(1.025)';
-      case 'elastic_tilt':
-        return `perspective(833px) rotateY(${(-3.72 * dir).toFixed(2)}deg) scale(1.03)`;
       case 'karaoke_bounce':
-        return 'translate3d(0, -2px, 0)';
+        return `translate3d(0, ${(-2.2 * bounce).toFixed(2)}px, 0)`;
+      case 'kinetic_pop': {
+        const sc = (1 + 0.06 * bounce).toFixed(3);
+        return `translate3d(0, ${(-3.4 * bounce).toFixed(2)}px, 0) scale3d(${sc}, ${sc}, 1)`;
+      }
+      case 'neon_cyber':
+        return `translate3d(0, ${(-2.4 * bounce).toFixed(2)}px, 0) skewX(${(-0.06 * bounce).toFixed(4)}rad)`;
+      case 'italic_wave':
+        return `translate3d(0, ${(-2.6 * bounce).toFixed(2)}px, 0)`;
+      case 'elastic_tilt': {
+        const sc = (1 + 0.05 * bounce).toFixed(3);
+        return `translate3d(0, ${(-2.8 * bounce).toFixed(2)}px, 0) scale3d(${sc}, ${sc}, 1)`;
+      }
+      case 'hyper_warp':
+      case 'chaos_vortex':
+        return `translate3d(0, ${(-3.2 * bounce).toFixed(2)}px, 0)`;
       default:
-        return 'none';
+        return `translate3d(0, ${(-1.2 * bounce).toFixed(2)}px, 0)`;
     }
   }
 
@@ -313,8 +414,9 @@
       case 'glitch_snap':
         return '170ms';
       case 'hyper_warp':
+        return '260ms';
       case 'chaos_vortex':
-        return '60ms';
+        return '320ms';
       case 'kinetic_pop':
       case 'elastic_tilt':
         return '340ms';
@@ -335,82 +437,101 @@
     }
   });
 
-  // Smooth Apple Music Spring Scroll (`400ms`, `cubic-bezier(0.41, 0.0, 0.12, 0.99)`, 18% upper-third anchor)
+  // Velocity-preserving critically-damped Apple Music spring scroller (18% upper-third focal anchor)
   let scrollEl = $state<HTMLDivElement | null>(null);
   let scrollAnimId = 0;
+  let scrollTargetIdx = 0;
+  let springPos = 0;
+  let springVel = 0;
+  let springLastNow = 0;
   let programmaticScrollUntil = 0;
   let lastScrolledIdx = -2;
   let lastScrolledTrack = '';
+  let lastEnrichSig = '';
+
+  function computeDesiredScrollTop(clampedIdx: number): number | null {
+    if (!scrollEl || !doc || doc.lines.length === 0) return null;
+    const targetNode = scrollEl.querySelector<HTMLElement>(`[data-lyric-idx="${clampedIdx}"]`);
+    if (!targetNode) return null;
+    const viewH = scrollEl.clientHeight;
+    const maxScroll = Math.max(0, scrollEl.scrollHeight - viewH);
+    if (maxScroll <= 0) return 0;
+
+    const anchor =
+      clampedIdx === 0 && breakIdx === 0
+        ? 0.10
+        : lyricFollowAlignment(clampedIdx, compact, 0.18);
+    const scrollRect = scrollEl.getBoundingClientRect();
+    const nodeRect = targetNode.getBoundingClientRect();
+    const nodeTop = nodeRect.top - scrollRect.top + scrollEl.scrollTop;
+    return Math.max(0, Math.min(maxScroll, nodeTop - viewH * anchor));
+  }
 
   function scrollToIndex(idx: number, animate = true) {
     if (!scrollEl || !doc || doc.lines.length === 0) return;
     const clampedIdx = Math.max(0, Math.min(doc.lines.length - 1, idx));
-    const targetNode = scrollEl.querySelector<HTMLElement>(`[data-lyric-idx="${clampedIdx}"]`);
-    if (!targetNode) return;
+    scrollTargetIdx = clampedIdx;
+    const desiredTop = computeDesiredScrollTop(clampedIdx);
+    if (desiredTop === null) return;
 
-    const viewH = scrollEl.clientHeight;
-    const maxScroll = Math.max(0, scrollEl.scrollHeight - viewH);
-    if (maxScroll <= 0) return;
-
-    // Keep an opening countdown below the viewport's edge fade, including on the first cue.
-    const anchor = clampedIdx === 0 && instrumentalBreaks[0]
-      ? 0.10
-      : lyricFollowAlignment(clampedIdx, compact, 0.18);
-    const nodeTop = targetNode.offsetTop;
-    const desiredTop = Math.max(0, Math.min(maxScroll, nodeTop - viewH * anchor));
-
-    cancelAnimationFrame(scrollAnimId);
-    if (!animate || reduceMotion || Math.abs(desiredTop - scrollEl.scrollTop) < 2) {
+    if (!animate || reduceMotion || Math.abs(desiredTop - scrollEl.scrollTop) < 1.5) {
+      cancelAnimationFrame(scrollAnimId);
+      scrollAnimId = 0;
+      springVel = 0;
+      springPos = desiredTop;
       programmaticScrollUntil = performance.now() + 120;
       scrollEl.scrollTop = desiredTop;
       return;
     }
 
-    const startTop = scrollEl.scrollTop;
-    const delta = desiredTop - startTop;
-    const duration = 400;
-    const startTime = performance.now();
-    programmaticScrollUntil = startTime + duration + 120;
+    if (!scrollAnimId) {
+      springPos = scrollEl.scrollTop;
+      springLastNow = performance.now();
 
-    // Cubic(0.41, 0.0, 0.12, 0.99) approximation
-    const springEase = (t: number): number => {
-      if (t <= 0) return 0;
-      if (t >= 1) return 1;
-      // Solve x(u) = t for P1=(0.41,0), P2=(0.12,0.99) via 5 Newton steps
-      let u = t;
-      for (let k = 0; k < 5; k++) {
-        const inv = 1 - u;
-        const x = 3 * inv * inv * u * 0.41 + 3 * inv * u * u * 0.12 + u * u * u;
-        const dx = 3 * inv * inv * 0.41 + 6 * inv * u * (0.12 - 0.41) + 3 * u * u * (1 - 0.12);
-        if (Math.abs(dx) < 1e-5) break;
-        u = Math.max(0, Math.min(1, u - (x - t) / dx));
-      }
-      const inv = 1 - u;
-      return 3 * inv * u * u * 0.99 + u * u * u;
-    };
+      const omega = 13.5; // Critically-damped angular frequency (~380ms smooth settle, zero overshoot)
+      const step = (now: number) => {
+        if (!scrollEl) {
+          scrollAnimId = 0;
+          return;
+        }
+        const liveDesired = computeDesiredScrollTop(scrollTargetIdx) ?? desiredTop;
+        const dt = Math.min(0.05, Math.max(0.001, (now - springLastNow) / 1000));
+        springLastNow = now;
 
-    const step = (now: number) => {
-      if (!scrollEl) return;
-      const elapsed = Math.min(1, (now - startTime) / duration);
-      programmaticScrollUntil = now + 80;
-      scrollEl.scrollTop = startTop + delta * springEase(elapsed);
-      if (elapsed < 1) {
+        const err = springPos - liveDesired;
+        const expTerm = Math.exp(-omega * dt);
+        springPos = liveDesired + (err + (springVel + omega * err) * dt) * expTerm;
+        springVel = (springVel - omega * (springVel + omega * err) * dt) * expTerm;
+
+        programmaticScrollUntil = now + 90;
+        if (Math.abs(liveDesired - springPos) < 0.5 && Math.abs(springVel) < 4) {
+          scrollEl.scrollTop = liveDesired;
+          springPos = liveDesired;
+          springVel = 0;
+          scrollAnimId = 0;
+          return;
+        }
+        scrollEl.scrollTop = springPos;
         scrollAnimId = requestAnimationFrame(step);
-      }
-    };
-    scrollAnimId = requestAnimationFrame(step);
+      };
+      scrollAnimId = requestAnimationFrame(step);
+    }
   }
 
   $effect(() => {
     const tid = doc?.trackId ?? '';
-    const idx = followIdx;
+    const idx = activeIdx;
     const isFollow = following;
+    const enrichSig = doc
+      ? `${featuresStore.showTranslation}:${featuresStore.showRomanized}:${doc.lines.length}:${Boolean(doc.lines[0]?.translation)}:${Boolean(doc.lines[0]?.romanized)}`
+      : '';
     if (!doc || !isFollow || untimed) return;
 
     const trackChanged = tid !== lastScrolledTrack;
     if (trackChanged) {
       lastScrolledTrack = tid;
       lastScrolledIdx = idx;
+      lastEnrichSig = enrichSig;
       queueMicrotask(() => scrollToIndex(Math.max(0, idx), false));
       return;
     }
@@ -418,13 +539,24 @@
     if (idx !== lastScrolledIdx) {
       const wasPreCue = lastScrolledIdx < 0;
       lastScrolledIdx = idx;
+      lastEnrichSig = enrichSig;
       scrollToIndex(Math.max(0, idx), !wasPreCue && idx > 0);
+      return;
+    }
+
+    if (enrichSig !== lastEnrichSig) {
+      lastEnrichSig = enrichSig;
+      if (idx > 0) {
+        queueMicrotask(() => scrollToIndex(idx, true));
+      }
     }
   });
 
   function handleUserWheel() {
     if (following && doc?.synced && !untimed) {
       cancelAnimationFrame(scrollAnimId);
+      scrollAnimId = 0;
+      springVel = 0;
       following = false;
     }
   }
@@ -432,13 +564,15 @@
   function handleTouchMove() {
     if (performance.now() > programmaticScrollUntil && following && doc?.synced && !untimed) {
       cancelAnimationFrame(scrollAnimId);
+      scrollAnimId = 0;
+      springVel = 0;
       following = false;
     }
   }
 
   function resumeFollowing() {
     following = true;
-    scrollToIndex(Math.max(0, followIdx), true);
+    scrollToIndex(Math.max(0, activeIdx), true);
   }
 
   function seekToLine(line: LyricLine, idx: number) {
@@ -511,14 +645,16 @@
   }
 
   function distanceOpacity(idx: number, active: number): number {
-    if (!following || selectMode || untimed) return 1;
+    if (selectMode) return 1;
+    if (untimed) return 0.92;
+    if (!following) return idx === active ? 1 : 0.56;
     if (idx === active) return 1;
     const ref = active >= 0 ? active : 0;
     const dist = Math.abs(idx - ref);
     const isPast = active >= 0 && idx < active;
-    if (dist === 1) return isPast ? 0.45 : 0.55;
-    if (dist === 2) return isPast ? 0.35 : 0.42;
-    return 0.35;
+    if (dist === 1) return isPast ? 0.38 : 0.48;
+    if (dist === 2) return isPast ? 0.30 : 0.38;
+    return 0.28;
   }
 
   let toolbarStatusTitle = $derived.by(() => {
@@ -577,6 +713,7 @@
 
   onDestroy(() => {
     cancelAnimationFrame(scrollAnimId);
+    if (lineTimer) clearTimeout(lineTimer);
     if (hideTimer) clearTimeout(hideTimer);
     if (hoverSubTimer) clearTimeout(hoverSubTimer);
     if (closeSubTimer) clearTimeout(closeSubTimer);
@@ -1100,13 +1237,13 @@
         bind:this={scrollEl}
         onwheel={handleUserWheel}
         ontouchmove={handleTouchMove}
-        class="lw-karaoke-scroll h-full w-full overflow-y-auto"
-        style:padding={compact ? '36px 12px 84px 12px' : '60px 24px 124px 24px'}
+        class="lw-karaoke-scroll relative h-full w-full overflow-y-auto"
+        style:padding={compact ? '36px 12px 84px 12px' : '64px 28px 120px 28px'}
       >
         <div class="mx-auto flex w-full max-w-[740px] flex-col">
           {#each doc.lines as line, i (`${doc.trackId}-${i}-${line.startMs}`)}
             {@const isCurrent = !untimed && i === activeIdx}
-            {@const isActive = isCurrent || i === heldIdx}
+            {@const isActive = isCurrent}
             {@const rtl = isRtlText(line.text)}
             {@const joined = isJoinedScript(line.text)}
             {@const tracking = joined ? 0 : baseStyleTracking}
@@ -1123,13 +1260,15 @@
             {@const lineAlpha = isActive ? 1 : distanceOpacity(i, activeIdx)}
             {@const selected = selectedIndices.includes(i)}
             {@const canTap = selectMode || (!untimed && doc.synced)}
-            {@const wordGroups = wordGroupsByLine[i]}
+            {@const wordGroups = isWordKaraoke ? wordGroupsByLine[i] : undefined}
+            {@const usesReactor =
+              isActive && !reduceMotion && (animStyle === 'hyper_warp' || animStyle === 'chaos_vortex')}
 
             <div
               data-lw="lyrics-line"
               data-lyric-idx={i}
               data-active={isCurrent}
-              class="mb-1 flex flex-col {isDuetRight
+              class="mb-1.5 flex flex-col {isDuetRight
                 ? 'items-end'
                 : isUnison
                   ? 'items-center'
@@ -1138,19 +1277,21 @@
               {#if instrumentalBreak}
                 {@const breakActive = i === breakIdx}
                 {@const progress = breakActive ? breakProgress : activeIdx >= i ? 1 : 0}
-                <!-- Keep the gap's height after its countdown fades. -->
-                <div
-                  aria-label={breakActive ? 'Instrumental break' : undefined}
-                  aria-hidden={!breakActive}
-                  class="lyric-break flex items-center py-2.5 {compact ? 'px-2' : 'px-3'}"
-                  class:break-active={breakActive}
-                  class:break-playing={breakActive && playbackAdvancing}
-                  style:font-size={`${effectiveSize.toFixed(1)}px`}
-                >
-                  <span class="break-note" aria-hidden="true">♪</span>
-                  {#each [0.25, 0.5, 0.75] as threshold (threshold)}
-                    <span class="break-dot" class:lit={progress >= threshold} aria-hidden="true"></span>
-                  {/each}
+                <div class="lyric-break-collapse" class:open={breakActive} aria-hidden={!breakActive}>
+                  <div class="min-h-0 overflow-hidden">
+                    <div
+                      aria-label={breakActive ? 'Instrumental break' : undefined}
+                      class="lyric-break flex items-center py-2 {compact ? 'px-2' : 'px-3'}"
+                      class:break-active={breakActive}
+                      class:break-playing={breakActive && playbackAdvancing}
+                      style:font-size={`${effectiveSize.toFixed(1)}px`}
+                    >
+                      <span class="break-note" aria-hidden="true">♪</span>
+                      {#each [0.25, 0.5, 0.75] as threshold (threshold)}
+                        <span class="break-dot" class:lit={progress >= threshold} aria-hidden="true"></span>
+                      {/each}
+                    </div>
+                  </div>
                 </div>
               {/if}
 
@@ -1159,7 +1300,7 @@
                 class="max-w-full rounded-[12px] transition-colors duration-150 {selected
                   ? 'bg-[var(--lw-accent)]/16'
                   : ''}"
-                style:max-width={isUnison || compact ? '100%' : '78%'}
+                style:max-width={isUnison || compact ? '100%' : '76%'}
               >
                 <button
                   type="button"
@@ -1185,65 +1326,77 @@
                       : 'left center'}
                   style:transition={reduceMotion ? 'none' : `transform ${lineTransitionDuration} ${lineTransitionCurve}, opacity 220ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms ease`}
                 >
-                  <!-- Main Sung Text / Progressive Word-by-Word Karaoke Wipe -->
                   <div
-                    class="lw-lyric-main"
-                    style:font-size={`${effectiveSize.toFixed(1)}px`}
-                    style:font-weight={lineFontWeight}
-                    style:font-style={lineFontStyle}
-                    style:line-height="1.42"
-                    style:letter-spacing={`${tracking}px`}
+                    class="lw-lyric-reactor"
+                    style:transform={usesReactor ? activeReactorTransform(rtl) : 'none'}
+                    style:transform-origin={rtl || isDuetRight
+                      ? 'right center'
+                      : isUnison
+                        ? 'center center'
+                        : 'left center'}
                   >
-                    {#if wordGroups?.length}
-                      <span
-                        class="text-[var(--lw-lyric-ink)] transition-opacity duration-180"
-                        style:opacity={isActive ? 1 : 0.44}
+                    <!-- Main Sung Text / Progressive Word-by-Word Karaoke Wipe -->
+                    <div
+                      class="lw-lyric-main"
+                      style:font-size={`${effectiveSize.toFixed(1)}px`}
+                      style:font-weight={lineFontWeight}
+                      style:font-style={lineFontStyle}
+                      style:line-height="1.42"
+                      style:letter-spacing={`${tracking}px`}
+                    >
+                      {#if isActive && wordGroups?.length}
+                        <span class="text-[var(--lw-lyric-ink)]">
+                          {#each wordGroups as wg, wgi (wgi)}
+                            {@const multiSyl = wg.syllables.length > 1}
+                            <span
+                              class="lyric-word"
+                              class:wrap-syllables={wg.canWrap}
+                              style:transform={multiSyl ? multiSyllableWordTransform(wg.syllables) : 'none'}
+                            >{#each wg.syllables as syl, si (si)}<KaraokeSyllable
+                                syllable={syl}
+                                {posMs}
+                                isRtl={rtl}
+                                animationStyle={animStyle}
+                                animateMotion={!reduceMotion}
+                                suppressMotion={multiSyl}
+                                {activeShadow}
+                              />{/each}</span>{#if wg.hasTrailingSpace}{' '}{/if}
+                          {/each}
+                        </span>
+                      {:else}
+                        <span
+                          class="text-[var(--lw-lyric-ink)]"
+                          style:text-shadow={isActive && !joined ? activeShadow : 'none'}
+                        >{line.text}</span>
+                      {/if}
+                    </div>
+
+                    <!-- Inline Translation (`baseFontSize * 0.52`, LTR, alpha 0.78 active / 0.62 idle) -->
+                    {#if featuresStore.showTranslation && line.translation}
+                      <div
+                        dir="ltr"
+                        class="mt-1 font-normal text-[var(--lw-lyric-ink)] transition-opacity duration-200"
+                        style:font-size={`${subFontSize.toFixed(1)}px`}
+                        style:line-height="1.32"
+                        style:opacity={isActive ? 0.78 : 0.64}
                       >
-                        {#each wordGroups as wg, wgi (wgi)}
-                          <span class="lyric-word" class:wrap-syllables={wg.canWrap}>{#each wg.syllables as syl, si (si)}{#if isActive}<KaraokeSyllable
-                              syllable={syl}
-                              {posMs}
-                              isRtl={rtl}
-                              animationStyle={animStyle}
-                              animateMotion={!reduceMotion}
-                              {activeShadow}
-                            />{:else}<span class="inline-block">{syl.text}</span>{/if}{/each}</span>{#if wg.hasTrailingSpace}{' '}{/if}
-                        {/each}
-                      </span>
-                    {:else}
-                      <span
-                        class="text-[var(--lw-lyric-ink)] transition-opacity duration-180"
-                        style:opacity={isActive ? 1 : untimed ? 0.92 : 0.44}
-                        style:text-shadow={isActive ? activeShadow : 'none'}
-                      >{line.text}</span>
+                        {line.translation}
+                      </div>
+                    {/if}
+
+                    <!-- Inline Romanisation (`baseFontSize * 0.52`, Latin LTR, italic, alpha 0.72 active / 0.58 idle) -->
+                    {#if featuresStore.showRomanized && line.romanized}
+                      <div
+                        dir="ltr"
+                        class="mt-1 font-normal italic text-[var(--lw-lyric-ink)] transition-opacity duration-200"
+                        style:font-size={`${subFontSize.toFixed(1)}px`}
+                        style:line-height="1.32"
+                        style:opacity={isActive ? 0.72 : 0.58}
+                      >
+                        {line.romanized}
+                      </div>
                     {/if}
                   </div>
-
-                  <!-- Inline Translation (`baseFontSize * 0.52`, LTR, alpha 0.78 active / 0.42 idle) -->
-                  {#if featuresStore.showTranslation && line.translation}
-                    <div
-                      dir="ltr"
-                      class="mt-1 font-normal text-[var(--lw-lyric-ink)] transition-opacity duration-200"
-                      style:font-size={`${subFontSize.toFixed(1)}px`}
-                      style:line-height="1.32"
-                      style:opacity={isActive ? 0.78 : 0.42}
-                    >
-                      {line.translation}
-                    </div>
-                  {/if}
-
-                  <!-- Inline Romanisation (`baseFontSize * 0.52`, italic, alpha 0.72 active / 0.40 idle) -->
-                  {#if featuresStore.showRomanized && line.romanized}
-                    <div
-                      dir={rtl ? 'rtl' : 'ltr'}
-                      class="mt-1 font-normal italic text-[var(--lw-lyric-ink)] transition-opacity duration-200"
-                      style:font-size={`${subFontSize.toFixed(1)}px`}
-                      style:line-height="1.32"
-                      style:opacity={isActive ? 0.72 : 0.40}
-                    >
-                      {line.romanized}
-                    </div>
-                  {/if}
                 </button>
               </div>
             </div>
@@ -1299,13 +1452,25 @@
     width: 0;
     height: 0;
   }
+  .lw-lyric-btn {
+    backface-visibility: hidden;
+  }
   .lyric-word {
     display: inline-block;
     white-space: nowrap;
+    backface-visibility: hidden;
   }
   .lyric-word.wrap-syllables {
     display: inline;
     white-space: normal;
+  }
+  .lyric-break-collapse {
+    display: grid;
+    grid-template-rows: 0fr;
+    transition: grid-template-rows 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .lyric-break-collapse.open {
+    grid-template-rows: 1fr;
   }
   .lyric-break {
     gap: 0.18em;
@@ -1382,11 +1547,9 @@
     animation: none;
   }
   @media (hover: hover) and (pointer: fine) {
-    .lw-lyric-btn:not(:disabled):hover {
+    [data-lw="lyrics-line"]:not([data-active="true"]) .lw-lyric-btn:not(:disabled):hover {
       background-color: var(--lw-wash-hover);
-    }
-    .lw-lyric-btn:not(:disabled):hover .lw-lyric-main > span {
-      opacity: 0.9 !important;
+      opacity: 0.88 !important;
     }
   }
 </style>
