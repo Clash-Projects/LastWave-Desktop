@@ -470,15 +470,15 @@ dialog[open]::backdrop {
   height: 0;
 }
 
-:root[data-glass="true"]:not([data-haze-material="solid"]) .lw-flyout-surface {
-  background: rgba(20, 20, 24, 0.64);
+:root:not([data-haze-material="solid"]):not([data-performance="true"]) .lw-flyout-surface:not(.lw-has-cascade) {
+  background: rgba(20, 20, 24, 0.72);
   border-color: rgba(255, 255, 255, 0.14);
   backdrop-filter: blur(30px) saturate(1.2);
   -webkit-backdrop-filter: blur(30px) saturate(1.2);
 }
 
-:root[data-theme="light"][data-glass="true"]:not([data-haze-material="solid"]) .lw-flyout-surface {
-  background: rgba(245, 245, 247, 0.78);
+:root[data-theme="light"]:not([data-haze-material="solid"]):not([data-performance="true"]) .lw-flyout-surface:not(.lw-has-cascade) {
+  background: rgba(245, 245, 247, 0.84);
   border-color: rgba(0, 0, 0, 0.10);
 }
 
@@ -503,15 +503,15 @@ dialog[open]::backdrop {
   box-shadow: var(--lw-shadow-flyout);
 }
 
-:root[data-glass="true"]:not([data-haze-material="solid"]) .lw-flyout-surface.lw-has-cascade::before {
-  background: rgba(20, 20, 24, 0.64);
+:root:not([data-haze-material="solid"]):not([data-performance="true"]) .lw-flyout-surface.lw-has-cascade::before {
+  background: rgba(20, 20, 24, 0.72);
   border-color: rgba(255, 255, 255, 0.14);
   backdrop-filter: blur(30px) saturate(1.2);
   -webkit-backdrop-filter: blur(30px) saturate(1.2);
 }
 
-:root[data-theme="light"][data-glass="true"]:not([data-haze-material="solid"]) .lw-flyout-surface.lw-has-cascade::before {
-  background: rgba(245, 245, 247, 0.78);
+:root[data-theme="light"]:not([data-haze-material="solid"]):not([data-performance="true"]) .lw-flyout-surface.lw-has-cascade::before {
+  background: rgba(245, 245, 247, 0.84);
   border-color: rgba(0, 0, 0, 0.10);
 }
 
