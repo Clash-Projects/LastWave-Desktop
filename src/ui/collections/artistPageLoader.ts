@@ -8,6 +8,8 @@ type YtArtistResult = Parameters<typeof mapYtArtist>[0];
 
 export interface ArtistPageResponse {
   name?: string;
+  description?: string;
+  monthlyListeners?: string;
   bannerUrl?: string;
   songs?: ArtistSong[];
   shelves?: ArtistReleaseShelf[];

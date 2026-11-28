@@ -270,6 +270,10 @@ pub struct YtArtistPage {
     #[serde(default)]
     pub name: String,
     #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub monthly_listeners: String,
+    #[serde(default)]
     pub banner_url: String,
     #[serde(default)]
     pub songs: Vec<YouTubeMusicTrack>,
@@ -2986,12 +2990,35 @@ impl InnerTubeMusicApi {
             .into_iter()
             .find_map(|key| header.get(key))
         });
+        let text_of = |value: &Value| {
+            value
+                .get("runs")
+                .and_then(runs_text)
+                .or_else(|| value.get("simpleText").and_then(Value::as_str).map(str::to_owned))
+                .map(|text| text.trim().to_owned())
+                .filter(|text| !text.is_empty())
+        };
         let name = header
             .and_then(|header| header.get("title"))
-            .and_then(|title| {
-                title.get("runs").and_then(runs_text).or_else(|| {
-                    title.get("simpleText").and_then(Value::as_str).map(str::to_owned)
-                })
+            .and_then(text_of)
+            .unwrap_or_default();
+        let description = header
+            .and_then(|header| header.get("description"))
+            .and_then(text_of)
+            .unwrap_or_default();
+        let monthly_listeners = header
+            .and_then(|header| {
+                header
+                    .get("monthlyListenerCount")
+                    .and_then(text_of)
+                    .or_else(|| header.get("subtitle").and_then(text_of))
+                    .or_else(|| {
+                        header
+                            .get("subscriptionButton")
+                            .and_then(|b| b.get("subscribeButtonRenderer"))
+                            .and_then(|s| s.get("subscriberCountText"))
+                            .and_then(text_of)
+                    })
             })
             .unwrap_or_default();
         let banner_url = header
@@ -2999,7 +3026,13 @@ impl InnerTubeMusicApi {
             .and_then(original_thumbnail_url)
             .map(|url| if url.starts_with("//") { format!("https:{url}") } else { url.to_owned() })
             .unwrap_or_default();
-        let mut page = YtArtistPage { name, banner_url, ..Default::default() };
+        let mut page = YtArtistPage {
+            name,
+            description,
+            monthly_listeners,
+            banner_url,
+            ..Default::default()
+        };
         let mut continuations = Vec::new();
         let mut section_lists = Vec::new();
         collect_objects(root, "sectionListRenderer", &mut section_lists);

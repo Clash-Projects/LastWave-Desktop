@@ -27,13 +27,18 @@
   let remoteSongs = $state<Track[]>([]);
   let remoteCatalog = $state<ReturnType<typeof readArtistReleases> | null>(null);
   let bannerUrl = $state('');
+  let remoteDescription = $state('');
+  let remoteListeners = $state('');
   let stillArtwork = $state<{ artistId: string; url: string } | null>(null);
   let systemReduceMotion = $state(true);
   let artistMotion = $state<{ artistId: string; url: string | null } | null>(null);
+  let preferStaticArtwork = $state(false);
   let resolvedBrowseId = $state('');
 
   let effectiveArtistId = $derived(artistId.startsWith('name:') ? resolvedBrowseId : artistId);
   let artist = $derived(effectiveArtistId ? libraryStore.artists.find((entry) => entry.id === effectiveArtistId) : undefined);
+  let artistDescription = $derived(remoteDescription || artist?.bio || '');
+  let artistListeners = $derived(remoteListeners || artist?.monthlyListeners || '');
   let profileArtwork = $derived(artist?.bannerUrl || artist?.artworkUrl);
   let stillUrl = $derived(effectiveArtistId && stillArtwork?.artistId === effectiveArtistId ? stillArtwork.url : '');
   let motionEnabled = $derived(
@@ -141,6 +146,9 @@
     remoteSongs = [];
     remoteCatalog = null;
     bannerUrl = '';
+    remoteDescription = '';
+    remoteListeners = '';
+    preferStaticArtwork = false;
     resolvedBrowseId = '';
 
     if (!rawId || !isTauriRuntime()) {
@@ -163,6 +171,14 @@
 
         const existingArtist = libraryStore.artists.find((entry) => entry.id === browseId);
         const entry = existingArtist ?? (page.name ? mapYtArtist({ kind: 'artist', name: page.name, browseId }) : undefined);
+        if (page.description) {
+          remoteDescription = page.description;
+          if (entry && !entry.bio) entry.bio = page.description;
+        }
+        if (page.monthlyListeners) {
+          remoteListeners = page.monthlyListeners;
+          if (entry && !entry.monthlyListeners) entry.monthlyListeners = page.monthlyListeners;
+        }
         if (page.songs !== previousSongs) {
           previousSongs = page.songs;
           const songs = (page.songs ?? []).map(mapYtTrack);
@@ -242,7 +258,7 @@
           <img src={stillUrl} alt="" referrerpolicy="no-referrer" />
         </div>
       {/if}
-      {#if motionUrl}
+      {#if motionUrl && !preferStaticArtwork}
         {#key motionUrl}
           <div class="motion-banner" aria-hidden="true">
             <AnimatedArtworkVideo videoUrls={[motionUrl]} radius={0} class="h-full w-full" />
@@ -250,10 +266,26 @@
         {/key}
       {/if}
 
+      {#if motionUrl}
+        <button
+          type="button"
+          class="artwork-mode-toggle"
+          aria-pressed={!preferStaticArtwork}
+          aria-label={preferStaticArtwork ? 'Switch to animated artwork' : 'Switch to static artwork'}
+          title={preferStaticArtwork ? 'Switch to animated artwork' : 'Switch to static artwork'}
+          onclick={() => { preferStaticArtwork = !preferStaticArtwork; }}
+        >
+          <WaveIcon name={preferStaticArtwork ? 'photo' : 'video'} size={13} />
+        </button>
+      {/if}
+
       <div class="artist-identity">
         <h1>{artist.name}</h1>
-        {#if artist.monthlyListeners}
-          <p>{artist.monthlyListeners}</p>
+        {#if artistListeners}
+          <p class="artist-listeners">{artistListeners}</p>
+        {/if}
+        {#if artistDescription}
+          <p class="artist-description" title={artistDescription}>{artistDescription}</p>
         {/if}
         <div class="artist-actions">
           <Buttons variant="primary" class="artist-play" disabled={topTracks.length === 0} onclick={() => playPopular()}>
@@ -459,6 +491,39 @@
     transition: opacity 200ms var(--ease-wave);
   }
 
+  .artwork-mode-toggle {
+    position: absolute;
+    top: clamp(14px, 2cqw, 22px);
+    right: clamp(14px, 2.6cqw, 32px);
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: 1px solid rgb(255 255 255 / 26%);
+    border-radius: 50%;
+    background: rgb(8 14 16 / 58%);
+    backdrop-filter: blur(12px);
+    color: rgb(255 255 255 / 92%);
+    font-size: 12px;
+    font-weight: 550;
+    cursor: pointer;
+    transition: background-color var(--lw-motion-fast) var(--ease-native),
+      border-color var(--lw-motion-fast) var(--ease-native);
+  }
+
+  .artwork-mode-toggle:hover {
+    background: rgb(255 255 255 / 18%);
+    border-color: rgb(255 255 255 / 45%);
+  }
+
+  .artwork-mode-toggle:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: 2px;
+  }
+
   .artist-identity {
     max-width: min(760px, 66%);
   }
@@ -473,10 +538,23 @@
     text-wrap: balance;
   }
 
-  .artist-identity p {
-    margin-top: 8px;
+  .artist-identity .artist-listeners {
+    margin: 8px 0 0;
     color: #e1e8e9;
     font-size: clamp(14px, 1.25cqw, 19px);
+  }
+
+  .artist-identity .artist-description {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    max-width: 60ch;
+    margin: 8px 0 0;
+    color: rgb(225 232 233 / 82%);
+    font-size: clamp(13px, 1.05cqw, 15px);
+    line-height: 1.45;
   }
 
   .artist-actions {
