@@ -24,7 +24,15 @@ export function waveSlide(node: Element, { x = 0, y = 0, opacity = 0, duration =
   opacity?: number;
   duration?: number;
 }) {
-  return fly(node, { x, y, opacity, duration: reduceMotion() ? 0 : duration, easing: cubicOut });
+  const d = reduceMotion() ? 0 : duration;
+  if (opacity >= 1) {
+    return {
+      duration: d,
+      easing: cubicOut,
+      css: (_t: number, u: number) => `transform: translate3d(${u * x}px, ${u * y}px, 0);`,
+    };
+  }
+  return fly(node, { x, y, opacity, duration: d, easing: cubicOut });
 }
 
 // The surface stays mounted so changing player modes does not reset its media or controls.

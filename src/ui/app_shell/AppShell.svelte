@@ -179,7 +179,7 @@
           <!-- Overlay drawers slide over content without squeezing main-stage width -->
           <div class="shell-panels" style:bottom={floatDock ? 'var(--lw-dock-h, 68px)' : '0'}>
             {#each openPanels as panel (panel)}
-              <div class="shell-panel" transition:waveSlide={{ x: 28, duration: WaveMotion.slowMs }}>
+              <div class="shell-panel" transition:waveSlide={{ x: 360, opacity: 1, duration: WaveMotion.slowMs }}>
                 {#if panel === 'queue'}
                   <QueuePanel />
                 {:else if panel === 'eq'}
