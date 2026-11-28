@@ -1902,51 +1902,56 @@
   {/if}
 {/snippet}
 
-<div bind:clientWidth={pageWidth} data-lw="settings-page" class="flex h-full flex-col">
-  <!-- Top search box (matches SettingsSearchBox in settings_page.dart) -->
-  <div class="relative z-20 px-6 pt-3.5">
-    <div class="relative max-w-[640px]">
-      <Input
-        type="search"
-        bind:value={query}
-        prefixIcon="search"
-        placeholder="Search settings"
-        onkeydown={(e) => {
-          if (e.key === 'Enter' && searchHits.length > 0) {
-            e.preventDefault();
-            jumpToEntry(searchHits[0]);
-          } else if (e.key === 'Escape' && query) {
-            query = '';
-          }
-        }}
-      />
+{#snippet searchBox()}
+  <div class="relative max-w-[640px]">
+    <Input
+      type="search"
+      bind:value={query}
+      prefixIcon="search"
+      placeholder="Search settings"
+      onkeydown={(e) => {
+        if (e.key === 'Enter' && searchHits.length > 0) {
+          e.preventDefault();
+          jumpToEntry(searchHits[0]);
+        } else if (e.key === 'Escape' && query) {
+          query = '';
+        }
+      }}
+    />
 
-      {#if query.trim()}
-        <div class="lw-flyout-surface absolute top-11 left-0 z-40 w-full">
-          {#if searchHits.length === 0}
-            <div class="px-3 py-2 text-[12px] text-[var(--lw-text-secondary)]">
-              No settings match "{query.trim()}".
-            </div>
-          {:else}
-            {#each searchHits as hit (hit.id)}
-              <button
-                type="button"
-                onclick={() => jumpToEntry(hit)}
-                class="flex w-full cursor-pointer flex-col rounded-[10px] px-3 py-1.5 text-left hover:bg-[var(--lw-wash-hover)]"
-              >
-                <span class="text-[13px] font-semibold text-[var(--lw-text-primary)]">{hit.title}</span>
-                <span class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">
-                  {sectionDisplayLabel(hit.section)} · {hit.subtitle}
-                </span>
-              </button>
-            {/each}
-          {/if}
-        </div>
-      {/if}
-    </div>
+    {#if query.trim()}
+      <div class="lw-flyout-surface absolute top-11 left-0 z-40 w-full">
+        {#if searchHits.length === 0}
+          <div class="px-3 py-2 text-[12px] text-[var(--lw-text-secondary)]">
+            No settings match "{query.trim()}".
+          </div>
+        {:else}
+          {#each searchHits as hit (hit.id)}
+            <button
+              type="button"
+              onclick={() => jumpToEntry(hit)}
+              class="flex w-full cursor-pointer flex-col rounded-[10px] px-3 py-1.5 text-left hover:bg-[var(--lw-wash-hover)]"
+            >
+              <span class="text-[13px] font-semibold text-[var(--lw-text-primary)]">{hit.title}</span>
+              <span class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">
+                {sectionDisplayLabel(hit.section)} · {hit.subtitle}
+              </span>
+            </button>
+          {/each}
+        {/if}
+      </div>
+    {/if}
   </div>
+{/snippet}
 
+<div bind:clientWidth={pageWidth} data-lw="settings-page" class="flex h-full flex-col">
   {#if narrow}
+    <!-- Top search box for narrow layout -->
+    <div class="relative z-20 px-4 pt-3.5 pb-3">
+      {@render searchBox()}
+    </div>
+    <div class="h-px shrink-0 bg-[var(--lw-divider)]"></div>
+
     <!-- Narrow single-column layout (< 900px, matches settings_page.dart lines 263-296) -->
     <div use:waveSmoothScroll class="lw-scroll min-h-0 flex-1 px-4 pt-4 pb-10">
       <div class="text-[10.5px] font-bold tracking-[1px] text-[var(--lw-accent)] uppercase">SYSTEM</div>
@@ -2009,13 +2014,20 @@
       <!-- 1px vertical divider matching Container(width: 1, color: waveDivider(context)) -->
       <div class="w-px shrink-0 bg-[var(--lw-divider)]"></div>
 
-      <div use:waveSmoothScroll class="lw-scroll min-w-0 flex-1 px-6 pt-5 pb-12">
-        <div class="max-w-[640px]">
-          {#key activeSection}
-            <div class="lw-route-enter">
-              {@render sectionContent()}
-            </div>
-          {/key}
+      <div class="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div class="relative z-20 px-6 pt-4 pb-3">
+          {@render searchBox()}
+        </div>
+        <div class="h-px shrink-0 bg-[var(--lw-divider)]"></div>
+
+        <div use:waveSmoothScroll class="lw-scroll min-h-0 flex-1 px-6 pt-4 pb-12">
+          <div class="max-w-[640px]">
+            {#key activeSection}
+              <div class="lw-route-enter">
+                {@render sectionContent()}
+              </div>
+            {/key}
+          </div>
         </div>
       </div>
     </div>
