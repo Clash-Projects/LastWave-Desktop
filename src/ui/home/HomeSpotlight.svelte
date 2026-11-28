@@ -81,7 +81,7 @@
             <button
               type="button"
               onclick={() => playHero(false)}
-              class="lw-press lw-btn-label inline-flex h-9 cursor-pointer items-center gap-2 rounded-full border border-transparent bg-[var(--lw-accent)] px-4 text-[13px] font-semibold text-[var(--lw-on-accent)] transition-all hover:brightness-105"
+              class="lw-press lw-btn-label inline-flex h-11 cursor-pointer items-center gap-2 rounded-full border border-transparent bg-[var(--lw-accent)] px-6 text-[13px] font-semibold text-[var(--lw-on-accent)] transition-all hover:brightness-110"
             >
               <WaveIcon name="play" size={15} filled />
               <span>Play</span>
@@ -89,7 +89,7 @@
             <button
               type="button"
               onclick={() => playHero(true)}
-              class="lw-press lw-btn-label inline-flex h-9 cursor-pointer items-center gap-2 rounded-full border border-[var(--lw-outline)] bg-[var(--lw-surface-overlay)] px-4 text-[13px] font-semibold text-[var(--lw-text-primary)] transition-colors hover:bg-[var(--lw-wash-hover)]"
+              class="lw-press lw-btn-label inline-flex h-11 cursor-pointer items-center gap-2 rounded-full border border-[var(--lw-outline)] bg-transparent px-6 text-[13px] font-semibold text-[var(--lw-text-primary)] transition-colors hover:bg-[var(--lw-wash-hover)]"
             >
               <WaveIcon name="radio" size={15} />
               <span>Radio</span>
