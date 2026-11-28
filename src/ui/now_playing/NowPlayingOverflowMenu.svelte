@@ -279,29 +279,31 @@
             onpointerleave={scheduleCloseSubmenu}
             class="absolute top-[-4px] right-full z-50 w-[240px] pr-1.5"
           >
-            <div class="now-playing-flyout max-h-[360px] overflow-y-auto">
-              {#each LYRICS_PROVIDERS as p (p.id)}
-                {@const active = effectiveProviderId === p.id}
+            <div class="now-playing-flyout">
+              <div class="flyout-scroll max-h-[352px] overflow-y-auto">
+                {#each LYRICS_PROVIDERS as p (p.id)}
+                  {@const active = effectiveProviderId === p.id}
+                  <button
+                    type="button"
+                    onclick={() => changeProvider(p.id)}
+                    class="lw-menu-row"
+                  >
+                    <span class="flex w-[13px] shrink-0 items-center justify-center text-[var(--lw-accent)]">
+                      {#if active}<WaveIcon name="check" size={12} />{/if}
+                    </span>
+                    <span class="min-w-0 flex-1 truncate">{p.label}</span>
+                  </button>
+                {/each}
+                <div class="lw-menu-sep"></div>
                 <button
                   type="button"
-                  onclick={() => changeProvider(p.id)}
+                  onclick={() => changeProvider(null)}
                   class="lw-menu-row"
                 >
-                  <span class="flex w-[13px] shrink-0 items-center justify-center text-[var(--lw-accent)]">
-                    {#if active}<WaveIcon name="check" size={12} />{/if}
-                  </span>
-                  <span class="min-w-0 flex-1 truncate">{p.label}</span>
+                  <WaveIcon name="refresh" size={13} />
+                  <span class="min-w-0 flex-1 truncate">Try another source</span>
                 </button>
-              {/each}
-              <div class="lw-menu-sep"></div>
-              <button
-                type="button"
-                onclick={() => changeProvider(null)}
-                class="lw-menu-row"
-              >
-                <WaveIcon name="refresh" size={13} />
-                <span class="min-w-0 flex-1 truncate">Try another source</span>
-              </button>
+              </div>
             </div>
           </div>
         {/if}
@@ -395,22 +397,24 @@
             onpointerleave={scheduleCloseSubmenu}
             class="absolute top-[-4px] right-full z-50 w-[208px] pr-1.5"
           >
-            <div class="now-playing-flyout max-h-[340px] overflow-y-auto">
-              {#each LYRICS_TRANSLATION_OPTIONS as opt (opt.id)}
-                <button
-                  type="button"
-                  onclick={() => {
-                    featuresStore.setLyricsTranslationLang(opt.id);
-                    closeMenu();
-                  }}
-                  class="lw-menu-row"
-                >
-                  <span class="flex w-[13px] shrink-0 items-center justify-center text-[var(--lw-accent)]">
-                    {#if featuresStore.lyricsTranslationLang === opt.id}<WaveIcon name="check" size={12} />{/if}
-                  </span>
-                  <span class="min-w-0 flex-1 truncate">{opt.label}</span>
-                </button>
-              {/each}
+            <div class="now-playing-flyout">
+              <div class="flyout-scroll max-h-[332px] overflow-y-auto">
+                {#each LYRICS_TRANSLATION_OPTIONS as opt (opt.id)}
+                  <button
+                    type="button"
+                    onclick={() => {
+                      featuresStore.setLyricsTranslationLang(opt.id);
+                      closeMenu();
+                    }}
+                    class="lw-menu-row"
+                  >
+                    <span class="flex w-[13px] shrink-0 items-center justify-center text-[var(--lw-accent)]">
+                      {#if featuresStore.lyricsTranslationLang === opt.id}<WaveIcon name="check" size={12} />{/if}
+                    </span>
+                    <span class="min-w-0 flex-1 truncate">{opt.label}</span>
+                  </button>
+                {/each}
+              </div>
             </div>
           </div>
         {/if}
@@ -702,8 +706,13 @@
     -webkit-backdrop-filter: blur(30px) saturate(1.2);
   }
 
-  .now-playing-flyout::-webkit-scrollbar {
+  .now-playing-flyout::-webkit-scrollbar,
+  .flyout-scroll::-webkit-scrollbar {
     display: none;
+  }
+
+  .flyout-scroll {
+    scrollbar-width: none;
   }
 
   :global(:root[data-theme="light"]) .now-playing-flyout:not(.lw-has-cascade),
