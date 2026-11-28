@@ -140,6 +140,7 @@
 
   let activeSection = $state('general');
   let query = $state('');
+  let selectedHitId = $state<string | null>(null);
   let highlightId = $state<string | null>(null);
   let highlightTimer: ReturnType<typeof setTimeout> | null = null;
   let pageWidth = $state(1100);
@@ -232,6 +233,7 @@
     activeSection = entry.section;
     highlightId = entry.id;
     query = '';
+    selectedHitId = null;
     if (highlightTimer) clearTimeout(highlightTimer);
     highlightTimer = setTimeout(() => {
       highlightId = null;
@@ -240,6 +242,32 @@
       const el = document.getElementById(`settings-group-${entry.id}`);
       el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
+  }
+
+  function onSearchKeyDown(e: KeyboardEvent) {
+    if (e.key === 'Escape') {
+      if (query) {
+        query = '';
+        selectedHitId = null;
+      } else {
+        (e.currentTarget as HTMLInputElement).blur();
+      }
+      return;
+    }
+    if (e.key === 'Enter' && searchHits.length > 0) {
+      e.preventDefault();
+      const target = searchHits.find((h) => h.id === selectedHitId) ?? searchHits[0];
+      jumpToEntry(target);
+      return;
+    }
+    if (!['ArrowDown', 'ArrowUp'].includes(e.key) || searchHits.length === 0) return;
+    e.preventDefault();
+    const index = searchHits.findIndex((h) => h.id === selectedHitId);
+    const next =
+      e.key === 'ArrowDown'
+        ? Math.min(searchHits.length - 1, index + 1)
+        : Math.max(-1, index - 1);
+    selectedHitId = searchHits[next]?.id ?? null;
   }
 
   async function exportLogs() {
@@ -1909,14 +1937,12 @@
       bind:value={query}
       prefixIcon="search"
       placeholder="Search settings"
-      onkeydown={(e) => {
-        if (e.key === 'Enter' && searchHits.length > 0) {
-          e.preventDefault();
-          jumpToEntry(searchHits[0]);
-        } else if (e.key === 'Escape' && query) {
-          query = '';
+      oninput={() => {
+        if (selectedHitId && !searchHits.some((h) => h.id === selectedHitId)) {
+          selectedHitId = null;
         }
       }}
+      onkeydown={onSearchKeyDown}
     />
 
     {#if query.trim()}
@@ -1930,7 +1956,9 @@
             <button
               type="button"
               onclick={() => jumpToEntry(hit)}
-              class="flex w-full cursor-pointer flex-col rounded-[10px] px-3 py-1.5 text-left hover:bg-[var(--lw-wash-hover)]"
+              class="flex w-full cursor-pointer flex-col rounded-[10px] px-3 py-1.5 text-left transition-colors duration-[var(--lw-motion-fast)] ease-[var(--ease-wave)] {selectedHitId === hit.id
+                ? 'bg-[var(--lw-wash-pressed)]'
+                : 'hover:bg-[var(--lw-wash-hover)]'}"
             >
               <span class="text-[13px] font-semibold text-[var(--lw-text-primary)]">{hit.title}</span>
               <span class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">
