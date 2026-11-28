@@ -290,7 +290,7 @@
         aria-label="Previous"
         disabled={!track}
       >
-        <WaveIcon name="prev" size={18} filled />
+        <WaveIcon name="prev" size={18} />
       </button>
 
       <button
@@ -316,7 +316,7 @@
         aria-label="Next"
         disabled={!track}
       >
-        <WaveIcon name="next" size={18} filled />
+        <WaveIcon name="next" size={18} />
       </button>
 
       <button
@@ -962,8 +962,8 @@
       transform var(--lw-motion-fast) var(--ease-wave),
       background-color var(--lw-motion-fast) ease;
   }
-  .dock-glyph > :global(.lw-glyph) {
-    -webkit-text-stroke-width: 0.4px;
+  .dock-glyph:hover > :global(.lw-glyph) {
+    scale: 1.2;
   }
   .dock-glyph.dock-large {
     color: var(--lw-text-primary);
@@ -1165,7 +1165,7 @@
   @media (hover: hover) and (pointer: fine) {
     .dock-glyph:not(:disabled):hover {
       color: var(--lw-text-primary);
-      background: var(--lw-wash-hover);
+      /* background: var(--lw-wash-hover); */
     }
     .dock-glyph[aria-pressed="true"]:hover {
       color: var(--lw-accent);
