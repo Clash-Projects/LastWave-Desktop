@@ -145,6 +145,8 @@
   --lw-font-display: var(--lw-font-family);
   --lw-ui-scale: 1;
 
+  --lw-radius-menu: var(--radius-lw-menu);
+
   --lw-scrollbar-thumb: rgba(255, 255, 255, 0.22);
   --lw-scrollbar-track: transparent;
 
@@ -429,6 +431,8 @@ dialog {
   transition: opacity var(--lw-motion-fast) var(--ease-wave), transform var(--lw-motion-fast) var(--ease-wave),
     display var(--lw-motion-fast), overlay var(--lw-motion-fast);
   transition-behavior: allow-discrete;
+  user-select: none; 
+  -webkit-user-select: none;
 }
 
 dialog::backdrop {

@@ -242,7 +242,7 @@
     </button>
   </div>
 
-  <div bind:this={listEl} use:waveSmoothScroll class="lw-scroll min-h-0 max-h-[340px] p-1.5">
+  <div bind:this={listEl} use:waveSmoothScroll class="lw-scroll min-h-0 max-h-[340px] px-1.5 pt-1.5 pb-4">
     {#if flatEntries.length === 0}
       <div class="px-3 py-6 text-center text-[12.5px] text-[var(--lw-text-tertiary)]">
         No matching commands or tracks.
@@ -298,7 +298,7 @@
     margin: auto;
     overflow: hidden;
     flex-direction: column;
-    border-radius: var(--lw-radius-floating);
+    border-radius: var(--lw-radius-menu);
     border: 1px solid var(--lw-outline);
     background: var(--lw-surface-raised);
     color: var(--lw-text-primary);
@@ -307,5 +307,4 @@
 
   .command-palette[open] { display: flex; }
   .palette-input:focus { outline: none; }
-  .palette-search:has(.palette-input:focus) { background: var(--lw-wash-hover); }
 </style>
