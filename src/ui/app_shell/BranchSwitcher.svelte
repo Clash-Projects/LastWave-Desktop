@@ -6,10 +6,17 @@
     routeKey: string;
     hasDockSpacer?: boolean;
     fillHeight?: boolean;
+    enterAnimation?: 'route' | 'player';
     children: Snippet;
   }
 
-  let { routeKey, hasDockSpacer = false, fillHeight = false, children }: Props = $props();
+  let {
+    routeKey,
+    hasDockSpacer = false,
+    fillHeight = false,
+    enterAnimation = fillHeight ? 'player' : 'route',
+    children,
+  }: Props = $props();
 
   let scroller = $state<HTMLDivElement | null>(null);
   const savedScroll = new Map<string, number>();
@@ -44,7 +51,7 @@
 >
   {#key routeKey}
     <div
-      class="w-full {fillHeight ? 'lw-player-enter h-full overflow-hidden' : 'lw-route-enter min-h-full'}"
+      class="w-full {enterAnimation === 'player' ? 'lw-player-enter' : 'lw-route-enter'} {fillHeight ? 'h-full overflow-hidden' : 'min-h-full'}"
       style:padding-bottom={hasDockSpacer ? 'var(--lw-dock-h, 68px)' : undefined}
     >
       {@render children()}

@@ -51,6 +51,7 @@
 
   let customApp = $derived(uiSlots.customAppRoutes.find((a) => a.route === router.path) ?? null);
   let isNowPlaying = $derived(router.path === '/now-playing');
+  let isSettings = $derived(router.matches('/settings'));
   let isImmersive = $derived(isNowPlaying && immersiveState.isImmersive);
   let pluginThemeActive = $derived(
     !pluginManager.safeMode && !pluginManager.allDisabled && Boolean(pluginManager.activeThemeId)
@@ -116,7 +117,12 @@
         {/if}
 
         <main data-lw="main-stage" class="relative min-w-0 flex-1 overflow-hidden">
-          <BranchSwitcher routeKey={router.path} hasDockSpacer={floatDock} fillHeight={isNowPlaying}>
+          <BranchSwitcher
+            routeKey={router.path}
+            hasDockSpacer={floatDock}
+            fillHeight={isNowPlaying || isSettings}
+            enterAnimation={isNowPlaying ? 'player' : 'route'}
+          >
             {#if customApp}
               <CustomAppHost app={customApp} />
             {:else if router.path === '/now-playing'}
