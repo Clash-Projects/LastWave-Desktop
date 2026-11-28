@@ -281,6 +281,15 @@ fn show_or_recreate_main_window(app: &tauri::AppHandle) {
             Ok(win) => {
                 let _ = win.set_always_on_top(false);
                 let _ = win.set_min_size(Some(tauri::Size::Logical(tauri::LogicalSize::new(900.0, 600.0))));
+                let snap = app.state::<AppState>().playback.snapshot();
+                let _ = win.set_title(&crate::audio::taskbar_controls::format_window_title(&snap));
+                #[cfg(windows)]
+                if let (Some(tb), Ok(hwnd)) = (
+                    app.try_state::<Arc<crate::audio::taskbar_controls::TaskbarControlsService>>(),
+                    win.hwnd(),
+                ) {
+                    tb.attach_to_window(hwnd.0 as isize, Some(&snap));
+                }
                 let _ = win.unminimize();
                 let _ = win.show();
                 let _ = win.set_focus();
@@ -300,6 +309,9 @@ fn shutdown_audio_and_resources(app: &tauri::AppHandle) {
     let state = app.state::<AppState>();
     let _ = std::fs::remove_file(instance_port_path(&state.app_support_dir));
     state.spectrum.unsubscribe(None);
+    if let Some(tb) = app.try_state::<Arc<crate::audio::taskbar_controls::TaskbarControlsService>>() {
+        tb.dispose();
+    }
 
     let playback = Arc::clone(&state.playback);
     let audio_output = Arc::clone(&state.audio_output);
@@ -392,6 +404,23 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             smtc.startup(0, None);
 
+            let taskbar_controls = Arc::new(crate::audio::taskbar_controls::TaskbarControlsService::new());
+            {
+                let pb_tb = Arc::clone(&state.playback);
+                taskbar_controls.set_action_handler(Arc::new(move |action| {
+                    pb_tb.handle_media_control_action(action);
+                }));
+            }
+            app.manage(Arc::clone(&taskbar_controls));
+            #[cfg(windows)]
+            if let Some(win) = app.get_webview_window("main") {
+                if let Ok(hwnd) = win.hwnd() {
+                    let initial_snap = state.playback.snapshot();
+                    let _ = win.set_title(&crate::audio::taskbar_controls::format_window_title(&initial_snap));
+                    taskbar_controls.attach_to_window(hwnd.0 as isize, Some(&initial_snap));
+                }
+            }
+
             {
                 let discord_hb = Arc::clone(&state.discord_presence);
                 let pb_hb = Arc::clone(&state.playback);
@@ -438,8 +467,36 @@ pub fn run() {
 
             let prev_player_snap: Arc<std::sync::Mutex<Option<crate::models::player_state::PlayerSnapshot>>> =
                 Arc::new(std::sync::Mutex::new(None));
+            let last_window_title: Arc<std::sync::Mutex<String>> =
+                Arc::new(std::sync::Mutex::new(String::new()));
+            let title_handle = handle.clone();
+            let tb_handle = handle.clone();
+            let tb_listener = Arc::clone(&taskbar_controls);
             state.playback.add_snapshot_listener(Arc::new(move |snap| {
                 spectrum.update_playback(snap);
+                let next_title = crate::audio::taskbar_controls::format_window_title(snap);
+                let title_changed = last_window_title
+                    .lock()
+                    .map(|mut g| {
+                        if *g != next_title {
+                            *g = next_title.clone();
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                    .unwrap_or(false);
+                if title_changed {
+                    if let Some(win) = title_handle.get_webview_window("main") {
+                        let _ = win.set_title(&next_title);
+                    }
+                }
+                if let Some(tb_state) = tb_listener.compute_update(snap) {
+                    let tb_ref = Arc::clone(&tb_listener);
+                    let _ = tb_handle.run_on_main_thread(move || {
+                        tb_ref.apply_state_on_main_thread(tb_state);
+                    });
+                }
                 let discord_snap = Arc::clone(&discord);
                 let snap_clone = snap.clone();
                 tauri::async_runtime::spawn(async move {

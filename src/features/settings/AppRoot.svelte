@@ -60,6 +60,17 @@
   });
 
   $effect(() => {
+    const track = playerStore.currentTrack;
+    const title = track?.title?.trim() || '';
+    const artist = track?.artist?.trim() || '';
+    if (title && artist) {
+      document.title = `${title} - ${artist}`;
+    } else {
+      document.title = title || artist || 'LastWave';
+    }
+  });
+
+  $effect(() => {
     const current = playerStore.currentTrack;
     if (current) {
       untrack(() => {
