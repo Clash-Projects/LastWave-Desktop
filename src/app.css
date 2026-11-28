@@ -635,6 +635,18 @@ dialog[open]::backdrop {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  opacity: 0;
+  transform: translateY(calc(3px * var(--lw-motion-factor))) scale(calc(1 - 0.02 * var(--lw-motion-factor)));
+  transition: opacity var(--lw-motion-fast) var(--ease-wave), transform var(--lw-motion-fast) var(--ease-wave),
+    display var(--lw-motion-fast), overlay var(--lw-motion-fast);
+  transition-behavior: allow-discrete;
+}
+
+.lw-tooltip:popover-open,
+.lw-tooltip[data-open="true"] {
+  opacity: 1;
+  transform: none;
+  transition-duration: var(--lw-motion-normal);
 }
 
 .lw-tooltip:not(:popover-open):not([data-open="true"]) {
@@ -652,6 +664,11 @@ dialog[open]::backdrop {
   .lw-popover[data-open="true"] {
     opacity: 0;
     transform: var(--lw-popover-closed-transform);
+  }
+  .lw-tooltip:popover-open,
+  .lw-tooltip[data-open="true"] {
+    opacity: 0;
+    transform: translateY(calc(3px * var(--lw-motion-factor))) scale(calc(1 - 0.02 * var(--lw-motion-factor)));
   }
 }
 
