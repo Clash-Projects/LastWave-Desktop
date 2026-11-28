@@ -1,4 +1,4 @@
-import { playTrackNow } from '$src/app/trackActions';
+import { playTrackRadio } from '$src/app/trackActions';
 import { ipcInvoke } from '$src/lib/ipc';
 import { libraryStore, mapYtAlbum, mapYtArtist, mapYtTrack } from '$src/state/library.svelte';
 import type { Album, Artist, SearchResult, Track } from '$src/state/types';
@@ -109,7 +109,7 @@ export function openSearchResult(result: SearchResult, query = '', tracks?: Trac
   // Rebuild the entry here so a ranked result does not persist a query-specific score.
   if (result.kind === 'track') {
     void libraryStore.recordSearchResult({ kind: 'track', item: result.item }, query);
-    playTrackNow(result.item, tracks);
+    playTrackRadio(result.item);
   } else if (result.kind === 'album') {
     void libraryStore.recordSearchResult({ kind: 'album', item: result.item }, query);
     if (!libraryStore.albums.some((album) => album.id === item.id)) libraryStore.upsertAlbums([result.item]);
