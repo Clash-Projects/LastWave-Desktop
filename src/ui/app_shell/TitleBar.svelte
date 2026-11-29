@@ -721,48 +721,13 @@
     border-radius: 6px;
   }
 
+  /* Look comes from the shared .lw-text-field (app.css); only size lives here. */
   .title-search-input {
     width: 100%;
     height: 30px;
     padding: 0 28px 1px 33px;
-    border: 1px solid rgba(255, 255, 255, 0.071);
     border-radius: 8px;
-    background: rgba(255, 255, 255, 0.059);
-    color: var(--lw-text-primary);
     font-size: 13px;
-    outline: none;
-    transition:
-      background-color var(--lw-motion-fast) var(--ease-wave),
-      border-color var(--lw-motion-fast) var(--ease-wave);
-  }
-
-  .title-search-input:hover:not(:focus) {
-    background: rgba(255, 255, 255, 0.082);
-  }
-
-  .title-search-input::placeholder {
-    color: rgba(255, 255, 255, 0.78);
-  }
-
-  .title-search-input:focus::placeholder {
-    color: rgba(255, 255, 255, 0.545);
-  }
-
-  :global(:where(:root[data-theme="light"])) .title-search-input {
-    border-color: rgba(0, 0, 0, 0.059);
-    background: rgba(255, 255, 255, 0.702);
-  }
-
-  :global(:root[data-theme="light"]) .title-search-input:hover:not(:focus) {
-    background: rgba(249, 249, 249, 0.502);
-  }
-
-  :global(:root[data-theme="light"]) .title-search-input::placeholder {
-    color: rgba(0, 0, 0, 0.62);
-  }
-
-  :global(:root[data-theme="light"]) .title-search-input:focus::placeholder {
-    color: rgba(0, 0, 0, 0.447);
   }
 
   .win-btn {

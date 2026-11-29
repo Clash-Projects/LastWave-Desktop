@@ -242,28 +242,10 @@
   .playlist-field input {
     min-width: 0;
     width: 100%;
-    height: 40px;
+    height: 36px;
     padding-inline: 12px;
-    border: 1px solid var(--lw-outline);
-    border-radius: 8px;
-    background: var(--lw-surface);
+    border-radius: 10px;
     font-size: 14px;
-  }
-
-  .playlist-field input::placeholder {
-    color: var(--lw-text-tertiary);
-  }
-
-  .playlist-field input:focus {
-    border-color: color-mix(in srgb, var(--lw-text-primary) 52%, var(--lw-outline));
-    background: var(--lw-surface);
-    box-shadow: none;
-  }
-
-  @media (forced-colors: active) {
-    .playlist-field input:focus {
-      border-color: Highlight;
-    }
   }
 
   .playlist-dialog-error {

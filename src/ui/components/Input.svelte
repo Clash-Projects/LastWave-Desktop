@@ -26,31 +26,33 @@
     oninput,
     onkeydown,
   }: Props = $props();
+
+  let inputEl = $state<HTMLInputElement | null>(null);
+  // Search fields get a clear button like the Flutter TextBox suffix.
+  let clearable = $derived(type === 'search' && Boolean(value) && !disabled);
+
+  function clear() {
+    value = '';
+    oninput?.('');
+    inputEl?.focus();
+  }
+
+  function keydown(e: KeyboardEvent) {
+    if (e.key === 'Escape' && clearable) {
+      e.preventDefault();
+      clear();
+    }
+    onkeydown?.(e);
+  }
 </script>
 
-{#if prefixIcon}
-  <div class="relative flex w-full items-center">
-    <WaveIcon
-      name={prefixIcon}
-      size={13}
-      class="pointer-events-none absolute left-3 text-[var(--lw-text-tertiary)]"
-    />
-    <!-- svelte-ignore a11y_autofocus -->
-    <input
-      {type}
-      {placeholder}
-      {disabled}
-      aria-label={ariaLabel}
-      {autofocus}
-      bind:value
-      oninput={(e) => oninput?.((e.currentTarget as HTMLInputElement).value)}
-      {onkeydown}
-      class="lw-text-field h-9 w-full rounded-[10px] border border-[var(--lw-outline)] bg-[var(--lw-surface-raised)] pr-3 pl-8 text-[13px] text-[var(--lw-text-primary)] placeholder:text-[var(--lw-text-tertiary)] disabled:opacity-45 {className}"
-    />
-  </div>
-{:else}
+<div class="field relative flex w-full items-center" class:disabled>
+  {#if prefixIcon}
+    <WaveIcon name={prefixIcon} size={14} class="field-icon pointer-events-none absolute left-[11px]" />
+  {/if}
   <!-- svelte-ignore a11y_autofocus -->
   <input
+    bind:this={inputEl}
     {type}
     {placeholder}
     {disabled}
@@ -58,7 +60,37 @@
     {autofocus}
     bind:value
     oninput={(e) => oninput?.((e.currentTarget as HTMLInputElement).value)}
-    {onkeydown}
-    class="lw-text-field h-9 w-full rounded-[10px] border border-[var(--lw-outline)] bg-[var(--lw-surface-raised)] px-3 text-[13px] text-[var(--lw-text-primary)] placeholder:text-[var(--lw-text-tertiary)] disabled:opacity-45 {className}"
+    onkeydown={keydown}
+    class="lw-text-field h-[34px] w-full rounded-[10px] text-[13px] {prefixIcon ? 'pl-[34px]' : 'pl-[11px]'} {clearable ? 'pr-8' : 'pr-[11px]'} {className}"
   />
-{/if}
+  {#if clearable}
+    <button type="button" class="field-clear" aria-label="Clear" tabindex="-1" onclick={clear}>
+      <WaveIcon name="close" size={10} />
+    </button>
+  {/if}
+</div>
+
+<style>
+  .field :global(.field-icon) {
+    color: var(--lw-text-tertiary);
+    transition: color var(--lw-motion-fast) ease;
+  }
+  .field:focus-within :global(.field-icon) {
+    color: var(--lw-text-secondary);
+  }
+  .field-clear {
+    position: absolute;
+    right: 5px;
+    display: grid;
+    width: 24px;
+    height: 24px;
+    place-items: center;
+    border-radius: 6px;
+    color: var(--lw-text-tertiary);
+    cursor: pointer;
+  }
+  .field-clear:hover {
+    background: var(--lw-wash-hover);
+    color: var(--lw-text-primary);
+  }
+</style>

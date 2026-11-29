@@ -487,7 +487,7 @@
     bind:value={cookiesInput}
     rows={5}
     placeholder="SID=...; __Secure-3PAPISID=...; SAPISID=..."
-    class="lw-text-field mt-3 w-full resize-y rounded-[10px] border border-[var(--lw-outline)] bg-[var(--lw-surface)] p-3 font-mono text-[12px] text-[var(--lw-text-primary)] placeholder:text-[var(--lw-text-tertiary)]"
+    class="lw-text-field mt-3 w-full resize-y rounded-[10px] p-3 font-mono text-[12px] text-[var(--lw-text-primary)] placeholder:text-[var(--lw-text-tertiary)]"
   ></textarea>
 
   {#if cookiesInput.trim()}

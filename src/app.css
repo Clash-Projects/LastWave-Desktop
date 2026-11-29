@@ -722,16 +722,61 @@
     outline-offset: 2px;
   }
 
+  /* Fluent / WinUI 3 text box (what the Flutter app's TextBox draws): a faint fill, hairline
+     stroke with a stronger bottom edge, brighter on hover, and on focus a solid fill with a
+     2px accent underline. Size and corner radius stay with each field. Colours derive from
+     the theme's text colour so plugin themes get a matching field. */
   .lw-text-field {
-    transition: background-color var(--lw-motion-fast) var(--ease-wave), border-color var(--lw-motion-fast) var(--ease-wave);
+    --lw-field-fill: color-mix(in srgb, var(--lw-text-primary) 6%, transparent);
+    --lw-field-fill-hover: color-mix(in srgb, var(--lw-text-primary) 8.5%, transparent);
+    --lw-field-fill-focus: var(--lw-surface-raised);
+    --lw-field-stroke: color-mix(in srgb, var(--lw-text-primary) 8%, transparent);
+    --lw-field-stroke-strong: color-mix(in srgb, var(--lw-text-primary) 46%, transparent);
+    border: 1px solid var(--lw-field-stroke);
+    border-bottom-color: var(--lw-field-stroke-strong);
+    background-color: var(--lw-field-fill);
+    color: var(--lw-text-primary);
+    caret-color: var(--lw-accent);
+    outline: none;
+    transition:
+      background-color var(--lw-motion-fast) var(--ease-wave),
+      border-color var(--lw-motion-fast) var(--ease-wave),
+      box-shadow var(--lw-motion-fast) var(--ease-wave);
+  }
+
+  .lw-text-field::placeholder {
+    color: color-mix(in srgb, var(--lw-text-primary) 62%, transparent);
+    opacity: 1;
+  }
+
+  .lw-text-field:hover:not(:focus):not(:disabled) {
+    background-color: var(--lw-field-fill-hover);
   }
 
   input.lw-text-field:focus,
   textarea.lw-text-field:focus {
-    background-color: var(--lw-surface-raised);
-    border-color: var(--lw-accent);
+    border-color: var(--lw-field-stroke);
+    border-bottom-color: var(--lw-accent);
+    background-color: var(--lw-field-fill-focus);
     outline: none;
     box-shadow: inset 0 -1px 0 0 var(--lw-accent);
+  }
+
+  .lw-text-field:focus::placeholder {
+    color: color-mix(in srgb, var(--lw-text-primary) 45%, transparent);
+  }
+
+  .lw-text-field:disabled {
+    border-bottom-color: var(--lw-field-stroke);
+    opacity: 0.45;
+  }
+
+  :root[data-theme="light"] .lw-text-field {
+    --lw-field-fill: rgb(255 255 255 / 70%);
+    --lw-field-fill-hover: rgb(249 249 249 / 50%);
+    --lw-field-fill-focus: #ffffff;
+    --lw-field-stroke: rgb(0 0 0 / 6%);
+    --lw-field-stroke-strong: rgb(0 0 0 / 45%);
   }
 
   input.lw-text-field[type="search"] {
@@ -740,12 +785,6 @@
 
   input.lw-text-field[type="search"]::-webkit-search-cancel-button {
     display: none;
-  }
-
-  input.lw-text-field:where([type="search"]):focus {
-    background-color: var(--lw-surface-overlay);
-    border-color: color-mix(in srgb, var(--lw-text-secondary) 55%, var(--lw-outline));
-    box-shadow: none;
   }
 
   @media (forced-colors: active) {
