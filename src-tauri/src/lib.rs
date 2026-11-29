@@ -415,6 +415,7 @@ pub fn run() {
             }
             #[cfg(target_os = "macos")]
             smtc.startup(0, None);
+            app.manage(Arc::clone(&smtc));
 
             let taskbar_controls = Arc::new(crate::audio::taskbar_controls::TaskbarControlsService::new());
             {

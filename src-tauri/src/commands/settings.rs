@@ -27,8 +27,17 @@ pub fn prefs_get(state: State<'_, AppState>, key: String) -> Option<Value> {
 }
 
 #[tauri::command]
-pub fn prefs_set_bool(state: State<'_, AppState>, key: String, value: bool) {
+pub fn prefs_set_bool(
+    state: State<'_, AppState>,
+    smtc: State<'_, Arc<crate::audio::smtc_service::SmtcService>>,
+    key: String,
+    value: bool,
+) {
     state.prefs.set_bool(&key, value);
+    if key == "lw_macos_now_playing" {
+        smtc.set_macos_now_playing(value);
+        smtc.refresh(&state.playback.snapshot());
+    }
     if key == "lw_addons_enabled" || key == "lw_prefer_lossless" {
         state.addons.clear_stream_cache();
     }
