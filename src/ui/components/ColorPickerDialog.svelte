@@ -117,6 +117,32 @@
     }
   }
 
+  // Arrow keys for the two sliders (Shift = bigger steps), so they work without a mouse.
+  function svKey(e: KeyboardEvent) {
+    const step = e.shiftKey ? 0.1 : 0.02;
+    const d: Record<string, [number, number]> = {
+      ArrowLeft: [-step, 0],
+      ArrowRight: [step, 0],
+      ArrowUp: [0, step],
+      ArrowDown: [0, -step],
+    };
+    const delta = d[e.key];
+    if (!delta) return;
+    e.preventDefault();
+    sat = Math.max(0, Math.min(1, sat + delta[0]));
+    val = Math.max(0, Math.min(1, val + delta[1]));
+    hexDraft = hsvToHex(hue, sat, val);
+  }
+
+  function hueKey(e: KeyboardEvent) {
+    const step = e.shiftKey ? 15 : 2;
+    const delta = e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -step : e.key === 'ArrowRight' || e.key === 'ArrowUp' ? step : 0;
+    if (!delta) return;
+    e.preventDefault();
+    hue = Math.max(0, Math.min(360, hue + delta));
+    hexDraft = hsvToHex(hue, sat, val);
+  }
+
   function submit() {
     onApply(currentHex);
     onClose();
@@ -158,12 +184,14 @@
       tabindex="0"
       aria-label="Colour saturation and brightness"
       aria-valuenow={Math.round(sat * 100)}
+      aria-valuetext={`Saturation ${Math.round(sat * 100)}%, brightness ${Math.round(val * 100)}%`}
+      onkeydown={svKey}
       onpointerdown={(e) => {
         e.preventDefault();
         draggingSv = true;
         updateFromSvPointer(e);
       }}
-      class="relative h-[168px] w-full cursor-crosshair overflow-hidden rounded-[12px] border border-[var(--lw-outline)] select-none"
+      class="picker-slider relative h-[168px] w-full cursor-crosshair overflow-hidden rounded-[12px] border border-[var(--lw-outline)] select-none"
       style:background-color={pureHueHex}
       style:background-image="linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, transparent)"
     >
@@ -185,12 +213,13 @@
       aria-valuemin={0}
       aria-valuemax={360}
       aria-valuenow={Math.round(hue)}
+      onkeydown={hueKey}
       onpointerdown={(e) => {
         e.preventDefault();
         draggingHue = true;
         updateFromHuePointer(e);
       }}
-      class="relative h-3.5 w-full cursor-pointer rounded-full border border-[var(--lw-outline)] select-none"
+      class="picker-slider relative h-3.5 w-full cursor-pointer rounded-full border border-[var(--lw-outline)] select-none"
       style:background="linear-gradient(to right, #ff0000 0%, #ffff00 17%, #00ff00 33%, #00ffff 50%, #0000ff 67%, #ff00ff 83%, #ff0000 100%)"
     >
       <span
@@ -211,6 +240,7 @@
         value={hexDraft}
         oninput={onHexInput}
         ariaLabel="Hex colour code"
+        autofocus
         placeholder="#F5F4F0"
         class="font-mono uppercase"
       />
@@ -222,3 +252,13 @@
     </div>
   </form>
 </dialog>
+
+<style>
+  /* Keyboard focus ring drawn inside the rounded edge instead of a loose box around it. */
+  .picker-slider:focus-visible {
+    outline: none;
+    box-shadow:
+      inset 0 0 0 2px var(--lw-focus-ring, var(--lw-accent)),
+      inset 0 0 0 3px rgb(0 0 0 / 35%);
+  }
+</style>
