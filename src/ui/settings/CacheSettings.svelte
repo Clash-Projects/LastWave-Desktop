@@ -51,14 +51,14 @@
 </script>
 
 <div>
-  <div class="text-[13px] text-[var(--lw-text-primary)] lw-tabular">
+  <div class="text-[13px] text-[var(--lw-text-primary)] tabular-nums">
     {totalEntries === 0 ? 'Nothing cached yet.' : `${totalEntries} saved items · ${formatSize(totalChars)}`}
   </div>
 
   {#if groupKeys.length > 0}
     <div class="mt-1.5 space-y-0.5">
       {#each groupKeys as g (g)}
-        <div class="text-[12px] text-[var(--lw-text-secondary)] lw-tabular">
+        <div class="text-[12px] text-[var(--lw-text-secondary)] tabular-nums">
           {GROUP_LABELS[g] ?? g}: {stats[g].entries} ({formatSize(stats[g].chars)})
         </div>
       {/each}

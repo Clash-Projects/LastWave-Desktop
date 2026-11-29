@@ -19,7 +19,7 @@
   {#if libraryStore.artists.length > 0}
     <div class="flex max-w-[360px] items-center gap-3">
       <Input type="search" bind:value={filter} placeholder="Filter artists…" />
-      <span class="shrink-0 text-[12px] text-[var(--lw-text-tertiary)] lw-tabular">{filtered.length} shown</span>
+      <span class="shrink-0 text-[12px] text-[var(--lw-text-tertiary)] tabular-nums">{filtered.length} shown</span>
     </div>
   {/if}
   {#if filtered.length === 0}

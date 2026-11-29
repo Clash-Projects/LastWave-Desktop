@@ -6,5 +6,5 @@ export const LwTypography = {
   meta: 'text-[12px] leading-[1.45]',
   label: 'text-[12px] font-semibold tracking-[0.2px]',
   overline: 'text-[10.5px] font-bold tracking-[1px] uppercase',
-  numeral: 'text-[24px] font-bold tracking-[-0.5px] leading-none lw-tabular',
+  numeral: 'text-[24px] font-bold tracking-[-0.5px] leading-none tabular-nums',
 } as const;

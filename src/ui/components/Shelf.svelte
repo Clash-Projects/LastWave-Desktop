@@ -27,7 +27,7 @@
           {title}
         </h2>
         {#if count !== undefined}
-          <span class="text-[12px] text-[var(--lw-text-tertiary)] lw-tabular">{count}</span>
+          <span class="text-[12px] text-[var(--lw-text-tertiary)] tabular-nums">{count}</span>
         {/if}
       </div>
       {#if subtitle}

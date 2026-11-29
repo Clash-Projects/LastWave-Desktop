@@ -210,22 +210,22 @@
     <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
       <div class="rounded-[12px] border border-[var(--lw-outline-soft)] bg-[var(--lw-surface)] p-5">
         <div class="text-[11px] font-semibold text-[var(--lw-text-tertiary)] uppercase">Plays · {period.toUpperCase()}</div>
-        <div class="mt-2 text-[28px] font-bold tracking-[-0.6px] lw-tabular">{totalPlays}</div>
+        <div class="mt-2 text-[28px] font-bold tracking-[-0.6px] tabular-nums">{totalPlays}</div>
         <div class="mt-0.5 text-[11.5px] text-[var(--lw-text-tertiary)]">{uniqueTracks} unique tracks</div>
       </div>
       <div class="rounded-[12px] border border-[var(--lw-outline-soft)] bg-[var(--lw-surface)] p-5">
         <div class="text-[11px] font-semibold text-[var(--lw-text-tertiary)] uppercase">Listening Time</div>
-        <div class="mt-2 text-[28px] font-bold tracking-[-0.6px] lw-tabular">{Math.floor(totalMinutes / 60)}h {totalMinutes % 60}m</div>
+        <div class="mt-2 text-[28px] font-bold tracking-[-0.6px] tabular-nums">{Math.floor(totalMinutes / 60)}h {totalMinutes % 60}m</div>
         <div class="mt-0.5 text-[11.5px] text-[var(--lw-text-tertiary)]">{uniqueArtists} unique artists</div>
       </div>
       <div class="rounded-[12px] border border-[var(--lw-outline-soft)] bg-[var(--lw-surface)] p-5">
         <div class="text-[11px] font-semibold text-[var(--lw-text-tertiary)] uppercase">Listening Streak</div>
-        <div class="mt-2 text-[28px] font-bold tracking-[-0.6px] lw-tabular">{streakDays}d</div>
+        <div class="mt-2 text-[28px] font-bold tracking-[-0.6px] tabular-nums">{streakDays}d</div>
         <div class="mt-0.5 text-[11.5px] text-[var(--lw-text-tertiary)]">Active local streak</div>
       </div>
       <div class="rounded-[12px] border border-[var(--lw-outline-soft)] bg-[var(--lw-surface)] p-5">
         <div class="text-[11px] font-semibold text-[var(--lw-text-tertiary)] uppercase">Peak Hour</div>
-        <div class="mt-2 text-[28px] font-bold tracking-[-0.6px] lw-tabular">{peakLabel}</div>
+        <div class="mt-2 text-[28px] font-bold tracking-[-0.6px] tabular-nums">{peakLabel}</div>
         <div class="mt-0.5 text-[11.5px] text-[var(--lw-text-tertiary)]">Most active window</div>
       </div>
     </div>
@@ -234,7 +234,7 @@
       <div class="rounded-[12px] border border-[var(--lw-outline-soft)] bg-[var(--lw-surface)] p-4">
         <div class="mb-3 flex items-center justify-between">
           <span class="text-[14px] font-semibold">Top Track Play Distribution</span>
-          <span class="text-[11px] text-[var(--lw-text-tertiary)] lw-tabular">Peak: {activityBars[0].value} plays</span>
+          <span class="text-[11px] text-[var(--lw-text-tertiary)] tabular-nums">Peak: {activityBars[0].value} plays</span>
         </div>
         <div class="grid h-[96px] grid-cols-7 items-end gap-2.5 pt-2">
           {#each activityBars as bar, idx (idx)}
@@ -244,7 +244,7 @@
                 style:height="{bar.pct}%"
                 style:opacity={Math.max(0.38, 1 - idx * 0.08)}
               ></div>
-              <span class="w-full truncate text-center text-[10px] text-[var(--lw-text-tertiary)] lw-tabular">
+              <span class="w-full truncate text-center text-[10px] text-[var(--lw-text-tertiary)] tabular-nums">
                 {bar.value}
               </span>
             </div>
@@ -269,7 +269,7 @@
                 onclick={() => playTrackNow(asPlayableTrack(track.name, track.artist, track.artworkUrl))}
                 class="flex w-full cursor-pointer items-center gap-3 rounded-[10px] px-2 py-1.5 text-left transition-colors hover:bg-[var(--lw-wash-hover)]"
               >
-                <span class="w-6 text-center text-[13px] font-bold lw-tabular" style:color={rankColors[i] ?? 'var(--lw-text-tertiary)'}>
+                <span class="w-6 text-center text-[13px] font-bold tabular-nums" style:color={rankColors[i] ?? 'var(--lw-text-tertiary)'}>
                   {i + 1}
                 </span>
                 <Artwork src={track.artworkUrl} label={track.name} artist={track.artist} kind="track" size={36} radius={8} />
@@ -277,7 +277,7 @@
                   <div class="truncate text-[13px] font-semibold">{track.name}</div>
                   <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">{track.artist}</div>
                 </div>
-                <span class="text-[11.5px] text-[var(--lw-text-tertiary)] lw-tabular">{track.playCount} plays</span>
+                <span class="text-[11.5px] text-[var(--lw-text-tertiary)] tabular-nums">{track.playCount} plays</span>
               </button>
             {/each}
           </div>
@@ -299,14 +299,14 @@
                 onclick={() => openArtistByName(artist.name)}
                 class="flex w-full cursor-pointer items-center gap-3 rounded-[10px] px-2 py-1.5 text-left transition-colors hover:bg-[var(--lw-wash-hover)]"
               >
-                <span class="w-6 text-center text-[13px] font-bold lw-tabular" style:color={rankColors[i] ?? 'var(--lw-text-tertiary)'}>
+                <span class="w-6 text-center text-[13px] font-bold tabular-nums" style:color={rankColors[i] ?? 'var(--lw-text-tertiary)'}>
                   {i + 1}
                 </span>
                 <Artwork src={artist.artworkUrl} label={artist.name} kind="artist" size={36} circle />
                 <div class="min-w-0 flex-1">
                   <div class="truncate text-[13px] font-semibold">{artist.name}</div>
                 </div>
-                <span class="text-[11.5px] text-[var(--lw-text-tertiary)] lw-tabular">{artist.playCount} plays</span>
+                <span class="text-[11.5px] text-[var(--lw-text-tertiary)] tabular-nums">{artist.playCount} plays</span>
               </button>
             {/each}
           </div>
@@ -321,13 +321,13 @@
           onclick={() => playTrackNow(asPlayableTrack(track.name, track.artist, track.artworkUrl))}
           class="flex w-full cursor-pointer items-center gap-3 rounded-[12px] border border-[var(--lw-outline-soft)] bg-[var(--lw-surface)] px-3.5 py-2.5 text-left hover:bg-[var(--lw-wash-hover)]"
         >
-          <span class="w-7 text-center text-[13px] font-bold lw-tabular" style:color={rankColors[i] ?? 'var(--lw-text-tertiary)'}>{i + 1}</span>
+          <span class="w-7 text-center text-[13px] font-bold tabular-nums" style:color={rankColors[i] ?? 'var(--lw-text-tertiary)'}>{i + 1}</span>
           <Artwork src={track.artworkUrl} size={42} radius={8} />
           <div class="min-w-0 flex-1">
             <div class="truncate text-[13.5px] font-semibold">{track.name}</div>
             <div class="truncate text-[12px] text-[var(--lw-text-secondary)]">{track.artist}</div>
           </div>
-          <span class="text-[12px] text-[var(--lw-text-tertiary)] lw-tabular">{track.playCount} plays</span>
+          <span class="text-[12px] text-[var(--lw-text-tertiary)] tabular-nums">{track.playCount} plays</span>
         </button>
       {/each}
     </div>
@@ -344,7 +344,7 @@
             <div class="truncate text-[13.5px] font-semibold">{play.title}</div>
             <div class="truncate text-[12px] text-[var(--lw-text-secondary)]">{play.artist}</div>
           </div>
-          <span class="text-[11.5px] text-[var(--lw-text-tertiary)] lw-tabular">{formatRelative(play.timestampMillis)}</span>
+          <span class="text-[11.5px] text-[var(--lw-text-tertiary)] tabular-nums">{formatRelative(play.timestampMillis)}</span>
         </button>
       {/each}
     </div>
@@ -358,7 +358,7 @@
         >
           <Artwork src={artist.artworkUrl} label={artist.name} kind="artist" circle class="mx-auto aspect-square w-full max-w-[130px]" />
           <div class="mt-2 truncate text-[13px] font-semibold">{artist.name}</div>
-          <div class="text-[11.5px] text-[var(--lw-text-tertiary)] lw-tabular">{artist.playCount} plays</div>
+          <div class="text-[11.5px] text-[var(--lw-text-tertiary)] tabular-nums">{artist.playCount} plays</div>
         </button>
       {/each}
     </div>
@@ -373,7 +373,7 @@
           <Artwork src={album.artworkUrl} label={album.name} artist={album.artist} kind="album" radius={10} class="aspect-square w-full" />
           <div class="mt-2 truncate text-[13px] font-semibold">{album.name}</div>
           <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">{album.artist}</div>
-          <div class="mt-0.5 text-[11px] text-[var(--lw-text-tertiary)] lw-tabular">{album.playCount} plays</div>
+          <div class="mt-0.5 text-[11px] text-[var(--lw-text-tertiary)] tabular-nums">{album.playCount} plays</div>
         </button>
       {/each}
     </div>

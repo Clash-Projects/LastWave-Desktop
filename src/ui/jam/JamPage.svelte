@@ -600,7 +600,7 @@
             <div class="mt-2.5 space-y-1.5">
               {#each sharedQueue.slice(0, 5) as qt, i (`${qt.id}-${i}`)}
                 <div class="flex items-center text-[13px]">
-                  <span class="w-[22px] shrink-0 text-[12px] text-[var(--lw-text-secondary)] lw-tabular">
+                  <span class="w-[22px] shrink-0 text-[12px] text-[var(--lw-text-secondary)] tabular-nums">
                     {i + 1}
                   </span>
                   <span class="min-w-0 flex-1 truncate text-[var(--lw-text-primary)]">

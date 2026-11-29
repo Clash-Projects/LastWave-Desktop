@@ -565,7 +565,7 @@
 
       <div>
         <div class="text-[12px] text-[var(--lw-text-secondary)]">Duration</div>
-        <div class="mt-0.5 text-[15px] font-semibold leading-snug lw-tabular">
+        <div class="mt-0.5 text-[15px] font-semibold leading-snug tabular-nums">
           {pt.durationSec > 0 ? formatDuration(pt.durationSec) : 'Unknown'}
         </div>
       </div>
@@ -578,7 +578,7 @@
       {#if pt.codec}
         <div>
           <div class="text-[12px] text-[var(--lw-text-secondary)]">Quality</div>
-          <div class="mt-0.5 text-[15px] font-semibold leading-snug lw-tabular">
+          <div class="mt-0.5 text-[15px] font-semibold leading-snug tabular-nums">
             {pt.codec}{pt.sampleRateHz > 0 ? ` · ${(pt.sampleRateHz / 1000).toFixed(pt.sampleRateHz % 1000 === 0 ? 0 : 1)} kHz` : ''}{pt.bitDepth > 0 ? ` / ${pt.bitDepth}-bit` : ''}{pt.bitrateKbps > 0 ? ` · ${pt.bitrateKbps} kbps` : ''}
           </div>
         </div>

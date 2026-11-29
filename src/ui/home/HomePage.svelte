@@ -178,7 +178,7 @@
                   <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">{track.artist}</div>
                 </div>
                 {#if track.durationSec > 0}
-                  <span class="pr-2 text-[11px] text-[var(--lw-text-tertiary)] lw-tabular">
+                  <span class="pr-2 text-[11px] text-[var(--lw-text-tertiary)] tabular-nums">
                     {formatDuration(track.durationSec)}
                   </span>
                 {/if}
@@ -303,7 +303,7 @@
                   <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">{track.artist}</div>
                 </div>
                 {#if track.durationSec > 0}
-                  <span class="pr-2 text-[11px] text-[var(--lw-text-tertiary)] lw-tabular">
+                  <span class="pr-2 text-[11px] text-[var(--lw-text-tertiary)] tabular-nums">
                     {formatDuration(track.durationSec)}
                   </span>
                 {/if}
@@ -369,7 +369,7 @@
                 oncontextmenu={(e) => contextMenu.showForTrack(e, track)}
                 class="group flex h-[54px] w-full cursor-pointer items-center gap-3.5 rounded-[10px] px-2 text-left transition-colors hover:bg-[var(--lw-wash-hover)]"
               >
-                <span class="w-8 text-center text-[20px] font-bold tracking-[-0.5px] text-[var(--lw-text-tertiary)] lw-tabular">
+                <span class="w-8 text-center text-[20px] font-bold tracking-[-0.5px] text-[var(--lw-text-tertiary)] tabular-nums">
                   {String(i + 1).padStart(2, '0')}
                 </span>
                 <Artwork src={track.artworkUrl} alt={track.title} size={40} radius={8} />
@@ -377,7 +377,7 @@
                   <div class="truncate text-[13.5px] font-semibold">{track.title}</div>
                   <div class="truncate text-[12px] text-[var(--lw-text-secondary)]">{track.artist}</div>
                 </div>
-                <span class="w-11 text-right text-[12px] text-[var(--lw-text-tertiary)] lw-tabular">
+                <span class="w-11 text-right text-[12px] text-[var(--lw-text-tertiary)] tabular-nums">
                   {formatDuration(track.durationSec)}
                 </span>
               </button>

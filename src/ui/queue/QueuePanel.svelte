@@ -91,7 +91,7 @@
   {/if}
 
   <div class="flex items-center px-4 pb-1">
-    <span class="text-[9.5px] font-bold tracking-[1px] text-[var(--lw-text-tertiary)] uppercase lw-tabular">
+    <span class="text-[9.5px] font-bold tracking-[1px] text-[var(--lw-text-tertiary)] uppercase tabular-nums">
       UP NEXT · {upcoming.length}
     </span>
     <div class="flex-1"></div>
@@ -165,7 +165,7 @@
             </div>
           </button>
 
-          <span class="text-[11px] text-[var(--lw-text-tertiary)] lw-tabular">
+          <span class="text-[11px] text-[var(--lw-text-tertiary)] tabular-nums">
             {formatDuration(track.durationSec)}
           </span>
 

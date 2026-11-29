@@ -223,7 +223,7 @@
                   {ep.showTitle || ep.description}
                 </p>
                 {#if ep.publishedAt || ep.durationSec > 0}
-                  <div class="mt-1 flex gap-3 text-[11px] text-[var(--lw-text-tertiary)] lw-tabular">
+                  <div class="mt-1 flex gap-3 text-[11px] text-[var(--lw-text-tertiary)] tabular-nums">
                     {#if ep.publishedAt}<span>{ep.publishedAt}</span>{/if}
                     {#if ep.durationSec > 0}<span>{formatDuration(ep.durationSec)}</span>{/if}
                   </div>
@@ -271,7 +271,7 @@
                 {#if ep.description}
                   <p class="mt-1 line-clamp-2 text-[12.5px] text-[var(--lw-text-secondary)]">{ep.description}</p>
                 {/if}
-                <div class="mt-1.5 flex items-center gap-3 text-[11.5px] text-[var(--lw-text-tertiary)] lw-tabular">
+                <div class="mt-1.5 flex items-center gap-3 text-[11.5px] text-[var(--lw-text-tertiary)] tabular-nums">
                   {#if ep.publishedAt}<span>{ep.publishedAt}</span>{/if}
                   {#if ep.durationSec > 0}<span>{formatDuration(ep.durationSec)}</span>{/if}
                 </div>

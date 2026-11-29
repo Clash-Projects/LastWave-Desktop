@@ -336,7 +336,7 @@
       </button>
     </div>
 
-    <div data-lw="player-seekbar" class="dock-progress lw-tabular">
+    <div data-lw="player-seekbar" class="dock-progress tabular-nums">
       <span class="dock-time dock-time-pos">{formatDuration(position)}</span>
 
       <div
@@ -365,7 +365,7 @@
       >
         {#if hoverTimeLabel && (seekHoverRatio !== null || seekDragging)}
           <div
-            class="dock-seek-tooltip lw-tabular"
+            class="dock-seek-tooltip tabular-nums"
             style:left="{(seekHoverRatio ?? seekRatio) * 100}%"
           >
             {hoverTimeLabel}
@@ -434,7 +434,7 @@
           {#if track.sampleRateHz > 0}
             <div class="lw-menu-row pointer-events-none">
               <WaveIcon name="music" size={15} />
-              <span class="min-w-0 flex-1 truncate lw-tabular">
+              <span class="min-w-0 flex-1 truncate tabular-nums">
                 Sample rate · {(track.sampleRateHz / 1000).toFixed(track.sampleRateHz % 1000 === 0 ? 0 : 1)} kHz
               </span>
             </div>
@@ -448,7 +448,7 @@
           {#if track.qualityTier === 'atmos' || track.bitDepth > 0}
             <div class="lw-menu-row pointer-events-none">
               <WaveIcon name={track.qualityTier === 'atmos' ? 'mixes' : 'gauge'} size={15} />
-              <span class="min-w-0 flex-1 truncate lw-tabular">
+              <span class="min-w-0 flex-1 truncate tabular-nums">
                 {track.qualityTier === 'atmos' ? 'Spatial Audio · Dolby Atmos' : `Bit depth · ${track.bitDepth}-bit`}
               </span>
             </div>
@@ -456,7 +456,7 @@
           {#if track.bitrateKbps > 0}
             <div class="lw-menu-row pointer-events-none">
               <WaveIcon name="clock" size={15} />
-              <span class="min-w-0 flex-1 truncate lw-tabular">Bitrate · {track.bitrateKbps} kbps</span>
+              <span class="min-w-0 flex-1 truncate tabular-nums">Bitrate · {track.bitrateKbps} kbps</span>
             </div>
           {/if}
           <div class="lw-menu-sep"></div>
@@ -531,7 +531,7 @@
         onkeydown={onVolKeyDown}
       >
         {#if volHover || volDragging}
-          <div class="dock-seek-tooltip lw-tabular" style:left="{volPct}%">{volPct}%</div>
+          <div class="dock-seek-tooltip tabular-nums" style:left="{volPct}%">{volPct}%</div>
         {/if}
         <div class="dock-slider-track">
           <div class="dock-slider-fill" style:width="{volPct}%"></div>
@@ -735,7 +735,7 @@
           class="lw-menu-row"
         >
           <WaveIcon name="gauge" size={15} />
-          <span class="min-w-0 flex-1 truncate lw-tabular">Speed {speedLabel}</span>
+          <span class="min-w-0 flex-1 truncate tabular-nums">Speed {speedLabel}</span>
         </button>
 
         <!-- Sleep timer cascading submenu -->
@@ -752,7 +752,7 @@
             class="lw-menu-row"
           >
             <WaveIcon name="clock" size={15} />
-            <span class="min-w-0 flex-1 truncate lw-tabular">
+            <span class="min-w-0 flex-1 truncate tabular-nums">
               {playerStore.sleepTimerMin ? `Sleep · ${playerStore.sleepTimerMin}m` : 'Sleep timer'}
             </span>
             <WaveIcon name="chevronRight" size={12} class="text-[var(--lw-text-tertiary)]" />

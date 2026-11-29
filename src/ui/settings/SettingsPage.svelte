@@ -790,7 +790,7 @@
           <div class="px-1 pt-1 pb-1">
             <div class="mb-1.5 flex items-center justify-between">
               <span class="text-[13.5px] font-semibold">Crossfade duration</span>
-              <span class="text-[12px] font-semibold text-[var(--lw-accent)] lw-tabular">
+              <span class="text-[12px] font-semibold text-[var(--lw-accent)] tabular-nums">
                 {settingsStore.crossfadeSeconds}s
               </span>
             </div>
@@ -889,7 +889,7 @@
                 {settingsStore.exclusiveMode && !featuresStore.eqEnabled ? 'Bit-Perfect' : 'Shared / Mixer'}
               </span>
             </div>
-            <div class="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11.5px] text-[var(--lw-text-secondary)] lw-tabular">
+            <div class="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11.5px] text-[var(--lw-text-secondary)] tabular-nums">
               <span>
                 {playerStore.currentTrack
                   ? `${playerStore.currentTrack.codec} · ${(playerStore.currentTrack.sampleRateHz / 1000).toFixed(1)} kHz`
@@ -1836,7 +1836,7 @@
           </div>
 
           <div class="flex items-center justify-between gap-4 pt-1">
-            <span class="min-w-0 flex-1 text-[13.5px] font-semibold lw-tabular">
+            <span class="min-w-0 flex-1 text-[13.5px] font-semibold tabular-nums">
               Scrobble at {settingsStore.scrobblePercent}% of track
             </span>
             <div class="w-[180px] shrink-0">

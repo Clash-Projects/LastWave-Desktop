@@ -250,7 +250,7 @@
             {@const val = featuresStore.eqBands[idx] ?? 0}
             <div class="flex flex-col items-center gap-1.5">
               <span
-                class="h-4 text-[9.5px] font-semibold lw-tabular {val !== 0 && featuresStore.eqEnabled
+                class="h-4 text-[9.5px] font-semibold tabular-nums {val !== 0 && featuresStore.eqEnabled
                   ? val > 0
                     ? 'text-[var(--lw-accent)]'
                     : 'text-[var(--lw-text-primary)]'
@@ -276,7 +276,7 @@
                 type="button"
                 use:waveTooltip={'Double-click to reset band'}
                 ondblclick={() => featuresStore.setEqBand(idx, 0)}
-                class="cursor-pointer rounded-[4px] bg-[var(--lw-wash)] px-1 py-0.5 text-[9.5px] font-medium text-[var(--lw-text-secondary)] lw-tabular hover:text-[var(--lw-text-primary)]"
+                class="cursor-pointer rounded-[4px] bg-[var(--lw-wash)] px-1 py-0.5 text-[9.5px] font-medium text-[var(--lw-text-secondary)] tabular-nums hover:text-[var(--lw-text-primary)]"
               >
                 {fmtFreq(hz)}
               </button>
@@ -290,7 +290,7 @@
         <div>
           <div class="mb-1.5 flex items-center justify-between text-[12px]">
             <span class="text-[var(--lw-text-secondary)]">Pre-Amp Headroom</span>
-            <span class="font-semibold text-[var(--lw-text-primary)] lw-tabular">
+            <span class="font-semibold text-[var(--lw-text-primary)] tabular-nums">
               {featuresStore.eqPreampDb > 0 ? '+' : ''}{featuresStore.eqPreampDb.toFixed(1)} dB
             </span>
           </div>

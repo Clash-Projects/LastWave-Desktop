@@ -847,7 +847,7 @@
         <!-- Timing Offset Pill `[-] 0.0s [+] [Reset]` -->
         {#if hasLyrics && doc?.synced && !untimed}
           <div
-            class="flex items-center gap-0.5 rounded-[10px] border border-[var(--lw-outline)] bg-[var(--lw-wash-hover)] px-1 py-0.5 lw-tabular"
+            class="flex items-center gap-0.5 rounded-[10px] border border-[var(--lw-outline)] bg-[var(--lw-wash-hover)] px-1 py-0.5 tabular-nums"
           >
             <button
               type="button"

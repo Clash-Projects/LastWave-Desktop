@@ -216,7 +216,7 @@
           <div>
             <div class="text-[13px] font-semibold text-[var(--lw-text-primary)]">Lyrics offset</div>
           </div>
-          <div class="flex items-center gap-0.5 rounded-[10px] border border-white/12 bg-white/8 p-[3px] lw-tabular">
+          <div class="flex items-center gap-0.5 rounded-[10px] border border-white/12 bg-white/8 p-[3px] tabular-nums">
             <button
               type="button"
               onclick={() => featuresStore.adjustLyricsOffset(track.id, -500)}

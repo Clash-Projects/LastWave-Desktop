@@ -52,7 +52,7 @@
         valuetext={`${Math.round(zoom * 100)}%`}
         class="flex-1"
       />
-      <span class="w-10 text-right text-[12px] lw-tabular">{Math.round(zoom * 100)}%</span>
+      <span class="w-10 text-right text-[12px] tabular-nums">{Math.round(zoom * 100)}%</span>
     </div>
     <div class="mt-5 flex justify-end gap-2">
       <Buttons variant="ghost" onclick={onClose}>Cancel</Buttons>

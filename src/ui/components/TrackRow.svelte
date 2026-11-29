@@ -64,7 +64,7 @@
     : ''}"
 >
   {#if index !== undefined}
-    <div class="flex w-[30px] shrink-0 items-center justify-center text-[12px] lw-tabular">
+    <div class="flex w-[30px] shrink-0 items-center justify-center text-[12px] tabular-nums">
       {#if isPlayingCurrent}
         <span class="lw-eq-bars group-hover:hidden" aria-hidden="true">
           <span></span><span></span><span></span>
@@ -180,7 +180,7 @@
       <WaveIcon name="more" size={artistRow ? 16 : 14} />
     </button>
 
-    <span class="{artistRow ? 'text-[var(--lw-text-secondary)]' : 'w-11 text-[var(--lw-text-tertiary)]'} text-right text-[12px] lw-tabular">
+    <span class="{artistRow ? 'text-[var(--lw-text-secondary)]' : 'w-11 text-[var(--lw-text-tertiary)]'} text-right text-[12px] tabular-nums">
       {formatDuration(track.durationSec)}
     </span>
   </div>
