@@ -213,6 +213,57 @@ pub fn build_segment_index(
     Some(out)
 }
 
+/// A parsed `sidx`: reference id, timescale, earliest presentation time, media references.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SegmentIndex {
+    pub reference_id: u32,
+    pub timescale: u32,
+    pub earliest_presentation_time: u64,
+    pub references: Vec<SidxReference>,
+}
+
+/// Find and parse the first `sidx` box in `bytes` (v0 or v1).
+///
+/// Returns `None` for nested indexes (reference_type = 1), which can't be re-emitted flat.
+pub fn parse_segment_index(bytes: &[u8]) -> Option<SegmentIndex> {
+    let top = read_mp4_boxes(bytes, 0, None);
+    let sidx = first_box(&top, "sidx")?;
+    let p0 = sidx.payload_start;
+    let end = sidx.payload_end();
+    let version = *bytes.get(p0)?;
+    let reference_id = read_u32_be(bytes, p0 + 4)?;
+    let timescale = read_u32_be(bytes, p0 + 8)?;
+    let (ept, mut p) = if version == 0 {
+        (u64::from(read_u32_be(bytes, p0 + 12)?), p0 + 20)
+    } else {
+        (read_u64_be(bytes, p0 + 12)?, p0 + 28)
+    };
+    // reserved(2) + reference_count(2)
+    let count = u16::from_be_bytes([*bytes.get(p + 2)?, *bytes.get(p + 3)?]) as usize;
+    p += 4;
+    if timescale == 0 || count == 0 || p + count * 12 > end {
+        return None;
+    }
+    let mut references = Vec::with_capacity(count);
+    for _ in 0..count {
+        let word = read_u32_be(bytes, p)?;
+        if word & 0x8000_0000 != 0 {
+            return None;
+        }
+        references.push(SidxReference {
+            size: u64::from(word & 0x7FFF_FFFF),
+            duration: u64::from(read_u32_be(bytes, p + 4)?),
+        });
+        p += 12;
+    }
+    Some(SegmentIndex {
+        reference_id,
+        timescale,
+        earliest_presentation_time: ept,
+        references,
+    })
+}
+
 fn first_box<'a>(boxes: &'a [Mp4Box], type_code: &str) -> Option<&'a Mp4Box> {
     boxes.iter().find(|b| b.type_code == type_code)
 }
@@ -279,6 +330,24 @@ mod tests {
         assert_eq!(boxes.len(), 1);
         assert_eq!(boxes[0].type_code, "sidx");
         assert_eq!(boxes[0].size, sidx.len());
+    }
+
+    #[test]
+    fn parse_round_trips_built_sidx_after_leading_box() {
+        let refs = [
+            SidxReference { size: 1200, duration: 48000 },
+            SidxReference { size: 1400, duration: 47000 },
+        ];
+        let sidx = build_segment_index(2, 44100, 512, &refs).unwrap();
+        // A `free` box before the index, as CDN gaps sometimes carry.
+        let mut bytes = vec![0, 0, 0, 8, b'f', b'r', b'e', b'e'];
+        bytes.extend_from_slice(&sidx);
+        let parsed = parse_segment_index(&bytes).unwrap();
+        assert_eq!(parsed.reference_id, 2);
+        assert_eq!(parsed.timescale, 44100);
+        assert_eq!(parsed.earliest_presentation_time, 512);
+        assert_eq!(parsed.references, refs.to_vec());
+        assert!(parse_segment_index(&bytes[..bytes.len() - 4]).is_none());
     }
 
     #[test]

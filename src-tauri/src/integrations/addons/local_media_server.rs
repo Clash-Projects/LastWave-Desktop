@@ -33,7 +33,8 @@ use super::dash_assembler::{
 };
 use super::hybrid_cenc::{decrypt_segment, import_content_key, patch_init_segment, HybridPlan};
 use super::mp4_boxes::{
-    build_segment_index, parse_fragment_decode_time, parse_fragment_init, SidxReference,
+    build_segment_index, parse_fragment_decode_time, parse_fragment_init, parse_segment_index,
+    SidxReference,
 };
 
 const PROBE_WINDOW: usize = 48;
@@ -364,7 +365,17 @@ impl Session {
             Vec::new()
         };
 
-        let (raw_init_opt, raw_seg0_opt) = tokio::join!(
+        // The CDN's own `sidx` normally sits between the init and the first fragment.
+        let gap_start = plan.init_range.end + 1;
+        let gap_end = plan.ranges[0].start;
+        let fetch_gap = async {
+            if gap_end > gap_start && gap_end - gap_start <= 256 * 1024 {
+                fetch_range_bytes(&self.client, &plan.cdn_url, gap_start, gap_end - 1, 20, 2).await
+            } else {
+                None
+            }
+        };
+        let (raw_init_opt, raw_seg0_opt, gap_opt) = tokio::join!(
             fetch_init_range(
                 &self.client,
                 &plan.cdn_url,
@@ -379,6 +390,7 @@ impl Session {
                 20,
                 2
             ),
+            fetch_gap,
         );
 
         let mut init = raw_init_opt.ok_or_else(|| "hybrid init fetch failed".to_string())?;
@@ -408,12 +420,19 @@ impl Session {
         }
 
         let seg_sum: u64 = plan.ranges.iter().map(|r| r.end - r.start + 1).sum();
-        let total = init.len() as u64 + seg_sum;
+        // Without a front index, ffmpeg's mov demuxer walks every fragment on open,
+        // so audio can't start until the whole track has downloaded.
+        let index = self.hybrid_front_index(&plan, gap_opt.as_deref());
+        let total =
+            init.len() as u64 + index.as_ref().map_or(0, |v| v.len() as u64) + seg_sum;
 
         let mut file = tokio::fs::File::create(&part_path)
             .await
             .map_err(|e| e.to_string())?;
         file.write_all(&init).await.map_err(|e| e.to_string())?;
+        if let Some(ref idx) = index {
+            file.write_all(idx).await.map_err(|e| e.to_string())?;
+        }
         self.total_bytes.store(total, Ordering::Release);
         self.total_known.store(true, Ordering::Release);
         self.total_ready.notify_waiters();
@@ -557,6 +576,49 @@ impl Session {
             info.track_id,
             info.timescale,
             sizes.len(),
+            index.len()
+        ));
+        Some(index)
+    }
+
+    /// Re-emit the CDN's `sidx` (found in the init→first-fragment gap) as a flat index
+    /// placed directly before the first fragment. Only when it describes exactly our ranges.
+    fn hybrid_front_index(&self, plan: &HybridPlan, gap: Option<&[u8]>) -> Option<Vec<u8>> {
+        if SIDX_DISABLED.load(Ordering::Acquire) {
+            return None;
+        }
+        let parsed = match gap.and_then(parse_segment_index) {
+            Some(p) => p,
+            None => {
+                slog(&format!("hybrid index {} none (no sidx in gap)", self.name));
+                return None;
+            }
+        };
+        let sizes_match = parsed.references.len() == plan.ranges.len()
+            && parsed
+                .references
+                .iter()
+                .zip(plan.ranges.iter())
+                .all(|(r, range)| r.size == range.end - range.start + 1);
+        if !sizes_match {
+            slog(&format!(
+                "hybrid index {} skipped: sidx refs={} ranges={} mismatch",
+                self.name,
+                parsed.references.len(),
+                plan.ranges.len()
+            ));
+            return None;
+        }
+        let index = build_segment_index(
+            parsed.reference_id,
+            parsed.timescale,
+            parsed.earliest_presentation_time,
+            &parsed.references,
+        )?;
+        slog(&format!(
+            "hybrid index {} entries={} bytes={}",
+            self.name,
+            parsed.references.len(),
             index.len()
         ));
         Some(index)
