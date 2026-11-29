@@ -762,6 +762,7 @@ pub fn run() {
             commands::extractor::yt_search_artists,
             commands::extractor::yt_search_albums,
             commands::extractor::yt_search_playlists,
+            commands::extractor::yt_search_top_result,
             commands::extractor::yt_get_suggestions,
             commands::extractor::yt_fetch_home_shelves,
             commands::extractor::yt_fetch_artist_page,
@@ -963,8 +964,8 @@ pub fn run() {
             commands::integrations::search_clear_history,
             commands::integrations::search_remove_history,
             commands::integrations::stats_compute_listening,
-            commands::integrations::updates_check,
             commands::integrations::stats_play_log,
+            commands::integrations::updates_check,
             // commands::plugins
             commands::plugins::plugins_is_safe_mode,
             commands::plugins::plugins_state,

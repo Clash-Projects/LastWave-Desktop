@@ -368,6 +368,25 @@ pub struct YouTubeAlbumResult {
     pub tracks: Vec<YouTubeMusicTrack>,
 }
 
+/// YouTube Music's "Top result" card from an unfiltered search.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YouTubeTopResult {
+    /// `artist`, `album`, `song`, `video` or `playlist`.
+    pub kind: String,
+    pub name: String,
+    /// Type label shown by YouTube Music (e.g. "Artist", "Single", "Song").
+    pub type_label: String,
+    /// Remaining subtitle runs without the type label, joined by " • ".
+    pub subtitle: String,
+    pub artist: String,
+    pub artist_browse_id: String,
+    pub browse_id: String,
+    pub video_id: String,
+    pub playlist_id: String,
+    pub artwork_url: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct YouTubePlaylistSummary {
@@ -2673,6 +2692,38 @@ impl InnerTubeMusicApi {
             )
             .await?;
         Ok(self.parse_song_renderers(&root).into_iter().take(limit).collect())
+    }
+
+    /// YouTube Music's own Top result for `query` (the card above an unfiltered search).
+    pub async fn search_top_result(&self, query: &str) -> Result<Option<YouTubeTopResult>, InnerTubeError> {
+        let q = query.trim();
+        if q.is_empty() {
+            return Ok(None);
+        }
+        self.ensure_config().await;
+        let (api_key, client_ver, visitor) = self.current_web_config();
+        let url = format!("{MUSIC_API}/search?key={api_key}&prettyPrint=false");
+        let body = json!({
+            "context": self.web_context(&client_ver, visitor.as_deref()),
+            "query": q,
+        });
+        let root = self
+            .post_json(
+                &url,
+                &body,
+                "WEB_REMIX",
+                &client_ver,
+                WEB_USER_AGENT,
+                false,
+                None,
+                None,
+                None,
+                2,
+                None,
+                None,
+            )
+            .await?;
+        Ok(parse_top_result(&root))
     }
 
     pub async fn search_artists(
@@ -8282,6 +8333,93 @@ fn generic_continuation_token(root: &Value) -> Option<String> {
     None
 }
 
+/// Parses the `musicCardShelfRenderer` (Top result) of an unfiltered YT Music search.
+fn parse_top_result(root: &Value) -> Option<YouTubeTopResult> {
+    let mut cards = Vec::new();
+    collect_objects(root, "musicCardShelfRenderer", &mut cards);
+    let card = cards.into_iter().next()?;
+    let title_run = card
+        .get("title")
+        .and_then(|t| t.get("runs"))
+        .and_then(Value::as_array)
+        .and_then(|runs| runs.first())
+        .and_then(Value::as_object)?;
+    let name = val_str(title_run.get("text")).trim().to_string();
+    if name.is_empty() {
+        return None;
+    }
+    let endpoint = title_run.get("navigationEndpoint").or_else(|| card.get("onTap"));
+    let browse = endpoint.and_then(|e| e.get("browseEndpoint"));
+    let browse_id = val_str(browse.and_then(|b| b.get("browseId")));
+    let page_type = browse
+        .and_then(|b| b.pointer("/browseEndpointContextSupportedConfigs/browseEndpointContextMusicConfig/pageType"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let watch = endpoint.and_then(|e| e.get("watchEndpoint"));
+    let video_id = val_str(watch.and_then(|w| w.get("videoId")));
+    let watch_type = watch
+        .and_then(|w| w.pointer("/watchEndpointMusicSupportedConfigs/watchEndpointMusicConfig/musicVideoType"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+
+    let runs: Vec<&Map<String, Value>> = card
+        .get("subtitle")
+        .and_then(|s| s.get("runs"))
+        .and_then(Value::as_array)
+        .map(|arr| arr.iter().filter_map(Value::as_object).collect())
+        .unwrap_or_default();
+    let texts: Vec<String> = runs
+        .iter()
+        .map(|r| val_str(r.get("text")).trim().to_string())
+        .filter(|t| !t.is_empty() && t != "•")
+        .collect();
+    let type_label = texts.first().cloned().unwrap_or_default();
+    let mut artist = String::new();
+    let mut artist_browse_id = String::new();
+    for run in &runs {
+        let bid = run
+            .get("navigationEndpoint")
+            .and_then(|n| n.get("browseEndpoint"))
+            .and_then(|b| b.get("browseId"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if bid.starts_with("UC") {
+            artist = val_str(run.get("text"));
+            artist_browse_id = bid.to_string();
+            break;
+        }
+    }
+
+    let kind = if page_type.ends_with("ARTIST") || browse_id.starts_with("UC") {
+        "artist"
+    } else if page_type.ends_with("ALBUM") || browse_id.starts_with("MPRE") {
+        "album"
+    } else if page_type.ends_with("PLAYLIST") || browse_id.starts_with("VL") {
+        "playlist"
+    } else if !video_id.is_empty() {
+        if watch_type == "MUSIC_VIDEO_TYPE_ATV" || type_label.eq_ignore_ascii_case("song") {
+            "song"
+        } else {
+            "video"
+        }
+    } else {
+        return None;
+    };
+
+    Some(YouTubeTopResult {
+        kind: kind.to_string(),
+        name,
+        subtitle: texts.iter().skip(1).cloned().collect::<Vec<_>>().join(" • "),
+        type_label,
+        artist,
+        artist_browse_id,
+        playlist_id: browse_id.strip_prefix("VL").unwrap_or("").to_string(),
+        browse_id,
+        video_id,
+        artwork_url: renderer_artwork(&card),
+    })
+}
+
 fn renderer_artwork(r: &Map<String, Value>) -> String {
     let Some(thumb) = r.get("thumbnail").and_then(Value::as_object) else {
         return String::new();
@@ -8567,6 +8705,41 @@ fn parse_playlist_summary(r: &Map<String, Value>) -> Option<YouTubePlaylistSumma
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn top_result_parses_artist_and_song_cards() {
+        let artist = json!({"contents": [{"musicCardShelfRenderer": {
+            "thumbnail": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": [{"url": "https://lh3.googleusercontent.com/a=w60-h60"}]}}},
+            "title": {"runs": [{"text": "Arijit Singh", "navigationEndpoint": {"browseEndpoint": {
+                "browseId": "UCDxKh1gFWeYsqePvgVzmPoQ",
+                "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}}}}}]},
+            "subtitle": {"runs": [{"text": "Artist"}, {"text": " • "}, {"text": "41.2M monthly audience"}]}
+        }}]});
+        let r = parse_top_result(&artist).expect("artist card");
+        assert_eq!(r.kind, "artist");
+        assert_eq!(r.name, "Arijit Singh");
+        assert_eq!(r.type_label, "Artist");
+        assert_eq!(r.subtitle, "41.2M monthly audience");
+        assert_eq!(r.browse_id, "UCDxKh1gFWeYsqePvgVzmPoQ");
+        assert!(!r.artwork_url.is_empty());
+
+        let song = json!({"musicCardShelfRenderer": {
+            "title": {"runs": [{"text": "Full Set", "navigationEndpoint": {"watchEndpoint": {
+                "videoId": "abc123XYZ00",
+                "watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": "MUSIC_VIDEO_TYPE_ATV"}}}}}]},
+            "subtitle": {"runs": [{"text": "Song"}, {"text": " • "},
+                {"text": "Dhanda Nyoliwala", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCxyz"}}},
+                {"text": " • "}, {"text": "3:46"}]}
+        }});
+        let r = parse_top_result(&song).expect("song card");
+        assert_eq!(r.kind, "song");
+        assert_eq!(r.video_id, "abc123XYZ00");
+        assert_eq!(r.artist, "Dhanda Nyoliwala");
+        assert_eq!(r.artist_browse_id, "UCxyz");
+        assert_eq!(r.subtitle, "Dhanda Nyoliwala • 3:46");
+
+        assert!(parse_top_result(&json!({"contents": []})).is_none());
+    }
 
     #[test]
     fn normalize_cookies_supports_header_netscape_and_json() {

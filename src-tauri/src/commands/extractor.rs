@@ -85,6 +85,18 @@ pub async fn yt_search_mixed(
 }
 
 #[tauri::command]
+pub async fn yt_search_top_result(
+    state: State<'_, AppState>,
+    query: String,
+) -> Result<Option<crate::extractor::innertube_api::YouTubeTopResult>, String> {
+    state
+        .tube
+        .search_top_result(&query)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn yt_search_artists(
     state: State<'_, AppState>,
     query: String,
