@@ -359,6 +359,10 @@
     height: 12px;
   }
 
+  .lw-eq-bars.paused span {
+    animation-play-state: paused;
+  }
+
   .lw-eq-bars span {
     width: 2.5px;
     height: 100%;

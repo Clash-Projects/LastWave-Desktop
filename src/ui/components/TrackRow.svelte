@@ -65,12 +65,11 @@
 >
   {#if index !== undefined}
     <div class="flex w-[30px] shrink-0 items-center justify-center text-[12px] tabular-nums">
-      {#if isPlayingCurrent}
-        <span class="lw-eq-bars group-hover:hidden" aria-hidden="true">
+      {#if isCurrent}
+        <!-- Like Flutter's WaveEqDots: the current track always shows the bars (frozen when
+             paused) and never swaps them for a play/pause glyph on hover. -->
+        <span class="lw-eq-bars" class:paused={!isPlayingCurrent} role="img" aria-label={isPlayingCurrent ? 'Playing' : 'Paused'}>
           <span></span><span></span><span></span>
-        </span>
-        <span class="hidden items-center justify-center text-[var(--lw-text-primary)] group-hover:inline-flex">
-          <WaveIcon name="pause" size={14} filled />
         </span>
       {:else}
         <span class="group-hover:hidden {isCurrent ? 'font-semibold text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-tertiary)]'}">
@@ -187,7 +186,10 @@
 </div>
 
 <style>
-  .track-row[data-focused='true'] {
+  /* Keyboard navigation only: a mouse click must not leave a border around the row
+     (Flutter: "No borders around rows"). */
+  :global(:focus-visible) .track-row[data-focused='true'],
+  .track-row[data-focused='true']:focus-visible {
     outline: 1.5px solid var(--lw-accent);
     outline-offset: -1.5px;
   }
