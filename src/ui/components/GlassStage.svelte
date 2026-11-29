@@ -1,24 +1,31 @@
 <script lang="ts">
+  import { router } from '$src/app/router.svelte';
+  import { sizedArtworkUrl } from '$src/lib/artworkUrl';
   import { pluginManager } from '$src/lib/plugins/pluginManager.svelte';
   import { playerStore } from '$src/state/player.svelte';
   import { settingsStore } from '$src/state/settings.svelte';
 
   let artwork = $derived(playerStore.currentTrack?.artworkUrl ?? '');
+  let thumbnailArtwork = $derived(artwork ? sizedArtworkUrl(artwork, 48) : '');
   let accent = $derived(playerStore.currentTrack?.accentColor || 'var(--lw-accent)');
   let pluginThemeActive = $derived(
     !pluginManager.safeMode && !pluginManager.allDisabled && Boolean(pluginManager.activeThemeId)
   );
-  let glassActive = $derived(!pluginThemeActive && !settingsStore.performanceMode && settingsStore.glassmorphism);
+  let isNowPlaying = $derived(router.path === '/now-playing');
+  let glassActive = $derived(
+    !pluginThemeActive && !settingsStore.performanceMode && settingsStore.glassmorphism && !isNowPlaying
+  );
 </script>
 
 {#if glassActive}
   <div data-lw="glass-stage" class="pointer-events-none fixed inset-0 -z-10 overflow-hidden bg-[var(--lw-bg-deep)]" aria-hidden="true">
-    {#if artwork}
-      {#key artwork}
+    {#if thumbnailArtwork}
+      {#key thumbnailArtwork}
         <img
-          src={artwork}
+          src={thumbnailArtwork}
           alt=""
-          class="absolute inset-0 h-full w-full scale-125 object-cover opacity-50 blur-[68px] saturate-125 transition-opacity duration-1000"
+          decoding="async"
+          class="glass-image transition-opacity duration-1000"
         />
       {/key}
       <!-- Luminance clamp + dock vignette + subtle film dither (mirrors shaders/glass_stage.frag) -->
@@ -36,6 +43,20 @@
 {/if}
 
 <style>
+  .glass-image {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 25%;
+    height: 25%;
+    max-width: none;
+    object-fit: cover;
+    opacity: 0.5;
+    /* Blur a 25%-scale layer before scaling up to avoid full-viewport blur FBOs. */
+    filter: blur(18px) saturate(1.25);
+    transform: translate(-50%, -50%) scale(5.2);
+  }
+
   .glass-scrim {
     background:
       linear-gradient(180deg, rgba(10, 10, 10, 0.42) 0%, rgba(10, 10, 10, 0.62) 60%, rgba(10, 10, 10, 0.84) 100%),

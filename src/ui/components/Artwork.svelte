@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sizedArtworkUrl } from '$src/lib/artworkUrl';
   import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
 
@@ -24,41 +25,6 @@
   const upgradedCache = new Map<string, string>();
   const shownUrls = new Set<string>();
   const UPGRADED_CAP = 500;
-
-  function bucketPx(target: number): number {
-    if (target <= 96) return 96;
-    if (target <= 160) return 160;
-    if (target <= 320) return 320;
-    if (target <= 600) return 600;
-    return 1024;
-  }
-
-  function sizedUrl(raw: string, displaySize?: number): string {
-    const url = raw.trim();
-    if (!url) return '';
-    const px = bucketPx((displaySize ?? 160) * 2);
-    if (url.includes('mzstatic.com') || url.includes('apple.com')) {
-      return url
-        .replace(/\d+x\d+bb/, `${px}x${px}bb`)
-        .replace('{w}', String(px))
-        .replace('{h}', String(px))
-        .replace('{f}', 'jpg');
-    }
-    if (url.includes('googleusercontent.com') || url.includes('ggpht.com')) {
-      const qIdx = url.search(/[?#]/);
-      const pathPart = qIdx >= 0 ? url.slice(0, qIdx) : url;
-      const tail = qIdx >= 0 ? url.slice(qIdx) : '';
-      const nextPath = pathPart.replace(/=w\d+-h\d+(?:-l\d+)?(?:-rj)?$/, `=w${px}-h${px}-l90-rj`);
-      if (nextPath !== pathPart) return `${nextPath}${tail}`;
-      const slashPath = pathPart.replace(/\/w\d+-h\d+\//, `/w${px}-h${px}/`);
-      if (slashPath !== pathPart) return `${slashPath}${tail}`;
-      return url;
-    }
-    if (url.includes('ytimg.com') && px < 300 && url.includes('hqdefault')) {
-      return url.replace('hqdefault', 'mqdefault');
-    }
-    return url;
-  }
 
   function ytimgFallbackUrl(raw: string): string {
     const trimmed = raw.trim();
@@ -101,7 +67,7 @@
   let loaded = $state(false);
   let resolvedUrl = $state('');
   let largerUrl = $derived(highResolution ? largerArtworkUrl(src) : '');
-  let sizedPrimaryUrl = $derived(src ? sizedUrl(src, size) : '');
+  let sizedPrimaryUrl = $derived(src ? sizedArtworkUrl(src, size) : '');
   let ytFallbackUrl = $derived(src ? ytimgFallbackUrl(src) : '');
   let imgEl = $state<HTMLImageElement | null>(null);
   let lastActiveUrl = '';
@@ -224,7 +190,7 @@
         }
         upgradedCache.set(cacheKey, url);
         if (url && !failedResolved) {
-          const sized = sizedUrl(url, size);
+          const sized = sizedArtworkUrl(url, size);
           const preloader = new Image();
           preloader.referrerPolicy = 'no-referrer';
           preloader.onload = () => {

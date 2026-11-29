@@ -2,6 +2,7 @@
   import { cubicOut } from 'svelte/easing';
   import { prefersReducedMotion } from 'svelte/motion';
   import { fade } from 'svelte/transition';
+  import { sizedArtworkUrl } from '$src/lib/artworkUrl';
   import { settingsStore } from '$src/state/settings.svelte';
 
   interface Props {
@@ -14,23 +15,24 @@
   let disabled = $derived(settingsStore.ambientStyle === 'off');
   let isSoftWash = $derived(settingsStore.ambientStyle === 'soft' || settingsStore.ambientStyle === 'wash');
   let reducedMotion = $derived(settingsStore.reduceMotion || prefersReducedMotion.current);
+  let thumbnailUrl = $derived(artworkUrl ? sizedArtworkUrl(artworkUrl, 48) : '');
 </script>
 
-{#if artworkUrl && !disabled}
+{#if thumbnailUrl && !disabled}
   <div
     data-lw="ambient-stage"
     class="pointer-events-none absolute inset-0 overflow-hidden {className}"
     aria-hidden="true"
     style:--ambient-intensity={intensity}
   >
-    {#key artworkUrl}
+    {#key thumbnailUrl}
       <div
         class="ambient-art absolute inset-0"
         class:wash={isSoftWash}
         transition:fade={{ duration: reducedMotion ? 0 : 480, easing: cubicOut }}
       >
         <img
-          src={artworkUrl}
+          src={thumbnailUrl}
           alt=""
           decoding="async"
           class="ambient-image"
