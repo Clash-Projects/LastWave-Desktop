@@ -84,7 +84,6 @@ static MXM_TOKEN: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| Mutex::new(
 #[serde(rename_all = "snake_case")]
 pub enum LyricsProviderId {
     Auto,
-    Lastwave,
     LrcRed,
     AppleMusic,
     BetterLyrics,
@@ -104,7 +103,6 @@ pub enum LyricsProviderId {
 impl LyricsProviderId {
     pub const ALL: &'static [Self] = &[
         Self::Auto,
-        Self::Lastwave,
         Self::LrcRed,
         Self::AppleMusic,
         Self::BetterLyrics,
@@ -124,7 +122,6 @@ impl LyricsProviderId {
     pub const fn id(&self) -> &'static str {
         match self {
             Self::Auto => "auto",
-            Self::Lastwave => "lastwave",
             Self::LrcRed => "lrc_red",
             Self::AppleMusic => "apple_music",
             Self::BetterLyrics => "better_lyrics",
@@ -145,7 +142,6 @@ impl LyricsProviderId {
     pub const fn title(&self) -> &'static str {
         match self {
             Self::Auto => "Auto",
-            Self::Lastwave => "LastWave",
             Self::LrcRed => "lrc.red",
             Self::AppleMusic => "Apple Music",
             Self::BetterLyrics => "BetterLyrics",
@@ -166,7 +162,6 @@ impl LyricsProviderId {
     pub const fn subtitle(&self) -> &'static str {
         match self {
             Self::Auto => "Fastest word-sync wins, LRCLIB fallback",
-            Self::Lastwave => "Syllable & line-synced Apple lyrics first",
             Self::LrcRed => "ISRC-indexed syllable TTML & LRC first",
             Self::AppleMusic => "Syllable-synced Apple Music lyrics first",
             Self::BetterLyrics => "Word-synced lyrics first",
@@ -214,9 +209,6 @@ impl LyricsProviderId {
 /// Map a result `source` label back to its provider id.
 pub fn lyrics_source_to_provider_id(source: &str) -> Option<&'static str> {
     let s = source.to_ascii_lowercase();
-    if s.starts_with("lastwave") {
-        return Some(LyricsProviderId::Lastwave.id());
-    }
     if s.starts_with("lrc.red") {
         return Some(LyricsProviderId::LrcRed.id());
     }
@@ -2312,68 +2304,6 @@ pub async fn fetch_genius_lyrics(
         plain_lyrics: text,
         is_instrumental: false,
         source: "Genius (Plain)".to_string(),
-    })
-}
-
-// -- LastWave (lyrics-api.boidu.dev/lastwave) ---------------------------------
-
-pub async fn fetch_lastwave_lyrics(
-    client: &Client,
-    title: &str,
-    artist: &str,
-    album: Option<&str>,
-    duration_seconds: Option<i64>,
-    isrc: Option<&str>,
-) -> Option<LyricsResult> {
-    let mut qp = vec![("title", title.trim().to_string())];
-    if !artist.trim().is_empty() {
-        qp.push(("artist", artist.trim().to_string()));
-    }
-    if let Some(al) = album.map(str::trim).filter(|s| !s.is_empty()) {
-        qp.push(("album", al.to_string()));
-    }
-    if let Some(d) = duration_seconds.filter(|&d| d > 0) {
-        qp.push(("duration", d.to_string()));
-    }
-    if let Some(code) = isrc.map(str::trim).filter(|s| !s.is_empty()) {
-        qp.push(("isrc", code.to_string()));
-    }
-    let body = client
-        .get("https://lyrics-api.boidu.dev/lastwave/lyrics")
-        .query(&qp)
-        .header(USER_AGENT, LASTWAVE_UA)
-        .header(ACCEPT, "application/json, text/plain")
-        .send()
-        .await
-        .ok()?
-        .text()
-        .await
-        .ok()?;
-    if body.trim().is_empty() {
-        return None;
-    }
-    let payload = unwrap_better_payload(&body).unwrap_or_else(|| body.trim().to_string());
-    let lines = parse_better_document(&payload)?;
-    if lines.is_empty() || !lyrics_plausible_duration(&lines, duration_seconds) {
-        return None;
-    }
-    let word_synced = better_has_word_timing(&payload);
-    let plain_lyrics = lines
-        .iter()
-        .map(|l| l.text.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    Some(LyricsResult {
-        lines,
-        is_synced: true,
-        is_word_synced: word_synced,
-        plain_lyrics,
-        is_instrumental: false,
-        source: if word_synced {
-            "LastWave (Word-Sync)".to_string()
-        } else {
-            "LastWave (Line-Sync)".to_string()
-        },
     })
 }
 

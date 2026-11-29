@@ -1,14 +1,13 @@
 use std::collections::BTreeMap;
 
-use super::secrets;
+include!(concat!(env!("OUT_DIR"), "/addon_secret.rs"));
 
 /// Environment configuration.
 ///
-/// Secrets are baked in at build time as XOR-obfuscated byte arrays
-/// (`secrets.rs`), mirroring LastWave-native's `obfuscateSecret()` /
-/// `decodeSecretBytes` scheme with the same mask. They are decoded only in
-/// memory at runtime — every user of the app gets addon/lyrics access with no
-/// keys of their own, and no plaintext secret ships in the binary.
+/// The addon secret is injected at build time from `ADDON_CLIENT_SECRET`
+/// (or a local gitignored `.env`) as an XOR-obfuscated byte array in `OUT_DIR`
+/// and decoded only in memory at runtime — no secret is committed to the repo
+/// and no plaintext secret ships in the binary.
 ///
 /// Last.fm is BYOK: the user enters their own API key + secret
 /// (stored in Prefs) — no bundled Last.fm keys exist.
@@ -37,10 +36,10 @@ impl AppEnv {
     }
 
     /// Addon one-way-lock secret (HMAC-SHA256 request proofs). Baked in
-    /// like the other keys: never logged, never sent except as a keyed
-    /// proof. Empty = addon calls fail closed server-side (404).
+    /// at build time: never logged, never sent except as a keyed proof.
+    /// Empty = addon calls fail closed server-side (404).
     pub fn addon_client_secret() -> String {
-        Self::decode(secrets::K_ADDON_CLIENT_SECRET)
+        Self::decode(ADDON_CLIENT_SECRET_BYTES)
     }
 
     /// About-screen catalog list. Never includes URLs or keys.

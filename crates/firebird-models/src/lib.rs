@@ -14,6 +14,5 @@ pub mod output_path_status;
 pub mod pcm_format;
 pub mod player_state;
 pub mod podcast_models;
-pub mod secrets;
 pub mod shared_providers;
 pub mod stream_models;

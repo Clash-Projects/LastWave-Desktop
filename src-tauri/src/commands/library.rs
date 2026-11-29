@@ -2,20 +2,29 @@
 //! downloads, backup/restore, and artwork/snapshot caches.
 
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::path::Path;
+use std::pin::Pin;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 
+use crate::audio::playback_service::{LosslessResolveError, LosslessSourceBackend};
 use crate::commands::state::AppState;
+use crate::extractor::innertube_api::InnerTubeMusicApi;
+use crate::integrations::addons::addon_api::AddonApi;
+use crate::integrations::artwork::official_artwork_service::OfficialArtworkService;
+use crate::integrations::lyrics::lyrics_repository::LyricsRepository;
+use crate::models::lyrics_models::LyricsResult;
+use crate::models::stream_models::ResolvedStream;
 use crate::storage::app_database::{
     ExclusionEntry, LocalStatsSummary, RecentPlayEntry, SnapshotCacheStats,
 };
 use crate::storage::artwork_cache::ArtworkCache;
 use crate::storage::backup_repository::{BackupRead, BackupRepository};
 use crate::storage::download_manager::{
-    DownloadEntry, DownloadTrackRequest, NoopDownloadStreamResolver,
+    DownloadEntry, DownloadStreamResolver, DownloadTrackRequest,
 };
 use crate::storage::library_index::{
     group_library_albums, group_library_artists, merge_library_tracks, LibraryAlbum, LibraryArtist,
@@ -336,12 +345,121 @@ pub fn library_downloads_all(state: State<'_, AppState>) -> Vec<DownloadEntry> {
     state.downloads.all()
 }
 
+struct AppDownloadStreamResolver {
+    addons: Arc<AddonApi>,
+    tube: Arc<InnerTubeMusicApi>,
+    lyrics: Arc<LyricsRepository>,
+    artwork: Arc<OfficialArtworkService>,
+    app_handle: Option<AppHandle>,
+}
+
+impl DownloadStreamResolver for AppDownloadStreamResolver {
+    fn is_lossless_configured(&self) -> bool {
+        self.addons.is_configured()
+    }
+
+    fn resolve_lossless_stream<'a>(
+        &'a self,
+        title: &'a str,
+        artist: &'a str,
+        album: &'a str,
+        preferred_quality: i32,
+    ) -> Pin<Box<dyn Future<Output = Option<ResolvedStream>> + Send + 'a>> {
+        Box::pin(async move {
+            match self
+                .addons
+                .resolve_stream(title, artist, album, 0, preferred_quality as i64)
+                .await
+            {
+                Ok(stream) => stream,
+                Err(LosslessResolveError::Quota(msg)) => {
+                    if let Some(ref handle) = self.app_handle {
+                        let _ = handle.emit("addon:quota", msg);
+                    }
+                    None
+                }
+                Err(LosslessResolveError::Other(_)) => None,
+            }
+        })
+    }
+
+    fn match_best_video_id<'a>(
+        &'a self,
+        title: &'a str,
+        artist: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Option<String>> + Send + 'a>> {
+        Box::pin(async move {
+            self.tube
+                .find_best_match_or_null(title, artist, &HashSet::new())
+                .await
+                .map(|m| m.video_id)
+                .filter(|id| !id.is_empty())
+        })
+    }
+
+    fn match_best_effort_video_id<'a>(
+        &'a self,
+        title: &'a str,
+        artist: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Option<String>> + Send + 'a>> {
+        Box::pin(async move {
+            self.tube
+                .find_best_effort_match_or_null(title, artist, &HashSet::new())
+                .await
+                .map(|m| m.video_id)
+                .filter(|id| !id.is_empty())
+        })
+    }
+
+    fn resolve_youtube_download_stream<'a>(
+        &'a self,
+        video_id: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Option<ResolvedStream>> + Send + 'a>> {
+        Box::pin(async move { self.tube.resolve_download_stream(video_id).await })
+    }
+
+    fn resolve_lyrics<'a>(
+        &'a self,
+        title: &'a str,
+        artist: &'a str,
+        album: &'a str,
+    ) -> Pin<Box<dyn Future<Output = LyricsResult> + Send + 'a>> {
+        Box::pin(async move {
+            let exclude = HashSet::new();
+            self.lyrics
+                .get_lyrics(title, artist, album, None, false, true, None, "auto", &exclude)
+                .await
+        })
+    }
+
+    fn resolve_artwork_url<'a>(
+        &'a self,
+        title: &'a str,
+        artist: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Option<String>> + Send + 'a>> {
+        Box::pin(async move {
+            self.artwork
+                .resolve_official_artwork(title, artist, "")
+                .await
+                .map(|r| r.artwork_url)
+                .filter(|u| !u.is_empty())
+        })
+    }
+}
+
 #[tauri::command]
 pub async fn library_downloads_enqueue(
     state: State<'_, AppState>,
     args: DownloadEnqueueArgs,
 ) -> Result<(), String> {
     let downloads = Arc::clone(&state.downloads);
+    let resolver = AppDownloadStreamResolver {
+        addons: Arc::clone(&state.addons),
+        tube: Arc::clone(&state.tube),
+        lyrics: Arc::clone(&state.lyrics_repo),
+        artwork: Arc::clone(&state.official_artwork),
+        app_handle: state.app_handle(),
+    };
     let req = DownloadTrackRequest {
         title: args.title,
         artist: args.artist,
@@ -351,7 +469,6 @@ pub async fn library_downloads_enqueue(
         video_id: args.video_id,
     };
     tokio::spawn(async move {
-        let resolver = NoopDownloadStreamResolver;
         downloads.download_track(&resolver, req).await;
     });
     Ok(())

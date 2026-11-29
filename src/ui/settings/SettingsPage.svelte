@@ -153,10 +153,41 @@
   // Color picker dialogs (Accent vs Custom Theme Base)
   let colorPickerMode = $state<'accent' | 'base' | null>(null);
 
-  // Addon dialog state
+  // Addon dialog & live status state
+  type AddonStatusItem = {
+    url: string;
+    root: string;
+    hasToken: boolean;
+    reachable: boolean;
+    manifest?: { id: string; name: string; version: string; resources: string[] } | null;
+    quota?: { limit: number; used: number; remaining: number } | null;
+  };
   let addonDialog = $state<HTMLDialogElement | null>(null);
   let addonDraft = $state('');
   let addonError = $state('');
+  let addonChecking = $state(false);
+  let addonHasClientSecret = $state(true);
+  let addonStatusByUrl = $state<Record<string, AddonStatusItem>>({});
+
+  async function refreshAddonStatuses() {
+    if (!isTauriRuntime()) return;
+    const res = await ipcInvoke<{ hasClientSecret: boolean; items: AddonStatusItem[] }>(
+      'addons_status',
+    ).catch(() => null);
+    if (!res) return;
+    addonHasClientSecret = res.hasClientSecret;
+    const next: Record<string, AddonStatusItem> = {};
+    for (const item of res.items) {
+      next[item.url] = item;
+    }
+    addonStatusByUrl = next;
+  }
+
+  $effect(() => {
+    if (activeSection === 'sources') {
+      void refreshAddonStatuses();
+    }
+  });
 
   // About update check state
   let checkingUpdates = $state(false);
@@ -341,29 +372,55 @@
     settingsStore.saveStringPref('lw_disabled_addon_urls', JSON.stringify(disabled));
   }
 
-  function submitNewAddon() {
+  async function submitNewAddon() {
     const raw = addonDraft.trim();
-    if (!raw) return;
+    if (!raw || addonChecking) return;
     try {
       const parsed = new URL(raw);
       if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
         addonError = 'Expected https://host/a/<token>/ or https://host/.';
         return;
       }
-      const normalized = raw.endsWith('/') ? raw : `${raw}/`;
-      const next = [...settingsStore.addonUrls.filter((u) => u !== normalized), normalized];
-      persistAddonList(next);
-      persistDisabledAddons(settingsStore.disabledAddonUrls.filter((u) => u !== normalized));
-      if (!settingsStore.addonsEnabled) {
-        settingsStore.addonsEnabled = true;
-        settingsStore.saveBoolPref('lw_addons_enabled', true);
-      }
-      addonDraft = '';
-      addonError = '';
-      addonDialog?.close();
     } catch {
       addonError = 'Expected something like https://host/a/<token>/ or https://host/.';
+      return;
     }
+
+    let normalized = raw.endsWith('/') ? raw : `${raw}/`;
+    if (isTauriRuntime()) {
+      addonChecking = true;
+      addonError = '';
+      try {
+        const res = await ipcInvoke<{
+          root: string;
+          token: string;
+          manifest: { id: string; name: string; version: string; resources: string[] };
+        }>('addons_check_manifest', { url: raw });
+        if (res?.root) normalized = res.root;
+      } catch (err) {
+        addonError =
+          err instanceof Error
+            ? err.message
+            : typeof err === 'string'
+              ? err
+              : 'No usable addon answered there — revoked, offline, or wrong URL. Nothing was saved.';
+        return;
+      } finally {
+        addonChecking = false;
+      }
+    }
+
+    const next = [...settingsStore.addonUrls.filter((u) => u !== normalized), normalized];
+    persistAddonList(next);
+    persistDisabledAddons(settingsStore.disabledAddonUrls.filter((u) => u !== normalized));
+    if (!settingsStore.addonsEnabled) {
+      settingsStore.addonsEnabled = true;
+      settingsStore.saveBoolPref('lw_addons_enabled', true);
+    }
+    addonDraft = '';
+    addonError = '';
+    addonDialog?.close();
+    void refreshAddonStatuses();
   }
 
   async function checkForUpdates() {
@@ -1742,11 +1799,18 @@
           />
         </div>
 
+        {#if !addonHasClientSecret && Object.values(addonStatusByUrl).some((a) => a.hasToken)}
+          <p class="text-[12px] text-[var(--lw-warning)]">
+            This build has no addon app key — official addons may fail. Rebuild with ADDON_CLIENT_SECRET set.
+          </p>
+        {/if}
+
         {#if settingsStore.addonUrls.length > 0}
           <div class="space-y-2 pt-1">
             {#each settingsStore.addonUrls as url (url)}
               {@const enabled = !settingsStore.disabledAddonUrls.includes(url)}
               {@const effectiveOn = settingsStore.addonsEnabled && enabled}
+              {@const status = addonStatusByUrl[url]}
               {@const host = (() => {
                 try {
                   return new URL(url).host;
@@ -1754,16 +1818,22 @@
                   return url;
                 }
               })()}
+              {@const displayName = status?.manifest?.name || host}
+              {@const quotaText = status?.quota ? ` · ${status.quota.remaining}/${status.quota.limit} left` : ''}
               <div class="flex items-center gap-2.5 transition-opacity {effectiveOn ? 'opacity-100' : 'opacity-55'}">
                 <WaveIcon name="cloud" size={18} class="shrink-0 text-[var(--lw-text-secondary)]" />
                 <div class="min-w-0 flex-1">
-                  <div class="truncate text-[13.5px] font-semibold">{host}</div>
+                  <div class="truncate text-[13.5px] font-semibold">{displayName}</div>
                   <div class="truncate text-[12px] text-[var(--lw-text-secondary)]">
-                    {effectiveOn ? host : `${host} · off`}
+                    {!effectiveOn
+                      ? `${host} · off`
+                      : status && !status.reachable
+                        ? `${host} · unreachable`
+                        : `${host}${quotaText}`}
                   </div>
                 </div>
                 <Switch
-                  label={`Toggle addon ${host}`}
+                  label={`Toggle addon ${displayName}`}
                   disabled={!settingsStore.addonsEnabled}
                   checked={enabled}
                   onchange={(v) => {
@@ -1779,6 +1849,7 @@
                   onclick={() => {
                     persistAddonList(settingsStore.addonUrls.filter((u) => u !== url));
                     persistDisabledAddons(settingsStore.disabledAddonUrls.filter((u) => u !== url));
+                    void refreshAddonStatuses();
                   }}
                 >
                   Remove
@@ -2104,7 +2175,9 @@
     {/if}
     <div class="flex justify-end gap-2 pt-1">
       <Buttons variant="secondary" size="sm" onclick={() => addonDialog?.close()}>Cancel</Buttons>
-      <Buttons type="submit" variant="primary" size="sm" disabled={!addonDraft.trim()}>Add</Buttons>
+      <Buttons type="submit" variant="primary" size="sm" disabled={!addonDraft.trim() || addonChecking}>
+        {addonChecking ? 'Checking…' : 'Add'}
+      </Buttons>
     </div>
   </form>
 </dialog>

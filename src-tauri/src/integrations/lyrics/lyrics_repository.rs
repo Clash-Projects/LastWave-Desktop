@@ -28,10 +28,9 @@ use crate::storage::lyrics_snapshot::{
 };
 
 use super::lyrics_providers::{
-    fetch_better_lyrics, fetch_bini_lyrics, fetch_genius_lyrics, fetch_kugou,
-    fetch_lastwave_lyrics, fetch_lrc_red, fetch_lyrics_plus, fetch_megalobiz_lyrics,
-    fetch_musixmatch, fetch_portato_lyrics, fetch_unison_lyrics, lyrics_source_to_provider_id,
-    LyricsProviderId,
+    fetch_better_lyrics, fetch_bini_lyrics, fetch_genius_lyrics, fetch_kugou, fetch_lrc_red,
+    fetch_lyrics_plus, fetch_megalobiz_lyrics, fetch_musixmatch, fetch_portato_lyrics,
+    fetch_unison_lyrics, lyrics_source_to_provider_id, LyricsProviderId,
 };
 
 const DESKTOP_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
@@ -486,7 +485,7 @@ pub trait LyricsProviderFetcher: Send + Sync {
 const MAX_CACHE_ENTRIES: usize = 50;
 
 const RACE_WAVES: &[&[&str]] = &[
-    &["lastwave", "lrc_red", "apple_music", "lrclib"],
+    &["lrc_red", "apple_music", "lrclib"],
     &["better_lyrics", "lyrics_plus", "unison"],
     &["better_lyrics_portato", "bini_lyrics", "kugou"],
 ];
@@ -1032,10 +1031,6 @@ impl LyricsRepository {
         }
         let alb_opt = if album.is_empty() { None } else { Some(album) };
         match provider_id {
-            "lastwave" => {
-                fetch_lastwave_lyrics(&self.http, title, artist, alb_opt, duration_seconds, None)
-                    .await
-            }
             "lrc_red" => {
                 fetch_lrc_red(&self.http, title, artist, alb_opt, duration_seconds, None).await
             }

@@ -9,8 +9,11 @@ use serde_json::{Map, Value};
 use tauri::{LogicalSize, PhysicalPosition, PhysicalSize, Position, Size, State, WebviewWindow};
 
 use crate::audio::play_diag::PlayDiag;
+use crate::audio::playback_service::LosslessSourceBackend;
 use crate::commands::state::AppState;
+use crate::integrations::addons::addon_api::{AddonApi, AddonManifest, AddonQuota};
 use crate::integrations::scrobblers::extra_scrobblers::ExtraScrobbler;
+use crate::models::app_env::AppEnv;
 use crate::models::app_info::APP_VERSION;
 use crate::models::app_language::AppLanguage;
 use crate::storage::diagnostics_log::DiagnosticsLog;
@@ -26,6 +29,9 @@ pub fn prefs_get(state: State<'_, AppState>, key: String) -> Option<Value> {
 #[tauri::command]
 pub fn prefs_set_bool(state: State<'_, AppState>, key: String, value: bool) {
     state.prefs.set_bool(&key, value);
+    if key == "lw_addons_enabled" || key == "lw_prefer_lossless" {
+        state.addons.clear_stream_cache();
+    }
     if key == "lw_discord_rich_presence" {
         let discord = Arc::clone(&state.discord_presence);
         let snap = state.playback.snapshot();
@@ -42,6 +48,9 @@ pub fn prefs_set_bool(state: State<'_, AppState>, key: String, value: bool) {
 #[tauri::command]
 pub fn prefs_set_int(state: State<'_, AppState>, key: String, value: i64) {
     state.prefs.set_int(&key, value);
+    if key == "lw_lossless_quality" {
+        state.addons.clear_stream_cache();
+    }
 }
 
 #[tauri::command]
@@ -52,11 +61,17 @@ pub fn prefs_set_double(state: State<'_, AppState>, key: String, value: f64) {
 #[tauri::command]
 pub fn prefs_set_string(state: State<'_, AppState>, key: String, value: String) {
     state.prefs.set_string(&key, &value);
+    if key == "lw_addon_urls" || key == "lw_disabled_addon_urls" {
+        state.addons.clear_stream_cache();
+    }
 }
 
 #[tauri::command]
 pub fn prefs_set_string_list(state: State<'_, AppState>, key: String, value: Vec<String>) {
     state.prefs.set_string_list(&key, &value);
+    if key == "lw_addon_urls" || key == "lw_disabled_addon_urls" {
+        state.addons.clear_stream_cache();
+    }
 }
 
 #[tauri::command]
@@ -555,4 +570,87 @@ pub fn window_set_mini_mode(
     }
 
     Ok(())
+}
+
+// Addons
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddonCheckResult {
+    pub root: String,
+    pub token: String,
+    pub manifest: AddonManifest,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddonStatusItem {
+    pub url: String,
+    pub root: String,
+    pub has_token: bool,
+    pub reachable: bool,
+    pub manifest: Option<AddonManifest>,
+    pub quota: Option<AddonQuota>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddonsStatusResponse {
+    pub has_client_secret: bool,
+    pub items: Vec<AddonStatusItem>,
+}
+
+#[tauri::command]
+pub async fn addons_check_manifest(
+    state: State<'_, AppState>,
+    url: String,
+) -> Result<AddonCheckResult, String> {
+    let parsed = AddonApi::parse_addon_url(&url)
+        .ok_or_else(|| "Expected something like https://host/a/<token>/ or https://host/.".to_string())?;
+    let manifest = state
+        .addons
+        .manifest_for(&parsed.root)
+        .await
+        .map_err(|_| "No usable addon answered there — revoked, offline, or wrong URL. Nothing was saved.".to_string())?;
+    Ok(AddonCheckResult {
+        root: parsed.root,
+        token: parsed.token,
+        manifest,
+    })
+}
+
+#[tauri::command]
+pub async fn addons_status(state: State<'_, AppState>) -> Result<AddonsStatusResponse, String> {
+    let urls = state.prefs.addon_urls();
+    let quotas = state.addons.quota_snapshot();
+    let has_client_secret = !AppEnv::addon_client_secret().is_empty();
+
+    let mut items = Vec::with_capacity(urls.len());
+    for raw in urls {
+        let parsed = AddonApi::parse_addon_url(&raw);
+        let root = parsed
+            .as_ref()
+            .map(|p| p.root.clone())
+            .unwrap_or_else(|| raw.clone());
+        let has_token = !AddonApi::token_of_root(&root).is_empty();
+        let manifest = if parsed.is_some() {
+            state.addons.manifest_for(&root).await.ok()
+        } else {
+            None
+        };
+        let quota = quotas.get(&root).copied();
+        items.push(AddonStatusItem {
+            url: raw,
+            root,
+            has_token,
+            reachable: manifest.is_some(),
+            manifest,
+            quota,
+        });
+    }
+
+    Ok(AddonsStatusResponse {
+        has_client_secret,
+        items,
+    })
 }

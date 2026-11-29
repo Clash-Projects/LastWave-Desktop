@@ -1,5 +1,6 @@
 // OS & external integrations (SMTC/MPRIS, Discord RPC, Jam, etc.).
 
+pub mod addons;
 pub mod artwork;
 pub mod deep_link;
 pub mod feed;

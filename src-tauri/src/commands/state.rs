@@ -10,7 +10,7 @@ use tauri::{AppHandle, Emitter};
 use crate::audio::equalizer_controller::EqualizerController;
 use crate::audio::output_controller::AudioOutputController;
 use crate::audio::playback_service::{
-    NoopLosslessBackend, PlaybackService, PrefsHandle, SessionStore,
+    AddonQuotaNoticeFn, PlaybackService, PrefsHandle, SessionStore,
 };
 use crate::audio::spectrum_stream::SpectrumStreamController;
 use crate::extractor::http_client::HttpClientFactory;
@@ -18,6 +18,7 @@ use crate::extractor::innertube_api::InnerTubeMusicApi;
 use crate::extractor::potoken_engine::PoTokenEngine;
 use crate::extractor::yt_library_sync::YtLibrarySync;
 use crate::extractor::yt_session_keeper::YtSessionKeeper;
+use crate::integrations::addons::addon_api::AddonApi;
 use crate::integrations::artwork::animated_artwork_service::AnimatedArtworkService;
 use crate::integrations::artwork::official_artwork_service::OfficialArtworkService;
 use crate::integrations::feed::feed_repository::{FeedHooks, FeedRepository};
@@ -54,6 +55,7 @@ pub struct AppState {
     pub secure: Arc<SecureStore>,
     pub po_tokens: Arc<PoTokenEngine>,
     pub tube: Arc<InnerTubeMusicApi>,
+    pub addons: Arc<AddonApi>,
     pub session_keeper: Arc<YtSessionKeeper>,
     pub rate_guard: Arc<LastFmRateGuard>,
     pub lastfm_api: Arc<LastFmApiService>,
@@ -82,7 +84,7 @@ pub struct AppState {
     pub playback: Arc<PlaybackService>,
     pub spectrum: Arc<SpectrumStreamController>,
     pub jam_sync: Arc<JamSyncBridge>,
-    app_handle: Mutex<Option<AppHandle>>,
+    app_handle: Arc<Mutex<Option<AppHandle>>>,
 }
 
 impl AppState {
@@ -231,17 +233,28 @@ impl AppState {
         let discord_presence = DiscordPresenceService::new(Arc::clone(&prefs));
         let update_service = Arc::new(UpdateService::new());
 
+        let addons = Arc::new(AddonApi::new(http.clone(), Arc::clone(&prefs)));
+        let app_handle_slot: Arc<Mutex<Option<AppHandle>>> = Arc::new(Mutex::new(None));
+        let quota_handle = Arc::clone(&app_handle_slot);
+        let on_addon_quota: AddonQuotaNoticeFn = Arc::new(move |msg: &str| {
+            if let Ok(guard) = quota_handle.lock() {
+                if let Some(ref handle) = *guard {
+                    let _ = handle.emit("addon:quota", msg.to_string());
+                }
+            }
+        });
+
         let equalizer = Arc::new(EqualizerController::new(Arc::clone(&prefs)));
         let audio_output = Arc::new(AudioOutputController::new(Arc::clone(&prefs)));
         let playback = PlaybackService::new(
             Arc::clone(&tube),
-            Arc::new(NoopLosslessBackend),
+            Arc::clone(&addons) as Arc<dyn crate::audio::playback_service::LosslessSourceBackend>,
             Arc::clone(&scrobbler),
             Arc::clone(&downloads),
             PrefsHandle::new(Arc::clone(&prefs)),
             SessionStore::new(Arc::clone(&db)),
             Arc::clone(&official_artwork),
-            None,
+            Some(on_addon_quota),
         );
         let spectrum = Arc::new(SpectrumStreamController::new());
         {
@@ -263,6 +276,7 @@ impl AppState {
             secure,
             po_tokens,
             tube,
+            addons,
             session_keeper,
             rate_guard,
             lastfm_api,
@@ -291,7 +305,7 @@ impl AppState {
             playback,
             spectrum,
             jam_sync,
-            app_handle: Mutex::new(None),
+            app_handle: app_handle_slot,
         }
     }
 

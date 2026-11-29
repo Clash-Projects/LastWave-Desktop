@@ -736,6 +736,8 @@ pub fn run() {
             commands::settings::diagnostics_open_log_folder,
             commands::settings::dialog_pick_folder,
             commands::settings::window_set_mini_mode,
+            commands::settings::addons_check_manifest,
+            commands::settings::addons_status,
             // commands::extractor
             commands::extractor::yt_search_songs,
             commands::extractor::yt_search_mixed,

@@ -118,6 +118,7 @@
     let disconnectPlayer: (() => void) | undefined;
     let unlistenYt: (() => void) | undefined;
     let unlistenSync: (() => void) | undefined;
+    let unlistenQuota: (() => void) | undefined;
 
     playerStore.connectBackend().then((fn) => {
       disconnectPlayer = fn;
@@ -159,6 +160,18 @@
       }).then((fn) => {
         unlistenSync = fn ?? undefined;
       });
+      void ipcListen<string>('addon:quota', (msg) => {
+        featuresStore.showToast(
+          {
+            title: 'Addon quota reached',
+            subtitle: msg || 'Daily addon quota reached — falling back to YouTube.',
+            severity: 'warning',
+          },
+          6500,
+        );
+      }).then((fn) => {
+        unlistenQuota = fn ?? undefined;
+      });
     }
 
     const detachKeys = attachWaveHotkeys();
@@ -167,6 +180,7 @@
       disconnectPlayer?.();
       unlistenYt?.();
       unlistenSync?.();
+      unlistenQuota?.();
       detachKeys();
       detachLife();
     };
