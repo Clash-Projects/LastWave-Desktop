@@ -97,6 +97,7 @@
 <WaveHaze
   level={embedded ? 'l1' : 'l2'}
   enableBlur={!embedded}
+  panel={!embedded}
   dataLw="equalizer-panel"
   class={embedded
     ? 'flex w-full flex-col rounded-[14px] border border-[var(--lw-outline-soft)] bg-[var(--lw-surface)]'

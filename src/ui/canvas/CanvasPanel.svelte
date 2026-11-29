@@ -11,6 +11,7 @@
 
 <WaveHaze
   level="l2"
+  panel
   dataLw="canvas-panel"
   class="flex h-full w-[min(360px,100vw)] shrink-0 flex-col border-l border-[var(--lw-divider)] bg-[var(--lw-panel-translucent)] p-4 shadow-[var(--lw-shadow-panel)]"
 >
