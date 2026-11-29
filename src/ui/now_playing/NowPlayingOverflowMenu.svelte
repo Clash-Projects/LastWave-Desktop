@@ -563,6 +563,21 @@
       <button
         type="button"
         onpointerenter={scheduleCloseSubmenu}
+        onclick={() => {
+          const next = !settingsStore.canvasEnabled;
+          settingsStore.canvasEnabled = next;
+          settingsStore.saveBoolPref('lw_canvas_enabled', next);
+        }}
+        class="lw-menu-row"
+      >
+        <WaveIcon name="sparkles" size={15} class={settingsStore.canvasEnabled ? 'text-[var(--lw-accent)]' : 'text-[var(--lw-text-secondary)]'} />
+        <span class="min-w-0 flex-1 truncate font-medium">Animated artwork</span>
+        <span class="text-[12px] {settingsStore.canvasEnabled ? 'font-semibold text-[var(--lw-accent)]' : 'text-[var(--lw-text-tertiary)]'}">{settingsStore.canvasEnabled ? 'On' : 'Off'}</span>
+      </button>
+
+      <button
+        type="button"
+        onpointerenter={scheduleCloseSubmenu}
         onclick={() => immersiveState.toggleImmersive()}
         class="lw-menu-row"
       >

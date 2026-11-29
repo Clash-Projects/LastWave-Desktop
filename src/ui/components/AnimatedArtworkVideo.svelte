@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
+  import { settingsStore } from '$src/state/settings.svelte';
   import Artwork from './Artwork.svelte';
 
   interface Props {
@@ -16,7 +18,27 @@
   let { posterUrl, title, artist, album, videoUrls = [], size, radius = 12, class: className = '', onArtworkLoad }: Props = $props();
   let failedUrls = $state<string[]>([]);
   let playingUrl = $state('');
-  let activeUrl = $derived(videoUrls.find((url) => !failedUrls.includes(url)));
+  let docHidden = $state(typeof document !== 'undefined' ? document.hidden : false);
+  let videoEnabled = $derived(settingsStore.canvasEnabled && !settingsStore.performanceMode && !docHidden);
+  let activeUrl = $derived(videoEnabled ? videoUrls.find((url) => !failedUrls.includes(url)) : undefined);
+
+  onMount(() => {
+    const onVisibility = () => {
+      docHidden = document.hidden;
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  });
+
+  function releaseVideo(node: HTMLVideoElement) {
+    return {
+      destroy() {
+        node.pause();
+        node.removeAttribute('src');
+        node.load();
+      },
+    };
+  }
 </script>
 
 <div
@@ -42,6 +64,7 @@
   {#if activeUrl}
     {#key activeUrl}
       <video
+        use:releaseVideo
         src={activeUrl}
         autoplay
         loop

@@ -44,8 +44,13 @@
   let effectiveLyricsVisible = $derived(lyricsVisible && !lyricsMissing);
   let effectiveFocusMode = $derived(focusMode && !lyricsMissing);
 
+  let animatedArtworkAllowed = $derived(settingsStore.canvasEnabled && !settingsStore.performanceMode);
+
   $effect(() => {
-    if (!track) return;
+    if (!track || !animatedArtworkAllowed) {
+      albumMotion = null;
+      return;
+    }
     const { id, title, artist, album } = track;
     let current = true;
     void ipcInvoke<{ url: string; fallbackUrl?: string | null }>('artwork_lookup_animated', {
@@ -59,7 +64,15 @@
   });
 
   $effect(() => {
-    if (!track || settingsStore.nowPlayingStyle !== 'fullBleed') return;
+    if (
+      !track ||
+      !animatedArtworkAllowed ||
+      !settingsStore.spotifyCanvasEnabled ||
+      settingsStore.nowPlayingStyle !== 'fullBleed'
+    ) {
+      spotifyMotion = null;
+      return;
+    }
     const { id, title, artist, album, durationSec } = track;
     let current = true;
     void ipcInvoke<{ clip?: { url: string } | null }>('spotify_canvas', {
