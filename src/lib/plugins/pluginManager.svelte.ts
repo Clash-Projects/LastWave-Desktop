@@ -935,9 +935,22 @@ class PluginManager {
       });
       if (!manifest) throw new Error('Invalid local manifest.json');
 
+      let scriptCode: string | undefined;
+      if (manifest.script) {
+        const scriptName = manifest.script.replace(/^\.\//, '').toLowerCase();
+        const scriptFile =
+          byName.get(scriptName) ??
+          byName.get(scriptName.split('/').pop() || '');
+        if (scriptFile) {
+          scriptCode = await scriptFile.text();
+        }
+      }
+
       await this.installPlugin(
         manifest,
-        manifest.type === 'widget' ? { sourceCode: content } : { cssCode: content }
+        manifest.type === 'widget'
+          ? { sourceCode: content, scriptCode }
+          : { cssCode: content, scriptCode }
       );
       featuresStore.showToast({
         title: `Installed ${manifest.name}`,

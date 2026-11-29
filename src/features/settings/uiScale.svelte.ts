@@ -6,3 +6,14 @@ export function setUiScale(scale: number) {
   settingsStore.uiScale = Math.max(0.75, Math.min(1.5, Math.round(scale * 100) / 100));
   document.documentElement.style.setProperty('--lw-ui-scale', String(settingsStore.uiScale));
 }
+
+export function stepUiScale(delta: 1 | -1) {
+  const cur = settingsStore.uiScale;
+  if (delta > 0) {
+    const next = UI_SCALE_OPTIONS.find((v) => v > cur + 0.001);
+    if (next !== undefined) setUiScale(next);
+  } else {
+    const next = [...UI_SCALE_OPTIONS].reverse().find((v) => v < cur - 0.001);
+    if (next !== undefined) setUiScale(next);
+  }
+}

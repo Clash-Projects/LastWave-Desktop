@@ -1,5 +1,6 @@
 import { router } from '$src/app/router.svelte';
 import { windowState } from '$src/app/window.svelte';
+import { setUiScale, stepUiScale } from '$src/features/settings/uiScale.svelte';
 import { playerStore } from '$src/state/player.svelte';
 
 export function attachWaveHotkeys(): () => void {
@@ -26,6 +27,24 @@ export function attachWaveHotkeys(): () => void {
         router.navigate('/search');
       }
       return;
+    }
+
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+      if (e.key === '+' || e.key === '=' || e.code === 'Equal' || e.code === 'NumpadAdd') {
+        e.preventDefault();
+        stepUiScale(1);
+        return;
+      }
+      if (e.key === '-' || e.key === '_' || e.code === 'Minus' || e.code === 'NumpadSubtract') {
+        e.preventDefault();
+        stepUiScale(-1);
+        return;
+      }
+      if (e.key === '0' || e.code === 'Digit0' || e.code === 'Numpad0') {
+        e.preventDefault();
+        setUiScale(1.0);
+        return;
+      }
     }
 
     if (isInput) return;
