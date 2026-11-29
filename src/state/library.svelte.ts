@@ -549,6 +549,18 @@ class LibraryStore {
     this.saveSearchHistory();
   }
 
+  async recordSearchQuery(query: string) {
+    const q = query.trim();
+    if (!q) return;
+    await this.loadSearchHistory();
+    const key = `query:${q.toLowerCase()}`;
+    this.searchHistory = [
+      { kind: 'query' as const, key, query: q },
+      ...this.searchHistory.filter((entry) => entry.key !== key),
+    ].slice(0, SEARCH_HISTORY_LIMIT);
+    this.saveSearchHistory();
+  }
+
   async removeSearchHistory(entry: SearchHistoryEntry) {
     await this.loadSearchHistory();
     this.searchHistory = this.searchHistory.filter((item) => item.key !== entry.key);

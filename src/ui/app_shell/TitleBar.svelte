@@ -1,6 +1,7 @@
 <script lang="ts">
   import { dismissDialogOnBackdrop, dismissFlyout } from '$src/app/accessibility';
   import { router } from '$src/app/router.svelte';
+  import { untrack } from 'svelte';
   import { windowState } from '$src/app/window.svelte';
   import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
   import { libraryStore } from '$src/state/library.svelte';
@@ -11,7 +12,7 @@
   import Input from '$src/ui/components/Input.svelte';
   import { contextMenu } from '$src/ui/components/contextMenuState.svelte';
   import { waveTooltip } from '$src/ui/components/tooltip';
-  import { exactArtist, fetchSearchResults, openSearchResult, rememberSearchResults, searchMatches, searchResultDetails, type SearchResults } from '$src/ui/search/searchResults';
+  import { fetchSearchResults, openSearchResult, rememberSearchResults, searchMatches, searchResultDetails, type SearchResults } from '$src/ui/search/searchResults';
   import WaveHaze from '$src/ui/theme/WaveHaze.svelte';
   import BrandIcon from '$src/ui/theme/BrandIcon.svelte';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
@@ -53,6 +54,13 @@
     pendingSearch = { query, promise };
     return promise;
   }
+
+  // Keep the box showing the query of the results page (genre tiles and history open it too).
+  $effect(() => {
+    if (!router.matches('/search')) return;
+    const routed = decodeURIComponent(router.segment(1));
+    if (routed && routed !== untrack(() => searchQuery.trim())) searchQuery = routed;
+  });
 
   $effect(() => {
     const query = searchQuery.trim();
@@ -162,27 +170,17 @@
     contextMenu.showForTrack(event, track);
   }
 
-  async function submitSearch(event: SubmitEvent) {
+  function submitSearch(event: SubmitEvent) {
     event.preventDefault();
     const selected = searchFocused && searchHits.find((hit) => hit.key === selectedKey);
     if (selected) {
       selected.onSelect();
       return;
     }
-
+    // Enter always shows the results page (like YouTube Music); it never jumps to an artist.
     const query = searchQuery.trim();
-    if (query && isTauriRuntime() && remoteSearch?.query !== query) {
-      const revision = ++submitRevision;
-      const path = router.path;
-      await requestSearch(query);
-      if (revision !== submitRevision || !searchFocused || query !== searchQuery.trim() || path !== router.path) return;
-    }
-
-    const artist = exactArtist(matches);
-    if (artist) {
-      closeSearch();
-      openSearchResult({ kind: 'artist', item: artist }, query);
-    } else openSearch(query);
+    if (query) void libraryStore.recordSearchQuery(query);
+    openSearch(query);
   }
 
   function onSearchKeyDown(event: KeyboardEvent) {

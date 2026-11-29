@@ -1,15 +1,29 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { router } from '$src/app/router.svelte';
   import { isTauriRuntime } from '$src/lib/ipc';
   import { libraryStore } from '$src/state/library.svelte';
+  import type { Track } from '$src/state/types';
   import Artwork from '$src/ui/components/Artwork.svelte';
   import Buttons from '$src/ui/components/Buttons.svelte';
+  import { contextMenu } from '$src/ui/components/contextMenuState.svelte';
   import DesktopTable from '$src/ui/components/DesktopTable.svelte';
-  import Input from '$src/ui/components/Input.svelte';
   import Shelf from '$src/ui/components/Shelf.svelte';
   import States from '$src/ui/components/States.svelte';
+  import { goArtist, goPlaylist } from '$src/ui/navigation/waveNav';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
-  import { exactArtist, fetchSearchResults, openSearchResult, rememberSearchResults, searchMatches, searchResultDetails, type SearchResults } from './searchResults';
+  import {
+    fetchPlaylistResults,
+    fetchSearchResults,
+    fetchTopResult,
+    openSearchResult,
+    rememberSearchResults,
+    searchMatches,
+    searchResultDetails,
+    topResultEntity,
+    type PlaylistResult,
+    type SearchResults,
+    type TopResult,
+  } from './searchResults';
 
   const BROWSE_CATEGORIES = [
     { name: 'Hip-Hop/Rap', tint: '#C45C1A', query: 'hip hop' },
@@ -29,67 +43,184 @@
     { name: 'Workout', tint: '#C43A3A', query: 'workout' },
   ];
 
+  type Filter = 'all' | 'songs' | 'albums' | 'artists' | 'playlists';
+  const FILTERS: ReadonlyArray<{ id: Filter; label: string }> = [
+    { id: 'all', label: 'All' },
+    { id: 'songs', label: 'Songs' },
+    { id: 'albums', label: 'Albums' },
+    { id: 'artists', label: 'Artists' },
+    { id: 'playlists', label: 'Playlists' },
+  ];
+
+  // The title-bar search box drives this page through the route (/search/<query>), like YT Music.
   let { initialQuery = '' }: { initialQuery?: string } = $props();
-  let query = $state(untrack(() => initialQuery));
-  let filter = $state<'all' | 'tracks' | 'albums' | 'artists'>('all');
+  let query = $derived(initialQuery);
+
+  function searchFor(text: string) {
+    const t = text.trim();
+    if (t) void libraryStore.recordSearchQuery(t);
+    router.navigate(t ? `/search/${encodeURIComponent(t)}` : '/search');
+  }
+  let filter = $state<Filter>('all');
+
+  interface RemoteResults {
+    query: string;
+    results: SearchResults;
+    top: TopResult | null;
+    playlists: PlaylistResult[];
+  }
+  // The last finished search stays on screen while a new one loads, so results never flash away.
+  let remote = $state<RemoteResults | null>(null);
   let searching = $state(false);
-  let remoteSearch = $state<{ query: string; results: SearchResults } | null>(null);
 
   let q = $derived(query.trim());
-  let matches = $derived(searchMatches(q, remoteSearch?.query === q ? remoteSearch.results : undefined));
-  let tracks = $derived(matches.flatMap((match) => match.kind === 'track' ? [match.item] : []));
-  let albums = $derived(matches.flatMap((match) => match.kind === 'album' ? [match.item] : []));
-  let artists = $derived(matches.flatMap((match) => match.kind === 'artist' ? [match.item] : []));
-  let sectionOrder = $derived(Array.from(new Set(matches.map((match) => match.kind))));
 
   $effect(() => {
     const trimmed = q;
-    searching = Boolean(trimmed && isTauriRuntime());
-    if (!trimmed || !isTauriRuntime()) return;
+    if (!trimmed || !isTauriRuntime()) {
+      searching = false;
+      return;
+    }
+    if (remote?.query === trimmed) return;
+    searching = true;
     let current = true;
     const timer = setTimeout(async () => {
-      const results = await fetchSearchResults(trimmed, { tracks: 25, albums: 12, artists: 12 });
+      const [results, top, playlists] = await Promise.all([
+        fetchSearchResults(trimmed, { tracks: 40, albums: 20, artists: 20 }),
+        fetchTopResult(trimmed).catch(() => null),
+        fetchPlaylistResults(trimmed, 20).catch(() => []),
+      ]);
       if (!current) return;
       rememberSearchResults(results);
-      remoteSearch = { query: trimmed, results };
+      remote = { query: trimmed, results, top, playlists };
       searching = false;
-    }, 280);
+    }, 260);
     return () => {
       current = false;
       clearTimeout(timer);
     };
   });
 
-  function submitSearch(e: SubmitEvent) {
-    e.preventDefault();
-    if (filter === 'all' || filter === 'artists') {
-      const artist = exactArtist(matches);
-      if (artist) openSearchResult({ kind: 'artist', item: artist }, q);
+  // Online results first; the local library fills in when offline or before the first response.
+  let shown = $derived.by<RemoteResults>(() => {
+    if (remote && (remote.query === q || searching)) return remote;
+    const local = searchMatches(q);
+    return {
+      query: q,
+      results: {
+        tracks: local.flatMap((m) => (m.kind === 'track' ? [m.item] : [])),
+        albums: local.flatMap((m) => (m.kind === 'album' ? [m.item] : [])),
+        artists: local.flatMap((m) => (m.kind === 'artist' ? [m.item] : [])),
+      },
+      top: null,
+      playlists: [],
+    };
+  });
+
+  let tracks = $derived(shown.results.tracks);
+  let albums = $derived(shown.results.albums);
+  let artists = $derived(shown.results.artists);
+  let playlists = $derived(shown.playlists);
+  let top = $derived(shown.top);
+  let topEntity = $derived(top ? topResultEntity(top, shown.results) : null);
+  let stale = $derived(searching && shown.query !== q);
+  let empty = $derived(!top && tracks.length + albums.length + artists.length + playlists.length === 0);
+
+  /** Songs beside the top result: skip the top song itself so nothing repeats. */
+  let sideSongs = $derived(tracks.filter((t) => !(top?.videoId && t.videoId === top.videoId)).slice(0, 4));
+
+  function openTop() {
+    if (!top) return;
+    if (top.kind === 'playlist') {
+      goPlaylist(top.playlistId || top.browseId, 'youtube');
+      return;
     }
+    if (topEntity) openSearchResult(topEntity, q);
   }
+
+  function playSong(track: Track, list?: Track[]) {
+    openSearchResult({ kind: 'track', item: track }, q, list);
+  }
+
+  function formatDuration(sec: number) {
+    if (!sec) return '';
+    const m = Math.floor(sec / 60);
+    return `${m}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+  }
+
+  const topPrimaryLabel: Record<TopResult['kind'], string> = {
+    artist: 'View artist',
+    album: 'Open album',
+    playlist: 'Open playlist',
+    song: 'Play',
+    video: 'Play',
+  };
 </script>
 
+{#snippet seeAll(target: Filter, count: number)}
+  {#if count > 0}
+    <button type="button" class="cursor-pointer text-[12px] font-semibold text-[var(--lw-text-secondary)] hover:text-[var(--lw-text-primary)]" onclick={() => (filter = target)}>
+      Show all
+    </button>
+  {/if}
+{/snippet}
+
+{#snippet albumGrid(limit: number)}
+  <div class="result-grid">
+    {#each albums.slice(0, limit) as album (album.id)}
+      <button type="button" onclick={() => openSearchResult({ kind: 'album', item: album }, q)} class="cursor-pointer rounded-[12px] p-1.5 text-left transition-colors hover:bg-[var(--lw-wash-hover)]">
+        <Artwork src={album.artworkUrl} label={album.title} artist={album.artist} kind="album" radius={10} class="aspect-square w-full" />
+        <div class="mt-2 truncate text-[13px] font-semibold">{album.title}</div>
+        <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">{album.artist || 'Album'}</div>
+      </button>
+    {/each}
+  </div>
+{/snippet}
+
+{#snippet artistGrid(limit: number)}
+  <div class="result-grid">
+    {#each artists.slice(0, limit) as artist (artist.id)}
+      <button type="button" onclick={() => openSearchResult({ kind: 'artist', item: artist }, q)} class="cursor-pointer rounded-[12px] p-2 text-center transition-colors hover:bg-[var(--lw-wash-hover)]">
+        <Artwork src={artist.artworkUrl} label={artist.name} kind="artist" circle class="mx-auto aspect-square w-full max-w-[150px]" />
+        <div class="mt-2 truncate text-[13px] font-semibold">{artist.name}</div>
+        <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">{artist.monthlyListeners || 'Artist'}</div>
+      </button>
+    {/each}
+  </div>
+{/snippet}
+
+{#snippet playlistGrid(limit: number)}
+  <div class="result-grid">
+    {#each playlists.slice(0, limit) as pl (pl.id)}
+      <button type="button" onclick={() => goPlaylist(pl.id, 'youtube')} class="cursor-pointer rounded-[12px] p-1.5 text-left transition-colors hover:bg-[var(--lw-wash-hover)]">
+        <Artwork src={pl.artworkUrl} label={pl.title} kind="album" radius={10} class="aspect-square w-full" />
+        <div class="mt-2 truncate text-[13px] font-semibold">{pl.title}</div>
+        <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">{[pl.author, pl.trackCountText].filter(Boolean).join(' • ') || 'Playlist'}</div>
+      </button>
+    {/each}
+  </div>
+{/snippet}
+
 <div class="mx-auto w-full max-w-[1440px] space-y-6 px-6 py-6 pb-12 md:px-8">
-  <h1 class="text-[22px] font-bold tracking-[-0.4px] leading-tight text-[var(--lw-text-primary)]">Search</h1>
-  <form onsubmit={submitSearch} class="flex flex-wrap items-center gap-3">
-    <div class="w-full max-w-[460px]">
-      <Input type="search" bind:value={query} ariaLabel="Search songs, albums, and artists" placeholder="Search songs, albums, artists…" autofocus />
+  {#if q}
+    <div class="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Result type">
+      {#each FILTERS as f (f.id)}
+        <Buttons variant="chip" size="sm" active={filter === f.id} onclick={() => (filter = f.id)}>{f.label}</Buttons>
+      {/each}
+      {#if searching}
+        <span class="ml-2 flex items-center gap-1.5 text-[12px] text-[var(--lw-text-tertiary)]" role="status">
+          <WaveIcon name="refresh" size={13} class="animate-spin" /> Searching
+        </span>
+      {/if}
     </div>
-    {#if q}
-      <div class="flex items-center gap-1.5">
-        {#each (['all', 'tracks', 'albums', 'artists'] as const) as tab (tab)}
-          <Buttons variant="chip" size="sm" active={filter === tab} onclick={() => (filter = tab)}>
-            {tab[0].toUpperCase() + tab.slice(1)}
-          </Buttons>
-        {/each}
-      </div>
-    {/if}
-  </form>
+  {:else}
+    <h1 class="text-[22px] font-bold tracking-[-0.4px] leading-tight">Search</h1>
+  {/if}
 
   {#if !q}
     {#if libraryStore.searchHistory.length > 0}
-      <Shelf title="Recently Searched" actionLabel="Clear" onAction={() => libraryStore.clearSearchHistory()}>
-        <ul aria-label="Recently searched" class="recent-search-grid">
+      <Shelf title="Recent searches" actionLabel="Clear" onAction={() => libraryStore.clearSearchHistory()}>
+        <ul aria-label="Recent searches" class="recent-search-grid">
           {#each libraryStore.searchHistory as entry (entry.key)}
             {@const detail = entry.kind === 'query' ? { label: entry.query, sub: 'Search', art: '' } : searchResultDetails(entry)}
             <li class="recent-search-row">
@@ -97,7 +228,7 @@
                 type="button"
                 class="recent-search-open"
                 title={detail.label}
-                onclick={() => entry.kind === 'query' ? (query = entry.query) : openSearchResult(entry)}
+                onclick={() => (entry.kind === 'query' ? searchFor(entry.query) : openSearchResult(entry))}
               >
                 {#if entry.kind === 'query'}
                   <span class="recent-search-query-icon"><WaveIcon name="history" size={17} /></span>
@@ -126,63 +257,198 @@
     <Shelf title="Browse genres & moods">
       <div class="genre-grid">
         {#each BROWSE_CATEGORIES as cat (cat.name)}
-          <button
-            type="button"
-            onclick={() => (query = cat.query)}
-            class="genre-tile"
-            style:--genre-tint={cat.tint}
-          >
+          <button type="button" onclick={() => searchFor(cat.query)} class="genre-tile" style:--genre-tint={cat.tint}>
             <span class="relative z-10">{cat.name}</span>
             <span class="genre-cue"><WaveIcon name="arrowRight" size={15} /></span>
           </button>
         {/each}
       </div>
     </Shelf>
-  {:else if searching && tracks.length === 0 && albums.length === 0 && artists.length === 0}
-    <div class="space-y-2 text-[13px] text-[var(--lw-text-secondary)]" role="status">
-      <p>Searching YouTube Music for “{query}”…</p>
-      {#each Array(3) as _}
-        <div class="lw-skeleton h-10 rounded-[9px]" aria-hidden="true"></div>
-      {/each}
+  {:else if searching && empty}
+    <div class="grid gap-5 lg:grid-cols-[minmax(0,420px)_1fr]" role="status" aria-label={`Searching for ${q}`}>
+      <div class="lw-skeleton h-[200px] rounded-[16px]"></div>
+      <div class="space-y-2">
+        {#each Array(4) as _, i (i)}<div class="lw-skeleton h-[52px] rounded-[10px]"></div>{/each}
+      </div>
     </div>
-  {:else if tracks.length === 0 && albums.length === 0 && artists.length === 0}
-    <States icon="search" title="No matches found" description={`No results for "${query}". Try another track or artist name.`} />
+  {:else if empty}
+    <States icon="search" title="No results" description={`Nothing found for “${q}”. Check the spelling or try fewer words.`} />
   {:else}
-    {#each sectionOrder as kind (kind)}
-      {#if kind === 'track' && (filter === 'all' || filter === 'tracks')}
-        <Shelf title="Songs">
-          <DesktopTable {tracks} showQuality={false} onPlay={(track, list) => openSearchResult({ kind: 'track', item: track }, q, list)} />
-        </Shelf>
-      {:else if kind === 'album' && (filter === 'all' || filter === 'albums')}
-        <Shelf title="Albums">
-          <div class="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">
-            {#each albums as album (album.id)}
-              <button type="button" onclick={() => openSearchResult({ kind: 'album', item: album }, q)} class="cursor-pointer rounded-[12px] p-1.5 text-left transition-colors hover:bg-[var(--lw-wash-hover)]">
-                <Artwork src={album.artworkUrl} label={album.title} artist={album.artist} kind="album" radius={10} class="aspect-square w-full" />
-                <div class="mt-2 truncate text-[13px] font-semibold">{album.title}</div>
-                <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">{album.artist}</div>
-              </button>
-            {/each}
+    <div class="space-y-7 transition-opacity" class:opacity-60={stale}>
+      {#if filter === 'all'}
+        {#if top || sideSongs.length}
+          <div class="grid gap-5 lg:grid-cols-[minmax(0,440px)_1fr]">
+            {#if top}
+              <section aria-label="Top result">
+                <h2 class="mb-2.5 text-[15px] font-bold">Top result</h2>
+                <div
+                  role="button"
+                  tabindex="0"
+                  class="top-card group"
+                  onclick={openTop}
+                  onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), openTop())}
+                  oncontextmenu={(e) => topEntity?.kind === 'track' && (e.preventDefault(), contextMenu.showForTrack(e, topEntity.item))}
+                >
+                  <Artwork
+                    src={top.artworkUrl}
+                    label={top.name}
+                    artist={top.artist}
+                    kind={top.kind === 'artist' ? 'artist' : top.kind === 'album' || top.kind === 'playlist' ? 'album' : 'track'}
+                    circle={top.kind === 'artist'}
+                    radius={12}
+                    size={top.kind === 'video' ? 112 : 104}
+                    shadow="artwork"
+                  />
+                  <div class="min-w-0 flex-1">
+                    <div class="line-clamp-2 text-[22px] leading-[1.15] font-bold tracking-[-0.3px]">{top.name}</div>
+                    <div class="mt-1 truncate text-[12.5px] text-[var(--lw-text-secondary)]">
+                      {[top.typeLabel, top.subtitle].filter(Boolean).join(' • ')}
+                    </div>
+                    <div class="mt-3.5 flex flex-wrap gap-2">
+                      <Buttons variant="primary" size="sm" onclick={(e) => { e.stopPropagation(); openTop(); }}>
+                        <WaveIcon name={top.kind === 'song' || top.kind === 'video' ? 'play' : top.kind === 'artist' ? 'artist' : 'album'} size={13} />
+                        {topPrimaryLabel[top.kind]}
+                      </Buttons>
+                      {#if (top.kind === 'song' || top.kind === 'video' || top.kind === 'album') && top.artistBrowseId}
+                        <Buttons variant="secondary" size="sm" onclick={(e) => { e.stopPropagation(); goArtist(top.artistBrowseId); }}>
+                          <WaveIcon name="artist" size={13} />
+                          {top.artist}
+                        </Buttons>
+                      {/if}
+                    </div>
+                  </div>
+                </div>
+              </section>
+            {/if}
+
+            {#if sideSongs.length}
+              <section aria-label="Songs" class:lg:col-span-2={!top}>
+                <div class="mb-2.5 flex items-center justify-between">
+                  <h2 class="text-[15px] font-bold">Songs</h2>
+                  {@render seeAll('songs', tracks.length)}
+                </div>
+                <div class="space-y-0.5">
+                  {#each sideSongs as track (track.id)}
+                    <button
+                      type="button"
+                      class="song-row group"
+                      onclick={() => playSong(track, tracks)}
+                      oncontextmenu={(e) => (e.preventDefault(), contextMenu.showForTrack(e, track))}
+                    >
+                      <span class="relative shrink-0">
+                        <Artwork src={track.artworkUrl} label={track.title} artist={track.artist} kind="track" size={44} radius={8} />
+                        <span class="song-play"><WaveIcon name="play" size={16} filled /></span>
+                      </span>
+                      <span class="min-w-0 flex-1">
+                        <span class="block truncate text-[13.5px] font-semibold">{track.title}</span>
+                        <span class="block truncate text-[12px] text-[var(--lw-text-secondary)]">
+                          {[track.artist, track.album].filter(Boolean).join(' • ')}
+                        </span>
+                      </span>
+                      <span class="shrink-0 text-[12px] text-[var(--lw-text-tertiary)] tabular-nums">{formatDuration(track.durationSec)}</span>
+                    </button>
+                  {/each}
+                </div>
+              </section>
+            {/if}
           </div>
-        </Shelf>
-      {:else if kind === 'artist' && (filter === 'all' || filter === 'artists')}
-        <Shelf title="Artists">
-          <div class="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">
-            {#each artists as artist (artist.id)}
-              <button type="button" onclick={() => openSearchResult({ kind: 'artist', item: artist }, q)} class="cursor-pointer rounded-[12px] p-2 text-center transition-colors hover:bg-[var(--lw-wash-hover)]">
-                <Artwork src={artist.artworkUrl} label={artist.name} kind="artist" circle class="mx-auto aspect-square w-full max-w-[140px]" />
-                <div class="mt-2 truncate text-[13px] font-semibold">{artist.name}</div>
-                <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">{artist.monthlyListeners}</div>
-              </button>
-            {/each}
-          </div>
-        </Shelf>
+        {/if}
+
+        {#if tracks.length > sideSongs.length + 1}
+          <Shelf title="More songs" actionLabel="Show all" onAction={() => (filter = 'songs')}>
+            <DesktopTable tracks={tracks.slice(4, 12)} showQuality={false} onPlay={(track) => playSong(track, tracks)} />
+          </Shelf>
+        {/if}
+        {#if albums.length}
+          <Shelf title="Albums" actionLabel="Show all" onAction={() => (filter = 'albums')}>
+            {@render albumGrid(6)}
+          </Shelf>
+        {/if}
+        {#if artists.length}
+          <Shelf title="Artists" actionLabel="Show all" onAction={() => (filter = 'artists')}>
+            {@render artistGrid(6)}
+          </Shelf>
+        {/if}
+        {#if playlists.length}
+          <Shelf title="Playlists" actionLabel="Show all" onAction={() => (filter = 'playlists')}>
+            {@render playlistGrid(6)}
+          </Shelf>
+        {/if}
+      {:else if filter === 'songs'}
+        {#if tracks.length}
+          <DesktopTable {tracks} showQuality={false} onPlay={(track) => playSong(track, tracks)} />
+        {:else}
+          <States icon="search" title="No songs" description={`No songs match “${q}”.`} />
+        {/if}
+      {:else if filter === 'albums'}
+        {#if albums.length}{@render albumGrid(albums.length)}{:else}<States icon="search" title="No albums" description={`No albums match “${q}”.`} />{/if}
+      {:else if filter === 'artists'}
+        {#if artists.length}{@render artistGrid(artists.length)}{:else}<States icon="search" title="No artists" description={`No artists match “${q}”.`} />{/if}
+      {:else if playlists.length}
+        {@render playlistGrid(playlists.length)}
+      {:else}
+        <States icon="search" title="No playlists" description={`No playlists match “${q}”.`} />
       {/if}
-    {/each}
+    </div>
   {/if}
 </div>
 
 <style>
+  .result-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 14px;
+  }
+
+  .top-card {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    padding: 18px;
+    border: 1px solid var(--lw-outline-soft);
+    border-radius: 16px;
+    background: linear-gradient(135deg, color-mix(in srgb, var(--lw-accent) 9%, var(--lw-surface)), var(--lw-surface));
+    cursor: pointer;
+    transition: background-color var(--lw-motion-fast) ease, border-color var(--lw-motion-fast) ease;
+  }
+  .top-card:hover {
+    border-color: var(--lw-outline);
+    background: color-mix(in srgb, var(--lw-accent) 12%, var(--lw-surface));
+  }
+  .top-card:focus-visible {
+    outline: 2px solid var(--lw-focus-ring, var(--lw-accent));
+    outline-offset: 2px;
+  }
+
+  .song-row {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 12px;
+    padding: 6px 8px;
+    border-radius: 10px;
+    cursor: pointer;
+    text-align: left;
+  }
+  .song-row:hover {
+    background: var(--lw-wash-hover);
+  }
+  .song-play {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    border-radius: 8px;
+    background: rgb(0 0 0 / 45%);
+    color: #fff;
+    opacity: 0;
+    transition: opacity var(--lw-motion-fast) ease;
+  }
+  .song-row:hover .song-play,
+  .song-row:focus-visible .song-play {
+    opacity: 1;
+  }
+
   .recent-search-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));

@@ -69,11 +69,61 @@ export function searchMatches(input: string, remote?: SearchResults): RankedMatc
   }).sort((a, b) => b.score - a.score);
 }
 
-export function exactArtist(matches: RankedMatch[]): Artist | undefined {
-  const [first, second] = matches;
-  return first?.kind === 'artist' && first.score === exactArtistScore && second?.score !== first.score
-    ? first.item
-    : undefined;
+/** YouTube Music's own "Top result" for a query (backend `yt_search_top_result`). */
+export interface TopResult {
+  kind: 'artist' | 'album' | 'song' | 'video' | 'playlist';
+  name: string;
+  typeLabel: string;
+  subtitle: string;
+  artist: string;
+  artistBrowseId: string;
+  browseId: string;
+  videoId: string;
+  playlistId: string;
+  artworkUrl: string;
+}
+
+export interface PlaylistResult {
+  id: string;
+  title: string;
+  author: string;
+  trackCountText: string;
+  artworkUrl: string;
+}
+
+export async function fetchTopResult(query: string): Promise<TopResult | null> {
+  return (await ipcInvoke<TopResult | null>('yt_search_top_result', { query })) ?? null;
+}
+
+export async function fetchPlaylistResults(query: string, limit: number): Promise<PlaylistResult[]> {
+  const res = await ipcInvoke<PlaylistResult[]>('yt_search_playlists', { query, limit });
+  return Array.isArray(res) ? res.filter((p) => p.id) : [];
+}
+
+/** Turns the top result into the app's own entity so it opens/plays like any other result. */
+export function topResultEntity(top: TopResult, results: SearchResults): SearchResult | null {
+  if (top.kind === 'artist') {
+    const item = results.artists.find((a) => a.id === top.browseId) ??
+      mapYtArtist({ kind: 'artist', name: top.name, artist: '', subtitle: top.subtitle, browseId: top.browseId, playlistId: '', artworkUrl: top.artworkUrl });
+    return { kind: 'artist', item };
+  }
+  if (top.kind === 'album') {
+    const item = results.albums.find((a) => a.id === top.browseId) ??
+      mapYtAlbum({ kind: 'album', name: top.name, artist: top.artist, subtitle: top.subtitle, browseId: top.browseId, playlistId: '', artworkUrl: top.artworkUrl });
+    return { kind: 'album', item };
+  }
+  if ((top.kind === 'song' || top.kind === 'video') && top.videoId) {
+    const item = results.tracks.find((t) => t.videoId === top.videoId) ??
+      mapYtTrack({ videoId: top.videoId, title: top.name, artist: top.artist, album: '', artworkUrl: top.artworkUrl, durationSeconds: parseDuration(top.subtitle), albumBrowseId: '' });
+    return { kind: 'track', item };
+  }
+  return null;
+}
+
+function parseDuration(subtitle: string): number {
+  const m = subtitle.match(/(?:^|\s)(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s|$)/);
+  if (!m) return 0;
+  return m[3] ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : Number(m[1]) * 60 + Number(m[2]);
 }
 
 export async function fetchSearchResults(query: string, limits: Record<keyof SearchResults, number>): Promise<SearchResults> {
