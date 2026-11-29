@@ -44,12 +44,13 @@ export function loadSavedPluginRecords(): PluginRecord[] {
 
 export function savePluginRecords(records: PluginRecord[]) {
   try {
-    const serializable = records.map(({ manifest, enabled, builtin, sourceCode, cssCode }) => ({
+    const serializable = records.map(({ manifest, enabled, builtin, sourceCode, cssCode, scriptCode }) => ({
       manifest,
       enabled,
       builtin,
       sourceCode,
       cssCode,
+      scriptCode,
     }));
     localStorage.setItem(REGISTRY_KEY, JSON.stringify(serializable));
   } catch {
