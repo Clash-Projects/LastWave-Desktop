@@ -368,6 +368,15 @@
     <div class="rounded-[12px] border border-[var(--lw-warn)]/40 bg-[var(--lw-warn)]/12 px-4 py-3 text-[12.5px] text-[var(--lw-warn)]">
       Started in <strong>--safe-mode</strong>. All plugins are temporarily suspended.
     </div>
+  {:else if pluginManager.allDisabled}
+    <!-- Without this, every Enable/Install button just looks greyed out for no visible reason. -->
+    <div class="flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-[var(--lw-danger)]/35 bg-[var(--lw-danger)]/10 px-4 py-3">
+      <div class="text-[12.5px] text-[var(--lw-text-primary)]">
+        <strong>All plugins are turned off.</strong>
+        <span class="text-[var(--lw-text-secondary)]">They stay installed, but nothing runs and Enable/Install are locked until you turn them back on.</span>
+      </div>
+      <Buttons variant="primary" size="sm" onclick={() => void pluginManager.setAllDisabled(false)}>Turn plugins back on</Buttons>
+    </div>
   {/if}
 
   {#if pluginManager.conflicts.length > 0}

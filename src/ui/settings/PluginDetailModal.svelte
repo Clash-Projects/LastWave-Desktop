@@ -416,9 +416,10 @@
           </div>
         </div>
 
-        <div class="flex shrink-0 items-center gap-2">
+        <div class="flex shrink-0 flex-col items-end gap-1.5">
+        <div class="flex items-center gap-2">
           {#if installedRecord && !installedRecord.builtin}
-            <Buttons variant="danger" size="sm" disabled={busy} onclick={handleUninstall}>
+            <Buttons variant="danger" size="md" disabled={busy} onclick={handleUninstall}>
               Uninstall
             </Buttons>
           {/if}
@@ -438,6 +439,14 @@
               Install
             {/if}
           </Buttons>
+        </div>
+        {#if pluginManager.safeMode}
+          <span class="text-[11.5px] text-[var(--lw-text-tertiary)]">Locked: app started in safe mode</span>
+        {:else if pluginManager.allDisabled}
+          <button type="button" class="cursor-pointer text-[11.5px] text-[var(--lw-text-secondary)] hover:text-[var(--lw-text-primary)]" onclick={() => void pluginManager.setAllDisabled(false)}>
+            All plugins are off · <span class="font-semibold text-[var(--lw-accent-ink)] underline-offset-2 hover:underline">Turn back on</span>
+          </button>
+        {/if}
         </div>
       </div>
 
