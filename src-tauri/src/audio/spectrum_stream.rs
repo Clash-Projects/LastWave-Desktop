@@ -664,6 +664,8 @@ impl HttpMediaSource {
             if resp.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
                 return Ok::<Vec<u8>, reqwest::Error>(Vec::new());
             }
+            // Expired URL (403) / server errors: fail the read instead of decoding an error page.
+            let resp = resp.error_for_status()?;
             let bytes = resp.bytes().await?;
             Ok(bytes.to_vec())
         })?;
@@ -1094,6 +1096,9 @@ struct ContainerDecoder {
     pcm_ring: VecDeque<f32>,
     interleaved_scratch: Vec<f32>,
     eof: bool,
+    /// A read/decode error (network drop, expired URL) rather than a real end of stream.
+    /// The tap reopens at the current position instead of staying silent for the whole track.
+    errored: bool,
     seek_supported: bool,
 }
 
@@ -1206,6 +1211,7 @@ impl ContainerDecoder {
             pcm_ring: VecDeque::with_capacity(PCM_RING_CAP),
             interleaved_scratch: Vec::with_capacity(4096),
             eof: false,
+            errored: false,
             seek_supported: true,
         };
 
@@ -1279,6 +1285,7 @@ impl ContainerDecoder {
                 }
                 Err(_) => {
                     self.eof = true;
+                    self.errored = !stop.load(Ordering::Relaxed);
                     break;
                 }
             };
@@ -1667,7 +1674,14 @@ impl SpectrumTap {
             Some(ActiveStreamTap::Container(dec)) => {
                 dec.decode_until(target_sec, stop);
                 dec.copy_latest_window(out);
-                dec.sample_rate
+                let sr = dec.sample_rate;
+                if dec.errored {
+                    // Reopen at the live position after the cooldown (frames keep flowing meanwhile).
+                    self.active = None;
+                    self.failed_url = url.to_string();
+                    self.last_failed_at = Some(Instant::now());
+                }
+                sr
             }
             Some(ActiveStreamTap::RawAc3(raw)) => {
                 raw.read_step(stop);
