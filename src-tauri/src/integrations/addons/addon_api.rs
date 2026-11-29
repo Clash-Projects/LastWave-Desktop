@@ -1244,6 +1244,7 @@ impl AddonApi {
 
         let want_album = Self::clean(album);
         let mut scored: Vec<Scored> = Vec::new();
+        let mut relaxed: Vec<Scored> = Vec::new();
         for c in candidates {
             let (raw_score, stripped_score, exact) = Self::title_score(&c.title, title);
             let title_score = raw_score.max(stripped_score);
@@ -1272,20 +1273,27 @@ impl AddonApi {
             if !soundtrack_waives_artist && Self::missing_credits(c, title, artist) > 0 {
                 continue;
             }
-            if expected_duration_seconds > 0
-                && c.duration_seconds > 0
-                && (c.duration_seconds - expected_duration_seconds).abs() > 8
-            {
-                continue;
-            }
-            scored.push(Scored {
+            let diff = (c.duration_seconds - expected_duration_seconds).abs();
+            let entry = Scored {
                 track: c.clone(),
                 title: title_score,
                 feat,
                 raw: raw_score,
                 album: album_bonus,
                 extra: Self::extra_credits(c, artist),
-            });
+            };
+            if expected_duration_seconds <= 0 || c.duration_seconds <= 0 || diff <= 8 {
+                scored.push(entry);
+            } else if c.duration_seconds >= 60 && diff <= 75 {
+                // Keep music-video intro/outro skew candidates as a fallback only
+                // if strict ±8s finds nothing at all.
+                relaxed.push(entry);
+            }
+        }
+
+        let used_relaxed = scored.is_empty() && !relaxed.is_empty();
+        if used_relaxed {
+            scored = relaxed;
         }
 
         let mut known_durations: Vec<i64> = scored
@@ -1299,7 +1307,7 @@ impl AddonApi {
             })
             .collect();
         known_durations.sort_unstable();
-        let dur_target = if expected_duration_seconds > 0 {
+        let dur_target = if expected_duration_seconds > 0 && !used_relaxed {
             expected_duration_seconds
         } else if known_durations.is_empty() {
             0
@@ -2431,5 +2439,72 @@ mod tests {
         )
         .unwrap();
         assert_eq!(m.id, "remix");
+    }
+
+    #[test]
+    fn duration_relaxed_fallback_handles_music_video_skew_without_matching_far_lengths() {
+        // Radio / music-video durations observed in logs (Bhussi 246s->184s,
+        // Chikni Chameli 330s->302s, Dilbar 199s->184s) fall back when strict ±8s matches nothing.
+        let bhussi = AddonApi::best_match(
+            &[track("bhussi", "Bhussi", "Seedhe Maut", 184)],
+            "Bhussi",
+            "Seedhe Maut",
+            246,
+            "",
+        )
+        .unwrap();
+        assert_eq!(bhussi.id, "bhussi");
+
+        let chikni = AddonApi::best_match(
+            &[track("chikni", "Chikni Chameli", "Shreya Ghoshal", 302)],
+            "Chikni Chameli",
+            "Shreya Ghoshal",
+            330,
+            "",
+        )
+        .unwrap();
+        assert_eq!(chikni.id, "chikni");
+
+        let dilbar = AddonApi::best_match(
+            &[track("dilbar", "Dilbar", "Neha Kakkar", 184)],
+            "Dilbar",
+            "Neha Kakkar",
+            199,
+            "",
+        )
+        .unwrap();
+        assert_eq!(dilbar.id, "dilbar");
+
+        // Strict ±8s match wins over relaxed candidate when present.
+        let strict_wins = AddonApi::best_match(
+            &[
+                track("relaxed", "Song", "Artist", 210),
+                track("strict", "Song", "Artist", 242),
+            ],
+            "Song",
+            "Artist",
+            246,
+            "",
+        )
+        .unwrap();
+        assert_eq!(strict_wins.id, "strict");
+
+        // Far mismatches, megamixes, and short previews still reject.
+        assert!(AddonApi::best_match(
+            &[track("far", "Song", "Artist", 420)],
+            "Song",
+            "Artist",
+            180,
+            "",
+        )
+        .is_none());
+        assert!(AddonApi::best_match(
+            &[track("preview", "Song", "Artist", 30)],
+            "Song",
+            "Artist",
+            180,
+            "",
+        )
+        .is_none());
     }
 }

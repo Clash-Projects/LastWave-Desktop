@@ -95,7 +95,7 @@ export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
     const max = getMax();
     target = Math.max(0, Math.min(max, target));
     // Keep fractional progress when the browser rounds scroll offsets to pixels.
-    const current = snap ? glidePosition : getCurrent();
+    const current = glidePosition;
     const remaining = target - current;
 
     if (Math.abs(remaining) < 0.6) {
