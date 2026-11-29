@@ -10,6 +10,10 @@
   import { waveModeTransition, waveSlide } from '$src/ui/theme/motion';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
   import MiniPlayerLyrics from './MiniPlayerLyrics.svelte';
+  import { detectHostPlatform } from '$src/features/audio_output/platformAudio';
+
+  // Clears macOS traffic lights; the card style has no left-edge content row.
+  const isMac = detectHostPlatform() === 'macos';
 
   const appWindow = isTauriRuntime() ? getCurrentWindow() : null;
 
@@ -101,6 +105,7 @@
   ondblclick={onSurfaceDblClick}
   use:waveModeTransition={style}
   data-tauri-drag-region
+  style:padding-left={isMac && style !== 'card' ? '76px' : undefined}
   class="lw-route-enter relative flex h-full w-full flex-col overflow-hidden border select-none {track && (style === 'card' || style === 'ambient' || style === 'lyrics')
     ? 'border-white/10 bg-black text-white'
     : 'border-[var(--lw-outline)] bg-[var(--lw-surface-raised)] text-[var(--lw-text-primary)]'}"

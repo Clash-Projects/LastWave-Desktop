@@ -17,6 +17,11 @@
   import BrandIcon from '$src/ui/theme/BrandIcon.svelte';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
+  import { detectHostPlatform } from '$src/features/audio_output/platformAudio';
+
+  // macOS keeps native traffic lights (titleBarStyle Overlay, tauri.macos.conf.json):
+  // clear their corner (they end around x=74) and skip our own trio.
+  const isMac = detectHostPlatform() === 'macos';
 
   const appWindow = isTauriRuntime() ? getCurrentWindow() : null;
   const TELEGRAM_URL = 'https://t.me/clashprojects';
@@ -279,7 +284,7 @@
   class="relative z-30"
 >
   <div class="title-bar" data-tauri-drag-region>
-    <div class="flex items-center gap-0.5 pl-1.5">
+    <div class="flex items-center gap-0.5 pl-1.5" style:padding-left={isMac ? '84px' : undefined}>
       <button
         type="button"
         onclick={() => windowState.toggleRail()}
@@ -590,7 +595,7 @@
         </div>
       </div>
 
-      {#if appWindow}
+      {#if appWindow && !isMac}
         <div class="flex h-full items-center pl-0.5">
           <button
             type="button"

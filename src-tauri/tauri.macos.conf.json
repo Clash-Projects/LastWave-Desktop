@@ -1,0 +1,16 @@
+{
+  "app": {
+    "windows": [
+      {
+        "title": "LastWave",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 600,
+        "minHeight": 330,
+        "decorations": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true
+      }
+    ]
+  }
+}
