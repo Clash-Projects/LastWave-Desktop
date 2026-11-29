@@ -215,15 +215,12 @@
         >
           <div>
             <div class="text-[13px] font-semibold text-[var(--lw-text-primary)]">Lyrics offset</div>
-            {#if offsetMs !== 0}
-              <div class="text-[11px] font-medium text-[var(--lw-accent)] lw-tabular">{formatOffset(offsetMs)}</div>
-            {/if}
           </div>
-          <div class="flex items-center gap-0.5 rounded-[10px] border border-white/12 bg-white/8 p-0.5 lw-tabular">
+          <div class="flex items-center gap-0.5 rounded-[10px] border border-white/12 bg-white/8 p-[3px] lw-tabular">
             <button
               type="button"
               onclick={() => featuresStore.adjustLyricsOffset(track.id, -500)}
-              class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[7px] text-[var(--lw-text-secondary)] hover:bg-[var(--lw-wash-hover)] hover:text-[var(--lw-text-primary)]"
+              class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-[7px] text-[var(--lw-text-secondary)] hover:bg-[var(--lw-wash-hover)] hover:text-[var(--lw-text-primary)]"
               use:waveTooltip={'-0.5s'}
             ><WaveIcon name="remove" size={11} /></button>
             <span class="min-w-[42px] text-center text-[12px] font-semibold {offsetMs !== 0 ? 'text-[var(--lw-accent)]' : 'text-[var(--lw-text-primary)]'}">
@@ -232,7 +229,7 @@
             <button
               type="button"
               onclick={() => featuresStore.adjustLyricsOffset(track.id, 500)}
-              class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[7px] text-[var(--lw-text-secondary)] hover:bg-[var(--lw-wash-hover)] hover:text-[var(--lw-text-primary)]"
+              class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-[7px] text-[var(--lw-text-secondary)] hover:bg-[var(--lw-wash-hover)] hover:text-[var(--lw-text-primary)]"
               use:waveTooltip={'+0.5s'}
             ><WaveIcon name="plus" size={11} /></button>
             {#if offsetMs !== 0}
