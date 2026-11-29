@@ -454,18 +454,19 @@ dialog[open]::backdrop {
   opacity: 1;
   transition-duration: var(--lw-motion-normal);
 }
-
-/* Canonical WaveFlyoutPanel surface & WaveMenuRow (matches menus.dart 1:1) */
-.lw-flyout-surface {
-  box-sizing: border-box;
-  border-radius: 14px;
-  padding: 4px;
-  background: var(--lw-surface-raised);
-  border: 1px solid var(--lw-divider);
-  box-shadow: var(--lw-shadow-flyout);
-  color: var(--lw-text-primary);
-  scrollbar-width: none;
-  -ms-overflow-style: none;
+@layer components {
+    /* Canonical WaveFlyoutPanel surface & WaveMenuRow (matches menus.dart 1:1) */
+    .lw-flyout-surface {
+      box-sizing: border-box;
+      border-radius: 14px;
+      padding: 4px;
+      background: var(--lw-surface-raised);
+      border: 1px solid var(--lw-divider);
+      box-shadow: var(--lw-shadow-flyout);
+      color: var(--lw-text-primary);
+      scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
 }
 
 .lw-flyout-surface::-webkit-scrollbar {

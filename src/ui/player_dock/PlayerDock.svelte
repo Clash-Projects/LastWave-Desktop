@@ -1153,6 +1153,12 @@
     gap: 1px;
   }
 
+  .dock-quality-wrap {
+    min-width: 12ch;
+    display: flex;
+    justify-content: end;
+  }
+
   /* Rectangular overline quality badge matching _QualityFlyout in player_dock.dart */
   .dock-quality-badge {
     padding: 4px 7px;
