@@ -318,11 +318,12 @@ impl SpectrumStreamController {
                 let guard = RunningGuard(&ctrl.running);
                 ctrl.run_decode_loop(&stop);
                 drop(guard);
-                if ctrl.worker_gen.load(Ordering::SeqCst) == gen
-                    && ctrl.is_playing.load(Ordering::SeqCst)
-                    && ctrl.has_subscribers()
-                    && !stop.load(Ordering::SeqCst)
-                {
+                let _ = gen;
+                // Restart whenever playback still wants frames. A stop+start that raced this
+                // worker (buffering blip at track change while it sat in a network read) had its
+                // start rejected because we were still `running`; checking `gen`/`stop` here
+                // left the visualizer with no worker at all ("NO SIGNAL") until the next pause.
+                if ctrl.is_playing.load(Ordering::SeqCst) && ctrl.has_subscribers() {
                     ctrl.start_worker();
                 }
             })
@@ -1128,6 +1129,8 @@ impl ContainerDecoder {
             }
         };
 
+        let source = single_sample_entry_view(source);
+
         let hint = if let Some(ext) = hls_ext {
             let mut h = Hint::new();
             h.with_extension(&ext);
@@ -1308,6 +1311,110 @@ impl ContainerDecoder {
 
     fn copy_latest_window(&self, out: &mut [f32; SPECTRUM_FFT_SIZE]) {
         copy_ring_window(&self.pcm_ring, self.eof, out);
+    }
+}
+
+/// Decrypted addon MP4s keep two identical `stsd` sample entries (the patched encrypted one
+/// plus the clear one). ffmpeg plays the first; Symphonia rejects any file with more than one
+/// ("more than 1 sample entry"), so the visualizer got nothing for lossless tracks.
+/// Present the head with `entry_count = 1` — same length, nothing moves, mpv's file untouched.
+fn single_sample_entry_view(mut source: Box<dyn MediaSource>) -> Box<dyn MediaSource> {
+    const HEAD_MAX: usize = 64 * 1024;
+    if !source.is_seekable() || source.seek(SeekFrom::Start(0)).is_err() {
+        return source;
+    }
+    let mut head = vec![0u8; HEAD_MAX];
+    let mut filled = 0;
+    while filled < HEAD_MAX {
+        match source.read(&mut head[filled..]) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(_) => break,
+        }
+    }
+    head.truncate(filled);
+    if source.seek(SeekFrom::Start(0)).is_err() {
+        return source;
+    }
+    let is_mp4 = head.get(4..8) == Some(b"ftyp");
+    let stsd_at = if is_mp4 {
+        head.windows(4).position(|w| w == b"stsd")
+    } else {
+        None
+    };
+    let Some(at) = stsd_at else {
+        return source;
+    };
+    // stsd payload: type(4) | version+flags(4) | entry_count(4)
+    let count_at = at + 8;
+    let Some(count) = head
+        .get(count_at..count_at + 4)
+        .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+    else {
+        return source;
+    };
+    if count <= 1 {
+        return source;
+    }
+    head[count_at..count_at + 4].copy_from_slice(&1u32.to_be_bytes());
+    Box::new(PatchedHeadSource {
+        head,
+        inner: source,
+        pos: 0,
+    })
+}
+
+/// Serves `head` for the first bytes and the inner source after it (same total length).
+struct PatchedHeadSource {
+    head: Vec<u8>,
+    inner: Box<dyn MediaSource>,
+    pos: u64,
+}
+
+impl Read for PatchedHeadSource {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        let head_len = self.head.len() as u64;
+        if self.pos < head_len {
+            let start = self.pos as usize;
+            let n = out.len().min(self.head.len() - start);
+            out[..n].copy_from_slice(&self.head[start..start + n]);
+            self.pos += n as u64;
+            return Ok(n);
+        }
+        self.inner.seek(SeekFrom::Start(self.pos))?;
+        let n = self.inner.read(out)?;
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
+
+impl Seek for PatchedHeadSource {
+    fn seek(&mut self, style: SeekFrom) -> io::Result<u64> {
+        let target = match style {
+            SeekFrom::Start(p) => p as i64,
+            SeekFrom::Current(d) => self.pos as i64 + d,
+            SeekFrom::End(d) => {
+                let len = self.inner.byte_len().ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::Unsupported, "unknown length")
+                })?;
+                len as i64 + d
+            }
+        };
+        if target < 0 {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "seek before start"));
+        }
+        self.pos = target as u64;
+        Ok(self.pos)
+    }
+}
+
+impl MediaSource for PatchedHeadSource {
+    fn is_seekable(&self) -> bool {
+        true
+    }
+
+    fn byte_len(&self) -> Option<u64> {
+        self.inner.byte_len()
     }
 }
 
@@ -1648,6 +1755,36 @@ mod tests {
         snap.is_playing = false;
         ctrl.update_playback(&snap);
         assert!(!ctrl.is_playing.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn single_sample_entry_view_rewrites_only_the_stsd_count() {
+        let mut bytes = vec![0, 0, 0, 16];
+        bytes.extend_from_slice(b"ftypisom");
+        bytes.extend_from_slice(&[0, 0, 0, 0]);
+        bytes.extend_from_slice(&[0, 0, 0, 16]);
+        bytes.extend_from_slice(b"stsd");
+        bytes.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 2]);
+        bytes.extend(vec![7u8; 200_000]);
+        let mut view = single_sample_entry_view(Box::new(std::io::Cursor::new(bytes.clone())));
+        let mut out = Vec::new();
+        view.read_to_end(&mut out).unwrap();
+        assert_eq!(out.len(), bytes.len());
+        // ftyp(16) | stsd size(4) type(4) version+flags(4) | entry_count at 28..32
+        assert_eq!(&out[28..32], &[0, 0, 0, 1]);
+        assert_eq!(&out[..28], &bytes[..28]);
+        assert_eq!(&out[32..], &bytes[32..]);
+        view.seek(SeekFrom::Start(150_000)).unwrap();
+        let mut b = [0u8; 4];
+        view.read_exact(&mut b).unwrap();
+        assert_eq!(b, [7, 7, 7, 7]);
+
+        // Non-MP4 input is passed through untouched.
+        let webm = vec![0x1A, 0x45, 0xDF, 0xA3, 1, 2, 3, 4, b's', b't', b's', b'd', 0, 0, 0, 0, 0, 0, 0, 2];
+        let mut plain = single_sample_entry_view(Box::new(std::io::Cursor::new(webm.clone())));
+        let mut out2 = Vec::new();
+        plain.read_to_end(&mut out2).unwrap();
+        assert_eq!(out2, webm);
     }
 
     #[test]
