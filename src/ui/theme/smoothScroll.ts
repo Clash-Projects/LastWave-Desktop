@@ -60,9 +60,16 @@ export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
     else node.scrollTop = v;
   };
 
+  // Rest on whole device pixels: a fractional resting offset gets re-rounded whenever an animated
+  // child is promoted/demoted to its own layer, which makes the whole page jump 1-2px ("shake").
+  const toDevicePx = (v: number) => {
+    const dpr = window.devicePixelRatio || 1;
+    return Math.round(v * dpr) / dpr;
+  };
+
   const startGlide = (nextTarget: number) => {
     const max = getMax();
-    target = Math.max(0, Math.min(max, nextTarget));
+    target = toDevicePx(Math.max(0, Math.min(max, nextTarget)));
     if (!activeGlide) {
       glidePosition = getCurrent();
       activeGlide = true;
@@ -80,7 +87,7 @@ export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
       return;
     }
     const cur = getCurrent();
-    const snapped = Math.max(0, Math.min(getMax(), snap(cur, 0)));
+    const snapped = toDevicePx(Math.max(0, Math.min(getMax(), snap(cur, 0))));
     if (isReducedMotion() || Math.abs(snapped - cur) < 0.6) {
       setCurrent(snapped);
       updateSnap();
@@ -94,8 +101,10 @@ export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
     lastTime = now;
     const max = getMax();
     target = Math.max(0, Math.min(max, target));
-    // Keep fractional progress when the browser rounds scroll offsets to pixels.
-    const current = glidePosition;
+    // Keep fractional progress when the browser rounds scroll offsets to pixels,
+    // but adopt the real offset if something else moved it (anchoring, reflow, code) so we don't fight it.
+    const real = getCurrent();
+    const current = Math.abs(real - glidePosition) > 1.5 ? real : glidePosition;
     const remaining = target - current;
 
     if (Math.abs(remaining) < 0.6) {

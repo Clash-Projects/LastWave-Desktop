@@ -489,7 +489,11 @@
       const nodeRect = targetNode.getBoundingClientRect();
       nodeTop = nodeRect.top - scrollRect.top + scrollEl.scrollTop;
     }
-    return Math.max(0, Math.min(maxScroll, nodeTop - viewH * anchor));
+    // Snap to a device pixel: a fractional resting offset gets re-rounded whenever syllable
+    // transforms promote/demote layers, making the whole lyric column jump ~2px.
+    const dpr = window.devicePixelRatio || 1;
+    const desired = Math.round((nodeTop - viewH * anchor) * dpr) / dpr;
+    return Math.max(0, Math.min(maxScroll, desired));
   }
 
   function scrollToIndex(idx: number, animate = true) {
