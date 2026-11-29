@@ -44,7 +44,8 @@
   --radius-lw-tiny: 6px;
   --radius-lw-controls: 10px;
   --radius-lw-artwork: 12px;
-  --radius-lw-menu: 14px;
+  /* Windows 11 flyouts: 8px menu, 4px items inset 4px (concentric corners). */
+  --radius-lw-menu: 8px;
   --radius-lw-floating: 20px;
   --radius-lw-hero: 24px;
   
@@ -442,7 +443,7 @@
 
   .lw-flyout-surface {
       box-sizing: border-box;
-      border-radius: 14px;
+      border-radius: var(--lw-radius-menu, 8px);
       padding: 4px;
       background: var(--lw-surface-raised);
       border: 1px solid var(--lw-divider);
@@ -501,7 +502,7 @@
     gap: 10px;
     padding: 6px 10px 6px 12px;
     border: 0;
-    border-radius: 10px;
+    border-radius: 4px;
     background: transparent;
     color: var(--lw-text-primary);
     font-family: inherit;

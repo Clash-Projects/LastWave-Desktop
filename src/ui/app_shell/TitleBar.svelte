@@ -371,7 +371,7 @@
               data-search-result={hit.kind}
               onclick={hit.onSelect}
               oncontextmenu={(e) => track && openSearchTrackMenu(e, track)}
-              class="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-[8px] px-1.5 py-1.5 text-left"
+              class="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-[4px] px-1.5 py-1.5 text-left"
             >
               <span class="flex h-7 w-7 shrink-0 items-center justify-center">
                 {#if hit.kind === 'recent'}

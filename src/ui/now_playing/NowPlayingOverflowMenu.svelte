@@ -688,7 +688,7 @@
 
   .now-playing-flyout {
     box-sizing: border-box;
-    border-radius: 14px;
+    border-radius: var(--lw-radius-menu, 8px);
     padding: 4px;
     border: 1px solid transparent;
     color: var(--lw-text-primary);
