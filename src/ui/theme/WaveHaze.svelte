@@ -7,7 +7,7 @@
     enableBlur?: boolean;
     class?: string;
     dataLw?: string;
-    children: Snippet;
+    children?: Snippet;
   }
 
   let {
@@ -28,5 +28,5 @@
   style:backdrop-filter={blurPx > 0 ? `blur(${blurPx}px) saturate(1.15)` : undefined}
   style:-webkit-backdrop-filter={blurPx > 0 ? `blur(${blurPx}px) saturate(1.15)` : undefined}
 >
-  {@render children()}
+  {@render children?.()}
 </div>

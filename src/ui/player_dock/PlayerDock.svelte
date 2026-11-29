@@ -205,12 +205,15 @@
   }
 </script>
 
-<WaveHaze
-  level={glass ? 'l3' : 'l1'}
-  enableBlur={glass}
-  dataLw="player-bar"
+<div
+  data-lw="player-bar"
   class="player-dock {glass ? 'glass-sheen' : ''}"
 >
+  <WaveHaze
+    level={glass ? 'l3' : 'l1'}
+    enableBlur={glass}
+    class="dock-backdrop"
+  />
   <!-- LEFT: Track Identity (290px matching player_dock.dart, 48px artwork radius 12) -->
   <div class="dock-left">
     {#if track}
@@ -830,7 +833,7 @@
       </div>
     </div>
   </div>
-</WaveHaze>
+</div>
 
 <dialog
   bind:this={sleepDialogEl}
@@ -870,16 +873,30 @@
     gap: 10px;
     padding-inline: 12px;
     border-top: 1px solid var(--lw-divider);
-    background: var(--lw-dock-translucent);
   }
 
   :global([data-lw="player-bar"].player-dock.glass-sheen) {
     border-top-color: rgba(255, 255, 255, 0.16);
-    background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, transparent 70%);
   }
 
   :global(:root[data-theme="light"] [data-lw="player-bar"].player-dock.glass-sheen) {
     border-top-color: rgba(0, 0, 0, 0.1);
+  }
+
+  /* Paint dock background & backdrop-filter on a sibling layer so the dock doesn't create a backdrop root that blocks its flyout menus. */
+  :global([data-lw="player-bar"].player-dock > .dock-backdrop) {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: var(--lw-dock-translucent);
+  }
+
+  :global([data-lw="player-bar"].player-dock.glass-sheen > .dock-backdrop) {
+    background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, transparent 70%);
+  }
+
+  :global(:root[data-theme="light"] [data-lw="player-bar"].player-dock.glass-sheen > .dock-backdrop) {
     background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.3) 0%, transparent 70%);
   }
 
