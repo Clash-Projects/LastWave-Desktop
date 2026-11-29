@@ -1,3 +1,4 @@
+import { untrack } from 'svelte';
 import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
 import { featuresStore } from '$src/state/features.svelte';
 import { installLastWaveApi } from './api';
@@ -378,7 +379,7 @@ class PluginManager {
     const cleanup = this.scriptCleanups.get(id);
     if (cleanup) {
       try {
-        cleanup();
+        untrack(cleanup);
       } catch {
         // Ignore plugin teardown errors
       }
@@ -413,7 +414,9 @@ class PluginManager {
       if (!activeIds.has(id) || this.scriptCleanups.has(id) || !p.scriptCode) continue;
       try {
         const fn = new Function('LastWave', 'pluginId', p.scriptCode);
-        const maybeCleanup = fn(window.LastWave, id);
+        // Untracked: script start-up reads app state and must not become a dependency of whatever
+        // effect triggered this sync.
+        const maybeCleanup = untrack(() => fn(window.LastWave, id));
         this.scriptCleanups.set(id, typeof maybeCleanup === 'function' ? maybeCleanup : () => {});
       } catch (err) {
         console.error('[LastWave] Plugin script execution error:', id, err);

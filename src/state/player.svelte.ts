@@ -1,3 +1,4 @@
+import { untrack } from 'svelte';
 import { ipcInvoke, ipcListen, isTauriRuntime } from '$src/lib/ipc';
 import type { RepeatMode, Track } from './types';
 
@@ -282,7 +283,8 @@ class PlayerStore {
     if (!set) return;
     for (const fn of set) {
       try {
-        fn(payload);
+        // Listeners (plugins) read state; untracked so they never subscribe the effect that emitted.
+        untrack(() => fn(payload));
       } catch {
         // Isolate subscriber errors.
       }

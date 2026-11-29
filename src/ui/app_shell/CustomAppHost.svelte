@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import type { CustomAppRouteSlot, OverrideViewSlot } from '$src/lib/plugins/types';
   import { uiSlots } from '$src/lib/plugins/uiSlots.svelte';
   import { featuresStore } from '$src/state/features.svelte';
@@ -13,10 +14,14 @@
   $effect(() => {
     if (!hostEl) return;
     const el = hostEl;
+    const slot = app;
     el.innerHTML = '';
     let cleanup: void | (() => void);
     try {
-      cleanup = app.mount(el);
+      // Untracked: a plugin's mount reads player state (position, track…). Tracked, every one of
+      // those reads became a dependency, so the view was torn down and remounted ~10x/s — lost
+      // clicks, subscription churn, and eventually a dead theme until restart.
+      cleanup = untrack(() => slot.mount(el));
     } catch (err) {
       console.error('[LastWave] Plugin view mount error:', app.pluginId, err);
       el.innerHTML = '';
@@ -37,7 +42,7 @@
     }
     return () => {
       try {
-        if (typeof cleanup === 'function') cleanup();
+        if (typeof cleanup === 'function') untrack(cleanup);
       } catch {
         // Ignore plugin view teardown errors.
       }
