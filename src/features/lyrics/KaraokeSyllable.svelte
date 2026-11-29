@@ -169,17 +169,17 @@
   // Complementary 3-band feathered masks so sung & unsung portions never double-composite or ghost
   let masks = $derived.by(() => {
     if (sylState !== 'singing') {
-      return { wipe: 'none', idle: 'none' };
+      return null;
     }
-    const frontPct = Math.max(0, Math.min(100, progress * 100));
+    const frontPct = Math.round(Math.max(0, Math.min(100, progress * 100)));
     const featherPct = Math.min(12, frontPct * 0.85, (100 - frontPct) * 0.85);
     const innerPct = Math.max(0, frontPct - featherPct);
     const mid1 = innerPct + featherPct * 0.33;
     const mid2 = innerPct + featherPct * 0.66;
     const dir = isRtl ? 'to left' : 'to right';
     return {
-      wipe: `linear-gradient(${dir}, #000 0%, #000 ${innerPct.toFixed(1)}%, rgba(0,0,0,0.68) ${mid1.toFixed(1)}%, rgba(0,0,0,0.32) ${mid2.toFixed(1)}%, transparent ${frontPct.toFixed(1)}%, transparent 100%)`,
-      idle: `linear-gradient(${dir}, transparent 0%, transparent ${innerPct.toFixed(1)}%, rgba(0,0,0,0.32) ${mid1.toFixed(1)}%, rgba(0,0,0,0.68) ${mid2.toFixed(1)}%, #000 ${frontPct.toFixed(1)}%, #000 100%)`,
+      wipe: `linear-gradient(${dir}, #000 0%, #000 ${innerPct.toFixed(1)}%, rgba(0,0,0,0.68) ${mid1.toFixed(1)}%, rgba(0,0,0,0.32) ${mid2.toFixed(1)}%, transparent ${frontPct}%, transparent 100%)`,
+      idle: `linear-gradient(${dir}, transparent 0%, transparent ${innerPct.toFixed(1)}%, rgba(0,0,0,0.32) ${mid1.toFixed(1)}%, rgba(0,0,0,0.68) ${mid2.toFixed(1)}%, #000 ${frontPct}%, #000 100%)`,
     };
   });
 
@@ -269,8 +269,8 @@
       class="inline-block text-[var(--lw-lyric-ink)]"
       style:opacity={sylState === 'sung' ? 1 : 0.38}
       style:text-shadow={sylState === 'sung' && !joined ? activeShadow : 'none'}
-      style:-webkit-mask-image={masks.idle}
-      style:mask-image={masks.idle}
+      style:-webkit-mask-image={masks?.idle}
+      style:mask-image={masks?.idle}
     >{text}</span>{#if usesVfx}<canvas
         bind:this={vfxCanvas}
         width={120}
@@ -301,18 +301,11 @@
         style:color="rgba(255, 208, 0, 0.75)"
         style:transform={motion.trailB}
         style:transform-origin="center center"
-      >{text}</span>{/if}<span
+      >{text}</span>{/if}{#if sylState === 'singing' && masks}<span
       aria-hidden="true"
       class="pointer-events-none absolute inset-0 z-2 inline-block whitespace-pre text-[var(--lw-lyric-ink)]"
-      style:opacity={sylState === 'singing' ? 1 : 0}
       style:text-shadow={joined ? 'none' : activeShadow}
       style:-webkit-mask-image={masks.wipe}
       style:mask-image={masks.wipe}
-    >{text}</span></span>
+    >{text}</span>{/if}</span>
 {/if}
-
-<style>
-  .lw-syl {
-    backface-visibility: hidden;
-  }
-</style>

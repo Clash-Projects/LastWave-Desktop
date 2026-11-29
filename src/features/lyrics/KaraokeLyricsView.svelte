@@ -215,12 +215,29 @@
   $effect(() => {
     if (!needsContinuousTicker) return;
     let rafId = 0;
+    let lastCommit = 0;
+    const MIN_FRAME_MS = 33; // ~30 fps cap to keep WebView2 CPU low on 60–144Hz displays
     const tick = (now: number) => {
-      liveAudioMs = currentClockAudioMs(now);
+      if (typeof document === 'undefined' || !document.hidden) {
+        if (now - lastCommit >= MIN_FRAME_MS) {
+          lastCommit = now;
+          liveAudioMs = currentClockAudioMs(now);
+        }
+      }
       rafId = requestAnimationFrame(tick);
     };
+    const onVisibility = () => {
+      if (!document.hidden) {
+        lastCommit = 0;
+        liveAudioMs = currentClockAudioMs();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
     rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
+    return () => {
+      cancelAnimationFrame(rafId);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   });
 
   // Exact boundary timer for line-synced mode (0% idle 60fps churn, sub-ms cue flip matching Flutter `_armLineTimer`)
