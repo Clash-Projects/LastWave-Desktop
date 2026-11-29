@@ -94,6 +94,10 @@ windows = { version = "0.58", features = [
     "Foundation",
 ] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# MPNowPlayingInfoCenter + MPRemoteCommandCenter (Now Playing, media keys).
+souvlaki = { version = "0.8", default-features = false }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = "5"
 libc = "0.2"

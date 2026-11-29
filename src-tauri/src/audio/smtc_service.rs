@@ -147,6 +147,8 @@ pub struct SmtcService {
     action_handler: Arc<Mutex<Option<MediaActionHandler>>>,
     #[cfg(windows)]
     backend: Mutex<Option<win::WindowsSmtc>>,
+    #[cfg(target_os = "macos")]
+    backend: Mutex<Option<mac::MacNowPlaying>>,
 }
 
 impl Default for SmtcService {
@@ -163,7 +165,7 @@ impl SmtcService {
             cleared: AtomicBool::new(false),
             macos_now_playing: AtomicBool::new(true),
             action_handler: Arc::new(Mutex::new(None)),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             backend: Mutex::new(None),
         }
     }
@@ -205,6 +207,16 @@ impl SmtcService {
         }
         #[cfg(not(windows))]
         let _ = hwnd;
+        // Must run on the main thread (Tauri `setup`): MPRemoteCommandCenter
+        // targets are registered with the main run loop.
+        #[cfg(target_os = "macos")]
+        {
+            if let Ok(mut guard) = self.backend.lock() {
+                if guard.is_none() {
+                    *guard = mac::MacNowPlaying::new(Arc::clone(&self.action_handler));
+                }
+            }
+        }
 
         if let Some(snap) = snapshot {
             self.refresh(snap);
@@ -283,7 +295,7 @@ impl SmtcService {
     }
 
     fn push_update(&self, update: &SmtcUpdate) {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         {
             if let Ok(mut guard) = self.backend.lock() {
                 if let Some(ref mut backend) = *guard {
@@ -291,7 +303,7 @@ impl SmtcService {
                 }
             }
         }
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         let _ = update;
     }
 
@@ -303,7 +315,7 @@ impl SmtcService {
         if cfg!(target_os = "macos") {
             self.push_update(&SmtcUpdate::stopped());
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         {
             if let Ok(mut guard) = self.backend.lock() {
                 *guard = None;
@@ -315,6 +327,77 @@ impl SmtcService {
 impl Drop for SmtcService {
     fn drop(&mut self) {
         self.dispose();
+    }
+}
+
+/// macOS counterpart of the Flutter runner's `NowPlayingChannel.swift`:
+/// metadata to `MPNowPlayingInfoCenter` (menu bar, Control Center, lock
+/// screen, AirPods) and `MPRemoteCommandCenter` events back as actions.
+#[cfg(target_os = "macos")]
+mod mac {
+    use super::*;
+    use souvlaki::{
+        MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition,
+        PlatformConfig,
+    };
+
+    pub(super) struct MacNowPlaying {
+        controls: MediaControls,
+    }
+
+    impl MacNowPlaying {
+        pub(super) fn new(handler: Arc<Mutex<Option<MediaActionHandler>>>) -> Option<Self> {
+            let mut controls = MediaControls::new(PlatformConfig {
+                dbus_name: "lastwave",
+                display_name: "LastWave",
+                hwnd: None,
+            })
+            .ok()?;
+            controls
+                .attach(move |event| {
+                    let action = match event {
+                        MediaControlEvent::Play => MediaControlAction::Play,
+                        MediaControlEvent::Pause => MediaControlAction::Pause,
+                        MediaControlEvent::Toggle => MediaControlAction::Toggle,
+                        MediaControlEvent::Stop => MediaControlAction::Stop,
+                        MediaControlEvent::Next => MediaControlAction::Next,
+                        MediaControlEvent::Previous => MediaControlAction::Previous,
+                        MediaControlEvent::SetPosition(MediaPosition(pos)) => {
+                            MediaControlAction::Seek(pos)
+                        }
+                        _ => return,
+                    };
+                    let cb = handler.lock().ok().and_then(|g| g.clone());
+                    if let Some(cb) = cb {
+                        cb(action);
+                    }
+                })
+                .ok()?;
+            Some(Self { controls })
+        }
+
+        pub(super) fn apply_update(&mut self, u: &SmtcUpdate) {
+            if !u.has_track || u.status == SMTC_STATUS_STOPPED {
+                let _ = self.controls.set_metadata(MediaMetadata::default());
+                let _ = self.controls.set_playback(MediaPlayback::Stopped);
+                return;
+            }
+            let _ = self.controls.set_metadata(MediaMetadata {
+                title: Some(&u.title),
+                artist: Some(&u.artist),
+                album: Some(&u.album),
+                cover_url: (!u.art_url.is_empty()).then_some(u.art_url.as_str()),
+                duration: Some(Duration::from_millis(u.duration_ms)),
+            });
+            let progress = Some(MediaPosition(Duration::from_millis(u.position_ms)));
+            // Buffering while playing still counts as playing (SMTC "Changing").
+            let playback = if u.status == SMTC_STATUS_PLAYING || u.status == SMTC_STATUS_CHANGING {
+                MediaPlayback::Playing { progress }
+            } else {
+                MediaPlayback::Paused { progress }
+            };
+            let _ = self.controls.set_playback(playback);
+        }
     }
 }
 
