@@ -1468,6 +1468,8 @@
     --lw-lyric-ink: var(--lw-text-primary);
   }
   .lw-karaoke-scroll {
+    /* Stable compositor layer: see .lw-scroll in app.css (stops lines snapping apart). */
+    will-change: scroll-position;
     /* The follow spring owns positioning while instrumental-break rows change height. */
     overflow-anchor: none;
     overscroll-behavior: contain;
