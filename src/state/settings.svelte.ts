@@ -126,17 +126,28 @@ class SettingsStore {
     { id: 'genres', label: 'Moods & Genres', visible: true },
   ]);
 
+  private persistHomeShelves() {
+    this.saveStringPref(
+      'lw_home_shelves',
+      JSON.stringify(this.homeShelves.map(({ id, visible }) => ({ id, visible })))
+    );
+  }
+
   moveShelf(from: number, to: number) {
     if (to < 0 || to >= this.homeShelves.length) return;
     const copy = [...this.homeShelves];
     const [item] = copy.splice(from, 1);
     copy.splice(to, 0, item);
     this.homeShelves = copy;
+    this.persistHomeShelves();
   }
 
   toggleShelf(id: string) {
     const shelf = this.homeShelves.find((s) => s.id === id);
-    if (shelf) shelf.visible = !shelf.visible;
+    if (shelf) {
+      shelf.visible = !shelf.visible;
+      this.persistHomeShelves();
+    }
   }
 
   selectTheme(mode: ThemeMode, customBase?: string) {
@@ -319,6 +330,35 @@ class SettingsStore {
       () => null
     );
     if (typeof reduceMot === 'boolean') this.reduceMotion = reduceMot;
+    const savedShelvesRaw = await ipcInvoke<string | null>('prefs_get', {
+      key: 'lw_home_shelves',
+    }).catch(() => null);
+    if (typeof savedShelvesRaw === 'string' && savedShelvesRaw) {
+      try {
+        const parsed = JSON.parse(savedShelvesRaw) as Array<{ id?: unknown; visible?: unknown }>;
+        if (Array.isArray(parsed)) {
+          const byId = new Map(this.homeShelves.map((s) => [s.id, s]));
+          const next: typeof this.homeShelves = [];
+          const seen = new Set<string>();
+          for (const entry of parsed) {
+            if (typeof entry?.id !== 'string' || seen.has(entry.id)) continue;
+            const def = byId.get(entry.id);
+            if (!def) continue;
+            seen.add(entry.id);
+            next.push({
+              ...def,
+              visible: typeof entry.visible === 'boolean' ? entry.visible : def.visible,
+            });
+          }
+          for (const def of this.homeShelves) {
+            if (!seen.has(def.id)) next.push(def);
+          }
+          this.homeShelves = next;
+        }
+      } catch {
+        // Ignore malformed saved home shelf layout
+      }
+    }
     // Performance mode intentionally stays disabled in Tauri build
     this.performanceMode = false;
     return all ?? null;

@@ -13,6 +13,7 @@
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
   import HomeSpotlight from './HomeSpotlight.svelte';
   import SpotifyHome from './SpotifyHome.svelte';
+  import { buildOrderedHomeEntries } from './homeShelfOrder';
 
   const today = new Date();
   const hour = today.getHours();
@@ -28,14 +29,18 @@
     settingsStore.displayName.trim() || settingsStore.ytAccountName.trim()
   );
   let shelves = $derived(libraryStore.homeShelves);
+  let orderedEntries = $derived(
+    buildOrderedHomeEntries(settingsStore.homeShelves, shelves, settingsStore.spotifyConnected)
+  );
   let firstTrackShelf = $derived(
-    shelves.find((shelf) => shelf.tracks.length || shelf.trackCards.length)
+    orderedEntries
+      .find((entry) => entry.kind === 'yt' && (entry.shelf.tracks.length || entry.shelf.trackCards.length))
   );
   let heroPool = $derived(
-    firstTrackShelf
-      ? firstTrackShelf.tracks.length
-        ? firstTrackShelf.tracks
-        : firstTrackShelf.trackCards
+    firstTrackShelf && firstTrackShelf.kind === 'yt'
+      ? firstTrackShelf.shelf.tracks.length
+        ? firstTrackShelf.shelf.tracks
+        : firstTrackShelf.shelf.trackCards
       : libraryStore.tracks
   );
   let featured = $derived(heroPool[0]);
@@ -44,9 +49,6 @@
   );
   let quickPicks = $derived(libraryStore.tracks.slice(0, 9));
   let charts = $derived(libraryStore.tracks.slice(0, 5));
-  let visibleIds = $derived(
-    new Set(settingsStore.homeShelves.filter((s) => s.visible).map((s) => s.id))
-  );
 
   function openEntity(e: HomeEntityItem) {
     if (e.kind === 'artist') {
@@ -131,8 +133,9 @@
     </WaveEntrance>
   {/if}
 
-  {#if shelves.length > 0}
-    {#each shelves as shelf, sIdx (`${shelf.title}-${sIdx}`)}
+  {#each orderedEntries as entry, sIdx (entry.kind === 'yt' ? `yt-${entry.shelf.title}-${sIdx}` : entry.kind === 'fallback' ? `fb-${entry.id}` : 'spotify')}
+    {#if entry.kind === 'yt'}
+      {@const shelf = entry.shelf}
       {@const playList = shelf.tracks.length > 0 ? shelf.tracks : shelf.trackCards}
       {#snippet playAll()}
         <button
@@ -258,144 +261,134 @@
           children={shelf.trackCards.length > 0 || shelf.entities.length > 0 ? cards : undefined}
         />
       </WaveEntrance>
-    {/each}
-  {/if}
-
-  {#if !shelves.length && visibleIds.has('quick_picks') && quickPicks.length > 0}
-    <WaveEntrance index={3}>
-      <section class="space-y-2.5">
-        <div class="flex items-end justify-between">
-          <h2 class="text-[15.5px] font-semibold tracking-[-0.1px]">Quick Picks</h2>
-          <button
-            type="button"
-            onclick={() => quickPicks[0] && playTrackNow(quickPicks[0], quickPicks)}
-            class="cursor-pointer rounded-[6px] px-2 py-1 text-[12px] font-medium text-[var(--lw-accent)] hover:underline"
-          >
-            Play all
-          </button>
-        </div>
-
-        <div class="quick-picks-grid">
-          {#each quickPicks as track (track.id)}
-            {@const playing = playerStore.currentTrack?.id === track.id}
+    {:else if entry.kind === 'fallback' && entry.id === 'quick_picks' && quickPicks.length > 0}
+      <WaveEntrance index={Math.min(sIdx + 2, 6)}>
+        <section class="space-y-2.5">
+          <div class="flex items-end justify-between">
+            <h2 class="text-[15.5px] font-semibold tracking-[-0.1px]">Quick Picks</h2>
             <button
               type="button"
-              onclick={() => playTrackRadio(track)}
-              oncontextmenu={(e) => contextMenu.showForTrack(e, track)}
-              class="group flex h-[56px] w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-1.5 py-1 text-left transition-colors {playing
-                ? 'bg-[var(--lw-accent-subtle)]'
-                : 'hover:bg-[var(--lw-wash-hover)]'}"
+              onclick={() => quickPicks[0] && playTrackNow(quickPicks[0], quickPicks)}
+              class="cursor-pointer rounded-[6px] px-2 py-1 text-[12px] font-medium text-[var(--lw-accent)] hover:underline"
             >
-              <div class="relative h-[44px] w-[44px] shrink-0 overflow-hidden rounded-[8px]">
-                <Artwork src={track.artworkUrl} label={track.title} artist={track.artist} kind="track" alt={track.title} size={44} radius={8} />
-                <div
-                  class="absolute inset-0 flex items-center justify-center bg-black/55 text-white transition-opacity {playing
-                    ? 'opacity-100'
-                    : 'opacity-0 group-hover:opacity-100'}"
-                >
-                  <WaveIcon name={playing && playerStore.isPlaying ? 'pause' : 'play'} size={15} filled />
+              Play all
+            </button>
+          </div>
+
+          <div class="quick-picks-grid">
+            {#each quickPicks as track (track.id)}
+              {@const playing = playerStore.currentTrack?.id === track.id}
+              <button
+                type="button"
+                onclick={() => playTrackRadio(track)}
+                oncontextmenu={(e) => contextMenu.showForTrack(e, track)}
+                class="group flex h-[56px] w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-1.5 py-1 text-left transition-colors {playing
+                  ? 'bg-[var(--lw-accent-subtle)]'
+                  : 'hover:bg-[var(--lw-wash-hover)]'}"
+              >
+                <div class="relative h-[44px] w-[44px] shrink-0 overflow-hidden rounded-[8px]">
+                  <Artwork src={track.artworkUrl} label={track.title} artist={track.artist} kind="track" alt={track.title} size={44} radius={8} />
+                  <div
+                    class="absolute inset-0 flex items-center justify-center bg-black/55 text-white transition-opacity {playing
+                      ? 'opacity-100'
+                      : 'opacity-0 group-hover:opacity-100'}"
+                  >
+                    <WaveIcon name={playing && playerStore.isPlaying ? 'pause' : 'play'} size={15} filled />
+                  </div>
+                </div>
+                <div class="min-w-0 flex-1">
+                  <div class="truncate text-[13px] font-semibold {playing ? 'text-[var(--lw-accent)]' : ''}">
+                    {track.title}
+                  </div>
+                  <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">{track.artist}</div>
+                </div>
+                {#if track.durationSec > 0}
+                  <span class="pr-2 text-[11px] text-[var(--lw-text-tertiary)] lw-tabular">
+                    {formatDuration(track.durationSec)}
+                  </span>
+                {/if}
+              </button>
+            {/each}
+          </div>
+        </section>
+      </WaveEntrance>
+    {:else if entry.kind === 'fallback' && entry.id === 'albums' && libraryStore.albums.length > 0}
+      <WaveEntrance index={Math.min(sIdx + 2, 6)}>
+        <ShelfRail title="Albums For You" eyebrow="Rotation" onSeeAll={() => router.navigate('/albums')}>
+          {#each libraryStore.albums as album (album.id)}
+            <button
+              type="button"
+              onclick={() => goAlbum(album.id)}
+              class="lw-press group min-w-0 cursor-pointer text-left"
+            >
+              <div class="relative aspect-square overflow-hidden rounded-[12px]">
+                <Artwork src={album.artworkUrl} alt={album.title} class="h-full w-full" radius={12} />
+                <div class="absolute inset-0 flex items-center justify-center bg-gradient-to-b from-transparent to-black/55 opacity-0 transition-opacity group-hover:opacity-100">
+                  <div class="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--lw-accent)] text-[var(--lw-on-accent)] shadow-[0_4px_12px_rgba(0,0,0,0.4)]">
+                    <WaveIcon name="arrowRight" size={18} />
+                  </div>
                 </div>
               </div>
-              <div class="min-w-0 flex-1">
-                <div class="truncate text-[13px] font-semibold {playing ? 'text-[var(--lw-accent)]' : ''}">
-                  {track.title}
-                </div>
-                <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">{track.artist}</div>
+              <div class="mt-2 truncate text-[13px] font-semibold">{album.title}</div>
+              <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">{album.artist} · {album.year}</div>
+            </button>
+          {/each}
+        </ShelfRail>
+      </WaveEntrance>
+    {:else if entry.kind === 'fallback' && entry.id === 'personal_mix' && libraryStore.artists.length > 0}
+      <WaveEntrance index={Math.min(sIdx + 2, 6)}>
+        <ShelfRail title="Artists For You" onSeeAll={() => router.navigate('/artists')}>
+          {#each libraryStore.artists as artist (artist.id)}
+            <button
+              type="button"
+              onclick={() => goArtist(artist.id)}
+              class="lw-press group min-w-0 cursor-pointer text-center"
+            >
+              <div class="mx-auto aspect-square w-full max-w-[124px]">
+                <Artwork src={artist.artworkUrl} alt={artist.name} class="h-full w-full" circle shadow="lift" />
               </div>
-              {#if track.durationSec > 0}
-                <span class="pr-2 text-[11px] text-[var(--lw-text-tertiary)] lw-tabular">
+              <div class="mt-2.5 truncate text-[13px] font-semibold">{artist.name}</div>
+              <div class="truncate text-[11.5px] text-[var(--lw-text-tertiary)]">{artist.monthlyListeners}</div>
+            </button>
+          {/each}
+        </ShelfRail>
+      </WaveEntrance>
+    {:else if entry.kind === 'fallback' && entry.id === 'recent_plays' && charts.length > 0}
+      <WaveEntrance index={Math.min(sIdx + 2, 6)}>
+        <section class="space-y-2">
+          <div>
+            <div class="text-[10px] font-bold tracking-[1px] text-[var(--lw-text-tertiary)] uppercase">CHARTS</div>
+            <h2 class="text-[15.5px] font-semibold tracking-[-0.1px]">Trending Now</h2>
+          </div>
+
+          <div class="space-y-0.5">
+            {#each charts as track, i (track.id)}
+              <button
+                type="button"
+                onclick={() => playTrackRadio(track)}
+                oncontextmenu={(e) => contextMenu.showForTrack(e, track)}
+                class="group flex h-[54px] w-full cursor-pointer items-center gap-3.5 rounded-[10px] px-2 text-left transition-colors hover:bg-[var(--lw-wash-hover)]"
+              >
+                <span class="w-8 text-center text-[20px] font-bold tracking-[-0.5px] text-[var(--lw-text-tertiary)] lw-tabular">
+                  {String(i + 1).padStart(2, '0')}
+                </span>
+                <Artwork src={track.artworkUrl} alt={track.title} size={40} radius={8} />
+                <div class="min-w-0 flex-1">
+                  <div class="truncate text-[13.5px] font-semibold">{track.title}</div>
+                  <div class="truncate text-[12px] text-[var(--lw-text-secondary)]">{track.artist}</div>
+                </div>
+                <span class="w-11 text-right text-[12px] text-[var(--lw-text-tertiary)] lw-tabular">
                   {formatDuration(track.durationSec)}
                 </span>
-              {/if}
-            </button>
-          {/each}
-        </div>
-      </section>
-    </WaveEntrance>
-  {/if}
-
-  {#if !shelves.length && visibleIds.has('albums') && libraryStore.albums.length > 0}
-    <WaveEntrance index={4}>
-      <ShelfRail title="Albums For You" eyebrow="Rotation" onSeeAll={() => router.navigate('/albums')}>
-        {#each libraryStore.albums as album (album.id)}
-          <button
-            type="button"
-            onclick={() => goAlbum(album.id)}
-            class="lw-press group min-w-0 cursor-pointer text-left"
-          >
-            <div class="relative aspect-square overflow-hidden rounded-[12px]">
-              <Artwork src={album.artworkUrl} alt={album.title} class="h-full w-full" radius={12} />
-              <div class="absolute inset-0 flex items-center justify-center bg-gradient-to-b from-transparent to-black/55 opacity-0 transition-opacity group-hover:opacity-100">
-                <div class="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--lw-accent)] text-[var(--lw-on-accent)] shadow-[0_4px_12px_rgba(0,0,0,0.4)]">
-                  <WaveIcon name="arrowRight" size={18} />
-                </div>
-              </div>
-            </div>
-            <div class="mt-2 truncate text-[13px] font-semibold">{album.title}</div>
-            <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">{album.artist} · {album.year}</div>
-          </button>
-        {/each}
-      </ShelfRail>
-    </WaveEntrance>
-  {/if}
-
-  {#if !shelves.length && visibleIds.has('personal_mix') && libraryStore.artists.length > 0}
-    <WaveEntrance index={5}>
-      <ShelfRail title="Artists For You" onSeeAll={() => router.navigate('/artists')}>
-        {#each libraryStore.artists as artist (artist.id)}
-          <button
-            type="button"
-            onclick={() => goArtist(artist.id)}
-            class="lw-press group min-w-0 cursor-pointer text-center"
-          >
-            <div class="mx-auto aspect-square w-full max-w-[124px]">
-              <Artwork src={artist.artworkUrl} alt={artist.name} class="h-full w-full" circle shadow="lift" />
-            </div>
-            <div class="mt-2.5 truncate text-[13px] font-semibold">{artist.name}</div>
-            <div class="truncate text-[11.5px] text-[var(--lw-text-tertiary)]">{artist.monthlyListeners}</div>
-          </button>
-        {/each}
-      </ShelfRail>
-    </WaveEntrance>
-  {/if}
-
-  {#if !shelves.length && visibleIds.has('recent_plays') && charts.length > 0}
-    <WaveEntrance index={6}>
-      <section class="space-y-2">
-        <div>
-          <div class="text-[10px] font-bold tracking-[1px] text-[var(--lw-text-tertiary)] uppercase">CHARTS</div>
-          <h2 class="text-[15.5px] font-semibold tracking-[-0.1px]">Trending Now</h2>
-        </div>
-
-        <div class="space-y-0.5">
-          {#each charts as track, i (track.id)}
-            <button
-              type="button"
-              onclick={() => playTrackRadio(track)}
-              oncontextmenu={(e) => contextMenu.showForTrack(e, track)}
-              class="group flex h-[54px] w-full cursor-pointer items-center gap-3.5 rounded-[10px] px-2 text-left transition-colors hover:bg-[var(--lw-wash-hover)]"
-            >
-              <span class="w-8 text-center text-[20px] font-bold tracking-[-0.5px] text-[var(--lw-text-tertiary)] lw-tabular">
-                {String(i + 1).padStart(2, '0')}
-              </span>
-              <Artwork src={track.artworkUrl} alt={track.title} size={40} radius={8} />
-              <div class="min-w-0 flex-1">
-                <div class="truncate text-[13.5px] font-semibold">{track.title}</div>
-                <div class="truncate text-[12px] text-[var(--lw-text-secondary)]">{track.artist}</div>
-              </div>
-              <span class="w-11 text-right text-[12px] text-[var(--lw-text-tertiary)] lw-tabular">
-                {formatDuration(track.durationSec)}
-              </span>
-            </button>
-          {/each}
-        </div>
-      </section>
-    </WaveEntrance>
-  {/if}
-
-  {#if visibleIds.has('spotify_home') && settingsStore.spotifyConnected}
-    <SpotifyHome />
-  {/if}
+              </button>
+            {/each}
+          </div>
+        </section>
+      </WaveEntrance>
+    {:else if entry.kind === 'spotify'}
+      <SpotifyHome />
+    {/if}
+  {/each}
 </div>
 
 <style>
