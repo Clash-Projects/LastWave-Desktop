@@ -360,9 +360,9 @@
     <button
       type="button"
       onclick={() => void handleWebSignIn(true)}
-      class="flex w-full cursor-pointer items-center gap-3 rounded-[10px] border border-[var(--lw-outline)] bg-[var(--lw-surface)] px-3.5 py-2.5 text-left hover:bg-[var(--lw-surface-overlay)]"
+      class="flex w-full cursor-pointer items-center gap-3 rounded-[12px] border border-[var(--lw-outline-soft)] bg-[var(--lw-surface)] px-3 py-3 text-left transition-colors hover:border-[var(--lw-outline)] hover:bg-[var(--lw-surface-overlay)]"
     >
-      <WaveIcon name="contact" size={17} />
+      <span class="grid h-9 w-9 shrink-0 place-items-center rounded-[10px] bg-[var(--lw-accent-subtle)] text-[var(--lw-accent-ink)]"><WaveIcon name="contact" size={17} /></span>
       <div class="min-w-0 flex-1">
         <div class="text-[13.5px] font-semibold">Google account</div>
         <div class="text-[12px] text-[var(--lw-text-secondary)]">
@@ -379,9 +379,9 @@
         cookieError = '';
         cookieDialog?.showModal();
       }}
-      class="flex w-full cursor-pointer items-center gap-3 rounded-[10px] border border-[var(--lw-outline)] bg-[var(--lw-surface)] px-3.5 py-2.5 text-left hover:bg-[var(--lw-surface-overlay)]"
+      class="flex w-full cursor-pointer items-center gap-3 rounded-[12px] border border-[var(--lw-outline-soft)] bg-[var(--lw-surface)] px-3 py-3 text-left transition-colors hover:border-[var(--lw-outline)] hover:bg-[var(--lw-surface-overlay)]"
     >
-      <WaveIcon name="link" size={17} />
+      <span class="grid h-9 w-9 shrink-0 place-items-center rounded-[10px] bg-[var(--lw-accent-subtle)] text-[var(--lw-accent-ink)]"><WaveIcon name="link" size={17} /></span>
       <div class="min-w-0 flex-1">
         <div class="text-[13.5px] font-semibold">Cookies</div>
         <div class="text-[12px] text-[var(--lw-text-secondary)]">
