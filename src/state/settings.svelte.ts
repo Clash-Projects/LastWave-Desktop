@@ -192,9 +192,10 @@ class SettingsStore {
 
   async loadFromBackend(): Promise<Record<string, unknown> | null> {
     if (!isTauriRuntime()) return null;
-    const [all, lastfm] = await Promise.all([
+    const [all, lastfm, perfPref] = await Promise.all([
       ipcInvoke<Record<string, unknown>>('prefs_get_all_settings'),
       ipcInvoke<{ status?: string; username?: string }>('lastfm_auth_state'),
+      ipcInvoke<boolean | null>('prefs_get', { key: 'lw_performance_mode' }),
     ]);
     if (all) {
       if (typeof all.displayName === 'string') this.displayName = all.displayName;
@@ -359,8 +360,7 @@ class SettingsStore {
         // Ignore malformed saved home shelf layout
       }
     }
-    // Performance mode intentionally stays disabled in Tauri build
-    this.performanceMode = false;
+    this.performanceMode = perfPref === true;
     return all ?? null;
   }
 

@@ -605,6 +605,11 @@ dialog[open]::backdrop {
   border-radius: 0 0 20px 20px;
 }
 
+.lw-settings-group > .lw-settings-group-body:first-child {
+  border-top: 1px solid var(--lw-outline-soft);
+  border-radius: 20px;
+}
+
 :root[data-theme="light"] .lw-settings-group-body {
   background: #f9f9f9;
 }

@@ -6,6 +6,7 @@ import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
 import { featuresStore } from '$src/state/features.svelte';
 import { libraryStore } from '$src/state/library.svelte';
 import { playerStore, type PlayerEventType } from '$src/state/player.svelte';
+import { settingsStore } from '$src/state/settings.svelte';
 import { createPluginStorage } from './storage';
 import type {
   CustomAppRouteSlot,
@@ -29,7 +30,7 @@ function flushSpectrumFrame() {
   spectrumRafId = null;
   const frame = pendingSpectrumFrame;
   pendingSpectrumFrame = null;
-  if (!frame || (typeof document !== 'undefined' && document.hidden)) return;
+  if (!frame || settingsStore.performanceMode || (typeof document !== 'undefined' && document.hidden)) return;
   for (const listener of spectrumListeners) {
     try {
       listener(frame);
@@ -46,7 +47,7 @@ function subscribeSpectrum(fn: (frame: SpectrumFrame) => void): () => void {
     spectrumSubscribing = true;
     const channel = new Channel<SpectrumFrame>();
     channel.onmessage = (frame) => {
-      if (spectrumListeners.size === 0) return;
+      if (spectrumListeners.size === 0 || settingsStore.performanceMode) return;
       if (typeof document !== 'undefined' && document.hidden) return;
       pendingSpectrumFrame = frame;
       if (spectrumRafId === null) {

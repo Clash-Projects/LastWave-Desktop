@@ -194,6 +194,13 @@ export function getSettingsSearchIndex(platform: HostPlatform = 'windows'): Sett
       keywords: 'ambient apple music soft background visualizer blur aura stage now playing lyrics colours colors',
     },
     {
+      id: 'appearance.performance',
+      section: 'appearance',
+      title: 'Performance Mode',
+      subtitle: 'Optimizes graphics, blurs, and background tasks for smooth playback',
+      keywords: 'performance mode lag stutter gpu blur video canvas lyrics visualizer cpu ram',
+    },
+    {
       id: 'appearance.font',
       section: 'appearance',
       title: 'Font',

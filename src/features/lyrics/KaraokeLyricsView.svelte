@@ -53,7 +53,9 @@
 
   let baseFontSize = $derived((fontSize ?? (compact ? 26 : 36)) * featuresStore.lyricsFontScale);
   let animStyle = $derived(featuresStore.lyricsAnimation);
-  let reduceMotion = $derived(settingsStore.reduceMotion || prefersReducedMotion.current);
+  let reduceMotion = $derived(
+    settingsStore.reduceMotion || settingsStore.performanceMode || prefersReducedMotion.current
+  );
   let playbackAdvancing = $derived(playerStore.isPlaying && !playerStore.isBuffering);
 
   // Follow-scroll & Multi-line Share Card selection state
@@ -171,7 +173,13 @@
   let untimed = $derived(!doc?.synced || (doc ? lyricsAreUntimed(doc.lines) : true));
   // Matches OG Flutter `karaoke_lyrics_view.dart:3663`: only true word-synced sources run syllable wipe
   let isWordKaraoke = $derived(
-    Boolean(doc?.synced && doc?.wordSynced && !untimed && featuresStore.wordByWord)
+    Boolean(
+      doc?.synced &&
+        doc?.wordSynced &&
+        !untimed &&
+        featuresStore.wordByWord &&
+        !settingsStore.performanceMode
+    )
   );
   let wordGroupsByLine = $derived(isWordKaraoke ? doc?.lines.map(lineWordsForKaraoke) ?? [] : []);
 
