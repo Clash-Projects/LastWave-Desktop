@@ -964,6 +964,7 @@ pub fn run() {
             commands::integrations::search_remove_history,
             commands::integrations::stats_compute_listening,
             commands::integrations::updates_check,
+            commands::integrations::stats_play_log,
             // commands::plugins
             commands::plugins::plugins_is_safe_mode,
             commands::plugins::plugins_state,

@@ -14,7 +14,8 @@ use super::diagnostics_log::DiagnosticsLog;
 
 pub const SCHEMA_VERSION: i64 = 11;
 pub const DEFAULT_CACHE_CAP: i64 = 100;
-pub const LOCAL_PLAYS_CAP: i64 = 10000;
+// Rows are ~100 bytes: 500k plays (~50MB) keeps decades of history for all-time stats.
+pub const LOCAL_PLAYS_CAP: i64 = 500_000;
 
 pub fn cache_cap_for(group: &str) -> i64 {
     match group {
@@ -121,6 +122,19 @@ pub struct LocalStatsSummary {
     pub top_albums: Vec<AlbumPlayCount>,
     pub hourly: HashMap<i32, i64>,
     pub daily: Vec<DailyPlayCount>,
+}
+
+/// Whole local play log in compact columnar form for client-side analytics:
+/// `tracks[i] = [title, artist, album]`; play `j` is `tracks[track[j]]` at `at[j]`
+/// (unix seconds) with track length `dur[j]` seconds (0 = unknown).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlayLog {
+    pub tracks: Vec<[String; 3]>,
+    pub track: Vec<u32>,
+    pub at: Vec<i64>,
+    pub dur: Vec<i64>,
+    /// Individual artist credits per track (filled by the stats command).
+    pub artists: Vec<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -999,8 +1013,9 @@ impl AppDatabase {
                 params![t, a, al, dur, now],
             );
             let _ = conn.execute(
-                "DELETE FROM local_plays WHERE id NOT IN (\
-                 SELECT id FROM local_plays ORDER BY id DESC LIMIT ?);",
+                // PK range delete: O(log n) instead of scanning a NOT IN subquery on every play.
+                "DELETE FROM local_plays WHERE id <= (\
+                 SELECT id FROM local_plays ORDER BY id DESC LIMIT 1 OFFSET ?);",
                 [LOCAL_PLAYS_CAP],
             );
         });
@@ -1273,6 +1288,46 @@ impl AppDatabase {
             rows.filter_map(Result::ok)
                 .filter(|p| !p.title.is_empty())
                 .collect()
+        })
+    }
+
+    pub fn load_play_log(&self) -> PlayLog {
+        self.with_conn(|conn| {
+            let mut log = PlayLog::default();
+            let Ok(mut stmt) = conn.prepare(
+                "SELECT title, artist, album, duration_ms, played_at_millis FROM local_plays \
+                 WHERE title != '' ORDER BY played_at_millis ASC;",
+            ) else {
+                return log;
+            };
+            let Ok(rows) = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                    r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                    r.get::<_, Option<i64>>(3)?.unwrap_or(0),
+                    r.get::<_, Option<i64>>(4)?.unwrap_or(0),
+                ))
+            }) else {
+                return log;
+            };
+            let mut index: HashMap<[String; 3], u32> = HashMap::new();
+            for (title, artist, album, dur_ms, at_ms) in rows.filter_map(Result::ok) {
+                let key = [title, artist, album];
+                let idx = match index.get(&key) {
+                    Some(&i) => i,
+                    None => {
+                        let i = log.tracks.len() as u32;
+                        log.tracks.push(key.clone());
+                        index.insert(key, i);
+                        i
+                    }
+                };
+                log.track.push(idx);
+                log.at.push(at_ms / 1000);
+                log.dur.push(dur_ms.max(0) / 1000);
+            }
+            log
         })
     }
 
@@ -1607,6 +1662,35 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn play_log_dedupes_tracks_and_prune_keeps_newest() {
+        let db = AppDatabase::in_memory();
+        db.with_conn(|c| {
+            for (i, (t, a)) in [("A", "X"), ("B", "Y"), ("A", "X")].iter().enumerate() {
+                c.execute(
+                    "INSERT INTO local_plays (title, artist, album, duration_ms, played_at_millis)                      VALUES (?, ?, 'Al', 180500, ?);",
+                    params![t, a, (i as i64 + 1) * 1000],
+                )
+                .unwrap();
+            }
+        });
+        let log = db.load_play_log();
+        assert_eq!(log.tracks.len(), 2);
+        assert_eq!(log.track, vec![0, 1, 0]);
+        assert_eq!(log.at, vec![1, 2, 3]);
+        assert_eq!(log.dur, vec![180, 180, 180]);
+
+        // Same prune statement as record_local_play, with a cap of 2.
+        db.with_conn(|c| {
+            c.execute(
+                "DELETE FROM local_plays WHERE id <= (                 SELECT id FROM local_plays ORDER BY id DESC LIMIT 1 OFFSET ?);",
+                [2],
+            )
+            .unwrap();
+        });
+        assert_eq!(db.load_play_log().at, vec![2, 3]);
     }
 
     #[test]

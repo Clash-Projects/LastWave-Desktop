@@ -1090,6 +1090,18 @@ pub async fn stats_compute_listening(
     Ok(compute_listening_stats(&state.db, Some(&state.official_artwork), period).await)
 }
 
+/// Entire on-device play log for the Statistics page; it never leaves the machine.
+#[tauri::command]
+pub fn stats_play_log(state: State<'_, AppState>) -> crate::storage::app_database::PlayLog {
+    let mut log = state.db.load_play_log();
+    log.artists = log
+        .tracks
+        .iter()
+        .map(|[_, artist, _]| crate::models::artist_parser::split_artist_credits(artist))
+        .collect();
+    log
+}
+
 #[tauri::command]
 pub async fn updates_check(state: State<'_, AppState>) -> Result<Option<AppUpdateInfo>, String> {
     Ok(state.update_service.check_for_update().await)
