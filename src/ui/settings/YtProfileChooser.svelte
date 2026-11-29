@@ -423,7 +423,7 @@
           {/if}
         </div>
         {#if isCurrent}
-          <WaveIcon name="check" size={14} class="text-[var(--lw-accent)]" />
+          <WaveIcon name="check" size={14} class="text-[var(--lw-accent-ink)]" />
         {/if}
       </button>
     {/each}

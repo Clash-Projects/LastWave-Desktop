@@ -406,7 +406,7 @@
                 href="https://github.com/{authorGithub}"
                 target="_blank"
                 rel="noopener noreferrer"
-                class="text-[var(--lw-accent)] hover:underline"
+                class="text-[var(--lw-accent-ink)] hover:underline"
               >@{authorGithub}</a>)
             </span>
             <span>·</span>
@@ -454,7 +454,7 @@
                 <div class="pt-1 text-[13.5px] font-semibold text-[var(--lw-text-primary)]">{block.text}</div>
               {:else if block.kind === 'li'}
                 <div class="flex gap-2 pl-1">
-                  <span class="text-[var(--lw-accent)]">•</span>
+                  <span class="text-[var(--lw-accent-ink)]">•</span>
                   <span>{block.text}</span>
                 </div>
               {:else if block.kind === 'spacer'}

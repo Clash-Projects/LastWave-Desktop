@@ -282,7 +282,7 @@
       </div>
 
       {#if highlightStaff || card.staffPick}
-        <span class="absolute left-2.5 top-2.5 inline-flex items-center gap-1 rounded-[6px] bg-black/75 px-2 py-0.5 text-[10px] font-semibold text-[var(--lw-accent)]">
+        <span class="absolute left-2.5 top-2.5 inline-flex items-center gap-1 rounded-[6px] bg-black/75 px-2 py-0.5 text-[10px] font-semibold text-[var(--lw-accent-ink)]">
           <WaveIcon name="sparkles" size={10} />
           Staff Pick
         </span>

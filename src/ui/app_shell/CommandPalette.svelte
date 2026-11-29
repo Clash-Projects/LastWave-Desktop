@@ -279,7 +279,7 @@
               {/if}
             </div>
           {:else}
-            <WaveIcon name={entry.icon ?? 'terminal'} size={14} class={active ? 'text-[var(--lw-accent)]' : 'text-[var(--lw-text-tertiary)]'} />
+            <WaveIcon name={entry.icon ?? 'terminal'} size={14} class={active ? 'text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-tertiary)]'} />
             <span class="flex-1 truncate text-[13px]">{entry.label}</span>
           {/if}
         </button>

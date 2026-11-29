@@ -107,7 +107,7 @@
     <WaveIcon
       name="eq"
       size={18}
-      class={isProcessing ? 'text-[var(--lw-accent)]' : 'text-[var(--lw-text-secondary)]'}
+      class={isProcessing ? 'text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-secondary)]'}
     />
     <div class="min-w-0 flex-1">
       <h2 class="truncate text-[13.5px] font-semibold text-[var(--lw-text-primary)]">Equalizer &amp; Sound FX</h2>
@@ -115,7 +115,7 @@
         class="truncate text-[11px] {isProcessing
           ? featuresStore.studioClarity
             ? 'text-[#F5A623]'
-            : 'text-[var(--lw-accent)]'
+            : 'text-[var(--lw-accent-ink)]'
           : 'text-[var(--lw-text-tertiary)]'}"
       >
         {statusSubtitle}
@@ -252,7 +252,7 @@
               <span
                 class="h-4 text-[9.5px] font-semibold tabular-nums {val !== 0 && featuresStore.eqEnabled
                   ? val > 0
-                    ? 'text-[var(--lw-accent)]'
+                    ? 'text-[var(--lw-accent-ink)]'
                     : 'text-[var(--lw-text-primary)]'
                   : 'text-[var(--lw-text-tertiary)]'}"
               >

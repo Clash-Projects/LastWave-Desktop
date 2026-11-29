@@ -729,7 +729,7 @@
                           class="mb-1.5 rounded-[4px] border-l-[3px] px-2 py-1 text-[11.5px]"
                           style="background: rgba(0, 0, 0, 0.14); border-left-color: var(--lw-accent);"
                         >
-                          <div class="font-semibold text-[var(--lw-accent)]">{line.replyTo.userName}</div>
+                          <div class="font-semibold text-[var(--lw-accent-ink)]">{line.replyTo.userName}</div>
                           <div class="line-clamp-2 text-[var(--lw-text-secondary)]">{line.replyTo.text}</div>
                         </div>
                       {/if}
@@ -762,7 +762,7 @@
             style="background: color-mix(in srgb, var(--lw-accent) 8%, transparent); border-left-color: var(--lw-accent);"
           >
             <div class="min-w-0 flex-1">
-              <div class="font-semibold text-[var(--lw-accent)]">Replying to {replyTo.userName}</div>
+              <div class="font-semibold text-[var(--lw-accent-ink)]">Replying to {replyTo.userName}</div>
               <div class="truncate text-[var(--lw-text-secondary)]">{replyTo.text}</div>
             </div>
             <button

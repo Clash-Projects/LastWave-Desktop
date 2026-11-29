@@ -73,7 +73,7 @@
           <WaveIcon name="pause" size={14} filled />
         </span>
       {:else}
-        <span class="group-hover:hidden {isCurrent ? 'font-semibold text-[var(--lw-accent)]' : 'text-[var(--lw-text-tertiary)]'}">
+        <span class="group-hover:hidden {isCurrent ? 'font-semibold text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-tertiary)]'}">
           {String(index + 1).padStart(2, '0')}
         </span>
         <span class="hidden items-center justify-center text-[var(--lw-text-primary)] group-hover:inline-flex">
@@ -96,7 +96,7 @@
 
   <div class="ml-3 min-w-0 flex-[5]">
     <div class="flex items-center gap-1.5">
-      <span class="truncate {artistRow ? 'text-[15px]' : 'text-[13.5px]'} font-semibold leading-[1.3] {isCurrent ? 'text-[var(--lw-accent)]' : 'text-[var(--lw-text-primary)]'}">
+      <span class="truncate {artistRow ? 'text-[15px]' : 'text-[13.5px]'} font-semibold leading-[1.3] {isCurrent ? 'text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-primary)]'}">
         {track.title}
       </span>
       {#if track.isExplicit}

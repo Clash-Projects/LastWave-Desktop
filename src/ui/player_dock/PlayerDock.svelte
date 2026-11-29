@@ -577,7 +577,7 @@
             playerStore.toggleMute();
             volumeFlyoutOpen = false;
           }}
-          class="mt-2 cursor-pointer text-[12px] font-semibold text-[var(--lw-accent)] hover:underline"
+          class="mt-2 cursor-pointer text-[12px] font-semibold text-[var(--lw-accent-ink)] hover:underline"
         >
           {volRatio === 0 ? 'Unmute' : 'Mute'}
         </button>
@@ -675,7 +675,7 @@
                   }}
                   class="lw-menu-row"
                 >
-                  <span class="flex w-[14px] shrink-0 items-center justify-center text-[var(--lw-accent)]">
+                  <span class="flex w-[14px] shrink-0 items-center justify-center text-[var(--lw-accent-ink)]">
                     {#if !featuresStore.selectedDeviceId}
                       <WaveIcon name="check" size={13} />
                     {/if}
@@ -692,7 +692,7 @@
                     }}
                     class="lw-menu-row"
                   >
-                    <span class="flex w-[14px] shrink-0 items-center justify-center text-[var(--lw-accent)]">
+                    <span class="flex w-[14px] shrink-0 items-center justify-center text-[var(--lw-accent-ink)]">
                       {#if featuresStore.selectedDeviceId === dev.id}
                         <WaveIcon name="check" size={13} />
                       {/if}
@@ -777,7 +777,7 @@
                   }}
                   class="lw-menu-row"
                 >
-                  <span class="flex w-[14px] shrink-0 items-center justify-center text-[var(--lw-accent)]">
+                  <span class="flex w-[14px] shrink-0 items-center justify-center text-[var(--lw-accent-ink)]">
                     {#if playerStore.sleepTimerMin === null}
                       <WaveIcon name="check" size={13} />
                     {/if}
@@ -794,7 +794,7 @@
                     }}
                     class="lw-menu-row"
                   >
-                    <span class="flex w-[14px] shrink-0 items-center justify-center text-[var(--lw-accent)]">
+                    <span class="flex w-[14px] shrink-0 items-center justify-center text-[var(--lw-accent-ink)]">
                       {#if playerStore.sleepTimerMin === mins}
                         <WaveIcon name="check" size={13} />
                       {/if}
@@ -811,7 +811,7 @@
                   }}
                   class="lw-menu-row"
                 >
-                  <span class="flex w-[14px] shrink-0 items-center justify-center text-[var(--lw-accent)]">
+                  <span class="flex w-[14px] shrink-0 items-center justify-center text-[var(--lw-accent-ink)]">
                     {#if playerStore.sleepTimerMin !== null && ![15, 30, 60].includes(playerStore.sleepTimerMin)}
                       <WaveIcon name="check" size={13} />
                     {/if}
@@ -994,7 +994,7 @@
     color: var(--lw-text-secondary);
   }
   .dock-glyph[aria-pressed="true"] {
-    color: var(--lw-accent);
+    color: var(--lw-accent-ink);
   }
   .dock-glyph:disabled {
     color: color-mix(in srgb, var(--lw-text-tertiary) 50%, transparent);
@@ -1197,7 +1197,7 @@
       color: var(--lw-text-primary);
     }
     .dock-glyph[aria-pressed="true"]:hover {
-      color: var(--lw-accent);
+      color: var(--lw-accent-ink);
     }
     .dock-play:not(:disabled):hover {
       transform: scale(1.06);

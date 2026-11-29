@@ -64,6 +64,9 @@
 
 :root {
   color-scheme: dark;
+  /* Accent used as TEXT/ICON colour. Same as the accent on dark surfaces; darkened in the
+     light theme so light accents (yellow, orange, white-ish) stay readable on white. */
+  --lw-accent-ink: var(--lw-accent);
   zoom: var(--lw-ui-scale, 1);
   
   /* Neutral Graphite Midnight — matches LastWave Desktop tokens.dart */
@@ -186,6 +189,7 @@
 
 :root[data-theme="light"] {
   color-scheme: light;
+  --lw-accent-ink: color-mix(in oklab, var(--lw-accent) 56%, #000);
   --lw-accent: #1b1a19;
   --lw-on-accent: #ffffff;
   --lw-accent-subtle: rgba(27, 26, 25, 0.10);

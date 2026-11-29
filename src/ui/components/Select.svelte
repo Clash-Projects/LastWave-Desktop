@@ -268,7 +268,7 @@
         onclick={() => pickOption(opt)}
         class="lw-menu-row"
       >
-        <span class="flex w-[14px] shrink-0 items-center justify-center text-[var(--lw-accent)]">
+        <span class="flex w-[14px] shrink-0 items-center justify-center text-[var(--lw-accent-ink)]">
           {#if isSelected}
             <WaveIcon name="check" size={13} />
           {/if}

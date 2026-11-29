@@ -165,7 +165,7 @@
   >
     <h2 class="text-[18px] font-semibold">Connect Spotify with cookies</h2>
     <p class="text-[12.5px] leading-relaxed text-[var(--lw-text-secondary)]">
-      Sign in to <button type="button" onclick={() => window.open('https://open.spotify.com/', '_blank', 'noopener,noreferrer')} class="cursor-pointer font-medium text-[var(--lw-accent)] hover:underline">open.spotify.com</button> in your browser, open DevTools → Application → Cookies, and paste the value of <code class="rounded bg-[var(--lw-surface)] px-1.5 py-0.5 font-mono text-[11.5px]">sp_dc</code>.
+      Sign in to <button type="button" onclick={() => window.open('https://open.spotify.com/', '_blank', 'noopener,noreferrer')} class="cursor-pointer font-medium text-[var(--lw-accent-ink)] hover:underline">open.spotify.com</button> in your browser, open DevTools → Application → Cookies, and paste the value of <code class="rounded bg-[var(--lw-surface)] px-1.5 py-0.5 font-mono text-[11.5px]">sp_dc</code>.
     </p>
     <Input bind:value={spDcInput} autofocus placeholder="AQB..." />
     {#if cookieError}

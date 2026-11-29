@@ -77,7 +77,7 @@
       >
         <Artwork src={current.artworkUrl} label={current.title} artist={current.artist} kind="track" size={36} radius={8} />
         <div class="min-w-0 flex-1">
-          <div class="truncate text-[13px] font-semibold text-[var(--lw-accent)]">{current.title}</div>
+          <div class="truncate text-[13px] font-semibold text-[var(--lw-accent-ink)]">{current.title}</div>
           <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">{current.artist}</div>
         </div>
         {#if playerStore.isPlaying}
@@ -108,7 +108,7 @@
       use:waveTooltip={'Clear upcoming tracks'}
       disabled={locked || upcoming.length === 0}
       onclick={() => playerStore.clearUpcoming()}
-      class="ml-1.5 cursor-pointer rounded-[6px] px-2 py-0.5 text-[11px] font-semibold text-[var(--lw-accent)] hover:bg-[var(--lw-wash-hover)] disabled:cursor-default disabled:opacity-35"
+      class="ml-1.5 cursor-pointer rounded-[6px] px-2 py-0.5 text-[11px] font-semibold text-[var(--lw-accent-ink)] hover:bg-[var(--lw-wash-hover)] disabled:cursor-default disabled:opacity-35"
     >
       Clear
     </button>
@@ -117,7 +117,7 @@
   <div use:waveSmoothScroll class="lw-scroll flex-1 space-y-0.5 px-2 pb-3">
     {#if upcoming.length === 0}
       <div class="grid justify-items-center gap-2 px-5 py-12 text-center">
-        <span class="grid h-10 w-10 place-items-center rounded-[10px] border border-[var(--lw-outline)] bg-[var(--lw-surface-raised)] text-[var(--lw-accent)]">
+        <span class="grid h-10 w-10 place-items-center rounded-[10px] border border-[var(--lw-outline)] bg-[var(--lw-surface-raised)] text-[var(--lw-accent-ink)]">
           <WaveIcon name="queue" size={18} />
         </span>
         <p class="text-[14px] font-semibold text-[var(--lw-text-primary)]">

@@ -822,7 +822,7 @@
                 }}
                 class="lw-menu-row"
               >
-                <span class="flex w-[13px] shrink-0 items-center justify-center text-[var(--lw-accent)]">
+                <span class="flex w-[13px] shrink-0 items-center justify-center text-[var(--lw-accent-ink)]">
                   {#if checked}<WaveIcon name="check" size={12} />{/if}
                 </span>
                 <span class="min-w-0 flex-1 truncate">{p.label}</span>
@@ -857,7 +857,7 @@
             ><WaveIcon name="remove" size={11} /></button>
             <span
               use:waveTooltip={'Timing offset for this track'}
-              class="px-1 text-[11px] font-semibold {offsetMs !== 0 ? 'text-[var(--lw-accent)]' : 'text-[var(--lw-text-primary)]'}"
+              class="px-1 text-[11px] font-semibold {offsetMs !== 0 ? 'text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-primary)]'}"
             >
               {formatOffset(offsetMs)}
             </span>
@@ -902,7 +902,7 @@
                 pokeControls();
               }}
               use:waveTooltip={'More'}
-              class="flex h-[26px] w-[26px] cursor-pointer items-center justify-center rounded-[10px] transition hover:bg-[var(--lw-wash-hover)] {selectMode ? 'text-[var(--lw-accent)]' : 'text-[var(--lw-text-primary)]/90'}"
+              class="flex h-[26px] w-[26px] cursor-pointer items-center justify-center rounded-[10px] transition hover:bg-[var(--lw-wash-hover)] {selectMode ? 'text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-primary)]/90'}"
             >
               <WaveIcon name="more" size={13} />
             </button>
@@ -959,7 +959,7 @@
                           }}
                           class="lw-menu-row"
                         >
-                          <span class="flex w-[13px] shrink-0 items-center justify-center text-[var(--lw-accent)]">
+                          <span class="flex w-[13px] shrink-0 items-center justify-center text-[var(--lw-accent-ink)]">
                             {#if Math.abs(featuresStore.lyricsFontScale - s.scale) < 0.04}<WaveIcon name="check" size={12} />{/if}
                           </span>
                           <span class="min-w-0 flex-1 truncate">{s.label}</span>
@@ -1006,7 +1006,7 @@
                           }}
                           class="lw-menu-row"
                         >
-                          <span class="flex w-[13px] shrink-0 items-center justify-center text-[var(--lw-accent)]">
+                          <span class="flex w-[13px] shrink-0 items-center justify-center text-[var(--lw-accent-ink)]">
                             {#if featuresStore.lyricsTranslationLang === opt.id}<WaveIcon name="check" size={12} />{/if}
                           </span>
                           <span class="min-w-0 flex-1 truncate">{opt.label}</span>
@@ -1054,7 +1054,7 @@
                           }}
                           class="lw-menu-row"
                         >
-                          <span class="flex w-[13px] shrink-0 items-center justify-center text-[var(--lw-accent)]">
+                          <span class="flex w-[13px] shrink-0 items-center justify-center text-[var(--lw-accent-ink)]">
                             {#if featuresStore.lyricsAutoHideSeconds === opt.seconds}<WaveIcon name="check" size={12} />{/if}
                           </span>
                           <span class="min-w-0 flex-1 truncate">{opt.label}</span>
@@ -1101,7 +1101,7 @@
                           }}
                           class="lw-menu-row"
                         >
-                          <span class="flex w-[13px] shrink-0 items-center justify-center text-[var(--lw-accent)]">
+                          <span class="flex w-[13px] shrink-0 items-center justify-center text-[var(--lw-accent-ink)]">
                             {#if featuresStore.lyricsAnimation === anim.id}<WaveIcon name="check" size={12} />{/if}
                           </span>
                           <span class="min-w-0 flex-1 truncate">{anim.label}</span>
@@ -1163,7 +1163,7 @@
               else following = false;
             }}
             use:waveTooltip={following ? 'Pause automatic scrolling' : 'Return to the line being sung'}
-            class="flex h-[26px] w-[26px] cursor-pointer items-center justify-center rounded-[10px] transition hover:bg-[var(--lw-wash-hover)] {following ? 'text-[var(--lw-accent)]' : 'text-[var(--lw-text-primary)]/90'}"
+            class="flex h-[26px] w-[26px] cursor-pointer items-center justify-center rounded-[10px] transition hover:bg-[var(--lw-wash-hover)] {following ? 'text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-primary)]/90'}"
           >
             <WaveIcon name={following ? 'pin' : 'unpin'} size={13} />
           </button>
@@ -1188,7 +1188,7 @@
     <div
       class="mx-2 mb-2 flex shrink-0 items-center gap-2 rounded-[10px] border border-[var(--lw-accent)]/50 bg-[var(--lw-accent-subtle)] px-3 py-1.5"
     >
-      <WaveIcon name="checkList" size={13} class="shrink-0 text-[var(--lw-accent)]" />
+      <WaveIcon name="checkList" size={13} class="shrink-0 text-[var(--lw-accent-ink)]" />
       <span class="min-w-0 flex-1 truncate text-[12px] text-[var(--lw-text-secondary)]">
         {selectedIndices.length === 0
           ? 'Tap lines to include them on the card'
@@ -1448,7 +1448,7 @@
           onclick={resumeFollowing}
           class="lw-flyout-surface absolute right-4 bottom-4 z-30 flex cursor-pointer items-center gap-1.5 rounded-[18px] px-3.5 py-2 text-[12px] font-semibold text-[var(--lw-text-primary)] shadow-[var(--lw-shadow-flyout)] transition hover:bg-[var(--lw-surface-overlay)]"
         >
-          <WaveIcon name="down" size={12} class="text-[var(--lw-accent)]" />
+          <WaveIcon name="down" size={12} class="text-[var(--lw-accent-ink)]" />
           <span>Return to current</span>
         </button>
       {/if}

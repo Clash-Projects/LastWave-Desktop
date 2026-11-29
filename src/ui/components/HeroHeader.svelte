@@ -41,7 +41,7 @@
   {/if}
   <div class="min-w-0 flex-1">
     {#if overline}
-      <div class="text-[10.5px] font-bold tracking-[1px] text-[var(--lw-accent)] uppercase">
+      <div class="text-[10.5px] font-bold tracking-[1px] text-[var(--lw-accent-ink)] uppercase">
         {overline}
       </div>
     {/if}

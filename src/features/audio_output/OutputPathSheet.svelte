@@ -102,7 +102,7 @@
               </div>
             </div>
             {#if selected}
-              <WaveIcon name="check" size={15} class="text-[var(--lw-accent)]" />
+              <WaveIcon name="check" size={15} class="text-[var(--lw-accent-ink)]" />
             {/if}
           </button>
         {/each}

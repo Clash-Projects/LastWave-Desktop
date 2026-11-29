@@ -185,7 +185,7 @@
     padding-inline: 8px;
     font-size: 12px;
     font-weight: 500;
-    color: var(--lw-accent);
+    color: var(--lw-accent-ink);
   }
   .shelf-arrow:dir(rtl) :global(svg) { transform: scaleX(-1); }
   .shelf-arrow[aria-disabled="true"] { opacity: 0.35; cursor: default; }

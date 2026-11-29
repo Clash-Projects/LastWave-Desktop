@@ -257,7 +257,7 @@
     font-weight: 650;
     transition: background-color var(--lw-motion-fast), color var(--lw-motion-fast);
   }
-  .now-actions > button[aria-pressed="true"] { border-color: var(--lw-outline); background: var(--lw-surface); color: var(--lw-accent); }
+  .now-actions > button[aria-pressed="true"] { border-color: var(--lw-outline); background: var(--lw-surface); color: var(--lw-accent-ink); }
   .now-body { position: relative; z-index: 10; display: grid; min-height: 0; flex: 1; }
   .now-stage {
     display: grid;
@@ -292,7 +292,7 @@
   .now-next span { overflow: hidden; text-overflow: ellipsis; }
   .now-lyrics { width: min(100%, 660px); height: 100%; min-height: 0; }
   .now-empty { position: relative; align-self: center; justify-self: center; max-width: 90%; padding: 22px 28px 50px; text-align: center; margin: auto; }
-  .now-empty-icon { display: grid; width: 62px; height: 62px; place-items: center; margin: 0 auto 13px; border: 1px solid var(--lw-outline); border-radius: 16px; background: var(--lw-surface-raised); color: var(--lw-accent); }
+  .now-empty-icon { display: grid; width: 62px; height: 62px; place-items: center; margin: 0 auto 13px; border: 1px solid var(--lw-outline); border-radius: 16px; background: var(--lw-surface-raised); color: var(--lw-accent-ink); }
   .now-empty h1 { font-size: clamp(29px, 4vw, 46px); font-weight: 700; }
   .now-empty p { color: var(--lw-text-secondary); font-size: 14px; }
   .now-empty button { display: inline-flex; min-height: 38px; align-items: center; gap: 7px; margin-top: 17px; padding-inline: 13px; border-radius: 9px; background: var(--lw-accent); color: var(--lw-on-accent); cursor: pointer; font-weight: 700; }

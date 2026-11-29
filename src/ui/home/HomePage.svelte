@@ -141,7 +141,7 @@
         <button
           type="button"
           onclick={() => playList[0] && playTrackNow(playList[0], playList)}
-          class="cursor-pointer rounded-[6px] px-2 py-1 text-[12px] font-medium text-[var(--lw-accent)] hover:underline"
+          class="cursor-pointer rounded-[6px] px-2 py-1 text-[12px] font-medium text-[var(--lw-accent-ink)] hover:underline"
         >
           Play all
         </button>
@@ -172,7 +172,7 @@
                   </div>
                 </div>
                 <div class="min-w-0 flex-1">
-                  <div class="truncate text-[13px] font-semibold {playing ? 'text-[var(--lw-accent)]' : ''}">
+                  <div class="truncate text-[13px] font-semibold {playing ? 'text-[var(--lw-accent-ink)]' : ''}">
                     {track.title}
                   </div>
                   <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">{track.artist}</div>
@@ -269,7 +269,7 @@
             <button
               type="button"
               onclick={() => quickPicks[0] && playTrackNow(quickPicks[0], quickPicks)}
-              class="cursor-pointer rounded-[6px] px-2 py-1 text-[12px] font-medium text-[var(--lw-accent)] hover:underline"
+              class="cursor-pointer rounded-[6px] px-2 py-1 text-[12px] font-medium text-[var(--lw-accent-ink)] hover:underline"
             >
               Play all
             </button>
@@ -297,7 +297,7 @@
                   </div>
                 </div>
                 <div class="min-w-0 flex-1">
-                  <div class="truncate text-[13px] font-semibold {playing ? 'text-[var(--lw-accent)]' : ''}">
+                  <div class="truncate text-[13px] font-semibold {playing ? 'text-[var(--lw-accent-ink)]' : ''}">
                     {track.title}
                   </div>
                   <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">{track.artist}</div>

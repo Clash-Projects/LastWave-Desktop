@@ -223,7 +223,7 @@
               class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-[7px] text-[var(--lw-text-secondary)] hover:bg-[var(--lw-wash-hover)] hover:text-[var(--lw-text-primary)]"
               use:waveTooltip={'-0.5s'}
             ><WaveIcon name="remove" size={11} /></button>
-            <span class="min-w-[42px] text-center text-[12px] font-semibold {offsetMs !== 0 ? 'text-[var(--lw-accent)]' : 'text-[var(--lw-text-primary)]'}">
+            <span class="min-w-[42px] text-center text-[12px] font-semibold {offsetMs !== 0 ? 'text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-primary)]'}">
               {formatOffset(offsetMs)}
             </span>
             <button
@@ -261,9 +261,9 @@
           onclick={() => openSubmenuNow('source')}
           class="lw-menu-row"
         >
-          <WaveIcon name="lyrics" size={15} class={effectiveProviderId !== 'auto' ? 'text-[var(--lw-accent)]' : 'text-[var(--lw-text-secondary)]'} />
+          <WaveIcon name="lyrics" size={15} class={effectiveProviderId !== 'auto' ? 'text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-secondary)]'} />
           <span class="min-w-0 flex-1 truncate font-medium">Lyrics source</span>
-          <span class="max-w-[116px] truncate text-[12px] {effectiveProviderId !== 'auto' ? 'font-semibold text-[var(--lw-accent)]' : 'text-[var(--lw-text-tertiary)]'}">{providerLabel}</span>
+          <span class="max-w-[116px] truncate text-[12px] {effectiveProviderId !== 'auto' ? 'font-semibold text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-tertiary)]'}">{providerLabel}</span>
           <WaveIcon name="chevronRight" size={12} class="text-[var(--lw-text-tertiary)]" />
         </button>
 
@@ -285,7 +285,7 @@
                     onclick={() => changeProvider(p.id)}
                     class="lw-menu-row"
                   >
-                    <span class="flex w-[13px] shrink-0 items-center justify-center text-[var(--lw-accent)]">
+                    <span class="flex w-[13px] shrink-0 items-center justify-center text-[var(--lw-accent-ink)]">
                       {#if active}<WaveIcon name="check" size={12} />{/if}
                     </span>
                     <span class="min-w-0 flex-1 truncate">{p.label}</span>
@@ -319,9 +319,9 @@
           onclick={() => openSubmenuNow('romanisation')}
           class="lw-menu-row"
         >
-          <WaveIcon name="readingMode" size={15} class={featuresStore.showRomanized ? 'text-[var(--lw-accent)]' : 'text-[var(--lw-text-secondary)]'} />
+          <WaveIcon name="readingMode" size={15} class={featuresStore.showRomanized ? 'text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-secondary)]'} />
           <span class="min-w-0 flex-1 truncate font-medium">Romanisation</span>
-          <span class="text-[12px] {featuresStore.showRomanized ? 'font-semibold text-[var(--lw-accent)]' : 'text-[var(--lw-text-tertiary)]'}">{featuresStore.showRomanized ? 'On' : 'Off'}</span>
+          <span class="text-[12px] {featuresStore.showRomanized ? 'font-semibold text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-tertiary)]'}">{featuresStore.showRomanized ? 'On' : 'Off'}</span>
           <WaveIcon name="chevronRight" size={12} class="text-[var(--lw-text-tertiary)]" />
         </button>
 
@@ -343,7 +343,7 @@
                 }}
                 class="lw-menu-row"
               >
-                <span class="flex w-[13px] shrink-0 items-center justify-center text-[var(--lw-accent)]">
+                <span class="flex w-[13px] shrink-0 items-center justify-center text-[var(--lw-accent-ink)]">
                   {#if !featuresStore.showRomanized}<WaveIcon name="check" size={12} />{/if}
                 </span>
                 <span class="min-w-0 flex-1 truncate">Off</span>
@@ -356,7 +356,7 @@
                 }}
                 class="lw-menu-row"
               >
-                <span class="flex w-[13px] shrink-0 items-center justify-center text-[var(--lw-accent)]">
+                <span class="flex w-[13px] shrink-0 items-center justify-center text-[var(--lw-accent-ink)]">
                   {#if featuresStore.showRomanized}<WaveIcon name="check" size={12} />{/if}
                 </span>
                 <span class="min-w-0 flex-1 truncate">On</span>
@@ -379,9 +379,9 @@
           onclick={() => openSubmenuNow('translation')}
           class="lw-menu-row"
         >
-          <WaveIcon name="localeLanguage" size={15} class={featuresStore.lyricsTranslationLang !== 'off' ? 'text-[var(--lw-accent)]' : 'text-[var(--lw-text-secondary)]'} />
+          <WaveIcon name="localeLanguage" size={15} class={featuresStore.lyricsTranslationLang !== 'off' ? 'text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-secondary)]'} />
           <span class="min-w-0 flex-1 truncate font-medium">Translation</span>
-          <span class="text-[12px] {featuresStore.lyricsTranslationLang !== 'off' ? 'font-semibold text-[var(--lw-accent)]' : 'text-[var(--lw-text-tertiary)]'}">{translationLabel}</span>
+          <span class="text-[12px] {featuresStore.lyricsTranslationLang !== 'off' ? 'font-semibold text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-tertiary)]'}">{translationLabel}</span>
           <WaveIcon name="chevronRight" size={12} class="text-[var(--lw-text-tertiary)]" />
         </button>
 
@@ -405,7 +405,7 @@
                     }}
                     class="lw-menu-row"
                   >
-                    <span class="flex w-[13px] shrink-0 items-center justify-center text-[var(--lw-accent)]">
+                    <span class="flex w-[13px] shrink-0 items-center justify-center text-[var(--lw-accent-ink)]">
                       {#if featuresStore.lyricsTranslationLang === opt.id}<WaveIcon name="check" size={12} />{/if}
                     </span>
                     <span class="min-w-0 flex-1 truncate">{opt.label}</span>
@@ -430,9 +430,9 @@
           onclick={() => openSubmenuNow('textSize')}
           class="lw-menu-row"
         >
-          <WaveIcon name="fontSize" size={15} class={Math.abs(featuresStore.lyricsFontScale - 1.0) > 0.05 ? 'text-[var(--lw-accent)]' : 'text-[var(--lw-text-secondary)]'} />
+          <WaveIcon name="fontSize" size={15} class={Math.abs(featuresStore.lyricsFontScale - 1.0) > 0.05 ? 'text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-secondary)]'} />
           <span class="min-w-0 flex-1 truncate font-medium">Text size</span>
-          <span class="text-[12px] {Math.abs(featuresStore.lyricsFontScale - 1.0) > 0.05 ? 'font-semibold text-[var(--lw-accent)]' : 'text-[var(--lw-text-tertiary)]'}">{textScaleLabel}</span>
+          <span class="text-[12px] {Math.abs(featuresStore.lyricsFontScale - 1.0) > 0.05 ? 'font-semibold text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-tertiary)]'}">{textScaleLabel}</span>
           <WaveIcon name="chevronRight" size={12} class="text-[var(--lw-text-tertiary)]" />
         </button>
 
@@ -455,7 +455,7 @@
                   }}
                   class="lw-menu-row"
                 >
-                  <span class="flex w-[13px] shrink-0 items-center justify-center text-[var(--lw-accent)]">
+                  <span class="flex w-[13px] shrink-0 items-center justify-center text-[var(--lw-accent-ink)]">
                     {#if Math.abs(featuresStore.lyricsFontScale - item.scale) < 0.05}<WaveIcon name="check" size={12} />{/if}
                   </span>
                   <span class="min-w-0 flex-1 truncate">{item.label}</span>
@@ -504,7 +504,7 @@
                   }}
                   class="lw-menu-row"
                 >
-                  <span class="flex w-[13px] shrink-0 items-center justify-center text-[var(--lw-accent)]">
+                  <span class="flex w-[13px] shrink-0 items-center justify-center text-[var(--lw-accent-ink)]">
                     {#if featuresStore.lyricsAnimation === anim.id}<WaveIcon name="check" size={12} />{/if}
                   </span>
                   <span class="min-w-0 flex-1 truncate">{anim.label}</span>
@@ -525,9 +525,9 @@
           onclick={() => onToggleLyrics?.()}
           class="lw-menu-row"
         >
-          <WaveIcon name="lyrics" size={15} class={lyricsVisible ? 'text-[var(--lw-accent)]' : 'text-[var(--lw-text-secondary)]'} />
+          <WaveIcon name="lyrics" size={15} class={lyricsVisible ? 'text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-secondary)]'} />
           <span class="min-w-0 flex-1 truncate font-medium">Lyrics</span>
-          <span class="text-[12px] {lyricsVisible ? 'font-semibold text-[var(--lw-accent)]' : 'text-[var(--lw-text-tertiary)]'}">{lyricsVisible ? 'Visible' : 'Hidden'}</span>
+          <span class="text-[12px] {lyricsVisible ? 'font-semibold text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-tertiary)]'}">{lyricsVisible ? 'Visible' : 'Hidden'}</span>
         </button>
       {/if}
 
@@ -538,9 +538,9 @@
           onclick={() => onToggleFocus?.()}
           class="lw-menu-row"
         >
-          <WaveIcon name={focusMode ? 'miniContract' : 'expand'} size={15} class={focusMode ? 'text-[var(--lw-accent)]' : 'text-[var(--lw-text-secondary)]'} />
+          <WaveIcon name={focusMode ? 'miniContract' : 'expand'} size={15} class={focusMode ? 'text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-secondary)]'} />
           <span class="min-w-0 flex-1 truncate font-medium">Focus on lyrics</span>
-          <span class="text-[12px] {focusMode ? 'font-semibold text-[var(--lw-accent)]' : 'text-[var(--lw-text-tertiary)]'}">{focusMode ? 'On' : 'Off'}</span>
+          <span class="text-[12px] {focusMode ? 'font-semibold text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-tertiary)]'}">{focusMode ? 'On' : 'Off'}</span>
         </button>
       {/if}
 
@@ -551,9 +551,9 @@
           onclick={() => onToggleAmbient?.()}
           class="lw-menu-row"
         >
-          <WaveIcon name="visualizer" size={15} class={ambientEnabled ? 'text-[var(--lw-accent)]' : 'text-[var(--lw-text-secondary)]'} />
+          <WaveIcon name="visualizer" size={15} class={ambientEnabled ? 'text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-secondary)]'} />
           <span class="min-w-0 flex-1 truncate font-medium">Ambient</span>
-          <span class="text-[12px] {ambientEnabled ? 'font-semibold text-[var(--lw-accent)]' : 'text-[var(--lw-text-tertiary)]'}">{ambientEnabled ? 'On' : 'Off'}</span>
+          <span class="text-[12px] {ambientEnabled ? 'font-semibold text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-tertiary)]'}">{ambientEnabled ? 'On' : 'Off'}</span>
         </button>
       {/if}
 
@@ -567,9 +567,9 @@
         }}
         class="lw-menu-row"
       >
-        <WaveIcon name="sparkles" size={15} class={settingsStore.canvasEnabled ? 'text-[var(--lw-accent)]' : 'text-[var(--lw-text-secondary)]'} />
+        <WaveIcon name="sparkles" size={15} class={settingsStore.canvasEnabled ? 'text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-secondary)]'} />
         <span class="min-w-0 flex-1 truncate font-medium">Animated artwork</span>
-        <span class="text-[12px] {settingsStore.canvasEnabled ? 'font-semibold text-[var(--lw-accent)]' : 'text-[var(--lw-text-tertiary)]'}">{settingsStore.canvasEnabled ? 'On' : 'Off'}</span>
+        <span class="text-[12px] {settingsStore.canvasEnabled ? 'font-semibold text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-tertiary)]'}">{settingsStore.canvasEnabled ? 'On' : 'Off'}</span>
       </button>
 
       <button
@@ -578,7 +578,7 @@
         onclick={() => immersiveState.toggleImmersive()}
         class="lw-menu-row"
       >
-        <WaveIcon name={immersiveState.isImmersive ? 'miniContract' : 'expand'} size={15} class={immersiveState.isImmersive ? 'text-[var(--lw-accent)]' : 'text-[var(--lw-text-secondary)]'} />
+        <WaveIcon name={immersiveState.isImmersive ? 'miniContract' : 'expand'} size={15} class={immersiveState.isImmersive ? 'text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-secondary)]'} />
         <span class="min-w-0 flex-1 truncate font-medium">Fullscreen</span>
         <span class="lw-menu-hint">F11</span>
       </button>
@@ -660,7 +660,7 @@
   .np-quick-btn[data-active="true"] {
     border-color: color-mix(in srgb, var(--lw-accent) 45%, transparent);
     background: color-mix(in srgb, var(--lw-accent) 16%, transparent);
-    color: var(--lw-accent);
+    color: var(--lw-accent-ink);
   }
 
   .np-more-btn {

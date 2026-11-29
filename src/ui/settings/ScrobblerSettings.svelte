@@ -234,7 +234,7 @@
     <div class="text-[13.5px] font-semibold text-[var(--lw-text-primary)]">Last.fm</div>
     {#if settingsStore.lastfmConnected}
       <div class="mt-1.5 flex items-center gap-2">
-        <WaveIcon name="check" size={14} class="text-[var(--lw-accent)]" />
+        <WaveIcon name="check" size={14} class="text-[var(--lw-accent-ink)]" />
         <span class="min-w-0 flex-1 truncate text-[13.5px] font-semibold">
           Last.fm connected as @{settingsStore.lastfmUser}
         </span>
@@ -272,14 +272,14 @@
           <button
             type="button"
             onclick={onOpenGuide}
-            class="cursor-pointer text-[12px] font-medium text-[var(--lw-accent)] hover:underline"
+            class="cursor-pointer text-[12px] font-medium text-[var(--lw-accent-ink)] hover:underline"
           >
             How to get personal Last.fm API keys…
           </button>
         </div>
       {:else}
         <div class="mt-2 flex flex-wrap items-center gap-2">
-          <WaveIcon name="check" size={14} class="text-[var(--lw-accent)]" />
+          <WaveIcon name="check" size={14} class="text-[var(--lw-accent-ink)]" />
           <span class="min-w-0 flex-1 text-[12px] text-[var(--lw-text-secondary)]">
             {handshake === null
               ? 'API keys saved — click Connect to authorize in browser.'
@@ -329,7 +329,7 @@
     <div class="text-[13.5px] font-semibold text-[var(--lw-text-primary)]">ListenBrainz</div>
     {#if settingsStore.listenBrainzConnected}
       <div class="mt-1.5 flex items-center gap-2">
-        <WaveIcon name="check" size={14} class="text-[var(--lw-accent)]" />
+        <WaveIcon name="check" size={14} class="text-[var(--lw-accent-ink)]" />
         <span class="min-w-0 flex-1 truncate text-[13.5px] font-semibold">
           ListenBrainz connected{settingsStore.listenBrainzUser ? ` as @${settingsStore.listenBrainzUser}` : ''}{settingsStore.listenBrainzServer ? ` · ${settingsStore.listenBrainzServer}` : ''}
         </span>
@@ -368,7 +368,7 @@
     <div class="text-[13.5px] font-semibold text-[var(--lw-text-primary)]">Libre.fm</div>
     {#if settingsStore.libreFmConnected}
       <div class="mt-1.5 flex items-center gap-2">
-        <WaveIcon name="check" size={14} class="text-[var(--lw-accent)]" />
+        <WaveIcon name="check" size={14} class="text-[var(--lw-accent-ink)]" />
         <span class="min-w-0 flex-1 truncate text-[13.5px] font-semibold">
           Libre.fm connected{settingsStore.libreFmUser ? ` as @${settingsStore.libreFmUser}` : ''}{settingsStore.libreFmServer ? ` · ${settingsStore.libreFmServer}` : ''}
         </span>

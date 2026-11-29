@@ -38,7 +38,7 @@
       <button
         type="button"
         onclick={onAction}
-        class="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[12px] font-medium text-[var(--lw-accent)] transition-colors duration-[120ms] hover:underline"
+        class="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[12px] font-medium text-[var(--lw-accent-ink)] transition-colors duration-[120ms] hover:underline"
       >
         {actionLabel}
       </button>

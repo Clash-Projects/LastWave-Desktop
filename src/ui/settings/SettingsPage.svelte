@@ -790,7 +790,7 @@
           <div class="px-1 pt-1 pb-1">
             <div class="mb-1.5 flex items-center justify-between">
               <span class="text-[13.5px] font-semibold">Crossfade duration</span>
-              <span class="text-[12px] font-semibold text-[var(--lw-accent)] tabular-nums">
+              <span class="text-[12px] font-semibold text-[var(--lw-accent-ink)] tabular-nums">
                 {settingsStore.crossfadeSeconds}s
               </span>
             </div>
@@ -2092,7 +2092,7 @@
 
         <div class="flex flex-wrap gap-x-3 gap-y-1 pt-1 text-[11.5px] text-[var(--lw-text-tertiary)]">
           <span>Lyrics renderer · am-lyrics 1.9.2 by binimum</span>
-          <a class="underline hover:text-[var(--lw-accent)]" href="/licenses/am-lyrics.txt" target="_blank" rel="noopener noreferrer">MPL-2.0 license</a>
+          <a class="underline hover:text-[var(--lw-accent-ink)]" href="/licenses/am-lyrics.txt" target="_blank" rel="noopener noreferrer">MPL-2.0 license</a>
         </div>
       </div>
     </div>
@@ -2151,7 +2151,7 @@
 
     <!-- Narrow single-column layout (< 900px, matches settings_page.dart lines 263-296) -->
     <div use:waveSmoothScroll class="lw-scroll min-h-0 flex-1 px-4 pt-4 pb-10">
-      <div class="text-[10.5px] font-bold tracking-[1px] text-[var(--lw-accent)] uppercase">SYSTEM</div>
+      <div class="text-[10.5px] font-bold tracking-[1px] text-[var(--lw-accent-ink)] uppercase">SYSTEM</div>
       <h1 class="text-[22px] font-bold tracking-[-0.4px]">Settings</h1>
 
       <div class="mt-2.5 flex flex-wrap gap-1.5">
@@ -2182,7 +2182,7 @@
         use:waveSmoothScroll
         class="lw-scroll w-[220px] shrink-0 pt-5 pr-3 pb-8 pl-6"
       >
-        <div class="text-[10.5px] font-bold tracking-[1px] text-[var(--lw-accent)] uppercase">SYSTEM</div>
+        <div class="text-[10.5px] font-bold tracking-[1px] text-[var(--lw-accent-ink)] uppercase">SYSTEM</div>
         <h1 class="mb-3 text-[22px] font-bold tracking-[-0.4px]">Settings</h1>
 
         <nav class="space-y-0.5">

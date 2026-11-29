@@ -168,7 +168,7 @@
         <button
           type="button"
           onclick={() => onPlay(selectedTracks[0], selectedTracks)}
-          class="cursor-pointer rounded-[6px] px-2 py-0.5 font-medium text-[var(--lw-accent)] hover:bg-[var(--lw-wash-hover)]"
+          class="cursor-pointer rounded-[6px] px-2 py-0.5 font-medium text-[var(--lw-accent-ink)] hover:bg-[var(--lw-wash-hover)]"
         >
           Play selected
         </button>
@@ -199,7 +199,7 @@
     <button
       type="button"
       onclick={() => cycleSort('title')}
-      class="ml-3 flex min-w-0 flex-[5] cursor-pointer items-center gap-1 text-left transition-colors hover:text-[var(--lw-text-primary)] {sortCol === 'title' ? 'text-[var(--lw-accent)]' : ''}"
+      class="ml-3 flex min-w-0 flex-[5] cursor-pointer items-center gap-1 text-left transition-colors hover:text-[var(--lw-text-primary)] {sortCol === 'title' ? 'text-[var(--lw-accent-ink)]' : ''}"
     >
       <span>Title</span>
       {#if sortCol === 'title'}
@@ -210,7 +210,7 @@
       <button
         type="button"
         onclick={() => cycleSort('album')}
-        class="ml-3 hidden flex-[3] cursor-pointer items-center gap-1 text-left transition-colors hover:text-[var(--lw-text-primary)] md:flex {sortCol === 'album' ? 'text-[var(--lw-accent)]' : ''}"
+        class="ml-3 hidden flex-[3] cursor-pointer items-center gap-1 text-left transition-colors hover:text-[var(--lw-text-primary)] md:flex {sortCol === 'album' ? 'text-[var(--lw-accent-ink)]' : ''}"
       >
         <span>Album</span>
         {#if sortCol === 'album'}
@@ -224,7 +224,7 @@
     <button
       type="button"
       onclick={() => cycleSort('duration')}
-      class="ml-2 flex w-[118px] shrink-0 cursor-pointer items-center justify-end gap-1 text-right transition-colors hover:text-[var(--lw-text-primary)] {sortCol === 'duration' ? 'text-[var(--lw-accent)]' : ''}"
+      class="ml-2 flex w-[118px] shrink-0 cursor-pointer items-center justify-end gap-1 text-right transition-colors hover:text-[var(--lw-text-primary)] {sortCol === 'duration' ? 'text-[var(--lw-accent-ink)]' : ''}"
     >
       {#if sortCol === 'duration'}
         <WaveIcon name={sortDir === 'asc' ? 'sortUp' : 'sortDown'} size={10} />
