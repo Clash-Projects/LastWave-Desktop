@@ -640,7 +640,7 @@ type FnMpvWaitEvent = unsafe extern "C" fn(*mut c_void, f64) -> *const MpvEvent;
 type FnMpvRequestLogMessages = unsafe extern "C" fn(*mut c_void, *const c_char) -> c_int;
 
 struct MpvDeckHandle {
-    _lib: libloading::Library,
+    _lib: Arc<libloading::Library>,
     ctx: Mutex<*mut c_void>,
     mpv_set_property_string: FnMpvSetPropertyString,
     mpv_command: FnMpvCommand,
@@ -653,20 +653,8 @@ unsafe impl Send for MpvDeckHandle {}
 unsafe impl Sync for MpvDeckHandle {}
 
 impl MpvDeckHandle {
-    fn load_library() -> Result<libloading::Library, String> {
-        #[cfg(target_os = "windows")]
-        let candidates = ["libmpv-2.dll", "mpv-2.dll", "libmpv.dll"];
-        #[cfg(target_os = "macos")]
-        let candidates = ["libmpv.2.dylib", "libmpv.dylib"];
-        #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
-        let candidates = ["libmpv.so.2", "libmpv.so"];
-
-        for name in candidates {
-            if let Ok(lib) = unsafe { libloading::Library::new(name) } {
-                return Ok(lib);
-            }
-        }
-        Err("could not load libmpv shared library".to_string())
+    fn load_library() -> Result<Arc<libloading::Library>, String> {
+        super::playback_service::load_libmpv_once()
     }
 
     fn create(pcm_path: &str, sample_rate: u32) -> Result<Self, String> {

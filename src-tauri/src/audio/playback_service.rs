@@ -390,12 +390,12 @@ pub struct LibmpvDeck {
 
 static SHARED_LIBMPV: OnceLock<Result<Arc<libloading::Library>, String>> = OnceLock::new();
 
-fn load_libmpv_once() -> Result<Arc<libloading::Library>, String> {
+pub(crate) fn load_libmpv_once() -> Result<Arc<libloading::Library>, String> {
     let res = SHARED_LIBMPV.get_or_init(|| {
         #[cfg(target_os = "windows")]
         let names = ["libmpv-2.dll", "mpv-2.dll", "libmpv.dll"];
         #[cfg(target_os = "macos")]
-        let names = ["libmpv.2.dylib", "libmpv.dylib"];
+        let names = ["@rpath/Mpv.framework/Mpv", "Mpv.framework/Mpv", "libmpv.2.dylib", "libmpv.dylib"];
         #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
         let names = ["libmpv.so.2", "libmpv.so"];
 
@@ -410,12 +410,26 @@ fn load_libmpv_once() -> Result<Arc<libloading::Library>, String> {
             if let Some(dir) = exe.parent() {
                 search_dirs.push(dir.to_path_buf());
                 search_dirs.push(dir.join("resources"));
+                // .app bundle: Contents/MacOS/<exe> -> Contents/{Frameworks,Resources}
+                #[cfg(target_os = "macos")]
+                {
+                    search_dirs.push(dir.join("../Frameworks"));
+                    search_dirs.push(dir.join("../Resources"));
+                }
             }
+        }
+        // dyld's default fallback skips Homebrew on Apple Silicon and MacPorts,
+        // and Finder-launched apps get no DYLD_* env vars.
+        #[cfg(target_os = "macos")]
+        for d in ["/opt/homebrew/lib", "/usr/local/lib", "/opt/local/lib"] {
+            search_dirs.push(PathBuf::from(d));
         }
         if let Ok(cwd) = std::env::current_dir() {
             search_dirs.push(cwd.clone());
             search_dirs.push(cwd.join("src-tauri"));
             search_dirs.push(cwd.join("src-tauri").join("resources"));
+            search_dirs.push(cwd.join("src-tauri").join("frameworks"));
+            search_dirs.push(cwd.join("frameworks"));
         }
         #[cfg(target_os = "windows")]
         {
