@@ -23,11 +23,17 @@
       // A broken override (player bar, now playing, title bar, rail) would leave the app unusable:
       // drop that plugin's slots so the native views render again.
       queueMicrotask(() => uiSlots.clearForPlugin(app.pluginId));
-      featuresStore.showToast({
-        title: 'Plugin view failed',
-        subtitle: 'Restored the built-in view. Update or reinstall the theme.',
-        severity: 'warning',
-      });
+      featuresStore.showToast(
+        {
+          title: 'Plugin view failed',
+          subtitle: 'Restored the built-in view. Reload to retry the theme.',
+          severity: 'warning',
+          // Reloads only the webview; playback lives in the Rust backend and keeps going.
+          actionLabel: 'Reload interface',
+          onAction: () => window.location.reload(),
+        },
+        10000
+      );
     }
     return () => {
       try {

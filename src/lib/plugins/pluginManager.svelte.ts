@@ -420,11 +420,17 @@ class PluginManager {
         p.error = err instanceof Error ? err.message : 'Theme script execution failed';
         // Drop anything it registered before failing so the native UI comes back instead of a half-built one.
         uiSlots.clearForPlugin(id);
-        featuresStore.showToast({
-          title: `${p.manifest.name} script failed`,
-          subtitle: 'Its custom views were disabled; the theme colours still apply.',
-          severity: 'warning',
-        });
+        featuresStore.showToast(
+          {
+            title: `${p.manifest.name} script failed`,
+            subtitle: 'Its custom views were disabled; the theme colours still apply.',
+            severity: 'warning',
+            // Reloads only the webview; playback lives in the Rust backend and keeps going.
+            actionLabel: 'Reload interface',
+            onAction: () => window.location.reload(),
+          },
+          10000
+        );
       }
     }
   }
