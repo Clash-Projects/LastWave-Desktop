@@ -166,13 +166,6 @@ export function getSettingsSearchIndex(platform: HostPlatform = 'windows'): Sett
         'dark light midnight pearl custom artwork cover theme background base tint glass glassmorphism frosted translucent blur accent colour color picker palette mode personalize',
     },
     {
-      id: 'appearance.haze',
-      section: 'appearance',
-      title: 'Haze material',
-      subtitle: 'Blur and translucency of panels',
-      keywords: 'haze blur acrylic mica glass transparency intensity solid',
-    },
-    {
       id: 'appearance.now_playing_style',
       section: 'appearance',
       title: 'Now Playing style',

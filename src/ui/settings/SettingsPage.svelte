@@ -30,8 +30,6 @@
     settingsStore,
     type AccentSource,
     type AmbientStyle,
-    type HazeIntensity,
-    type HazeMaterial,
     type MiniPlayerStyle,
   } from '$src/state/settings.svelte';
   import LastfmKeyGuide from '$src/ui/auth/LastfmKeyGuide.svelte';
@@ -1486,47 +1484,6 @@
                   <WaveIcon name="palette" size={14} class="text-[var(--lw-text-secondary)]" />
                 {/if}
               </button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- 2. Haze material -->
-      <div id="settings-group-appearance.haze" class="lw-settings-group" data-spotlight={highlightId === 'appearance.haze'}>
-        {@render groupHeader('Haze material', 'Automatic uses Haze L1–L3 as designed · Solid disables blur')}
-        <div class="lw-settings-group-body space-y-3">
-          <Select
-            label="Haze material"
-            value={settingsStore.hazeMaterial}
-            options={[
-              { value: 'automatic', label: 'Automatic' },
-              { value: 'haze', label: 'Haze' },
-              { value: 'solid', label: 'Solid' },
-            ]}
-            onchange={(v) => {
-              settingsStore.hazeMaterial = v as HazeMaterial;
-              settingsStore.saveStringPref('lw_haze_material', v);
-              syncThemeDocument();
-            }}
-          />
-
-          <div>
-            <div class="mb-1.5 text-[13.5px] font-semibold">Haze intensity</div>
-            <div class="flex flex-wrap gap-1.5">
-              {#each ['low', 'medium', 'high'] as opt (opt)}
-                <Buttons
-                  variant="toggle"
-                  size="sm"
-                  active={settingsStore.hazeIntensity === opt}
-                  onclick={() => {
-                    settingsStore.hazeIntensity = opt as HazeIntensity;
-                    settingsStore.saveStringPref('lw_haze_intensity', opt);
-                    syncThemeDocument();
-                  }}
-                >
-                  {opt[0].toUpperCase()}{opt.slice(1)}
-                </Buttons>
-              {/each}
             </div>
           </div>
         </div>
