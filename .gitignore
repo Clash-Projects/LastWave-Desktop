@@ -19,3 +19,6 @@ Thumbs.db
 
 # Local secrets
 .env
+
+# libmpv frameworks fetched by src-tauri/build.rs on macOS
+src-tauri/frameworks/

@@ -32,6 +32,20 @@
     ],
     "resources": [
       "assets/po_token.html"
-    ]
+    ],
+    "macOS": {
+      "frameworks": [
+        "frameworks/Mpv.framework",
+        "frameworks/Avcodec.framework",
+        "frameworks/Avfilter.framework",
+        "frameworks/Avformat.framework",
+        "frameworks/Avutil.framework",
+        "frameworks/Swresample.framework",
+        "frameworks/Swscale.framework",
+        "frameworks/Mbedcrypto.framework",
+        "frameworks/Mbedtls.framework",
+        "frameworks/Mbedx509.framework"
+      ]
+    }
   }
 }
