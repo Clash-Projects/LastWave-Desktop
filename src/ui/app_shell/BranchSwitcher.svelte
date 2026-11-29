@@ -31,9 +31,10 @@
     }
     lastKey = key;
     const restoreY = savedScroll.get(key) ?? 0;
-    requestAnimationFrame(() => {
-      if (el) el.scrollTop = restoreY;
+    const frame = requestAnimationFrame(() => {
+      el.scrollTop = restoreY;
     });
+    return () => cancelAnimationFrame(frame);
   });
 
   function onScroll() {
@@ -46,7 +47,7 @@
 <div
   bind:this={scroller}
   onscroll={onScroll}
-  use:waveSmoothScroll={{ axis: 'y' }}
+  use:waveSmoothScroll={{ axis: 'y', resetKey: routeKey }}
   class="{fillHeight ? 'overflow-hidden' : 'lw-scroll'} stage-scroll relative z-10 h-full w-full"
 >
   {#key routeKey}

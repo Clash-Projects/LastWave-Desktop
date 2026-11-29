@@ -1468,6 +1468,9 @@
     --lw-lyric-ink: var(--lw-text-primary);
   }
   .lw-karaoke-scroll {
+    /* The follow spring owns positioning while instrumental-break rows change height. */
+    overflow-anchor: none;
+    overscroll-behavior: contain;
     scrollbar-width: none;
     -webkit-mask-image: linear-gradient(
       to bottom,

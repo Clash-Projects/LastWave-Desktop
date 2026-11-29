@@ -8,6 +8,7 @@
  */
 interface ScrollOptions {
   axis?: 'y' | 'x';
+  resetKey?: string;
   drag?: boolean;
   snap?: (projected: number, direction?: -1 | 0 | 1) => number;
 }
@@ -16,6 +17,7 @@ export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
   let axis = opts.axis ?? 'y';
   let allowDrag = opts.drag ?? axis === 'x';
   let snap = opts.snap;
+  let resetKey = opts.resetKey;
 
   const TAU_SEC = 0.085;
   let rafId = 0;
@@ -23,6 +25,7 @@ export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
   let target = axis === 'x' ? node.scrollLeft : node.scrollTop;
   let rawTarget = target;
   let glidePosition = target;
+  let lastScrollPosition = target;
   let activeGlide = false;
   let dragging = false;
   let precisionTimer = 0;
@@ -58,6 +61,7 @@ export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
   const setCurrent = (v: number) => {
     if (axis === 'x') node.scrollLeft = v;
     else node.scrollTop = v;
+    lastScrollPosition = getCurrent();
   };
 
   // Rest on whole device pixels: a fractional resting offset gets re-rounded whenever an animated
@@ -71,7 +75,8 @@ export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
     const max = getMax();
     target = toDevicePx(Math.max(0, Math.min(max, nextTarget)));
     if (!activeGlide) {
-      glidePosition = getCurrent();
+      lastScrollPosition = getCurrent();
+      glidePosition = lastScrollPosition;
       activeGlide = true;
       updateSnap();
       lastTime = 0;
@@ -101,10 +106,12 @@ export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
     lastTime = now;
     const max = getMax();
     target = Math.max(0, Math.min(max, target));
-    // Keep fractional progress when the browser rounds scroll offsets to pixels,
-    // but adopt the real offset if something else moved it (anchoring, reflow, code) so we don't fight it.
-    const real = getCurrent();
-    const current = Math.abs(real - glidePosition) > 1.5 ? real : glidePosition;
+    // Compare the browser's readback so pixel rounding never looks like an external scroll.
+    if (getCurrent() !== lastScrollPosition) {
+      stopGlide();
+      return;
+    }
+    const current = glidePosition;
     const remaining = target - current;
 
     if (Math.abs(remaining) < 0.6) {
@@ -139,7 +146,10 @@ export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
     );
     const isNotchedWheel = e.deltaMode !== 0 || (Number.isInteger(rawDelta) && Math.abs(rawDelta) >= 40);
     const glide = isNotchedWheel && !isReducedMotion();
-    if (!glide && !lockAxis) return;
+    if (!glide && !lockAxis) {
+      stopGlide();
+      return;
+    }
 
     const pageSize = horizontal ? node.clientWidth : node.clientHeight;
     const pixelDelta =
@@ -148,6 +158,7 @@ export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
     const max = getMax();
     if (max <= 0 && !lockAxis) return;
     const cur = getCurrent();
+    if (activeGlide && cur !== lastScrollPosition) stopGlide();
     const atStart = cur <= 0.5;
     const atEnd = cur >= max - 0.5;
     if (!lockAxis && !activeGlide && ((pixelDelta < 0 && atStart) || (pixelDelta > 0 && atEnd))) {
@@ -372,6 +383,10 @@ export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
 
   return {
     update(next: ScrollOptions = {}) {
+      if (next.resetKey !== resetKey) {
+        stopGlide();
+        resetKey = next.resetKey;
+      }
       axis = next.axis ?? 'y';
       allowDrag = next.drag ?? axis === 'x';
       snap = next.snap;
