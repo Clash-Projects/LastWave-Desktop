@@ -71,8 +71,9 @@ function positionAndShow(target: HTMLElement, text: string) {
   let left = rect.left + rect.width / 2 - tip.width / 2;
   left = Math.max(margin, Math.min(left, window.innerWidth - tip.width - margin));
 
-  el.style.left = `${Math.round(left)}px`;
-  el.style.top = `${Math.round(top)}px`;
+  const zoom = parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
+  el.style.left = `${Math.round(left / zoom)}px`;
+  el.style.top = `${Math.round(top / zoom)}px`;
 }
 
 export function waveTooltip(node: HTMLElement, text?: string | null) {
