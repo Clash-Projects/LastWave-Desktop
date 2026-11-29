@@ -486,10 +486,22 @@
       clampedIdx === 0 && breakIdx === 0
         ? 0.10
         : lyricFollowAlignment(clampedIdx, compact, 0.18);
-    const scrollRect = scrollEl.getBoundingClientRect();
-    const nodeRect = targetNode.getBoundingClientRect();
-    const nodeTop = nodeRect.top - scrollRect.top + scrollEl.scrollTop;
-    return Math.max(0, Math.min(maxScroll, nodeTop - viewH * anchor));
+    let nodeTop = 0;
+    let cursor: HTMLElement | null = targetNode;
+    while (cursor && cursor !== scrollEl) {
+      nodeTop += cursor.offsetTop;
+      cursor = cursor.offsetParent instanceof HTMLElement ? cursor.offsetParent : null;
+    }
+    if (cursor !== scrollEl) {
+      const scrollRect = scrollEl.getBoundingClientRect();
+      const nodeRect = targetNode.getBoundingClientRect();
+      nodeTop = nodeRect.top - scrollRect.top + scrollEl.scrollTop;
+    }
+    // Snap to a device pixel: a fractional resting offset gets re-rounded whenever syllable
+    // transforms promote/demote layers, making the whole lyric column jump ~2px.
+    const dpr = window.devicePixelRatio || 1;
+    const desired = Math.round((nodeTop - viewH * anchor) * dpr) / dpr;
+    return Math.max(0, Math.min(maxScroll, desired));
   }
 
   function scrollToIndex(idx: number, animate = true) {

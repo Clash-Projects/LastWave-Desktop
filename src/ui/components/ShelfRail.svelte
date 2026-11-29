@@ -45,7 +45,8 @@
     const current = Math.round(Math.abs(viewport.scrollLeft) / stride);
     const destination = Math.max(0, current + direction * visibleCards);
     viewport.scrollTo({
-      left: sign * destination * stride,
+      // Whole device pixels so the rail doesn't rest on a fractional offset (causes 1-2px jitter).
+      left: Math.round(sign * destination * stride * devicePixelRatio) / devicePixelRatio,
       behavior: prefersReducedMotion.current || settingsStore.reduceMotion ? 'instant' : 'smooth',
     });
   }
