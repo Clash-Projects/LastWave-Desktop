@@ -269,8 +269,20 @@ fn start_instance_wake_listener(app: tauri::AppHandle, port_path: PathBuf) {
     });
 }
 
+fn apply_low_memory_mode(window: &tauri::Window) {
+    if let Some(wv) = window.app_handle().get_webview_window("main") {
+        crate::audio::windows_memory::set_webview_memory_usage_low(&wv, true);
+    }
+    crate::audio::windows_memory::trim_windows_working_set();
+    tauri::async_runtime::spawn(async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        crate::audio::windows_memory::trim_windows_working_set();
+    });
+}
+
 fn show_or_recreate_main_window(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
+        crate::audio::windows_memory::set_webview_memory_usage_low(&win, false);
         let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
@@ -557,22 +569,50 @@ pub fn run() {
             }
 
             show_or_recreate_main_window(&handle);
+            tauri::async_runtime::spawn(async {
+                let mut interval = tokio::time::interval(Duration::from_secs(60));
+                interval.tick().await;
+                loop {
+                    interval.tick().await;
+                    crate::audio::windows_memory::trim_windows_working_set_default();
+                }
+            });
             DiagnosticsLog::info("tauri setup complete");
 
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == "main" {
+            if window.label() != "main" {
+                return;
+            }
+            match event {
+                tauri::WindowEvent::CloseRequested { api, .. } => {
                     let app = window.app_handle();
                     let close_to_tray = app.state::<AppState>().prefs.close_to_tray();
                     if close_to_tray && TRAY_READY.load(Ordering::SeqCst) {
                         api.prevent_close();
                         let _ = window.hide();
+                        apply_low_memory_mode(window);
                     } else {
                         quit_application(app);
                     }
                 }
+                tauri::WindowEvent::Resized(_) => {
+                    if window.is_minimized().unwrap_or(false) {
+                        apply_low_memory_mode(window);
+                    }
+                }
+                tauri::WindowEvent::Focused(false) => {
+                    apply_low_memory_mode(window);
+                }
+                tauri::WindowEvent::Focused(true) => {
+                    if !window.is_minimized().unwrap_or(false) {
+                        if let Some(wv) = window.app_handle().get_webview_window("main") {
+                            crate::audio::windows_memory::set_webview_memory_usage_low(&wv, false);
+                        }
+                    }
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![

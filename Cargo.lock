@@ -2386,8 +2386,10 @@ dependencies = [
  "url",
  "uuid",
  "walkdir",
+ "webview2-com",
  "windows 0.58.0",
  "windows-core 0.58.0",
+ "windows-core 0.62.2",
  "zbus",
  "zip",
 ]

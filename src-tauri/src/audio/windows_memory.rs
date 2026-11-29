@@ -41,3 +41,33 @@ pub fn trim_windows_working_set_throttled(min_interval: Duration) {
 pub fn trim_windows_working_set_default() {
     trim_windows_working_set_throttled(DEFAULT_TRIM_INTERVAL);
 }
+
+/// Hints WebView2 on Windows to aggressively purge unused GPU/V8 caches when `low` is true
+/// (e.g. minimized or hidden to tray), and restores normal memory target when `low` is false.
+pub fn set_webview_memory_usage_low(window: &tauri::WebviewWindow, low: bool) {
+    #[cfg(windows)]
+    {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{
+            ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+        };
+        use windows_core_062::Interface;
+
+        let _ = window.with_webview(move |webview| unsafe {
+            if let Ok(core) = webview.controller().CoreWebView2() {
+                if let Ok(core19) = core.cast::<ICoreWebView2_19>() {
+                    let level = if low {
+                        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+                    } else {
+                        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+                    };
+                    let _ = core19.SetMemoryUsageTargetLevel(level);
+                }
+            }
+        });
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (window, low);
+    }
+}
