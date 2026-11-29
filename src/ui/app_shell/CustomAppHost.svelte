@@ -1,5 +1,7 @@
 <script lang="ts">
   import type { CustomAppRouteSlot, OverrideViewSlot } from '$src/lib/plugins/types';
+  import { uiSlots } from '$src/lib/plugins/uiSlots.svelte';
+  import { featuresStore } from '$src/state/features.svelte';
 
   interface Props {
     app: CustomAppRouteSlot | OverrideViewSlot;
@@ -10,12 +12,22 @@
 
   $effect(() => {
     if (!hostEl) return;
-    hostEl.innerHTML = '';
+    const el = hostEl;
+    el.innerHTML = '';
     let cleanup: void | (() => void);
     try {
-      cleanup = app.mount(hostEl);
+      cleanup = app.mount(el);
     } catch (err) {
-      console.error('[LastWave] Plugin view mount error:', err);
+      console.error('[LastWave] Plugin view mount error:', app.pluginId, err);
+      el.innerHTML = '';
+      // A broken override (player bar, now playing, title bar, rail) would leave the app unusable:
+      // drop that plugin's slots so the native views render again.
+      queueMicrotask(() => uiSlots.clearForPlugin(app.pluginId));
+      featuresStore.showToast({
+        title: 'Plugin view failed',
+        subtitle: 'Restored the built-in view. Update or reinstall the theme.',
+        severity: 'warning',
+      });
     }
     return () => {
       try {
@@ -23,6 +35,7 @@
       } catch {
         // Ignore plugin view teardown errors.
       }
+      el.innerHTML = '';
     };
   });
 </script>
