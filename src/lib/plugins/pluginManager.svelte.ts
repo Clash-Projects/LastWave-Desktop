@@ -418,6 +418,19 @@ class PluginManager {
       } catch (err) {
         console.error('[LastWave] Plugin script execution error:', id, err);
         p.error = err instanceof Error ? err.message : 'Theme script execution failed';
+        // Drop anything it registered before failing so the native UI comes back instead of a half-built one.
+        uiSlots.clearForPlugin(id);
+        featuresStore.showToast(
+          {
+            title: `${p.manifest.name} script failed`,
+            subtitle: 'Its custom views were disabled; the theme colours still apply.',
+            severity: 'warning',
+            // Reloads only the webview; playback lives in the Rust backend and keeps going.
+            actionLabel: 'Reload interface',
+            onAction: () => window.location.reload(),
+          },
+          10000
+        );
       }
     }
   }
@@ -583,6 +596,9 @@ class PluginManager {
       scriptCode: payload.scriptCode,
       error: null,
     };
+    // Updating a running plugin: tear down the old script so the new code actually runs now
+    // (syncPluginScripts skips ids that already have a cleanup registered).
+    this.stopPluginScript(manifest.id);
     this.plugins = [record, ...this.plugins.filter((p) => p.manifest.id !== manifest.id)];
     if (manifest.type === 'palette') this.activatePalette(manifest.id);
     else if (manifest.type === 'theme') this.activateTheme(manifest.id);
