@@ -546,6 +546,17 @@ pub fn run() {
                     speed: f64,
                     sleep_minutes: Option<i32>,
                     error: Option<&'a str>,
+                    /// What is actually playing (no URL/headers). `None` until a stream resolves.
+                    quality: Option<StreamQuality<'a>>,
+                }
+                #[derive(serde::Serialize)]
+                #[serde(rename_all = "camelCase")]
+                struct StreamQuality<'a> {
+                    codec: &'a str,
+                    bitrate_kbps: i32,
+                    is_lossless: bool,
+                    bit_depth: i32,
+                    sample_rate_khz: f64,
                 }
                 let tick = PlayerSnapshotTick {
                     current: if current_changed { snap.current.as_ref() } else { None },
@@ -561,6 +572,13 @@ pub fn run() {
                     speed: snap.speed,
                     sleep_minutes: snap.sleep_minutes,
                     error: snap.error.as_deref(),
+                    quality: snap.stream.as_ref().map(|s| StreamQuality {
+                        codec: &s.audio_codec,
+                        bitrate_kbps: s.bitrate_kbps,
+                        is_lossless: s.is_lossless,
+                        bit_depth: s.bit_depth,
+                        sample_rate_khz: s.sampling_rate_khz,
+                    }),
                 };
                 let _ = emit_handle.emit("player:snapshot", &tick);
             }));

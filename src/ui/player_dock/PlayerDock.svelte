@@ -98,6 +98,8 @@
   let qualityBadge = $derived.by(() => {
     if (!track) return '';
     if (track.qualityTier === 'atmos' || track.codec.toUpperCase().includes('ATMOS')) return 'ATMOS';
+    if (track.qualityTier === 'hiRes96' || track.qualityTier === 'hiRes192') return 'HI-RES';
+    if (track.qualityTier === 'cdFlac') return 'LOSSLESS';
     if (track.bitDepth >= 24 || track.sampleRateHz > 48000) return 'HI-RES';
     if (track.codec.toUpperCase() === 'FLAC' || track.codec.toUpperCase() === 'ALAC') return 'LOSSLESS';
     return track.codec.toUpperCase() || 'AUDIO';
@@ -424,27 +426,33 @@
         >
           <div class="lw-menu-row pointer-events-none">
             <WaveIcon name="gauge" size={15} />
-            <span class="min-w-0 flex-1 truncate">{qualityBadge} · {track.codec}</span>
-          </div>
-          <div class="lw-menu-sep"></div>
-          <div class="lw-menu-row pointer-events-none">
-            <WaveIcon name="music" size={15} />
-            <span class="min-w-0 flex-1 truncate lw-tabular">
-              Sample rate · {(track.sampleRateHz / 1000).toFixed(track.sampleRateHz % 1000 === 0 ? 0 : 1)} kHz{track.codec.toLowerCase().includes('opus') ? ' (Opus)' : ''}
+            <span class="min-w-0 flex-1 truncate">
+              {qualityBadge === track.codec.toUpperCase() ? `${track.codec} · Lossy` : `${qualityBadge} · ${track.codec}`}
             </span>
           </div>
+          <div class="lw-menu-sep"></div>
+          {#if track.sampleRateHz > 0}
+            <div class="lw-menu-row pointer-events-none">
+              <WaveIcon name="music" size={15} />
+              <span class="min-w-0 flex-1 truncate lw-tabular">
+                Sample rate · {(track.sampleRateHz / 1000).toFixed(track.sampleRateHz % 1000 === 0 ? 0 : 1)} kHz
+              </span>
+            </div>
+          {/if}
           <div class="lw-menu-row pointer-events-none">
             <WaveIcon name="speaker" size={15} />
             <span class="min-w-0 flex-1 truncate">
               Output · {featuresStore.selectedDevice?.name ?? 'System default'}
             </span>
           </div>
-          <div class="lw-menu-row pointer-events-none">
-            <WaveIcon name={track.qualityTier === 'atmos' ? 'mixes' : 'gauge'} size={15} />
-            <span class="min-w-0 flex-1 truncate lw-tabular">
-              {track.qualityTier === 'atmos' ? 'Spatial Audio · Dolby Atmos' : `Bit depth · ${track.bitDepth}-bit`}
-            </span>
-          </div>
+          {#if track.qualityTier === 'atmos' || track.bitDepth > 0}
+            <div class="lw-menu-row pointer-events-none">
+              <WaveIcon name={track.qualityTier === 'atmos' ? 'mixes' : 'gauge'} size={15} />
+              <span class="min-w-0 flex-1 truncate lw-tabular">
+                {track.qualityTier === 'atmos' ? 'Spatial Audio · Dolby Atmos' : `Bit depth · ${track.bitDepth}-bit`}
+              </span>
+            </div>
+          {/if}
           {#if track.bitrateKbps > 0}
             <div class="lw-menu-row pointer-events-none">
               <WaveIcon name="clock" size={15} />

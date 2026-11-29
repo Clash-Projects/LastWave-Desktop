@@ -26,6 +26,56 @@ interface BackendPlayerSnapshot {
   speed?: number;
   sleepMinutes?: number | null;
   error?: string | null;
+  /** Live ticks: what is actually playing. */
+  quality?: BackendStreamQuality | null;
+  /** Full `player_snapshot`: the resolved stream (same data, different field names). */
+  stream?: {
+    audioCodec?: string;
+    bitrateKbps?: number;
+    isLossless?: boolean;
+    bitDepth?: number;
+    samplingRateKhz?: number;
+  } | null;
+}
+
+interface BackendStreamQuality {
+  codec?: string;
+  bitrateKbps?: number;
+  isLossless?: boolean;
+  bitDepth?: number;
+  sampleRateKhz?: number;
+}
+
+/** Overwrite the placeholder quality fields with what the backend says is playing. */
+function applyStreamQuality(track: Track, q: BackendStreamQuality) {
+  const codec = (q.codec || '').trim().toUpperCase() || track.codec;
+  const lossless = Boolean(q.isLossless);
+  const reportedHz = Math.round((q.sampleRateKhz || 0) * 1000);
+  // Lossy YouTube streams carry no real rate/depth: Opus always decodes at 48 kHz, AAC here is 44.1 kHz.
+  const sampleRateHz = lossless
+    ? reportedHz
+    : codec.includes('OPUS')
+      ? 48000
+      : codec.includes('AAC') || codec.includes('MP4A')
+        ? 44100
+        : reportedHz;
+  const bitDepth = lossless ? Math.max(0, q.bitDepth || 0) : 0;
+  const bitrateKbps = Math.max(0, q.bitrateKbps || 0);
+  const qualityTier: Track['qualityTier'] = codec.includes('ATMOS') || codec.includes('EC-3')
+    ? 'atmos'
+    : !lossless
+      ? 'high'
+      : sampleRateHz > 96000
+        ? 'hiRes192'
+        : bitDepth >= 24 || sampleRateHz > 48000
+          ? 'hiRes96'
+          : 'cdFlac';
+  // Ticks arrive ~5x/s: only write what changed so nothing re-renders needlessly.
+  if (track.codec !== codec) track.codec = codec;
+  if (track.sampleRateHz !== sampleRateHz) track.sampleRateHz = sampleRateHz;
+  if (track.bitDepth !== bitDepth) track.bitDepth = bitDepth;
+  if (track.bitrateKbps !== bitrateKbps) track.bitrateKbps = bitrateKbps;
+  if (track.qualityTier !== qualityTier) track.qualityTier = qualityTier;
 }
 
 function toPlayableTrack(track: Track): BackendPlayableTrack {
@@ -172,6 +222,18 @@ class PlayerStore {
       if (snap.repeatMode === 'off' || snap.repeatMode === 'all' || snap.repeatMode === 'one') {
         this.repeat = snap.repeatMode;
       }
+      const quality: BackendStreamQuality | null | undefined =
+        snap.quality ??
+        (snap.stream
+          ? {
+              codec: snap.stream.audioCodec,
+              bitrateKbps: snap.stream.bitrateKbps,
+              isLossless: snap.stream.isLossless,
+              bitDepth: snap.stream.bitDepth,
+              sampleRateKhz: snap.stream.samplingRateKhz,
+            }
+          : undefined);
+      if (quality && this.currentTrack) applyStreamQuality(this.currentTrack, quality);
       if (snap.error) {
         this.lastError = snap.error;
       } else {
