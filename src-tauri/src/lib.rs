@@ -518,6 +518,9 @@ pub fn run() {
                     .lock()
                     .ok()
                     .and_then(|mut guard| guard.replace(snap.clone()));
+                let queue_changed = prev.as_ref().is_none_or(|p| p.queue != snap.queue);
+                let current_changed =
+                    queue_changed || prev.as_ref().is_none_or(|p| p.current != snap.current);
                 let jam_sync_pb = Arc::clone(&jam_sync);
                 let next_clone = snap.clone();
                 tauri::async_runtime::spawn(async move {
@@ -525,7 +528,41 @@ pub fn run() {
                         .on_player_snapshot(prev.as_ref(), &next_clone)
                         .await;
                 });
-                let _ = emit_handle.emit("player:snapshot", snap);
+                #[derive(serde::Serialize)]
+                #[serde(rename_all = "camelCase")]
+                struct PlayerSnapshotTick<'a> {
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    current: Option<&'a crate::models::stream_models::PlayableTrack>,
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    queue: Option<&'a [crate::models::stream_models::PlayableTrack]>,
+                    current_index: i32,
+                    is_playing: bool,
+                    is_buffering: bool,
+                    position_ms: u64,
+                    duration_ms: u64,
+                    volume: f64,
+                    shuffle_enabled: bool,
+                    repeat_mode: crate::models::stream_models::RepeatMode,
+                    speed: f64,
+                    sleep_minutes: Option<i32>,
+                    error: Option<&'a str>,
+                }
+                let tick = PlayerSnapshotTick {
+                    current: if current_changed { snap.current.as_ref() } else { None },
+                    queue: if queue_changed { Some(snap.queue.as_slice()) } else { None },
+                    current_index: snap.current_index,
+                    is_playing: snap.is_playing,
+                    is_buffering: snap.is_buffering,
+                    position_ms: snap.position_ms,
+                    duration_ms: snap.duration_ms,
+                    volume: snap.volume,
+                    shuffle_enabled: snap.shuffle_enabled,
+                    repeat_mode: snap.repeat_mode,
+                    speed: snap.speed,
+                    sleep_minutes: snap.sleep_minutes,
+                    error: snap.error.as_deref(),
+                };
+                let _ = emit_handle.emit("player:snapshot", &tick);
             }));
 
             let tray_result = (|| -> tauri::Result<()> {

@@ -113,7 +113,7 @@ class PlayerStore {
     if (!isTauriRuntime()) return () => {};
     const applySnap = (snap: BackendPlayerSnapshot | null) => {
       if (!snap) return;
-      if (Array.isArray(snap.queue) && snap.queue.length > 0) {
+      if (Array.isArray(snap.queue)) {
         const incoming = snap.queue.map(fromPlayableTrack);
         const sameQueue =
           incoming.length === this.queue.length &&
@@ -187,7 +187,7 @@ class PlayerStore {
     applySnap(initial);
     const unlisten = await ipcListen<BackendPlayerSnapshot>('player:snapshot', applySnap);
 
-    // Smoothly interpolate the seekbar between 200ms backend ticks and re-sync periodically.
+    // Smoothly interpolate the seekbar between 200ms backend ticks.
     const smoothTimer = setInterval(() => {
       if (!this.isPlaying || this.isBuffering || this.seeking || this.snapAnchorTime === 0) return;
       const elapsedSec = ((performance.now() - this.snapAnchorTime) / 1000) * this.speed;
@@ -195,14 +195,8 @@ class PlayerStore {
       this.positionSec = this.durationSec > 0 ? Math.min(this.durationSec, next) : next;
     }, 100);
 
-    const pollTimer = setInterval(() => {
-      if (!this.isPlaying || this.seeking) return;
-      void ipcInvoke<BackendPlayerSnapshot>('player_snapshot').then(applySnap);
-    }, 1000);
-
     return () => {
       clearInterval(smoothTimer);
-      clearInterval(pollTimer);
       unlisten?.();
     };
   }
