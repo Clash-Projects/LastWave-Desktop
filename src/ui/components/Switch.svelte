@@ -69,7 +69,8 @@
       border-color var(--lw-motion-fast) var(--ease-wave);
   }
 
-  :global(:root[data-theme="light"]) .lw-switch-track {
+  /* Unchecked only: this selector outranks the :checked fill below. */
+  :global(:root[data-theme="light"]) input:not(:checked) + .lw-switch-track {
     background: rgba(0, 0, 0, 0.02);
   }
 
