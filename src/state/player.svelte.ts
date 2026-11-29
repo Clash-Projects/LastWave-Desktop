@@ -456,7 +456,10 @@ class PlayerStore {
     copy.splice(to, 0, item);
     if (this.currentIndex === from) this.currentIndex = to;
     this.queue = copy;
-    void ipcInvoke('player_move_in_queue', { oldIndex: from, newIndex: to });
+    // Backend takes a Flutter-style insertion point counted before removal, so a move down
+    // to final slot `to` is "insert before to + 1" (sending `to` was a no-op for +1 moves and
+    // one short otherwise, and the next snapshot snapped the queue back).
+    void ipcInvoke('player_move_in_queue', { oldIndex: from, newIndex: to > from ? to + 1 : to });
     this.emit('queueUpdate', this.queue);
   }
 
