@@ -13,6 +13,7 @@
   import { featuresStore } from '$src/state/features.svelte';
   import { libraryStore } from '$src/state/library.svelte';
   import { formatDuration } from '$src/state/player.svelte';
+  import { loadTrackMetadata } from '$src/state/trackMetadata';
   import type { Playlist, Track } from '$src/state/types';
   import PlaylistDialogs from '$src/ui/collections/PlaylistDialogs.svelte';
   import Buttons from '$src/ui/components/Buttons.svelte';
@@ -20,7 +21,7 @@
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
   import { contextMenu } from './contextMenuState.svelte';
 
-  let track = $derived(contextMenu.track);
+  let track = $derived(contextMenu.track ? libraryStore.trackWithMetadata(contextMenu.track) : null);
   let menu = $state<HTMLDivElement>();
   let submenuOpen = $state(false);
   let submenuFlipLeft = $state(false);
@@ -236,7 +237,28 @@
     return added;
   }
 
-  let albumTarget = $derived(track ? resolveAlbumId(track) : null);
+  let knownAlbumTarget = $derived(track ? resolveAlbumId(track) : null);
+  let resolvedAlbumTarget = $state<string | null>(null);
+  let albumTarget = $derived(knownAlbumTarget || resolvedAlbumTarget);
+
+  $effect(() => {
+    if (!contextMenu.open || !track) return;
+    return loadTrackMetadata(track);
+  });
+
+  $effect(() => {
+    resolvedAlbumTarget = null;
+    if (!contextMenu.open || !track || knownAlbumTarget || !track.album.trim() || track.isLocal || !isTauriRuntime()) return;
+    let cancelled = false;
+    void ipcInvoke<string>('yt_resolve_album_browse_id', {
+      title: track.album,
+      artist: track.artist,
+    }).then((id) => {
+      if (!cancelled) resolvedAlbumTarget = id || null;
+    });
+    return () => { cancelled = true; };
+  });
+
   let shareLink = $derived(track ? trackShareLink(track) : null);
   let artistList = $derived.by(() => {
     if (!track) return [];
