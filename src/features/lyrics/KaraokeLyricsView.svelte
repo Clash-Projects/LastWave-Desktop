@@ -1496,6 +1496,9 @@
   }
   .lw-lyric-btn {
     backface-visibility: hidden;
+    /* Keep every line on its own layer. The active-line transform used to promote a line only
+       while it transitioned, so lines snapped 1-2px each time they were demoted again. */
+    will-change: transform;
   }
   .lyric-word {
     display: inline-block;

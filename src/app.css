@@ -837,6 +837,9 @@
 
   .lw-player-controls {
     transition: opacity var(--lw-motion-normal) var(--ease-wave);
+    /* Own layer for life: otherwise the idle fade and lyric layers churning underneath flip it
+       between composited and painted-with-parent, and each path rounds it to a different pixel. */
+    will-change: opacity;
   }
 
   .lw-player-controls[data-idle="true"]:not(:focus-within) {
