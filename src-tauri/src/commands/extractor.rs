@@ -8,7 +8,7 @@ use crate::extractor::album_match::resolve_album_browse_id;
 use crate::extractor::innertube_api::{
     TranscriptCue, YouTubeAlbumResult, YouTubeMusicEntity, YouTubeMusicTrack,
     YouTubePlaylistResult, YouTubePlaylistSummary, YtAccount, YtArtistPage, YtArtistPageUpdate, YtChannel,
-    YtConnection, YtHomeShelf, YtProfile,
+    YtConnection, YtHomeShelf, YtMoodChip, YtProfile,
 };
 use crate::extractor::yt_auth_store::YtSessionBundle;
 use crate::extractor::yt_library_providers::YtLibraryProviders;
@@ -174,6 +174,31 @@ pub async fn yt_fetch_artist_page(
             let _ = channel.send(update);
         }
     }).await)
+}
+
+#[tauri::command]
+pub async fn yt_mood_chips(state: State<'_, AppState>) -> Result<Vec<YtMoodChip>, String> {
+    state.tube.fetch_mood_chips().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn yt_browse_shelves(
+    state: State<'_, AppState>,
+    browse_id: String,
+    params: Option<String>,
+    max_shelves: Option<usize>,
+    max_items_per_shelf: Option<usize>,
+) -> Result<Vec<YtHomeShelf>, String> {
+    state
+        .tube
+        .browse_shelves(
+            &browse_id,
+            params.as_deref(),
+            max_shelves.unwrap_or(20),
+            max_items_per_shelf.unwrap_or(24),
+        )
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

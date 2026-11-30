@@ -770,6 +770,8 @@ pub fn run() {
             commands::extractor::yt_get_suggestions,
             commands::extractor::yt_fetch_home_shelves,
             commands::extractor::yt_fetch_artist_page,
+            commands::extractor::yt_mood_chips,
+            commands::extractor::yt_browse_shelves,
             commands::extractor::yt_browse_songs,
             commands::extractor::yt_browse_album,
             commands::extractor::yt_browse_albums,

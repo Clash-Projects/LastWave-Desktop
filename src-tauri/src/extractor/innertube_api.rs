@@ -264,6 +264,15 @@ impl YtHomeShelf {
     }
 }
 
+/// A mood chip from the YT Music home header (Relax, Party, Focus...): opens its own browse page.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YtMoodChip {
+    pub title: String,
+    pub browse_id: String,
+    pub params: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct YtArtistPage {
@@ -3351,6 +3360,24 @@ impl InnerTubeMusicApi {
         }
 
         None
+    }
+
+    /// The mood chips YT Music shows above its home feed, with the exact browse endpoint each one opens.
+    pub async fn fetch_mood_chips(&self) -> Result<Vec<YtMoodChip>, InnerTubeError> {
+        let root = self.browse_with_params(HOME_BROWSE_ID, None).await?;
+        Ok(parse_mood_chips(&root))
+    }
+
+    /// Shelves of any browse page (a mood chip's page, a category page) in the home-shelf shape.
+    pub async fn browse_shelves(
+        &self,
+        browse_id: &str,
+        params: Option<&str>,
+        max_shelves: usize,
+        max_items_per_shelf: usize,
+    ) -> Result<Vec<YtHomeShelf>, InnerTubeError> {
+        let root = self.browse_with_params(browse_id, params).await?;
+        Ok(self.parse_home_shelves(&root, max_shelves, max_items_per_shelf))
     }
 
     fn home_continuation_token(&self, page: &Value) -> Option<String> {
@@ -8255,6 +8282,22 @@ fn more_endpoint_of_carousel(carousel: &Map<String, Value>) -> Option<Map<String
     None
 }
 
+fn parse_mood_chips(root: &Value) -> Vec<YtMoodChip> {
+    let mut chips = Vec::new();
+    collect_objects(root, "chipCloudChipRenderer", &mut chips);
+    chips
+        .iter()
+        .filter_map(|chip| {
+            let endpoint = chip.get("navigationEndpoint")?.get("browseEndpoint")?;
+            let browse_id = endpoint.get("browseId")?.as_str()?.to_string();
+            // Chips without params (e.g. Podcasts) jump to another tab, not a mood page.
+            let params = endpoint.get("params")?.as_str().filter(|p| !p.is_empty())?.to_string();
+            let title = home_shelf_title(chip.get("text"))?;
+            Some(YtMoodChip { title, browse_id, params })
+        })
+        .collect()
+}
+
 fn home_shelf_title(node: Option<&Value>) -> Option<String> {
     let obj = node?.as_object()?;
     let text = val_str(obj.get("text")).trim().to_string();
@@ -8897,6 +8940,22 @@ mod tests {
             .await
             .expect("request");
         assert_eq!(missing_res.status().as_u16(), 404);
+    }
+
+    #[test]
+    fn mood_chips_keep_title_and_browse_endpoint() {
+        let root = json!({"header": {"chipCloudRenderer": {"chips": [
+            {"chipCloudChipRenderer": {"text": {"runs": [{"text": "Relax"}]},
+                "navigationEndpoint": {"browseEndpoint": {"browseId": "FEmusic_home", "params": "ggMPOg1uXzJ3"}}}},
+            {"chipCloudChipRenderer": {"text": {"runs": [{"text": "Podcasts"}]},
+                "navigationEndpoint": {"browseEndpoint": {"browseId": "FEmusic_podcasts"}}}}
+        ]}}});
+        let chips = parse_mood_chips(&root);
+        assert_eq!(chips, vec![YtMoodChip {
+            title: "Relax".into(),
+            browse_id: "FEmusic_home".into(),
+            params: "ggMPOg1uXzJ3".into(),
+        }]);
     }
 
     #[test]
