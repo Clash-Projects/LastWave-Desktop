@@ -111,8 +111,8 @@ export function getSettingsSearchIndex(platform: HostPlatform = 'windows'): Sett
     {
       id: 'audio.equalizer',
       section: 'audio',
-      title: 'Equalizer & Sound FX',
-      subtitle: '10-band ISO curves',
+      title: 'Equalizer',
+      subtitle: '15-band graphic EQ',
       keywords: 'eq equalizer preset bands sound fx',
     },
     {

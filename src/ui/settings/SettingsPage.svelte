@@ -889,7 +889,7 @@
                   : 'Idle'}
               </span>
               <span>→</span>
-              <span>{featuresStore.eqEnabled ? '10-Band DSP' : 'Direct PCM'}</span>
+              <span>{featuresStore.eqEnabled ? '15-Band EQ' : 'Direct PCM'}</span>
               <span>→</span>
               <span>{featuresStore.selectedDevice?.name ?? 'System Default'}</span>
             </div>
@@ -1056,9 +1056,9 @@
         </div>
       </div>
 
-      <!-- Equalizer & Sound FX -->
+      <!-- Equalizer -->
       <div id="settings-group-audio.equalizer" class="lw-settings-group" data-spotlight={highlightId === 'audio.equalizer'}>
-        {@render groupHeader('Equalizer & Sound FX', '10-band ISO curves with acoustic & stage compensation')}
+        {@render groupHeader('Equalizer', '15-band graphic EQ')}
         <div class="lw-settings-group-body">
           <EqualizerPanel embedded={true} />
         </div>

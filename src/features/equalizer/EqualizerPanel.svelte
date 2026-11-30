@@ -169,9 +169,9 @@
       {/each}
     </div>
 
-    <!-- 10-Band Vertical Slider Rack -->
+    <!-- 15-Band Vertical Slider Rack -->
     <div class="rounded-[12px] border border-[var(--lw-outline-soft)] bg-[var(--lw-surface)] px-2.5 py-3">
-      <div class="relative grid grid-cols-10 gap-0.5">
+      <div class="relative grid grid-cols-15">
         <!-- Center 0dB guide line behind sliders -->
         <div
           class="pointer-events-none absolute right-2 left-2 h-px bg-[var(--lw-divider)] opacity-70"
@@ -182,7 +182,7 @@
           {@const val = featuresStore.eqBands[idx] ?? 0}
           <div class="flex flex-col items-center gap-1.5">
             <span
-              class="h-4 text-[9.5px] font-semibold tabular-nums {val !== 0 && featuresStore.eqEnabled
+              class="h-4 text-[8.5px] font-semibold tracking-tight tabular-nums {val !== 0 && featuresStore.eqEnabled
                 ? val > 0
                   ? 'text-[var(--lw-accent-ink)]'
                   : 'text-[var(--lw-text-primary)]'
@@ -208,7 +208,7 @@
               type="button"
               use:waveTooltip={'Double-click to reset band'}
               ondblclick={() => featuresStore.setEqBand(idx, 0)}
-              class="cursor-pointer rounded-[4px] bg-[var(--lw-wash)] px-1 py-0.5 text-[9.5px] font-medium text-[var(--lw-text-secondary)] tabular-nums hover:text-[var(--lw-text-primary)]"
+              class="cursor-pointer rounded-[4px] bg-[var(--lw-wash)] px-0.5 py-0.5 text-[8.5px] font-medium text-[var(--lw-text-secondary)] tabular-nums hover:text-[var(--lw-text-primary)]"
             >
               {fmtFreq(hz)}
             </button>

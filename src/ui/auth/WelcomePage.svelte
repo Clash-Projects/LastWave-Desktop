@@ -31,7 +31,7 @@
         LastWave Desktop
       </h1>
       <p class="mt-2 text-[13px] leading-[1.45] text-[var(--lw-text-secondary)]">
-        Audiophile playback with lossless signal paths, 10-band EQ, synced word-by-word lyrics, and plugins.
+        Audiophile playback with lossless signal paths, 15-band EQ, synced word-by-word lyrics, and plugins.
       </p>
 
       <div class="mt-6 grid grid-cols-3 gap-2 text-[11px] text-[var(--lw-text-secondary)]">

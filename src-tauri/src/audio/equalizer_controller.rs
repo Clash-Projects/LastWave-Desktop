@@ -1,13 +1,14 @@
 use std::sync::{Arc, RwLock};
 
 use crate::models::equalizer_models::{
-    EqPreset, EqualizerPresets, EqualizerState, EQ_BAND_FREQS_HZ, EQ_MAX_GAIN_DB,
+    EqPreset, EqualizerPresets, EqualizerState, EQ_BAND_FREQS_HZ, EQ_BAND_WIDTH_OCT,
+    EQ_MAX_GAIN_DB,
 };
 use crate::storage::prefs::Prefs;
 
 pub type AudioFilterSink = Arc<dyn Fn(&str) + Send + Sync>;
 
-/// Controller for the graphic equalizer.
+/// Controller for the 15-band graphic equalizer.
 pub struct EqualizerController {
     prefs: Arc<Prefs>,
     state: RwLock<EqualizerState>,
@@ -47,23 +48,24 @@ impl EqualizerController {
         let enabled = self.prefs.equalizer_enabled();
         let preset_name = self.prefs.equalizer_preset();
 
-        let mut gains = EqualizerPresets::FLAT.gains_db.to_vec();
-        let stored_gains_raw = self.prefs.equalizer_gains();
-        if !stored_gains_raw.is_empty() {
-            let parsed: Vec<f64> = stored_gains_raw
-                .split(',')
-                .filter_map(|s| s.trim().parse::<f64>().ok())
-                .filter(|g| g.is_finite())
-                .collect();
-            if parsed.len() == EQ_BAND_FREQS_HZ.len() {
-                gains = parsed
-                    .into_iter()
-                    .map(|g| g.clamp(-EQ_MAX_GAIN_DB, EQ_MAX_GAIN_DB))
-                    .collect();
-            }
+        let parsed: Vec<f64> = self
+            .prefs
+            .equalizer_gains()
+            .split(',')
+            .filter_map(|s| s.trim().parse::<f64>().ok())
+            .filter(|g| g.is_finite())
+            .collect();
+        // Gains saved by the old 10-band EQ don't fit; fall back to the named preset.
+        let gains = if parsed.len() == EQ_BAND_FREQS_HZ.len() {
+            parsed
+                .into_iter()
+                .map(|g| g.clamp(-EQ_MAX_GAIN_DB, EQ_MAX_GAIN_DB))
+                .collect()
         } else if let Some(found) = EqualizerPresets::by_name(&preset_name) {
-            gains = found.gains_db.to_vec();
-        }
+            found.gains_db.to_vec()
+        } else {
+            EqualizerPresets::FLAT.gains_db.to_vec()
+        };
 
         if let Ok(mut guard) = self.state.write() {
             *guard = EqualizerState {
@@ -184,7 +186,9 @@ impl EqualizerController {
             if gain.abs() < 0.05 {
                 continue;
             }
-            filters.push(format!("equalizer=f={freq}:t=o:w=1:g={gain:.1}"));
+            filters.push(format!(
+                "equalizer=f={freq}:t=o:w={EQ_BAND_WIDTH_OCT:.3}:g={gain:.1}"
+            ));
         }
 
         format!("format=floatp,lavfi=[{}]", filters.join(","))
@@ -241,15 +245,36 @@ mod tests {
     }
 
     #[test]
+    fn old_ten_band_gains_fall_back_to_named_preset() {
+        let prefs = Arc::new(Prefs::in_memory());
+        prefs.set_equalizer_enabled(true);
+        prefs.set_equalizer_preset("Rock");
+        prefs.set_equalizer_gains("3.8,3,1.5,-1,-0.8,0.5,2,3,3.8,4");
+        let ctrl = EqualizerController::new(Arc::clone(&prefs));
+        assert_eq!(
+            ctrl.state().gains_db,
+            EqualizerPresets::by_name("Rock").unwrap().gains_db.to_vec()
+        );
+        assert_eq!(ctrl.state().gains_db.len(), 15);
+    }
+
+    #[test]
     fn format_mpv_filter_applies_headroom_shift() {
         let state = EqualizerState {
             enabled: true,
             preset_name: "Custom".to_string(),
-            gains_db: vec![4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            gains_db: {
+                let mut g = vec![0.0; 15];
+                g[0] = 4.0;
+                g
+            },
         };
         let eq_only = EqualizerController::format_mpv_filter(&state);
-        // Max boost = 4.0, so band 0 (31 Hz) becomes 0.0 (skipped) and others shift to -4.0.
-        assert!(!eq_only.contains("f=31:"));
-        assert!(eq_only.contains("equalizer=f=63:t=o:w=1:g=-4.0"));
+        // Max boost = 4.0, so band 0 (25 Hz) becomes 0.0 (skipped) and the
+        // other 14 shift to -4.0.
+        assert!(!eq_only.contains("f=25:"));
+        assert!(eq_only.contains("equalizer=f=40:t=o:w=0.667:g=-4.0"));
+        assert!(eq_only.contains("equalizer=f=16000:t=o:w=0.667:g=-4.0"));
+        assert_eq!(eq_only.matches("equalizer=").count(), 14);
     }
 }
