@@ -821,7 +821,8 @@ class FeaturesStore {
 
   setClarity(enabled: boolean) {
     this.clarity = enabled;
-    void ipcInvoke('eq_set_clarity', { enabled });
+    // Then analyse the current and next track if they aren't yet.
+    void ipcInvoke('eq_set_clarity', { enabled }).then(() => ipcInvoke('player_apply_audio_prefs'));
   }
 
   resetEq() {
