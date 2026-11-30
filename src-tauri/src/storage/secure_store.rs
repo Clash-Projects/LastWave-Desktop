@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 /// OS keyring service identifier for LastWave Desktop.
@@ -12,6 +12,12 @@ pub const YT_ACTIVE: &str = "lastwave.yt_active";
 pub const YT_SESSION_BUNDLE: &str = "yt_session_bundle";
 pub const SPOTIFY_SP_DC: &str = "lastwave.spotify_sp_dc";
 
+/// Disk fallback for values the OS keyring rejects. Windows Credential
+/// Manager caps a credential at 2560 bytes and a YouTube cookie jar is
+/// usually larger, so without this the cookies only lived in memory and
+/// were gone after a restart. DPAPI-encrypted (current user) on Windows.
+const FALLBACK_FILE: &str = "secure_store_fallback.dat";
+
 const KNOWN_KEYS: [&str; 6] = [
     SESSION_KEY,
     YT_COOKIES,
@@ -23,15 +29,20 @@ const KNOWN_KEYS: [&str; 6] = [
 
 /// Secure credential storage (session keys, cookies).
 ///
-/// Uses OS keychain/credential-manager via `keyring`, reads legacy
-/// `flutter_secure_storage.dat` DPAPI vaults from official LastWave Desktop
-/// installs on Windows when present, and falls back to in-memory storage.
+/// Uses OS keychain/credential-manager via `keyring`; values it rejects
+/// (too large, missing entitlement, no secret service) go to an encrypted
+/// file in the app data folder. Also reads legacy `flutter_secure_storage.dat`
+/// DPAPI vaults from official LastWave Desktop installs on Windows.
 pub struct SecureStore {
     service: String,
     use_keyring: bool,
     memory_fallback: Mutex<HashMap<String, String>>,
     legacy_vault: Mutex<HashMap<String, String>>,
     tracked_keys: Mutex<HashSet<String>>,
+    /// `None` = memory only (tests, headless).
+    fallback_path: Option<PathBuf>,
+    /// Loaded lazily from `fallback_path`.
+    disk: Mutex<Option<HashMap<String, String>>>,
 }
 
 impl Default for SecureStore {
@@ -88,6 +99,106 @@ fn load_flutter_secure_storage_dat(_app_support_dir: &Path) -> HashMap<String, S
     HashMap::new()
 }
 
+#[cfg(target_os = "windows")]
+fn protect(plain: &[u8]) -> Option<Vec<u8>> {
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
+    use windows::Win32::Security::Cryptography::{CryptProtectData, CRYPT_INTEGER_BLOB};
+
+    let mut input = plain.to_vec();
+    let in_blob = CRYPT_INTEGER_BLOB {
+        cbData: input.len() as u32,
+        pbData: input.as_mut_ptr(),
+    };
+    let mut out_blob = CRYPT_INTEGER_BLOB::default();
+    let ok = unsafe {
+        CryptProtectData(&in_blob, windows::core::PCWSTR::null(), None, None, None, 0, &mut out_blob).is_ok()
+    };
+    if !ok || out_blob.pbData.is_null() {
+        return None;
+    }
+    let sealed =
+        unsafe { std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize) }.to_vec();
+    unsafe {
+        let _ = LocalFree(HLOCAL(out_blob.pbData.cast()));
+    }
+    Some(sealed)
+}
+
+#[cfg(target_os = "windows")]
+fn unprotect(sealed: &[u8]) -> Option<Vec<u8>> {
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
+    use windows::Win32::Security::Cryptography::{CryptUnprotectData, CRYPT_INTEGER_BLOB};
+
+    let mut input = sealed.to_vec();
+    let in_blob = CRYPT_INTEGER_BLOB {
+        cbData: input.len() as u32,
+        pbData: input.as_mut_ptr(),
+    };
+    let mut out_blob = CRYPT_INTEGER_BLOB::default();
+    let ok = unsafe {
+        CryptUnprotectData(&in_blob, None, None, None, None, 0, &mut out_blob).is_ok()
+    };
+    if !ok || out_blob.pbData.is_null() {
+        return None;
+    }
+    let plain =
+        unsafe { std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize) }.to_vec();
+    unsafe {
+        let _ = LocalFree(HLOCAL(out_blob.pbData.cast()));
+    }
+    Some(plain)
+}
+
+// shortcut: plain JSON (owner-only permissions) off Windows, where the
+// keyring normally works; add platform encryption if it's ever needed there.
+#[cfg(not(target_os = "windows"))]
+fn protect(plain: &[u8]) -> Option<Vec<u8>> {
+    Some(plain.to_vec())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn unprotect(sealed: &[u8]) -> Option<Vec<u8>> {
+    Some(sealed.to_vec())
+}
+
+fn load_fallback(path: &Path) -> HashMap<String, String> {
+    std::fs::read(path)
+        .ok()
+        .filter(|b| !b.is_empty())
+        .and_then(|b| unprotect(&b))
+        .and_then(|plain| serde_json::from_slice(&plain).ok())
+        .unwrap_or_default()
+}
+
+/// Writes atomically (temp file + rename); an empty map removes the file.
+fn save_fallback(path: &Path, map: &HashMap<String, String>) {
+    if map.is_empty() {
+        let _ = std::fs::remove_file(path);
+        return;
+    }
+    let Ok(json) = serde_json::to_vec(map) else {
+        return;
+    };
+    let Some(sealed) = protect(&json) else {
+        return;
+    };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let tmp = path.with_extension("tmp");
+    if std::fs::write(&tmp, sealed).is_err() {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+    }
+    if std::fs::rename(&tmp, path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+
 impl SecureStore {
     /// Creates a `SecureStore` backed by the OS keyring with an in-memory fallback.
     pub fn new() -> Self {
@@ -108,6 +219,8 @@ impl SecureStore {
             memory_fallback: Mutex::new(HashMap::new()),
             legacy_vault: Mutex::new(legacy),
             tracked_keys: Mutex::new(tracked),
+            fallback_path: Some(app_support_dir.join(FALLBACK_FILE)),
+            disk: Mutex::new(None),
         }
     }
 
@@ -120,6 +233,8 @@ impl SecureStore {
             memory_fallback: Mutex::new(HashMap::new()),
             legacy_vault: Mutex::new(HashMap::new()),
             tracked_keys: Mutex::new(tracked),
+            fallback_path: None,
+            disk: Mutex::new(None),
         }
     }
 
@@ -132,7 +247,30 @@ impl SecureStore {
             memory_fallback: Mutex::new(HashMap::new()),
             legacy_vault: Mutex::new(HashMap::new()),
             tracked_keys: Mutex::new(tracked),
+            fallback_path: None,
+            disk: Mutex::new(None),
         }
+    }
+
+    /// No keyring, disk fallback only (tests).
+    #[cfg(test)]
+    fn disk_only(dir: &Path) -> Self {
+        let mut store = Self::in_memory();
+        store.fallback_path = Some(dir.join(FALLBACK_FILE));
+        store
+    }
+
+    /// Runs `f` on the disk fallback map (loaded on first use); saves it
+    /// when `f` returns `true`. `None` without a fallback file.
+    fn with_disk<R>(&self, f: impl FnOnce(&mut HashMap<String, String>) -> (R, bool)) -> Option<R> {
+        let path = self.fallback_path.as_ref()?;
+        let mut guard = self.disk.lock().ok()?;
+        let map = guard.get_or_insert_with(|| load_fallback(path));
+        let (out, dirty) = f(map);
+        if dirty {
+            save_fallback(path, map);
+        }
+        Some(out)
     }
 
     fn track_key(&self, key: &str) {
@@ -157,6 +295,9 @@ impl SecureStore {
                 }
             }
         }
+        if let Some(v) = self.with_disk(|m| (m.get(key).cloned(), false)).flatten() {
+            return Some(v);
+        }
         self.legacy_vault
             .lock()
             .ok()
@@ -178,15 +319,35 @@ impl SecureStore {
                         let _ = entry.delete_credential();
                     }
                 }
+                self.with_disk(|m| ((), m.remove(key).is_some()));
             }
             Some(v) => {
                 if let Ok(mut map) = self.memory_fallback.lock() {
                     map.insert(key.to_string(), v.to_string());
                 }
-                if self.use_keyring {
-                    if let Ok(entry) = keyring::Entry::new(&self.service, key) {
-                        let _ = entry.set_password(v);
+                // The legacy vault is read-only history; never let it shadow
+                // a newer value (e.g. rotated cookies).
+                if let Ok(mut map) = self.legacy_vault.lock() {
+                    map.remove(key);
+                }
+                let in_keyring = self.use_keyring
+                    && keyring::Entry::new(&self.service, key)
+                        .is_ok_and(|entry| entry.set_password(v).is_ok());
+                if in_keyring {
+                    self.with_disk(|m| ((), m.remove(key).is_some()));
+                } else {
+                    // An older, smaller value may still sit in the keyring and
+                    // would be read first: drop it.
+                    if self.use_keyring {
+                        if let Ok(entry) = keyring::Entry::new(&self.service, key) {
+                            let _ = entry.delete_credential();
+                        }
                     }
+                    self.with_disk(|m| {
+                        let changed = m.get(key).map(String::as_str) != Some(v);
+                        m.insert(key.to_string(), v.to_string());
+                        ((), changed)
+                    });
                 }
             }
         }
@@ -255,6 +416,11 @@ impl SecureStore {
         if let Ok(mut map) = self.legacy_vault.lock() {
             map.clear();
         }
+        self.with_disk(|m| {
+            let had = !m.is_empty();
+            m.clear();
+            ((), had)
+        });
         if self.use_keyring {
             let keys: Vec<String> = self
                 .tracked_keys
@@ -303,5 +469,34 @@ mod tests {
         store.clear_all();
         assert_eq!(store.read_yt_cookies(), None);
         assert_eq!(store.read_spotify_sp_dc(), None);
+    }
+
+    #[test]
+    fn large_values_survive_a_restart_through_the_disk_fallback() {
+        let dir = std::env::temp_dir().join(format!("lw-secure-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // Bigger than Windows Credential Manager's 2560-byte cap.
+        let jar = format!("SID={}; __Secure-1PSIDTS=sidts-1", "x".repeat(6_000));
+
+        let store = SecureStore::disk_only(&dir);
+        store.write_yt_cookies(Some(&jar));
+        store.write_spotify_sp_dc(Some("spdc"));
+        assert!(dir.join(FALLBACK_FILE).exists());
+        let on_disk = std::fs::read(dir.join(FALLBACK_FILE)).unwrap();
+        #[cfg(target_os = "windows")]
+        assert!(!String::from_utf8_lossy(&on_disk).contains("sidts-1"), "not encrypted");
+        let _ = on_disk;
+
+        // "Restart": a fresh store reads it back.
+        let reopened = SecureStore::disk_only(&dir);
+        assert_eq!(reopened.read_yt_cookies().as_deref(), Some(jar.as_str()));
+        assert_eq!(reopened.read_spotify_sp_dc().as_deref(), Some("spdc"));
+
+        reopened.write_spotify_sp_dc(None);
+        assert_eq!(SecureStore::disk_only(&dir).read_spotify_sp_dc(), None);
+        reopened.clear_all();
+        assert!(!dir.join(FALLBACK_FILE).exists());
+        assert_eq!(SecureStore::disk_only(&dir).read_yt_cookies(), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
