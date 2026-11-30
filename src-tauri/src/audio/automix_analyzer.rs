@@ -12,6 +12,7 @@ use chrono::Utc;
 use tokio::sync::{watch, Mutex as AsyncMutex};
 
 use crate::audio::audio_analysis::{analyze_pcm_window, PcmWindow, TrackAnalysis};
+use crate::audio::clarity_analysis::{self, ClarityProfile};
 use crate::audio::loudness_meter::{self, LoudnessMeasurement};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -125,6 +126,7 @@ pub struct AutomixAnalyzer {
     disabled: AtomicBool,
     job_seq: AtomicU64,
     loudness: Mutex<HashMap<String, LoudnessMeasurement>>,
+    clarity: Mutex<HashMap<String, ClarityProfile>>,
     /// Loudness jobs started this session (running or failed): never re-run.
     loudness_tried: Mutex<HashSet<String>>,
 }
@@ -164,6 +166,7 @@ impl AutomixAnalyzer {
             disabled: AtomicBool::new(false),
             job_seq: AtomicU64::new(0),
             loudness: Mutex::new(HashMap::new()),
+            clarity: Mutex::new(HashMap::new()),
             loudness_tried: Mutex::new(HashSet::new()),
         };
         this.check_crash_marker();
@@ -524,58 +527,90 @@ impl AutomixAnalyzer {
         self.loudness.lock().ok()?.get(key).copied()
     }
 
-    /// Measures the integrated loudness of a 60 s window (the middle of the
-    /// track when its length is known). Cached in memory and on disk; a key
-    /// already running or failed this session returns `None` straight away.
-    pub async fn measure_loudness(
+    pub fn cached_clarity(&self, key: &str) -> Option<ClarityProfile> {
+        self.clarity.lock().ok()?.get(key).cloned()
+    }
+
+    /// Measures integrated loudness and the Studio Master Clarity profile
+    /// from one decode of a 60 s window (the middle of the track when its
+    /// length is known). Cached in memory and on disk; a key already
+    /// running or failed this session is skipped. `true` when anything is
+    /// known afterwards.
+    pub async fn analyze_track(
         &self,
         key: &str,
         url: &str,
         headers: &HashMap<String, String>,
         duration: Option<Duration>,
-    ) -> Option<LoudnessMeasurement> {
-        if let Some(hit) = self.cached_loudness(key) {
-            return Some(hit);
+    ) -> bool {
+        if self.cached_loudness(key).is_some() && self.cached_clarity(key).is_some() {
+            return true;
         }
         if url.is_empty() || self.disabled() {
-            return None;
+            return false;
         }
-        if !self.loudness_tried.lock().ok()?.insert(key.to_string()) {
-            return None;
+        if !self
+            .loudness_tried
+            .lock()
+            .is_ok_and(|mut tried| tried.insert(key.to_string()))
+        {
+            return false;
         }
-        let disk = Self::disk_path(&self.cache_dir, &format!("loudness|{key}"));
-        let stored = tokio::fs::read(&disk)
+        let loudness_disk = Self::disk_path(&self.cache_dir, &format!("loudness|{key}"));
+        let clarity_disk = Self::disk_path(&self.cache_dir, &format!("clarity|{key}"));
+        let mut loudness = tokio::fs::read(&loudness_disk)
             .await
             .ok()
             .and_then(|b| serde_json::from_slice::<LoudnessMeasurement>(&b).ok());
-        let result = match stored {
-            Some(m) => Some(m),
-            None => {
-                let (start, end) = Self::loudness_window(duration);
-                // Same queue as tempo analysis: one background decode at a time.
-                let _queue_guard = self.queue_lock.lock().await;
-                let pcm = self
-                    .decode_pcm(url, headers, start, end, Self::LOUDNESS_RATE, 2, 3)
-                    .await;
-                let measured = pcm.and_then(|p| loudness_meter::measure(&p, Self::LOUDNESS_RATE, 2));
-                if let Some(m) = measured {
-                    if let Ok(json) = serde_json::to_vec(&m) {
-                        let _ = tokio::fs::write(&disk, json).await;
+        let mut clarity = tokio::fs::read(&clarity_disk)
+            .await
+            .ok()
+            .and_then(|b| serde_json::from_slice::<ClarityProfile>(&b).ok())
+            .filter(ClarityProfile::is_valid);
+        if loudness.is_none() || clarity.is_none() {
+            let (start, end) = Self::loudness_window(duration);
+            // Same queue as tempo analysis: one background decode at a time.
+            let _queue_guard = self.queue_lock.lock().await;
+            let pcm = self
+                .decode_pcm(url, headers, start, end, Self::LOUDNESS_RATE, 2, 3)
+                .await;
+            if let Some(pcm) = pcm {
+                if loudness.is_none() {
+                    loudness = loudness_meter::measure(&pcm, Self::LOUDNESS_RATE, 2);
+                    if let Some(json) = loudness.and_then(|m| serde_json::to_vec(&m).ok()) {
+                        let _ = tokio::fs::write(&loudness_disk, json).await;
                     }
                 }
-                measured
-            }
-        };
-        match result {
-            Some(m) => {
-                if let Ok(mut map) = self.loudness.lock() {
-                    map.insert(key.to_string(), m);
+                if clarity.is_none() {
+                    clarity = clarity_analysis::analyze(&pcm, Self::LOUDNESS_RATE, 2);
+                    if let Some(json) = clarity.as_ref().and_then(|c| serde_json::to_vec(c).ok()) {
+                        let _ = tokio::fs::write(&clarity_disk, json).await;
+                    }
                 }
-                (self.log)(&format!("loudness key={key} lufs={:.1} peak={:.3}", m.lufs, m.peak));
             }
-            None => (self.log)(&format!("loudness key={key} failed")),
         }
-        result
+        if let Some(m) = loudness {
+            if let Ok(mut map) = self.loudness.lock() {
+                map.insert(key.to_string(), m);
+            }
+            (self.log)(&format!("loudness key={key} lufs={:.1} peak={:.3}", m.lufs, m.peak));
+        }
+        if let Some(ref c) = clarity {
+            (self.log)(&format!(
+                "clarity key={key} slope={:.2} cutoff={:.0} gains={:?} notches={}",
+                c.hi_slope_db_oct,
+                c.cutoff_hz,
+                c.gains_db,
+                c.notches.len()
+            ));
+            if let Ok(mut map) = self.clarity.lock() {
+                map.insert(key.to_string(), c.clone());
+            }
+        }
+        if loudness.is_none() && clarity.is_none() {
+            (self.log)(&format!("track analysis key={key} failed"));
+        }
+        loudness.is_some() || clarity.is_some()
     }
 
     /// The whole track when it's short or of unknown length beyond 30 s,
