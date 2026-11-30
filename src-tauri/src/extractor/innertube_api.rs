@@ -3224,14 +3224,20 @@ impl InnerTubeMusicApi {
             });
         }
 
+        // Mood/genre category pages use gridRenderer (items + gridHeaderRenderer) for the same cards.
         if let Some(carousel) = section
             .get("musicCarouselShelfRenderer")
+            .or_else(|| section.get("gridRenderer"))
             .and_then(Value::as_object)
         {
             let mut title: Option<String> = None;
             let mut subtitle = String::new();
             if let Some(header) = carousel.get("header").and_then(Value::as_object) {
-                for key in ["musicCarouselShelfBasicHeaderRenderer", "musicDetailHeaderRenderer"] {
+                for key in [
+                    "musicCarouselShelfBasicHeaderRenderer",
+                    "musicDetailHeaderRenderer",
+                    "gridHeaderRenderer",
+                ] {
                     let Some(h) = header.get(key) else {
                         continue;
                     };
@@ -3246,7 +3252,10 @@ impl InnerTubeMusicApi {
                 }
             }
 
-            let carousel_contents = carousel.get("contents").unwrap_or(&Value::Null);
+            let carousel_contents = carousel
+                .get("contents")
+                .or_else(|| carousel.get("items"))
+                .unwrap_or(&Value::Null);
             let mut row_items = Vec::new();
             collect_objects(
                 carousel_contents,
@@ -3272,7 +3281,7 @@ impl InnerTubeMusicApi {
 
             let mut entities = Vec::new();
             let mut track_cards = Vec::new();
-            if let Some(contents) = carousel.get("contents").and_then(Value::as_array) {
+            if let Some(contents) = carousel_contents.as_array() {
                 for item in contents {
                     let Some(two_row) = item
                         .get("musicTwoRowItemRenderer")
@@ -8888,6 +8897,26 @@ mod tests {
             .await
             .expect("request");
         assert_eq!(missing_res.status().as_u16(), 404);
+    }
+
+    #[test]
+    fn grid_renderer_sections_parse_as_card_shelves() {
+        let api = InnerTubeMusicApi::with_defaults().expect("api");
+        let root = json!({"contents": {"sectionListRenderer": {"contents": [{"gridRenderer": {
+            "header": {"gridHeaderRenderer": {"title": {"runs": [{"text": "Featured playlists"}]}}},
+            "items": [{"musicTwoRowItemRenderer": {
+                "title": {"runs": [{"text": "Chill Vibes"}]},
+                "subtitle": {"runs": [{"text": "YouTube Music"}]},
+                "thumbnailRenderer": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": [{"url": "https://lh3.googleusercontent.com/x=w226-h226"}]}}},
+                "navigationEndpoint": {"browseEndpoint": {"browseId": "VLRDCLAK5uy_chill",
+                    "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_PLAYLIST"}}}}
+            }}]
+        }}]}}});
+        let shelves = api.parse_home_shelves(&root, 10, 10);
+        assert_eq!(shelves.len(), 1);
+        assert_eq!(shelves[0].title, "Featured playlists");
+        assert_eq!(shelves[0].entities.len(), 1);
+        assert_eq!(shelves[0].entities[0].name, "Chill Vibes");
     }
 
     #[test]
