@@ -12,6 +12,7 @@
 
 use std::f64::consts::{LN_2, PI};
 
+use crate::audio::clarity_analysis::ClarityProfile;
 use crate::models::equalizer_models::{
     ParametricEq, PeqFilterKind, EQ_BAND_FREQS_HZ, EQ_BAND_WIDTH_OCT,
 };
@@ -31,19 +32,6 @@ const FIT_ITERATIONS: usize = 4;
 const MAX_STAGE_GAIN_DB: f64 = 24.0;
 /// Graphic gains below this are treated as flat.
 const FLAT_EPS_DB: f64 = 0.05;
-/// Studio Master Clarity: a fixed corrective curve (hz, width, gain dB).
-/// Low-end weight, a cut in the 200-500 Hz mud/box region, presence at
-/// 2.8 kHz, a narrow dip in the 6.5 kHz harshness band and a broad air
-/// lift. Net shape: about -1.8 dB at 220 Hz, +1.5 dB at 2.8 kHz,
-/// +2 dB at 13 kHz; the headroom stage pulls it under 0 dB.
-const CLARITY: [(f64, Width, f64); 6] = [
-    (50.0, Width::Q(0.8), 1.0),
-    (220.0, Width::Q(0.9), -1.8),
-    (450.0, Width::Q(1.3), -0.7),
-    (2_800.0, Width::Q(0.9), 1.2),
-    (6_500.0, Width::Q(2.5), -0.6),
-    (13_000.0, Width::Octaves(2.0), 2.0),
-];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Width {
@@ -333,18 +321,23 @@ pub fn equalizer_stages(graphic_gains: &[f64], autoeq: Option<&ParametricEq>) ->
     to_mpv(realize(graphic_gains, autoeq))
 }
 
-fn clarity() -> Vec<(Stage, f64)> {
-    with_headroom(
-        CLARITY
-            .iter()
-            .map(|&(hz, width, g)| (Stage { hz, width }, g))
-            .collect(),
+fn clarity(profile: &ClarityProfile) -> Vec<(Stage, f64)> {
+    let notches = ParametricEq {
+        name: String::new(),
+        source: String::new(),
+        preamp_db: 0.0,
+        filters: profile.notches.clone(),
+    };
+    realize(
+        &profile.gains_db,
+        (!notches.filters.is_empty()).then_some(&notches),
     )
 }
 
-/// `equalizer` filter strings for Studio Master Clarity.
-pub fn clarity_stages() -> Vec<String> {
-    to_mpv(clarity())
+/// `equalizer` filter strings for a track's Studio Master Clarity profile:
+/// the fitted correction curve, its resonance cuts and headroom.
+pub fn clarity_stages(profile: &ClarityProfile) -> Vec<String> {
+    to_mpv(clarity(profile))
 }
 
 #[cfg(test)]
@@ -432,22 +425,38 @@ mod tests {
     }
 
     #[test]
-    fn clarity_cuts_mud_lifts_presence_and_air_without_boosting() {
-        let stages = clarity();
+    fn clarity_profile_renders_curve_notches_and_headroom() {
+        use crate::models::equalizer_models::PeqFilter;
+        let mut gains = vec![0.0; 15];
+        gains[5] = -1.8; // 250 Hz
+        gains[13] = 2.5; // 10 kHz
+        let profile = ClarityProfile {
+            gains_db: gains,
+            notches: vec![PeqFilter {
+                kind: PeqFilterKind::Peaking,
+                freq_hz: 1000.0,
+                gain_db: -2.0,
+                q: 8.0,
+            }],
+            hi_slope_db_oct: -4.0,
+            cutoff_hz: 20_000.0,
+        };
+        let stages = clarity(&profile);
         let headroom = stages.last().unwrap().1;
-        assert!((headroom + 2.0).abs() < 0.1, "headroom {headroom}");
+        assert!(headroom < -2.0, "headroom {headroom}");
         let shape = |f: f64| total_db(&stages, f, DESIGN_FS) - headroom;
-        assert!(shape(220.0) < -1.5);
-        assert!(shape(2_800.0) > 1.2);
-        assert!(shape(13_000.0) > 1.8);
+        assert!((shape(250.0) + 1.8).abs() < 0.6);
+        assert!((shape(10_000.0) - 2.5).abs() < 0.6);
+        assert!(shape(1_000.0) < -1.5, "notch {}", shape(1_000.0));
         for fs in [44_100.0, 48_000.0, 96_000.0] {
             let loudest = grid()
                 .iter()
                 .map(|&f| total_db(&stages, f, fs))
                 .fold(f64::MIN, f64::max);
-            assert!(loudest <= 0.06, "{fs}: clarity boosts by {loudest} dB");
+            assert!(loudest <= 0.1, "{fs}: clarity boosts by {loudest} dB");
         }
-        assert!(clarity_stages().iter().all(|s| s.starts_with("equalizer=")));
+        let rendered = clarity_stages(&profile);
+        assert!(rendered.contains(&"equalizer=f=1000.0:t=q:w=8.000:g=-2.00".to_string()));
     }
 
     #[test]
