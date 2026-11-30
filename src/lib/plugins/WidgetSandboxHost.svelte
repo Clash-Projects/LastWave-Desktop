@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { artworkPalette } from '$src/features/settings/artworkPalette.svelte';
   import { pluginManager } from '$src/lib/plugins/pluginManager.svelte';
   import type { PluginRecord, WidgetPlaybackSnapshot } from '$src/lib/plugins/types';
   import { playerStore } from '$src/state/player.svelte';
@@ -73,7 +74,7 @@
           artist: playerStore.currentTrack.artist,
           album: playerStore.currentTrack.album,
           artworkUrl: playerStore.currentTrack.artworkUrl,
-          accentColor: playerStore.currentTrack.accentColor,
+          accentColor: artworkPalette.accent ?? playerStore.currentTrack.accentColor,
           codec: playerStore.currentTrack.codec,
           bitDepth: playerStore.currentTrack.bitDepth,
           sampleRateHz: playerStore.currentTrack.sampleRateHz,

@@ -5,6 +5,7 @@
   import { getPlatformAudioCopy } from '$src/features/audio_output/platformAudio';
   import EqualizerPanel from '$src/features/equalizer/EqualizerPanel.svelte';
   import { resolveAccent } from '$src/features/settings/accent.svelte';
+  import { artworkPalette } from '$src/features/settings/artworkPalette.svelte';
   import {
     APP_FONTS,
     ensureWebFontLoaded,
@@ -246,7 +247,7 @@
     void settingsStore.accentColor;
     void settingsStore.themeMode;
     void settingsStore.customThemeBase;
-    void playerStore.currentTrack?.accentColor;
+    void artworkPalette.accent;
     return resolveAccent();
   });
 

@@ -1,10 +1,10 @@
 import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
 import { pluginManager } from '$src/lib/plugins/pluginManager.svelte';
-import { playerStore } from '$src/state/player.svelte';
 import { settingsStore, type ThemeMode } from '$src/state/settings.svelte';
 import { applyWaveThemeToDocument } from '$src/ui/theme/fluentTheme';
 import { WaveColors } from '$src/ui/theme/tokens';
 import { resolveAccent } from './accent.svelte';
+import { artworkPalette } from './artworkPalette.svelte';
 import { ensureWebFontLoaded, fontFamilyFor, isWebFont } from './appFonts.svelte';
 
 let windowMaterialDark: boolean | null = null;
@@ -25,7 +25,7 @@ export function syncThemeDocument() {
     glass: settingsStore.glassmorphism,
     fontFamily: resolvedFont,
     uiScale: settingsStore.uiScale,
-    artworkColor: playerStore.currentTrack?.accentColor ?? null,
+    artworkColor: artworkPalette.base,
     hazeMaterial: settingsStore.hazeMaterial,
     hazeIntensity: settingsStore.hazeIntensity,
     liquidGlass: settingsStore.liquidGlass,

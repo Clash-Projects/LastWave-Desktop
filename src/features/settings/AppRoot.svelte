@@ -14,6 +14,7 @@
   import { settingsStore } from '$src/state/settings.svelte';
   import AppShell from '$src/ui/app_shell/AppShell.svelte';
   import { attachWaveHotkeys } from '$src/ui/app_shell/waveHotkeys';
+  import { artworkPalette } from './artworkPalette.svelte';
   import { syncThemeDocument } from './themeController.svelte';
 
   interface BackendYtConnection {
@@ -47,12 +48,17 @@
     void settingsStore.liquidGlass;
     void settingsStore.appFont;
     void settingsStore.uiScale;
-    void playerStore.currentTrack?.accentColor;
+    void artworkPalette.accent;
+    void artworkPalette.base;
     void pluginManager.activeThemeId;
     void pluginManager.activePaletteId;
     void pluginManager.safeMode;
     void pluginManager.allDisabled;
     syncThemeDocument();
+  });
+
+  $effect(() => {
+    artworkPalette.load(playerStore.currentTrack?.artworkUrl ?? '');
   });
 
   $effect(() => {

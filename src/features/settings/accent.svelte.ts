@@ -1,6 +1,6 @@
-import { playerStore } from '$src/state/player.svelte';
 import { settingsStore, type AccentSource } from '$src/state/settings.svelte';
 import { isLightBase, WaveColors } from '$src/ui/theme/tokens';
+import { artworkPalette } from './artworkPalette.svelte';
 import { readSystemAccent } from './systemAccent';
 
 export interface AccentResolution {
@@ -25,7 +25,7 @@ export function resolveAccent(): AccentResolution {
     return { source, color: sys ?? custom, resolved: Boolean(sys) };
   }
   if (source === 'artwork') {
-    const art = playerStore.currentTrack?.accentColor ?? null;
+    const art = artworkPalette.accent;
     return { source, color: art ?? custom, resolved: Boolean(art) };
   }
   return { source: 'custom', color: custom, resolved: true };

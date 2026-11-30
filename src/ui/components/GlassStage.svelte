@@ -2,6 +2,7 @@
   import { fade } from 'svelte/transition';
   import { router } from '$src/app/router.svelte';
   import { resolveAccent } from '$src/features/settings/accent.svelte';
+  import { artworkPalette } from '$src/features/settings/artworkPalette.svelte';
   import { sizedArtworkUrl } from '$src/lib/artworkUrl';
   import { pluginManager } from '$src/lib/plugins/pluginManager.svelte';
   import { playerStore } from '$src/state/player.svelte';
@@ -34,7 +35,7 @@
   let light = $derived(mode === 'light' || (mode === 'custom' && isLightBase(settingsStore.customThemeBase)));
   let flavor = $derived(FLAVORS[mode === 'artwork' ? 'artwork' : mode === 'custom' ? 'custom' : 'midnight']);
   let saturation = $derived(light ? 1.2 : flavor[0]);
-  let dim = $derived(light ? 1 : glassDim(playerStore.currentTrack?.accentColor) * flavor[2]);
+  let dim = $derived(light ? 1 : glassDim(artworkPalette.primary) * flavor[2]);
   let tint = $derived(light ? 0.74 : flavor[1]);
   let sheen = $derived(light ? 0.35 : 0.07);
   let glow = $derived(glassTone(resolveAccent().color, light));
