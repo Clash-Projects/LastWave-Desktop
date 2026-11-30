@@ -336,6 +336,7 @@ struct RawMpvEventEndFile {
 const MPV_EVENT_NONE: c_int = 0;
 const MPV_EVENT_SHUTDOWN: c_int = 1;
 const MPV_EVENT_LOG_MESSAGE: c_int = 2;
+const MPV_EVENT_START_FILE: c_int = 6;
 const MPV_EVENT_END_FILE: c_int = 7;
 const MPV_EVENT_AUDIO_RECONFIG: c_int = 18;
 const MPV_EVENT_PROPERTY_CHANGE: c_int = 22;
@@ -595,6 +596,9 @@ impl LibmpvDeck {
                 .name(format!("lw-mpv-{}", config.role))
                 .spawn(move || {
                     let ctx_ptr = ctx_addr as *mut c_void;
+                    // Last `pause` value: a queued (gapless) file starts without
+                    // `pause` changing, so `playing` is restored from this.
+                    let mut paused = false;
                     while !stop_clone.load(Ordering::Relaxed) {
                         let ev = mpv_wait_event(ctx_ptr, 0.25);
                         if ev.is_null() {
@@ -606,6 +610,11 @@ impl LibmpvDeck {
                             MPV_EVENT_SHUTDOWN => break,
                             MPV_EVENT_AUDIO_RECONFIG => {
                                 let _ = tx.send(DeckEvent::AudioParams);
+                            }
+                            MPV_EVENT_START_FILE => {
+                                if let Ok(mut st) = state_clone.lock() {
+                                    st.playing = !paused;
+                                }
                             }
                             MPV_EVENT_END_FILE => {
                                 if !ev_ref.data.is_null() {
@@ -665,7 +674,7 @@ impl LibmpvDeck {
                                 let name = CStr::from_ptr(prop.name).to_string_lossy();
                                 match (name.as_ref(), prop.format) {
                                     ("pause", MPV_FORMAT_FLAG) => {
-                                        let paused = *(prop.data as *const c_int) != 0;
+                                        paused = *(prop.data as *const c_int) != 0;
                                         let playing = !paused;
                                         if let Ok(mut st) = state_clone.lock() {
                                             st.playing = playing;
@@ -933,6 +942,37 @@ const ARM_LEAD: Duration = Duration::from_secs(14);
 const DJ_EQ_BANDS: &str =
     "equalizer@lwlo=f=90:t=o:w=2:g=0,equalizer@lwhi=f=6000:t=o:w=2:g=0";
 
+/// How long before the end the next track is handed to mpv for gapless playback.
+const GAPLESS_QUEUE_LEAD: Duration = Duration::from_secs(20);
+/// Closer to the end than this, a queued entry is left alone.
+const GAPLESS_MIN_REQUEUE: Duration = Duration::from_secs(3);
+
+#[derive(Debug, Clone)]
+struct GaplessNext {
+    deck_id: u64,
+    index: usize,
+    track: PlayableTrack,
+    stream: ResolvedStream,
+    gain_db: Option<f64>,
+}
+
+/// mpv's length-prefixed quoting, so commas / `=` in a value can't split
+/// a `loadfile` option list.
+fn mpv_quote(value: &str) -> String {
+    format!("%{}%{}", value.len(), value)
+}
+
+/// Local paths become `file:` URIs, as in [`PlaybackService::open`].
+fn mpv_play_url(raw: &str) -> String {
+    let local = raw.starts_with('/') || raw.contains(":\\");
+    if local && !raw.starts_with("file:") {
+        if let Ok(u) = url::Url::from_file_path(raw) {
+            return u.to_string();
+        }
+    }
+    raw.to_string()
+}
+
 fn ms_epoch_now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1028,6 +1068,9 @@ struct PlaybackData {
     /// Album mode with measured loudness: one gain per album, set by the
     /// first measured track of that album.
     album_measured_gain_db: HashMap<String, f64>,
+    /// Next track already appended to the primary deck's mpv playlist, so
+    /// mpv plays into it with no gap.
+    gapless_next: Option<GaplessNext>,
     dj_eq_broken: bool,
     on_processing_changed: Option<Arc<dyn Fn() + Send + Sync>>,
 
@@ -1128,6 +1171,7 @@ impl Default for PlaybackData {
             current_audio_device: "auto".to_string(),
             album_replay_gain_db: HashMap::new(),
             album_measured_gain_db: HashMap::new(),
+            gapless_next: None,
             dj_eq_broken: false,
             on_processing_changed: None,
             standby_armed: false,
@@ -1641,6 +1685,7 @@ impl PlaybackService {
                             this.tick_scrobble(v);
                             this.maybe_prefetch_from_position(v);
                             this.update_crossfade_schedule(v);
+                            this.maybe_queue_gapless(v);
                             this.update_snapshot(|s| {
                                 s.position_ms = v.as_millis() as u64;
                             });
@@ -5232,6 +5277,7 @@ impl PlaybackService {
             d.snapshot.bitrate_kbps = stream.bitrate_kbps;
             d.snapshot.is_buffering = true;
             d.snapshot.error = None;
+            d.gapless_next = None;
         }
         self.emit_snapshot(self.snapshot());
 
@@ -5638,6 +5684,230 @@ impl PlaybackService {
         true
     }
 
+    /// Appends the next track to the primary deck's mpv playlist in the last
+    /// [`GAPLESS_QUEUE_LEAD`] of the current one, so mpv decodes straight
+    /// into it with the audio output left open (sample-accurate, no gap).
+    /// Only when the next stream is already resolved and no crossfade /
+    /// AutoMix overlap is planned. Re-queues if the queue or the next
+    /// track's loudness gain changes while there is still time.
+    fn maybe_queue_gapless(self: &Arc<Self>, position: Duration) {
+        if self.overlap_enabled() {
+            return;
+        }
+        let (player, next_index, next, remaining, queued) = {
+            let d = self.data.lock().expect("playback lock poisoned");
+            let duration = d.snapshot.duration();
+            if d.resolving
+                || d.crossfading
+                || d.exclusive_applied
+                || d.snapshot.error.is_some()
+                || duration.is_zero()
+                || d.snapshot.repeat_mode == RepeatMode::One
+            {
+                return;
+            }
+            let remaining = duration.saturating_sub(position);
+            if remaining > GAPLESS_QUEUE_LEAD {
+                return;
+            }
+            let Some(player) = d.player.clone() else {
+                return;
+            };
+            let Some(ni) = Self::next_index_from(&d, false) else {
+                return;
+            };
+            let Some(next) = d.snapshot.queue.get(ni).cloned() else {
+                return;
+            };
+            (player, ni, next, remaining, d.gapless_next.clone())
+        };
+        let Some(stream) = self.next_stream_for(&next) else {
+            return;
+        };
+        let gain = self.gapless_gain_db(&next, &stream);
+
+        if let Some(q) = queued {
+            let still_queued = q.deck_id == player.id()
+                && player
+                    .get_property("playlist-count")
+                    .and_then(|c| c.trim().parse::<i64>().ok())
+                    .is_some_and(|c| c >= 2);
+            let same_gain = match (q.gain_db, gain) {
+                (Some(a), Some(b)) => (a - b).abs() < 0.1,
+                (None, None) => true,
+                _ => false,
+            };
+            if still_queued
+                && q.index == next_index
+                && q.track.queue_key() == next.queue_key()
+                && q.stream.url == stream.url
+                && same_gain
+            {
+                return;
+            }
+            // Swapping the entry right at the boundary could cut the new file.
+            if still_queued && remaining < GAPLESS_MIN_REQUEUE {
+                return;
+            }
+        }
+
+        // Only one mpv command sequence at a time; an open in flight wins.
+        let Ok(_guard) = self.mpv_lock.try_lock() else {
+            return;
+        };
+        let headers: String = stream
+            .request_headers
+            .iter()
+            .map(|(k, v)| format!("{k}: {v}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        // File-local options switch exactly when mpv reaches this entry.
+        let mut options = vec![
+            "start=none".to_string(),
+            format!("http-header-fields={}", mpv_quote(&headers)),
+        ];
+        if let Some(g) = gain {
+            options.push(format!("replaygain-fallback={g:.2}"));
+        }
+        let url = mpv_play_url(&stream.url);
+        // Leaves only the playing file, then queues the next one after it.
+        let _ = player.command(&["playlist-clear"]);
+        match player.command(&["loadfile", &url, "append", &options.join(",")]) {
+            Ok(()) => {
+                self.crumb(&format!(
+                    "gapless queued key={} remaining_ms={} gain={}",
+                    next.queue_key(),
+                    remaining.as_millis(),
+                    gain.map_or("none".to_string(), |g| format!("{g:.2}"))
+                ));
+                if let Ok(mut d) = self.data.lock() {
+                    d.gapless_next = Some(GaplessNext {
+                        deck_id: player.id(),
+                        index: next_index,
+                        track: next,
+                        stream,
+                        gain_db: gain,
+                    });
+                }
+            }
+            Err(e) => {
+                self.crumb(&format!("gapless queue failed: {e}"));
+                if let Ok(mut d) = self.data.lock() {
+                    d.gapless_next = None;
+                }
+            }
+        }
+    }
+
+    /// The `replaygain-fallback` the queued track should start with.
+    fn gapless_gain_db(&self, track: &PlayableTrack, stream: &ResolvedStream) -> Option<f64> {
+        if LoudnessMath::normalize_mode(Some(&self.prefs.loudness_mode())) == "off" {
+            return None;
+        }
+        Some(self.loudness_fallback_db(&track.album, Some(&Self::loudness_key(stream))))
+    }
+
+    /// At end of file: if mpv is already playing the queued next track,
+    /// switch the app's state over to it without reloading anything.
+    /// `false` when nothing valid is queued (the caller opens normally).
+    fn advance_gapless(self: &Arc<Self>) -> bool {
+        let (q, player) = {
+            let mut d = self.data.lock().expect("playback lock poisoned");
+            let queued = d.gapless_next.take();
+            let Some(player) = d.player.clone() else {
+                return false;
+            };
+            let Some(q) = queued else {
+                return false;
+            };
+            // The queue may have changed after the entry was appended.
+            let still_next = q.deck_id == player.id()
+                && Self::next_index_from(&d, false) == Some(q.index)
+                && d.snapshot
+                    .queue
+                    .get(q.index)
+                    .is_some_and(|t| t.queue_key() == q.track.queue_key());
+            if !still_next {
+                return false;
+            }
+            (q, player)
+        };
+        // A normal open since queueing would have replaced mpv's playlist.
+        let entries = player
+            .get_property("playlist-count")
+            .and_then(|c| c.trim().parse::<i64>().ok())
+            .unwrap_or(0);
+        if entries < 2 {
+            return false;
+        }
+
+        let key = q.track.queue_key();
+        // on_track_completed already flushed the finished track's scrobble.
+        self.crumb(&format!("gapless advance key={key}"));
+
+        let mut track = {
+            let d = self.data.lock().expect("playback lock poisoned");
+            d.snapshot.queue.get(q.index).cloned().unwrap_or_else(|| q.track.clone())
+        };
+        let album_disagrees = !track.album.trim().is_empty()
+            && !q.stream.album_title.trim().is_empty()
+            && !Self::same_album(&track.album, &q.stream.album_title);
+        if !album_disagrees && !q.stream.artwork_url.is_empty() {
+            track.artwork_url = q.stream.artwork_url.clone();
+            if track.album.is_empty() {
+                track.album = q.stream.album_title.clone();
+            }
+        }
+
+        let generation = {
+            let mut d = self.data.lock().expect("playback lock poisoned");
+            d.resolve_generation += 1;
+            d.active_queue_key = key.clone();
+            d.audio_clock_key = key.clone();
+            d.audio_clock_start = Some(Instant::now());
+            d.audio_open_done_at = Some(Instant::now());
+            d.playback_attempt = 0;
+            d.last_was_dash = q.stream.mime_type.contains("dash");
+            if let Some(slot) = d.snapshot.queue.get_mut(q.index) {
+                *slot = track.clone();
+            }
+            d.snapshot.current_index = q.index as i32;
+            d.snapshot.current = Some(track.clone());
+            d.snapshot.stream = Some(q.stream.clone());
+            d.snapshot.bitrate_kbps = q.stream.bitrate_kbps;
+            d.snapshot.is_playing = true;
+            d.snapshot.is_buffering = false;
+            d.snapshot.position_ms = 0;
+            d.snapshot.duration_ms = track.duration_ms.max(0) as u64;
+            d.snapshot.error = None;
+            d.resolve_generation
+        };
+
+        // The file-local gain is live; set the deck-wide value too so later
+        // property writes start from the right number.
+        self.apply_loudness_to(Some(&player), &track.album);
+        self.emit_snapshot(self.snapshot());
+        self.begin_scrobble_window(&track);
+        self.refresh_ao_format();
+        self.request_loudness(&q.stream, Some(track.duration()).filter(|d| !d.is_zero()));
+        if !OfficialArtworkService::is_official_artwork(&track.artwork_url) {
+            self.resolve_official_artwork_in_background(track.clone(), key.clone(), generation);
+        }
+        // Album ReplayGain tags are only readable once mpv has loaded the file.
+        let this = Arc::clone(self);
+        let tag_track = track.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            if this.data.lock().is_ok_and(|d| d.active_queue_key == tag_track.queue_key()) {
+                this.capture_album_gain(&tag_track);
+            }
+        });
+        self.prefetch_neighbors(true);
+        self.maybe_refill_radio();
+        self.schedule_persist();
+        true
+    }
+
     fn on_track_completed(self: &Arc<Self>) {
         let (user_paused, crossfading) = {
             let d = self.data.lock().expect("playback lock poisoned");
@@ -5709,6 +5979,10 @@ impl PlaybackService {
             tokio::spawn(async move {
                 this.on_player_error(false).await;
             });
+            return;
+        }
+
+        if self.advance_gapless() {
             return;
         }
 
@@ -6669,6 +6943,73 @@ mod tests {
             factory.clone(),
         );
         (svc, factory, dir)
+    }
+
+    #[tokio::test]
+    async fn gapless_queues_next_track_and_takes_over_without_reloading() {
+        let (svc, factory, dir) = test_service();
+        svc.prefs.raw_prefs().set_crossfade(false, None);
+        svc.prefs.raw_prefs().set_auto_mix_enabled(false);
+        svc.prefs.raw_prefs().set_loudness_mode("off");
+        let file1 = dir.join("gap1.flac");
+        let file2 = dir.join("gap2.flac");
+        std::fs::write(&file1, b"fLaCmock").unwrap();
+        std::fs::write(&file2, b"fLaCmock").unwrap();
+        let mut t1 = PlayableTrack::new("Gap One", "Artist");
+        t1.playback_url = file1.to_string_lossy().into_owned();
+        let mut t2 = PlayableTrack::new("Gap Two", "Artist");
+        t2.playback_url = file2.to_string_lossy().into_owned();
+        svc.play_queue(vec![t1, t2], 0, "Gapless Test", false, false)
+            .await;
+        let deck = factory.decks.lock().unwrap().last().cloned().unwrap();
+        {
+            let mut d = svc.data.lock().unwrap();
+            d.resolving = false;
+            d.snapshot.duration_ms = 180_000;
+        }
+
+        // Too early: nothing queued.
+        svc.maybe_queue_gapless(Duration::from_secs(60));
+        assert!(svc.data.lock().unwrap().gapless_next.is_none());
+
+        svc.maybe_queue_gapless(Duration::from_secs(170));
+        let appended = deck.inner.lock().unwrap().commands.iter().any(|c| {
+            c.first().map(String::as_str) == Some("loadfile")
+                && c.get(2).map(String::as_str) == Some("append")
+                && c.get(3).is_some_and(|o| o.contains("start=none"))
+        });
+        assert!(appended, "next track appended to mpv's playlist");
+        assert!(svc.data.lock().unwrap().gapless_next.is_some());
+
+        // mpv has rolled into the queued file.
+        deck.inner
+            .lock()
+            .unwrap()
+            .props
+            .insert("playlist-count".into(), "2".into());
+        let opens_before = deck.inner.lock().unwrap().opened_urls.len();
+        assert!(svc.advance_gapless());
+        let snap = svc.snapshot();
+        assert_eq!(snap.current_index, 1);
+        assert_eq!(snap.current.as_ref().map(|t| t.title.as_str()), Some("Gap Two"));
+        assert!(snap.is_playing);
+        assert_eq!(deck.inner.lock().unwrap().opened_urls.len(), opens_before, "no reload");
+        assert!(svc.data.lock().unwrap().gapless_next.is_none());
+
+        // Nothing queued any more: the normal open path takes over.
+        assert!(!svc.advance_gapless());
+
+        svc.dispose_player().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mpv_option_quoting_and_local_urls() {
+        assert_eq!(mpv_quote("a: 1,b: 2"), "%9%a: 1,b: 2");
+        assert_eq!(mpv_quote(""), "%0%");
+        assert_eq!(mpv_play_url("https://x/y.m4a?a=1"), "https://x/y.m4a?a=1");
+        assert!(mpv_play_url(&std::env::temp_dir().join("a b.flac").to_string_lossy())
+            .starts_with("file:"));
     }
 
     #[tokio::test]
