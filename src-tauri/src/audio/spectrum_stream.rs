@@ -25,6 +25,7 @@ use tauri::ipc::Channel;
 use url::Url;
 
 use crate::audio::audio_analysis::fft;
+use crate::audio::clarity_analysis::{ClarityProfile, LiveAnalyzer, LIVE_WINDOW};
 use crate::models::player_state::PlayerSnapshot;
 
 pub const SPECTRUM_BANDS: usize = 48;
@@ -37,7 +38,15 @@ const DB_FLOOR: f64 = -64.0;
 const ATTACK_ALPHA: f32 = 0.68;
 const RELEASE_ALPHA: f32 = 0.28;
 
-const PCM_RING_CAP: usize = 4096;
+/// Large enough for a live clarity window.
+const PCM_RING_CAP: usize = LIVE_WINDOW;
+/// Live clarity: one analysis window per hop (~50 % overlap at 48 kHz)
+/// and an updated correction per emit interval.
+const CLARITY_HOP: Duration = Duration::from_millis(85);
+const CLARITY_EMIT: Duration = Duration::from_millis(1000);
+
+/// Receives real-time clarity estimates: (stream url, profile).
+pub type LiveClaritySink = Arc<dyn Fn(&str, ClarityProfile) + Send + Sync>;
 const HTTP_PAGE_SIZE: usize = 128 * 1024;
 const HTTP_MAX_CACHE_PAGES: usize = 8; // Hard cap: 1 MiB network cache
 const HTTP_IO_TIMEOUT: Duration = Duration::from_secs(10);
@@ -180,6 +189,10 @@ pub struct SpectrumStreamController {
     running: AtomicBool,
     stop_flag: Mutex<Option<Arc<AtomicBool>>>,
     clock: Mutex<PlaybackClock>,
+    /// Feed the live clarity analyser (keeps the decoder running without
+    /// visualizer subscribers).
+    clarity_live: AtomicBool,
+    clarity_sink: Mutex<Option<LiveClaritySink>>,
 }
 
 impl Default for SpectrumStreamController {
@@ -198,7 +211,26 @@ impl SpectrumStreamController {
             running: AtomicBool::new(false),
             stop_flag: Mutex::new(None),
             clock: Mutex::new(PlaybackClock::default()),
+            clarity_live: AtomicBool::new(false),
+            clarity_sink: Mutex::new(None),
         }
+    }
+
+    pub fn set_clarity_sink(&self, sink: LiveClaritySink) {
+        if let Ok(mut guard) = self.clarity_sink.lock() {
+            *guard = Some(sink);
+        }
+    }
+
+    /// Starts or stops the real-time clarity analysis of the playing stream.
+    pub fn set_clarity_live(self: &Arc<Self>, on: bool) {
+        if self.clarity_live.swap(on, Ordering::SeqCst) != on {
+            self.reconcile_worker();
+        }
+    }
+
+    fn wants_worker(&self) -> bool {
+        self.has_subscribers() || self.clarity_live.load(Ordering::SeqCst)
     }
 
     pub fn subscribe(self: &Arc<Self>, channel: Channel<SpectrumFrame>) -> u64 {
@@ -281,7 +313,7 @@ impl SpectrumStreamController {
     }
 
     fn reconcile_worker(self: &Arc<Self>) {
-        if self.is_playing.load(Ordering::SeqCst) && self.has_subscribers() {
+        if self.is_playing.load(Ordering::SeqCst) && self.wants_worker() {
             self.start_worker();
         } else {
             self.stop_worker();
@@ -323,7 +355,7 @@ impl SpectrumStreamController {
                 // worker (buffering blip at track change while it sat in a network read) had its
                 // start rejected because we were still `running`; checking `gen`/`stop` here
                 // left the visualizer with no worker at all ("NO SIGNAL") until the next pause.
-                if ctrl.is_playing.load(Ordering::SeqCst) && ctrl.has_subscribers() {
+                if ctrl.is_playing.load(Ordering::SeqCst) && ctrl.wants_worker() {
                     ctrl.start_worker();
                 }
             })
@@ -364,10 +396,15 @@ impl SpectrumStreamController {
         let mut decoder_tap = SpectrumTap::new();
         let mut fft_window = [0.0_f32; SPECTRUM_FFT_SIZE];
         let mut prev_bins = [0.0_f32; SPECTRUM_BANDS];
+        let mut clarity = LiveAnalyzer::new();
+        let mut clarity_url = String::new();
+        let mut clarity_window = vec![0.0_f32; LIVE_WINDOW];
+        let mut last_clarity_read: Option<Instant> = None;
+        let mut last_clarity_emit: Option<Instant> = None;
 
         while !stop.load(Ordering::SeqCst)
             && self.is_playing.load(Ordering::SeqCst)
-            && self.has_subscribers()
+            && self.wants_worker()
         {
             let tick_start = Instant::now();
             let clock = self
@@ -386,9 +423,32 @@ impl SpectrumStreamController {
                 stop,
             );
 
-            let frame = compute_spectrum_frame(&fft_window, sr, &mut prev_bins);
-            if !self.broadcast(frame) {
-                break;
+            if self.clarity_live.load(Ordering::Relaxed) {
+                if clock.stream_url != clarity_url {
+                    clarity.reset();
+                    clarity_url = clock.stream_url.clone();
+                    last_clarity_emit = None;
+                }
+                if last_clarity_read.is_none_or(|t| t.elapsed() >= CLARITY_HOP) {
+                    last_clarity_read = Some(Instant::now());
+                    if let Some(rate) = decoder_tap.latest_full_window(&mut clarity_window) {
+                        clarity.push(&clarity_window, rate);
+                    }
+                }
+                if last_clarity_emit.is_none_or(|t| t.elapsed() >= CLARITY_EMIT) {
+                    if let Some(profile) = clarity.profile() {
+                        last_clarity_emit = Some(Instant::now());
+                        let sink = self.clarity_sink.lock().ok().and_then(|g| g.clone());
+                        if let Some(sink) = sink {
+                            sink(&clarity_url, profile);
+                        }
+                    }
+                }
+            }
+
+            if self.has_subscribers() {
+                let frame = compute_spectrum_frame(&fft_window, sr, &mut prev_bins);
+                self.broadcast(frame);
             }
 
             let elapsed = tick_start.elapsed();
@@ -978,19 +1038,22 @@ fn push_mono_sample(ring: &mut VecDeque<f32>, sample: f32) {
     ring.push_back(sample);
 }
 
-fn copy_ring_window(ring: &VecDeque<f32>, eof: bool, out: &mut [f32; SPECTRUM_FFT_SIZE]) {
+/// Copies the newest `out.len()` samples (zero-padded in front when the
+/// ring is shorter). `true` when the window is all real audio.
+fn copy_ring_window(ring: &VecDeque<f32>, eof: bool, out: &mut [f32]) -> bool {
     if ring.is_empty() || eof {
         out.fill(0.0);
-        return;
+        return false;
     }
     let len = ring.len();
-    let take = len.min(SPECTRUM_FFT_SIZE);
-    let pad = SPECTRUM_FFT_SIZE - take;
+    let take = len.min(out.len());
+    let pad = out.len() - take;
     out[..pad].fill(0.0);
     let start = len - take;
     for (i, &sample) in ring.iter().skip(start).enumerate() {
         out[pad + i] = sample;
     }
+    pad == 0
 }
 
 enum SpectrumAudioDecoder {
@@ -1316,8 +1379,8 @@ impl ContainerDecoder {
         }
     }
 
-    fn copy_latest_window(&self, out: &mut [f32; SPECTRUM_FFT_SIZE]) {
-        copy_ring_window(&self.pcm_ring, self.eof, out);
+    fn copy_latest_window(&self, out: &mut [f32]) -> bool {
+        copy_ring_window(&self.pcm_ring, self.eof, out)
     }
 }
 
@@ -1578,8 +1641,8 @@ impl RawAc3Tap {
         }
     }
 
-    fn copy_latest_window(&self, out: &mut [f32; SPECTRUM_FFT_SIZE]) {
-        copy_ring_window(&self.pcm_ring, self.eof, out);
+    fn copy_latest_window(&self, out: &mut [f32]) -> bool {
+        copy_ring_window(&self.pcm_ring, self.eof, out)
     }
 }
 
@@ -1609,6 +1672,19 @@ impl SpectrumTap {
             active: None,
             failed_url: String::new(),
             last_failed_at: None,
+        }
+    }
+
+    /// The newest `out.len()` already-decoded samples, without decoding
+    /// further. The sample rate when the window is full of audio.
+    fn latest_full_window(&self, out: &mut [f32]) -> Option<u32> {
+        match self.active.as_ref()? {
+            ActiveStreamTap::Container(dec) => {
+                dec.copy_latest_window(out).then_some(dec.sample_rate)
+            }
+            ActiveStreamTap::RawAc3(raw) => {
+                raw.copy_latest_window(out).then_some(raw.sample_rate)
+            }
         }
     }
 
