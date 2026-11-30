@@ -1025,6 +1025,9 @@ struct PlaybackData {
     current_audio_filter: String,
     current_audio_device: String,
     album_replay_gain_db: HashMap<String, f64>,
+    /// Album mode with measured loudness: one gain per album, set by the
+    /// first measured track of that album.
+    album_measured_gain_db: HashMap<String, f64>,
     dj_eq_broken: bool,
     on_processing_changed: Option<Arc<dyn Fn() + Send + Sync>>,
 
@@ -1124,6 +1127,7 @@ impl Default for PlaybackData {
             current_audio_filter: String::new(),
             current_audio_device: "auto".to_string(),
             album_replay_gain_db: HashMap::new(),
+            album_measured_gain_db: HashMap::new(),
             dj_eq_broken: false,
             on_processing_changed: None,
             standby_armed: false,
@@ -1855,7 +1859,17 @@ impl PlaybackService {
         }
     }
 
-    pub async fn apply_audio_prefs(&self) {
+    pub async fn apply_audio_prefs(self: &Arc<Self>) {
+        let (current, standby, duration) = {
+            let d = self.data.lock().expect("playback lock poisoned");
+            (d.snapshot.stream.clone(), d.standby_stream.clone(), d.snapshot.duration())
+        };
+        if let Some(s) = current {
+            self.request_loudness(&s, Some(duration));
+        }
+        if let Some(s) = standby {
+            self.request_loudness(&s, None);
+        }
         self.rebuild_processing_filter();
         if !self.data.lock().is_ok_and(|d| d.exclusive_applied) {
             let album = self
@@ -3975,7 +3989,17 @@ impl PlaybackService {
             let _ = player.set_property("replaygain-fallback", "0");
             return;
         }
-        let fallback = self.loudness_fallback_db(album);
+        let stream_key = self.data.lock().ok().and_then(|d| {
+            let id = player.id();
+            if d.player.as_ref().is_some_and(|p| p.id() == id) {
+                d.snapshot.stream.as_ref().map(Self::loudness_key)
+            } else if d.standby_player.as_ref().is_some_and(|p| p.id() == id) {
+                d.standby_stream.as_ref().map(Self::loudness_key)
+            } else {
+                None
+            }
+        });
+        let fallback = self.loudness_fallback_db(album, stream_key.as_deref());
         let _ = player.set_property("replaygain", mode);
         let _ = player.set_property(
             "replaygain-preamp",
@@ -3985,7 +4009,58 @@ impl PlaybackService {
         let _ = player.set_property("replaygain-fallback", &format!("{fallback:.2}"));
     }
 
-    fn loudness_fallback_db(&self, album: &str) -> f64 {
+    /// Loudness key for a stream: the same source shares one measurement.
+    fn loudness_key(s: &ResolvedStream) -> String {
+        AutomixAnalyzer::source_id(if s.cache_key.is_empty() { &s.url } else { &s.cache_key })
+    }
+
+    /// Measures `stream` in the background (unless already known) and
+    /// re-applies the gain to the decks once the result is in.
+    fn request_loudness(self: &Arc<Self>, stream: &ResolvedStream, duration: Option<Duration>) {
+        if LoudnessMath::normalize_mode(Some(&self.prefs.loudness_mode())) == "off"
+            || self.data.lock().is_ok_and(|d| d.exclusive_applied)
+        {
+            return;
+        }
+        let analyzer = Arc::clone(self.analyzer());
+        let key = Self::loudness_key(stream);
+        if analyzer.cached_loudness(&key).is_some() {
+            return;
+        }
+        let (url, headers) = (stream.url.clone(), stream.request_headers.clone());
+        let this = Arc::clone(self);
+        tokio::spawn(async move {
+            if analyzer
+                .measure_loudness(&key, &url, &headers, duration)
+                .await
+                .is_some()
+            {
+                let album = this.snapshot().current.map(|c| c.album).unwrap_or_default();
+                this.apply_loudness(&album);
+            }
+        });
+    }
+
+    /// Gain for streams without ReplayGain tags (mpv's
+    /// `replaygain-fallback`). Uses the measured loudness when it's in,
+    /// otherwise a shared album tag gain or the fixed fallback.
+    fn loudness_fallback_db(&self, album: &str, stream_key: Option<&str>) -> f64 {
+        let measured = stream_key
+            .and_then(|k| self.analyzer.get().and_then(|a| a.cached_loudness(k)));
+        if let Some(m) = measured {
+            let own = LoudnessMath::measured_gain_db(m.lufs, m.peak);
+            let album_key = album.trim().to_lowercase();
+            if self.prefs.loudness_mode() != "album" || album_key.is_empty() {
+                return own;
+            }
+            let album_gain = self.data.lock().ok().map(|mut d| {
+                *d.album_measured_gain_db
+                    .entry(album_key)
+                    .or_insert_with(|| LoudnessMath::target_gain_db(m.lufs))
+            });
+            // One gain for the whole album, but never past this track's peak.
+            return album_gain.map_or(own, |g| g.min(LoudnessMath::peak_ceiling_db(m.peak)));
+        }
         if self.prefs.loudness_mode() != "album" {
             return LoudnessMath::FALLBACK_DB;
         }
@@ -4960,18 +5035,22 @@ impl PlaybackService {
         if self.data.lock().is_ok_and(|d| d.unavailable.contains(&qk)) {
             return;
         }
-        if self.local_stream(&track).is_some() {
+        let duration = Some(track.duration()).filter(|d| !d.is_zero());
+        if let Some(local) = self.local_stream(&track) {
+            self.request_loudness(&local, duration);
             self.prefetch_artwork(&track);
             return;
         }
         let cache_key = self.play_cache_key(&track, false);
-        let hit = self
+        let cached = self
             .data
             .lock()
             .ok()
-            .and_then(|mut d| d.play_cache.get(&cache_key))
-            .is_some();
-        if hit {
+            .and_then(|mut d| d.play_cache.get(&cache_key));
+        if let Some(ref s) = cached {
+            self.request_loudness(s, duration);
+        }
+        if cached.is_some() {
             self.prefetch_artwork(&track);
             if !track.video_id.is_empty() {
                 self.tube.prefetch_next_track(&track.video_id);
@@ -4993,6 +5072,7 @@ impl PlaybackService {
             stream.is_some()
         ));
         if let Some(ref s) = stream {
+            self.request_loudness(s, duration);
             if !s.artwork_url.is_empty()
                 && !( !track.album.trim().is_empty()
                     && !s.album_title.trim().is_empty()
@@ -5286,6 +5366,8 @@ impl PlaybackService {
                 self.apply_loudness_to(Some(&p), &track.album);
                 self.apply_rate_and_pitch_to(&p);
                 self.capture_album_gain(track);
+                let duration = Some(track.duration()).filter(|d| !d.is_zero());
+                self.request_loudness(stream, duration);
             }
         }
     }
