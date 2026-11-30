@@ -214,12 +214,22 @@ impl AudioOutputController {
     }
 
     pub async fn attach(self: &Arc<Self>) {
+        if !self.start_device_watch().await {
+            return;
+        }
+        self.apply_to_player().await;
+        self.rebuild_path(None);
+    }
+
+    /// Lists the output devices and follows hot-plug (earphones in/out)
+    /// without creating the player. `false` when already started.
+    pub async fn start_device_watch(self: &Arc<Self>) -> bool {
         {
             let Ok(mut guard) = self.inner.lock() else {
-                return;
+                return false;
             };
             if guard.attached {
-                return;
+                return false;
             }
             guard.attached = true;
         }
@@ -239,9 +249,7 @@ impl AudioOutputController {
                 guard.hotplug_listener_task = Some(listener);
             }
         }
-
-        self.apply_to_player().await;
-        self.rebuild_path(None);
+        true
     }
 
     pub async fn on_playback_changed(

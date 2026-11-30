@@ -10,6 +10,8 @@ use tauri::{AppHandle, Emitter};
 use crate::audio::autoeq::AutoEqClient;
 use crate::audio::equalizer_controller::EqualizerController;
 use crate::audio::output_controller::AudioOutputController;
+use crate::audio::playback_service::PlaybackServiceOutputSink;
+use crate::audio::wasapi_engine::WasapiEngine;
 use crate::audio::playback_service::{
     AddonQuotaNoticeFn, PlaybackService, PrefsHandle, SessionStore,
 };
@@ -248,7 +250,6 @@ impl AppState {
 
         let equalizer = Arc::new(EqualizerController::new(Arc::clone(&prefs)));
         let autoeq = Arc::new(AutoEqClient::new(http.clone()));
-        let audio_output = Arc::new(AudioOutputController::new(Arc::clone(&prefs)));
         let playback = PlaybackService::new(
             Arc::clone(&tube),
             Arc::clone(&addons) as Arc<dyn crate::audio::playback_service::LosslessSourceBackend>,
@@ -259,6 +260,11 @@ impl AppState {
             Arc::clone(&official_artwork),
             Some(on_addon_quota),
         );
+        let audio_output = Arc::new(AudioOutputController::with_backends(
+            Arc::clone(&prefs),
+            Arc::new(WasapiEngine::new()),
+            Arc::new(PlaybackServiceOutputSink::new(Arc::clone(&playback))),
+        ));
         let spectrum = Arc::new(SpectrumStreamController::new());
         {
             let spectrum_cb = Arc::clone(&spectrum);

@@ -377,6 +377,19 @@ pub fn run() {
             start_instance_wake_listener(handle.clone(), wake_port_path.clone());
             let state = app.state::<AppState>();
             state.set_app_handle(handle.clone());
+            {
+                let audio_output = Arc::clone(&state.audio_output);
+                let playback = Arc::clone(&state.playback);
+                tauri::async_runtime::spawn(async move {
+                    audio_output.start_device_watch().await;
+                    let st = audio_output.state();
+                    if !st.selected_id.is_empty() {
+                        if let Some(dev) = st.selected() {
+                            playback.set_initial_audio_device(&dev.mpv_device_name());
+                        }
+                    }
+                });
+            }
             tauri::async_runtime::block_on(async {
                 state.tube.load_persisted_connection().await;
                 state.spotify_auth.load().await;

@@ -4006,6 +4006,17 @@ impl PlaybackService {
         }
     }
 
+    /// mpv device for the player when it's created (the saved output
+    /// choice). Ignored once a player exists; it then follows
+    /// `configure_wasapi`.
+    pub fn set_initial_audio_device(&self, mpv_device: &str) {
+        if let Ok(mut d) = self.data.lock() {
+            if d.player.is_none() {
+                d.current_audio_device = mpv_device.to_string();
+            }
+        }
+    }
+
     pub fn set_live_clarity_hook(&self, hook: LiveClarityHook) {
         let _ = self.live_clarity_hook.set(hook);
     }
