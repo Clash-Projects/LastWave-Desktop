@@ -961,7 +961,7 @@
 
       <!-- Studio Master Clarity -->
       <div id="settings-group-audio.clarity" class="lw-settings-group" data-spotlight={highlightId === 'audio.clarity'}>
-        {@render groupHeader('Studio Master Clarity', 'Each song is analysed and gets its own correction')}
+        {@render groupHeader('Studio Master Clarity', 'Real-time analysis, a correction made for each song')}
         <div class="lw-settings-group-body">
           <div class="flex items-center justify-between gap-3 py-1">
             <div class="min-w-0 flex-1">
@@ -974,7 +974,7 @@
                     : featuresStore.eqEnabled &&
                         (featuresStore.autoeq || featuresStore.eqBands.some((g) => Math.abs(g) >= 0.05))
                       ? 'Paused while the equalizer is on'
-                      : 'On. Cuts build-ups and resonances, balances presence and air per song.'}
+                      : 'On. Listens as it plays: cuts build-ups and resonances, balances presence and air.'}
               </div>
             </div>
             <Switch
