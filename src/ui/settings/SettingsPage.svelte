@@ -150,16 +150,6 @@
     { value: 4, label: 'Data saver', desc: 'Low bitrate stream for metered networks' },
   ] as const;
 
-  const HEADPHONE_PROFILES = [
-    { value: 'off', label: 'Off', hint: undefined },
-    { value: 'sony-wh-1000xm5', label: 'Sony WH-1000XM5', hint: 'Harman over-ear curve' },
-    { value: 'bose-qc-ultra', label: 'Bose QC Ultra', hint: 'Balanced ANC target' },
-    { value: 'airpods-max', label: 'Apple AirPods Max', hint: 'Upper-mid studio trim' },
-    { value: 'sennheiser-hd600', label: 'Sennheiser HD 600', hint: 'Sub-bass extension' },
-    { value: 'ath-m50x', label: 'Audio-Technica ATH-M50x', hint: 'Tamed V-shape' },
-    { value: 'dt-770', label: 'Beyerdynamic DT 770', hint: 'Treble peak smoothing' },
-  ] as const;
-
   let activeSection = $state('general');
   let query = $state('');
   let selectedHitId = $state<string | null>(null);
@@ -474,13 +464,11 @@
   function loudnessSubtitle(mode: string): string {
     switch (mode) {
       case 'track':
-        return 'Evens out volume song by song (-14 LUFS)';
+        return 'Every song plays at the same loudness (-14 LUFS)';
       case 'album':
-        return 'Keeps album dynamics intact while normalizing overall loudness';
-      case 'lufs':
-        return 'Targets EBU R128 -14 dB integrated loudness';
+        return 'One level per album, so its quiet and loud songs keep their difference';
       default:
-        return 'Off — untouched bit-exact gain';
+        return 'Every song plays at its original level';
     }
   }
 
@@ -899,7 +887,7 @@
                   : 'Idle'}
               </span>
               <span>→</span>
-              <span>{featuresStore.eqEnabled || featuresStore.studioClarity ? '10-Band DSP' : 'Direct PCM'}</span>
+              <span>{featuresStore.eqEnabled ? '15-Band EQ' : 'Direct PCM'}</span>
               <span>→</span>
               <span>{featuresStore.selectedDevice?.name ?? 'System Default'}</span>
             </div>
@@ -971,6 +959,33 @@
         </div>
       </div>
 
+      <!-- Studio Master Clarity -->
+      <div id="settings-group-audio.clarity" class="lw-settings-group" data-spotlight={highlightId === 'audio.clarity'}>
+        {@render groupHeader('Studio Master Clarity', 'Real-time analysis, a correction made for each song')}
+        <div class="lw-settings-group-body">
+          <div class="flex items-center justify-between gap-3 py-1">
+            <div class="min-w-0 flex-1">
+              <div class="text-[13.5px] font-semibold">Studio Master Clarity</div>
+              <div class="text-[12px] text-[var(--lw-text-secondary)]">
+                {!featuresStore.clarity
+                  ? 'Off. Music plays as mastered.'
+                  : settingsStore.exclusiveMode
+                    ? 'Paused while bit-perfect output is on'
+                    : featuresStore.eqEnabled &&
+                        (featuresStore.autoeq || featuresStore.eqBands.some((g) => Math.abs(g) >= 0.05))
+                      ? 'Paused while the equalizer is on'
+                      : 'On. Listens as it plays: cuts build-ups and resonances, balances presence and air.'}
+              </div>
+            </div>
+            <Switch
+              label="Studio Master Clarity"
+              checked={featuresStore.clarity}
+              onchange={(v) => featuresStore.setClarity(v)}
+            />
+          </div>
+        </div>
+      </div>
+
       <!-- Loudness -->
       <div id="settings-group-audio.loudness" class="lw-settings-group" data-spotlight={highlightId === 'audio.loudness'}>
         {@render groupHeader('Loudness', loudnessSubtitle(settingsStore.loudnessMode))}
@@ -980,33 +995,13 @@
             label="Normalization"
             value={settingsStore.loudnessMode}
             options={[
-              { value: 'off', label: 'Off' },
-              { value: 'track', label: 'Track' },
-              { value: 'album', label: 'Album' },
+              { value: 'off', label: 'Off', hint: 'Original level, untouched' },
+              { value: 'track', label: 'Track', hint: 'Same loudness for every song' },
+              { value: 'album', label: 'Album', hint: 'Same loudness per album' },
             ]}
             onchange={(mode) => {
               settingsStore.loudnessMode = mode as typeof settingsStore.loudnessMode;
               settingsStore.saveStringPref('lw_loudness_mode', mode);
-              void ipcInvoke('player_apply_audio_prefs');
-            }}
-          />
-        </div>
-      </div>
-
-      <!-- Headphone correction -->
-      <div id="settings-group-audio.headphones" class="lw-settings-group" data-spotlight={highlightId === 'audio.headphones'}>
-        {@render groupHeader('Headphone correction', 'A built-in curve for a few common headphones')}
-        <div class="lw-settings-group-body">
-          <Select
-            expanded
-            label="Headphone correction"
-            value={HEADPHONE_PROFILES.some((p) => p.value === featuresStore.headphoneProfile)
-              ? featuresStore.headphoneProfile
-              : 'off'}
-            options={HEADPHONE_PROFILES}
-            onchange={(id) => {
-              featuresStore.headphoneProfile = id;
-              settingsStore.saveStringPref('lw_headphone_profile', id);
               void ipcInvoke('player_apply_audio_prefs');
             }}
           />
@@ -1086,9 +1081,9 @@
         </div>
       </div>
 
-      <!-- Equalizer & Sound FX -->
+      <!-- Equalizer -->
       <div id="settings-group-audio.equalizer" class="lw-settings-group" data-spotlight={highlightId === 'audio.equalizer'}>
-        {@render groupHeader('Equalizer & Sound FX', '10-band ISO curves with acoustic & stage compensation')}
+        {@render groupHeader('Equalizer', '15-band graphic EQ')}
         <div class="lw-settings-group-body">
           <EqualizerPanel embedded={true} />
         </div>

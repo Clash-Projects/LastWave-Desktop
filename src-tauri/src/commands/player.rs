@@ -6,13 +6,11 @@ use std::time::Duration;
 use tauri::ipc::Channel;
 use tauri::State;
 
-use crate::audio::headphone_profiles::{HeadphoneProfile, HeadphoneProfiles};
 use crate::audio::output_controller::AudioOutputState;
 use crate::audio::spectrum_stream::SpectrumFrame;
+use crate::audio::autoeq::AutoEqEntry;
 use crate::commands::state::AppState;
-use crate::models::equalizer_models::{
-    ClarityPreset, ClarityPresets, EqPreset, EqualizerPresets, EqualizerState,
-};
+use crate::models::equalizer_models::{EqPreset, EqualizerPresets, EqualizerState};
 use crate::models::player_state::PlayerSnapshot;
 use crate::models::stream_models::PlayableTrack;
 
@@ -320,23 +318,8 @@ pub fn eq_set_band_gain(
 }
 
 #[tauri::command]
-pub fn eq_set_studio_clarity_enabled(
-    state: State<'_, AppState>,
-    enabled: bool,
-) -> EqualizerState {
-    state.equalizer.set_studio_clarity_enabled(enabled);
-    state.equalizer.state()
-}
-
-#[tauri::command]
-pub fn eq_toggle_studio_clarity(state: State<'_, AppState>) -> EqualizerState {
-    state.equalizer.toggle_studio_clarity();
-    state.equalizer.state()
-}
-
-#[tauri::command]
-pub fn eq_set_clarity_preset(state: State<'_, AppState>, key: String) -> EqualizerState {
-    state.equalizer.set_clarity_preset(&key);
+pub fn eq_set_clarity(state: State<'_, AppState>, enabled: bool) -> EqualizerState {
+    state.equalizer.set_clarity(enabled);
     state.equalizer.state()
 }
 
@@ -347,18 +330,47 @@ pub fn eq_reset(state: State<'_, AppState>) -> EqualizerState {
 }
 
 #[tauri::command]
+pub async fn autoeq_search(
+    state: State<'_, AppState>,
+    query: String,
+) -> Result<Vec<AutoEqEntry>, String> {
+    state.autoeq.search(&query).await
+}
+
+#[tauri::command]
+pub async fn eq_apply_autoeq(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<EqualizerState, String> {
+    let peq = state.autoeq.fetch(&path).await?;
+    state.equalizer.set_autoeq(Some(peq));
+    Ok(state.equalizer.state())
+}
+
+#[tauri::command]
+pub fn eq_clear_autoeq(state: State<'_, AppState>) -> EqualizerState {
+    state.equalizer.set_autoeq(None);
+    state.equalizer.state()
+}
+
+#[tauri::command]
+pub fn eq_save_user_preset(
+    state: State<'_, AppState>,
+    name: String,
+) -> Result<EqualizerState, String> {
+    state.equalizer.save_user_preset(&name)?;
+    Ok(state.equalizer.state())
+}
+
+#[tauri::command]
+pub fn eq_delete_user_preset(state: State<'_, AppState>, name: String) -> EqualizerState {
+    state.equalizer.delete_user_preset(&name);
+    state.equalizer.state()
+}
+
+#[tauri::command]
 pub fn eq_presets() -> Vec<EqPreset> {
     EqualizerPresets::ALL.to_vec()
-}
-
-#[tauri::command]
-pub fn eq_clarity_presets() -> Vec<ClarityPreset> {
-    ClarityPresets::ALL.to_vec()
-}
-
-#[tauri::command]
-pub fn headphone_profiles_list() -> Vec<HeadphoneProfile> {
-    HeadphoneProfiles::ALL.to_vec()
 }
 
 // Audio output / WASAPI / bit-perfect

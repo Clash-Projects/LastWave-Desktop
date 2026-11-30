@@ -1,4 +1,5 @@
 import { untrack } from 'svelte';
+import { invoke } from '@tauri-apps/api/core';
 import { ipcInvoke, ipcListen, isTauriRuntime } from '$src/lib/ipc';
 import { needsRomanization } from '$src/features/lyrics/lyricAdapter';
 import { playerStore } from './player.svelte';
@@ -93,61 +94,69 @@ export function lyricsSourceToProviderId(source: string): string | null {
 }
 
 export const EQ_FREQUENCIES = [
-  31, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000,
+  25, 40, 63, 100, 160, 250, 400, 630, 1000, 1600, 2500, 4000, 6300, 10000, 16000,
 ];
 
-export interface ClarityPreset {
-  key: 'reference' | 'speaker' | 'headphone' | 'dac';
-  displayName: string;
-  description: string;
-  trimsDb: number[];
+export const MAX_USER_PRESETS = 20;
+
+export interface PeqFilter {
+  kind: 'peaking' | 'lowShelf' | 'highShelf';
+  freqHz: number;
+  gainDb: number;
+  q: number;
 }
 
-export const CLARITY_PRESETS: ReadonlyArray<ClarityPreset> = [
-  {
-    key: 'reference',
-    displayName: 'Reference',
-    description: 'Unmodified audiophile reference curve; all stage trims 0 dB.',
-    trimsDb: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-  },
-  {
-    key: 'speaker',
-    displayName: 'Speaker',
-    description: 'Reduced sub-bass (-1.5 dB) and gentler air (-0.5 dB) for small desktop drivers.',
-    trimsDb: [0.0, -1.5, 0.0, 0.0, 0.0, -0.5, 0.0, 0.0],
-  },
-  {
-    key: 'headphone',
-    displayName: 'Headphone',
-    description: 'Lighter bass (-0.5 dB) and softer presence (-1.0 dB) for close-coupled drivers.',
-    trimsDb: [0.0, -0.5, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0],
-  },
-  {
-    key: 'dac',
-    displayName: 'DAC',
-    description: 'Gentler air (-1.5 dB shelf, -1.0 dB exciter) for revealing external DAC chains.',
-    trimsDb: [0.0, 0.0, 0.0, 0.0, 0.0, -1.5, 0.0, -1.0],
-  },
-];
+/** A parametric EQ profile, e.g. an AutoEq headphone correction. */
+export interface ParametricEq {
+  name: string;
+  source: string;
+  preampDb: number;
+  filters: PeqFilter[];
+}
+
+export interface AutoEqEntry {
+  name: string;
+  source: string;
+  path: string;
+}
+
+export interface UserEqPreset {
+  name: string;
+  gainsDb: number[];
+}
+
+interface BackendEqState {
+  enabled?: boolean;
+  presetName?: string;
+  gainsDb?: number[];
+  autoeq?: ParametricEq | null;
+  userPresets?: UserEqPreset[];
+  clarity?: boolean;
+}
+
+/** Rust `Result::Err(String)` arrives as the rejected value. */
+function errorText(err: unknown): string {
+  return typeof err === 'string' ? err : 'Something went wrong';
+}
 
 export const EQ_PRESETS: Record<string, number[]> = {
-  Default: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-  'Studio Master': [2.7, 2.2, 0.6, -2.6, -0.6, 1.2, 3.0, 4.0, 4.3, 4.8],
-  'Vocal Clarity': [-1.2, -0.5, 0.0, 1.0, 2.5, 3.5, 2.8, 2.0, 1.5, 1.0],
-  'Deep Bass Clean': [4.8, 3.5, 2.5, 0.0, -0.5, 0.0, 0.0, 0.0, 0.5, 0.5],
-  'Bass Boost': [6.0, 5.0, 3.5, 1.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-  Warm: [2.0, 2.0, 1.5, 1.0, 0.5, 0.0, -0.5, -1.2, -2.0, -2.8],
-  Bright: [-1.0, -0.5, 0.0, 0.0, 0.0, 0.5, 1.5, 3.0, 4.0, 4.5],
-  'Late Night': [1.5, 1.0, 0.5, 0.0, 0.0, 0.5, 1.0, 1.0, 0.5, 0.0],
-  Rock: [3.8, 3.0, 1.5, -1.0, -0.8, 0.5, 2.0, 3.0, 3.8, 4.0],
-  Pop: [-0.8, 0.0, 1.0, 2.0, 1.8, 1.0, 0.5, 1.0, 1.8, 2.5],
-  Electronic: [4.2, 3.0, 2.0, -0.5, 0.5, 2.0, 2.5, 2.5, 3.2, 4.0],
-  'R&B': [4.8, 3.5, 2.0, -0.5, -0.8, 0.5, 1.8, 2.5, 3.0, 3.0],
-  Acoustic: [2.8, 2.0, 1.5, 1.0, 1.8, 2.0, 1.2, 1.0, 1.2, 1.5],
-  Classical: [2.8, 2.0, 1.5, 0.0, 0.0, 0.5, 1.8, 2.0, 2.8, 3.0],
-  Jazz: [2.2, 1.5, 1.0, -0.5, 0.2, 1.0, 1.8, 2.0, 2.5, 2.5],
-  'Treble Air': [0.0, 0.0, -0.5, -0.5, 0.2, 1.0, 1.8, 3.0, 4.0, 5.0],
-  'Speech / Podcast': [-4.0, -3.0, -1.5, 0.0, 1.5, 3.0, 3.5, 2.5, 0.5, -1.0],
+  Default: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+  'Studio Master': [2.7, 2.5, 2.2, 1.1, -0.5, -2.6, -1.2, 0.0, 1.2, 2.4, 3.3, 4.0, 4.2, 4.5, 4.8],
+  'Vocal Clarity': [-1.2, -0.9, -0.5, -0.2, 0.4, 1.0, 2.0, 2.8, 3.5, 3.0, 2.5, 2.0, 1.7, 1.3, 1.0],
+  'Deep Bass Clean': [4.8, 4.3, 3.5, 2.8, 1.6, 0.0, -0.3, -0.3, 0.0, 0.0, 0.0, 0.0, 0.3, 0.5, 0.5],
+  'Bass Boost': [6.0, 5.6, 5.0, 4.0, 2.8, 1.5, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+  Warm: [2.0, 2.0, 2.0, 1.7, 1.3, 1.0, 0.7, 0.3, 0.0, -0.3, -0.7, -1.2, -1.7, -2.3, -2.8],
+  Bright: [-1.0, -0.8, -0.5, -0.2, 0.0, 0.0, 0.0, 0.2, 0.5, 1.2, 2.0, 3.0, 3.7, 4.2, 4.5],
+  'Late Night': [1.5, 1.3, 1.0, 0.7, 0.3, 0.0, 0.0, 0.2, 0.5, 0.8, 1.0, 1.0, 0.7, 0.3, 0.0],
+  Rock: [3.8, 3.5, 3.0, 2.0, 0.6, -1.0, -0.9, -0.4, 0.5, 1.5, 2.3, 3.0, 3.5, 3.9, 4.0],
+  Pop: [-0.8, -0.5, 0.0, 0.7, 1.4, 2.0, 1.9, 1.5, 1.0, 0.7, 0.7, 1.0, 1.5, 2.0, 2.5],
+  Electronic: [4.2, 3.8, 3.0, 2.3, 1.1, -0.5, 0.2, 1.0, 2.0, 2.3, 2.5, 2.5, 3.0, 3.5, 4.0],
+  'R&B': [4.8, 4.3, 3.5, 2.5, 1.1, -0.5, -0.7, -0.4, 0.5, 1.4, 2.0, 2.5, 2.8, 3.0, 3.0],
+  Acoustic: [2.8, 2.5, 2.0, 1.7, 1.3, 1.0, 1.5, 1.9, 2.0, 1.5, 1.1, 1.0, 1.1, 1.3, 1.5],
+  Classical: [2.8, 2.5, 2.0, 1.7, 1.0, 0.0, 0.0, 0.2, 0.5, 1.4, 1.9, 2.0, 2.5, 2.9, 3.0],
+  Jazz: [2.2, 1.9, 1.5, 1.2, 0.5, -0.5, 0.0, 0.5, 1.0, 1.5, 1.9, 2.0, 2.3, 2.5, 2.5],
+  'Treble Air': [0.0, 0.0, 0.0, -0.3, -0.5, -0.5, 0.0, 0.5, 1.0, 1.5, 2.2, 3.0, 3.7, 4.3, 5.0],
+  'Speech / Podcast': [-4.0, -3.6, -3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 3.3, 3.2, 2.5, 1.2, 0.0, -1.0],
 };
 
 export interface JamChatMessage {
@@ -224,12 +233,11 @@ interface BackendPodcastShelf {
 
 class FeaturesStore {
   eqEnabled = $state(false);
+  clarity = $state(false);
   eqPreset = $state('Default');
   eqBands = $state<number[]>([...EQ_PRESETS.Default]);
-  eqPreampDb = $state(0);
-  studioClarity = $state(false);
-  clarityPresetKey = $state<'reference' | 'speaker' | 'headphone' | 'dac'>('reference');
-  headphoneProfile = $state('off');
+  autoeq = $state<ParametricEq | null>(null);
+  userPresets = $state<UserEqPreset[]>([]);
 
   devices = $state<AudioDevice[]>([]);
   selectedDeviceId = $state('');
@@ -296,20 +304,15 @@ class FeaturesStore {
 
   async refreshEqState() {
     if (!isTauriRuntime()) return;
-    const eq = await ipcInvoke<{
-      enabled?: boolean;
-      presetName?: string;
-      gainsDb?: number[];
-      studioClarityEnabled?: boolean;
-      clarityPresetKey?: string;
-    }>('eq_get_state');
-    if (!eq) return;
+    const eq = await ipcInvoke<BackendEqState>('eq_get_state');
+    if (eq) this.applyEqState(eq);
+  }
+
+  private applyEqState(eq: BackendEqState) {
+    if (eq.autoeq !== undefined) this.autoeq = eq.autoeq;
+    if (Array.isArray(eq.userPresets)) this.userPresets = eq.userPresets;
     if (typeof eq.enabled === 'boolean') this.eqEnabled = eq.enabled;
-    if (typeof eq.studioClarityEnabled === 'boolean') this.studioClarity = eq.studioClarityEnabled;
-    if (typeof eq.clarityPresetKey === 'string') {
-      const matched = CLARITY_PRESETS.find((p) => p.key === eq.clarityPresetKey);
-      if (matched) this.clarityPresetKey = matched.key;
-    }
+    if (typeof eq.clarity === 'boolean') this.clarity = eq.clarity;
     if (typeof eq.presetName === 'string' && eq.presetName) this.eqPreset = eq.presetName;
     if (Array.isArray(eq.gainsDb) && eq.gainsDb.length === this.eqBands.length) {
       this.eqBands = [...eq.gainsDb];
@@ -337,9 +340,6 @@ class FeaturesStore {
     }
     if (typeof all.lyricsAutoHideSeconds === 'number' && all.lyricsAutoHideSeconds >= 0) {
       this.lyricsAutoHideSeconds = all.lyricsAutoHideSeconds;
-    }
-    if (typeof all.headphoneProfile === 'string' && all.headphoneProfile) {
-      this.headphoneProfile = all.headphoneProfile;
     }
     const cur = playerStore.currentTrack;
     if (cur && this.lyricsByTrack[cur.id]) {
@@ -814,40 +814,15 @@ class FeaturesStore {
     }
   }
 
-  get combinedEqGainsDb(): number[] {
-    const clarity = CLARITY_PRESETS.find((p) => p.key === this.clarityPresetKey) ?? CLARITY_PRESETS[0];
-    const sm = EQ_PRESETS['Studio Master'];
-    return EQ_FREQUENCIES.map((_, i) => {
-      let gain = this.eqEnabled ? (this.eqBands[i] ?? 0) : 0;
-      if (this.studioClarity) {
-        let trim = 0;
-        if (i === 1) trim = clarity.trimsDb[1];
-        else if (i === 3) trim = clarity.trimsDb[2];
-        else if (i === 4) trim = clarity.trimsDb[3];
-        else if (i === 6 || i === 7) trim = clarity.trimsDb[4];
-        else if (i >= 8) {
-          trim = clarity.trimsDb[5];
-          if (i === 9) trim += clarity.trimsDb[7];
-        }
-        gain += (sm[i] ?? 0) + trim;
-      }
-      return Math.max(-8, Math.min(8, gain));
-    });
-  }
-
   setEqEnabled(enabled: boolean) {
     this.eqEnabled = enabled;
     void ipcInvoke('eq_set_enabled', { enabled });
   }
 
-  setStudioClarityEnabled(enabled: boolean) {
-    this.studioClarity = enabled;
-    void ipcInvoke('eq_set_studio_clarity_enabled', { enabled });
-  }
-
-  setClarityPreset(key: ClarityPreset['key']) {
-    this.clarityPresetKey = key;
-    void ipcInvoke('eq_set_clarity_preset', { key });
+  setClarity(enabled: boolean) {
+    this.clarity = enabled;
+    // Then analyse the current and next track if they aren't yet.
+    void ipcInvoke('eq_set_clarity', { enabled }).then(() => ipcInvoke('player_apply_audio_prefs'));
   }
 
   resetEq() {
@@ -857,8 +832,10 @@ class FeaturesStore {
   }
 
   applyEqPreset(name: string) {
-    const preset = EQ_PRESETS[name];
+    const preset =
+      EQ_PRESETS[name] ?? this.userPresets.find((p) => p.name.toLowerCase() === name.toLowerCase())?.gainsDb;
     if (!preset) return;
+    this.eqEnabled = true; // backend enables on preset pick
     this.eqPreset = name;
     this.eqBands = [...preset];
     void ipcInvoke('eq_set_preset', { presetName: name });
@@ -867,8 +844,49 @@ class FeaturesStore {
   setEqBand(index: number, db: number) {
     const clamped = Math.max(-8, Math.min(8, Math.round(db * 10) / 10));
     this.eqBands[index] = clamped;
+    this.eqEnabled = true; // backend enables on band change
     this.eqPreset = 'Custom';
     void ipcInvoke('eq_set_band_gain', { bandIndex: index, gainDb: clamped });
+  }
+
+  /** Throws the backend's message when the list can't be loaded. */
+  async searchAutoEq(query: string): Promise<AutoEqEntry[]> {
+    if (!isTauriRuntime()) return [];
+    try {
+      return await invoke<AutoEqEntry[]>('autoeq_search', { query });
+    } catch (err) {
+      throw new Error(errorText(err));
+    }
+  }
+
+  async applyAutoEq(path: string): Promise<void> {
+    if (!isTauriRuntime()) return;
+    try {
+      this.applyEqState(await invoke<BackendEqState>('eq_apply_autoeq', { path }));
+    } catch (err) {
+      throw new Error(errorText(err));
+    }
+  }
+
+  clearAutoEq() {
+    this.autoeq = null;
+    void ipcInvoke<BackendEqState>('eq_clear_autoeq').then((eq) => eq && this.applyEqState(eq));
+  }
+
+  async saveUserPreset(name: string): Promise<void> {
+    if (!isTauriRuntime()) return;
+    try {
+      this.applyEqState(await invoke<BackendEqState>('eq_save_user_preset', { name }));
+    } catch (err) {
+      throw new Error(errorText(err));
+    }
+  }
+
+  deleteUserPreset(name: string) {
+    this.userPresets = this.userPresets.filter((p) => p.name !== name);
+    void ipcInvoke<BackendEqState>('eq_delete_user_preset', { name }).then(
+      (eq) => eq && this.applyEqState(eq)
+    );
   }
 
   getLyrics(trackId: string): LyricsDocument | null {

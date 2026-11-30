@@ -387,11 +387,16 @@ pub fn run() {
             let jam_ctrl = Arc::clone(&state.jam);
             let jam_sync = Arc::clone(&state.jam_sync);
             let playback_for_eq = Arc::clone(&state.playback);
-            state.equalizer.set_filter_sink(Some(Arc::new(move |af: &str| {
+            let eq_weak = Arc::downgrade(&state.equalizer);
+            state.equalizer.set_filter_sink(Some(Arc::new(move |_af: &str| {
                 let pb = Arc::clone(&playback_for_eq);
-                let filter = af.to_string();
+                let eq = eq_weak.clone();
                 tauri::async_runtime::spawn(async move {
-                    pb.set_audio_filter(filter).await;
+                    // Spawned tasks can finish out of order while a slider drags;
+                    // read the live curve so a stale one never lands last.
+                    if let Some(eq) = eq.upgrade() {
+                        pb.set_audio_filter(eq.current_mpv_filter()).await;
+                    }
                 });
             })));
 
@@ -714,13 +719,14 @@ pub fn run() {
             commands::player::eq_toggle_enabled,
             commands::player::eq_set_preset,
             commands::player::eq_set_band_gain,
-            commands::player::eq_set_studio_clarity_enabled,
-            commands::player::eq_toggle_studio_clarity,
-            commands::player::eq_set_clarity_preset,
+            commands::player::eq_set_clarity,
             commands::player::eq_reset,
             commands::player::eq_presets,
-            commands::player::eq_clarity_presets,
-            commands::player::headphone_profiles_list,
+            commands::player::autoeq_search,
+            commands::player::eq_apply_autoeq,
+            commands::player::eq_clear_autoeq,
+            commands::player::eq_save_user_preset,
+            commands::player::eq_delete_user_preset,
             commands::player::audio_output_state,
             commands::player::audio_output_refresh_devices,
             commands::player::audio_output_select_device,

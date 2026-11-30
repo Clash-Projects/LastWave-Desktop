@@ -167,7 +167,6 @@ pub fn prefs_get_all_settings(state: State<'_, AppState>) -> Value {
     m.insert("bitPerfect".into(), Value::Bool(p.bit_perfect()));
     m.insert("audioDeviceId".into(), Value::String(p.audio_device_id()));
     m.insert("loudnessMode".into(), Value::String(p.loudness_mode()));
-    m.insert("headphoneProfile".into(), Value::String(p.headphone_profile()));
     m.insert("autoMixEnabled".into(), Value::Bool(p.auto_mix_enabled()));
     m.insert("autoMixBars".into(), Value::from(p.auto_mix_bars()));
     m.insert("autoMixSpectral".into(), Value::Bool(p.auto_mix_spectral()));

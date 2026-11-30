@@ -95,18 +95,18 @@ export function getSettingsSearchIndex(platform: HostPlatform = 'windows'): Sett
         'lossless hi-res flac atmos opus mp3 prefer lossless streaming download quality bitrate data saver',
     },
     {
+      id: 'audio.clarity',
+      section: 'audio',
+      title: 'Studio Master Clarity',
+      subtitle: 'One switch for a clearer sound',
+      keywords: 'studio master clarity clear vocals instruments separation detail enhance',
+    },
+    {
       id: 'audio.loudness',
       section: 'audio',
       title: 'Loudness',
       subtitle: 'Track or album normalization',
       keywords: 'loudness replaygain normalization volume lufs',
-    },
-    {
-      id: 'audio.headphones',
-      section: 'audio',
-      title: 'Headphone correction',
-      subtitle: 'Built-in curves for common headphones',
-      keywords: 'headphone autoeq eq correction sony bose airpods sennheiser',
     },
     {
       id: 'audio.automix',
@@ -118,9 +118,9 @@ export function getSettingsSearchIndex(platform: HostPlatform = 'windows'): Sett
     {
       id: 'audio.equalizer',
       section: 'audio',
-      title: 'Equalizer & Sound FX',
-      subtitle: '10-band ISO curves',
-      keywords: 'eq equalizer studio master clarity preset bands sound fx preamp',
+      title: 'Equalizer',
+      subtitle: '15-band graphic EQ',
+      keywords: 'eq equalizer preset bands sound fx',
     },
     {
       id: 'downloads.offline',

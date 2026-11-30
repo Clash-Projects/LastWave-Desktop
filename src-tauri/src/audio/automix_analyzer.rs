@@ -12,6 +12,8 @@ use chrono::Utc;
 use tokio::sync::{watch, Mutex as AsyncMutex};
 
 use crate::audio::audio_analysis::{analyze_pcm_window, PcmWindow, TrackAnalysis};
+use crate::audio::clarity_analysis::{self, ClarityProfile};
+use crate::audio::loudness_meter::{self, LoudnessMeasurement};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AnalysisSide {
@@ -123,6 +125,10 @@ pub struct AutomixAnalyzer {
     consecutive_failures: Mutex<usize>,
     disabled: AtomicBool,
     job_seq: AtomicU64,
+    loudness: Mutex<HashMap<String, LoudnessMeasurement>>,
+    clarity: Mutex<HashMap<String, ClarityProfile>>,
+    /// Loudness jobs started this session (running or failed): never re-run.
+    loudness_tried: Mutex<HashSet<String>>,
 }
 
 impl AutomixAnalyzer {
@@ -132,6 +138,9 @@ impl AutomixAnalyzer {
     pub const SAMPLE_RATE: u32 = 11025;
     pub const WINDOW: Duration = Duration::from_secs(60);
     const JOB_TIMEOUT: Duration = Duration::from_secs(45);
+    /// Loudness is measured on 48 kHz stereo so K-weighting sees the full band.
+    pub const LOUDNESS_RATE: u32 = 48_000;
+    const LOUDNESS_WINDOW_SECS: f64 = 60.0;
 
     pub fn new(
         serialize: Arc<dyn MpvSerializer>,
@@ -156,6 +165,9 @@ impl AutomixAnalyzer {
             consecutive_failures: Mutex::new(0),
             disabled: AtomicBool::new(false),
             job_seq: AtomicU64::new(0),
+            loudness: Mutex::new(HashMap::new()),
+            clarity: Mutex::new(HashMap::new()),
+            loudness_tried: Mutex::new(HashSet::new()),
         };
         this.check_crash_marker();
         this
@@ -367,6 +379,35 @@ impl AutomixAnalyzer {
         headers: &HashMap<String, String>,
         duration: Duration,
     ) -> Option<Vec<i16>> {
+        let start = if side == AnalysisSide::Tail {
+            Some(format!("{:.3}", Self::tail_start(duration).as_secs_f64()))
+        } else {
+            None
+        };
+        let end = if side == AnalysisSide::Head {
+            Some(format!("{:.3}", Self::WINDOW.as_secs_f64()))
+        } else {
+            None
+        };
+        // Under 8 s of audio cannot carry a tempo; the deck likely failed.
+        self.decode_pcm(url, headers, start, end, Self::SAMPLE_RATE, 1, 8)
+            .await
+    }
+
+    /// Decodes `start`..`end` (seconds, `None` = file start / end) to
+    /// interleaved s16 PCM. `None` when the deck fails or yields under
+    /// `min_secs` of audio.
+    #[allow(clippy::too_many_arguments)]
+    async fn decode_pcm(
+        &self,
+        url: &str,
+        headers: &HashMap<String, String>,
+        start_opt: Option<String>,
+        end_opt: Option<String>,
+        sample_rate: u32,
+        channels: usize,
+        min_secs: usize,
+    ) -> Option<Vec<i16>> {
         let _ = tokio::fs::create_dir_all(&self.cache_dir).await;
         let seq = self.job_seq.fetch_add(1, Ordering::Relaxed);
         let pcm_path = self
@@ -381,17 +422,6 @@ impl AutomixAnalyzer {
             }
         }
 
-        let start_opt = if side == AnalysisSide::Tail {
-            Some(format!("{:.3}", Self::tail_start(duration).as_secs_f64()))
-        } else {
-            None
-        };
-        let end_opt = if side == AnalysisSide::Head {
-            Some(format!("{:.3}", Self::WINDOW.as_secs_f64()))
-        } else {
-            None
-        };
-
         let header_list: Vec<String> = headers
             .iter()
             .map(|(k, v)| format!("{k}: {v}"))
@@ -405,7 +435,7 @@ impl AutomixAnalyzer {
 
         self.serialize
             .serialize(Box::pin(async move {
-                match MpvDeckHandle::create(&pcm_for_create, Self::SAMPLE_RATE) {
+                match MpvDeckHandle::create(&pcm_for_create, sample_rate, channels) {
                     Ok(deck) => {
                         if let Ok(mut guard) = holder_create.lock() {
                             *guard = Some(deck);
@@ -424,7 +454,7 @@ impl AutomixAnalyzer {
         };
         let deck = Arc::new(deck);
 
-        (self.log)(&format!("analysis deck open side={}", side.as_str()));
+        (self.log)(&format!("analysis deck open rate={sample_rate} ch={channels}"));
         let deck_open = Arc::clone(&deck);
         let play_url_clone = play_url.clone();
         let headers_joined = header_list.join(",");
@@ -473,9 +503,9 @@ impl AutomixAnalyzer {
 
         let res = match tokio::fs::read(&pcm_path).await {
             Ok(bytes) => {
-                let usable = bytes.len() & !1;
-                // Under 8 s of audio cannot carry a tempo; the deck likely failed.
-                if usable < (Self::SAMPLE_RATE as usize) * 2 * 8 {
+                let frame_bytes = 2 * channels;
+                let usable = bytes.len() / frame_bytes * frame_bytes;
+                if usable < sample_rate as usize * frame_bytes * min_secs {
                     None
                 } else {
                     let mut out = Vec::with_capacity(usable / 2);
@@ -489,6 +519,112 @@ impl AutomixAnalyzer {
         };
         let _ = tokio::fs::remove_file(&pcm_path).await;
         res
+    }
+
+    // ---- loudness ---------------------------------------------------------------
+
+    pub fn cached_loudness(&self, key: &str) -> Option<LoudnessMeasurement> {
+        self.loudness.lock().ok()?.get(key).copied()
+    }
+
+    pub fn cached_clarity(&self, key: &str) -> Option<ClarityProfile> {
+        self.clarity.lock().ok()?.get(key).cloned()
+    }
+
+    /// Measures integrated loudness and the Studio Master Clarity profile
+    /// from one decode of a 60 s window (the middle of the track when its
+    /// length is known). Cached in memory and on disk; a key already
+    /// running or failed this session is skipped. `true` when anything is
+    /// known afterwards.
+    pub async fn analyze_track(
+        &self,
+        key: &str,
+        url: &str,
+        headers: &HashMap<String, String>,
+        duration: Option<Duration>,
+    ) -> bool {
+        if self.cached_loudness(key).is_some() && self.cached_clarity(key).is_some() {
+            return true;
+        }
+        if url.is_empty() || self.disabled() {
+            return false;
+        }
+        if !self
+            .loudness_tried
+            .lock()
+            .is_ok_and(|mut tried| tried.insert(key.to_string()))
+        {
+            return false;
+        }
+        let loudness_disk = Self::disk_path(&self.cache_dir, &format!("loudness|{key}"));
+        let clarity_disk = Self::disk_path(&self.cache_dir, &format!("clarity|{key}"));
+        let mut loudness = tokio::fs::read(&loudness_disk)
+            .await
+            .ok()
+            .and_then(|b| serde_json::from_slice::<LoudnessMeasurement>(&b).ok());
+        let mut clarity = tokio::fs::read(&clarity_disk)
+            .await
+            .ok()
+            .and_then(|b| serde_json::from_slice::<ClarityProfile>(&b).ok())
+            .filter(ClarityProfile::is_valid);
+        if loudness.is_none() || clarity.is_none() {
+            let (start, end) = Self::loudness_window(duration);
+            // Same queue as tempo analysis: one background decode at a time.
+            let _queue_guard = self.queue_lock.lock().await;
+            let pcm = self
+                .decode_pcm(url, headers, start, end, Self::LOUDNESS_RATE, 2, 3)
+                .await;
+            if let Some(pcm) = pcm {
+                if loudness.is_none() {
+                    loudness = loudness_meter::measure(&pcm, Self::LOUDNESS_RATE, 2);
+                    if let Some(json) = loudness.and_then(|m| serde_json::to_vec(&m).ok()) {
+                        let _ = tokio::fs::write(&loudness_disk, json).await;
+                    }
+                }
+                if clarity.is_none() {
+                    clarity = clarity_analysis::analyze(&pcm, Self::LOUDNESS_RATE, 2);
+                    if let Some(json) = clarity.as_ref().and_then(|c| serde_json::to_vec(c).ok()) {
+                        let _ = tokio::fs::write(&clarity_disk, json).await;
+                    }
+                }
+            }
+        }
+        if let Some(m) = loudness {
+            if let Ok(mut map) = self.loudness.lock() {
+                map.insert(key.to_string(), m);
+            }
+            (self.log)(&format!("loudness key={key} lufs={:.1} peak={:.3}", m.lufs, m.peak));
+        }
+        if let Some(ref c) = clarity {
+            (self.log)(&format!(
+                "clarity key={key} slope={:.2} cutoff={:.0} gains={:?} notches={}",
+                c.hi_slope_db_oct,
+                c.cutoff_hz,
+                c.gains_db,
+                c.notches.len()
+            ));
+            if let Ok(mut map) = self.clarity.lock() {
+                map.insert(key.to_string(), c.clone());
+            }
+        }
+        if loudness.is_none() && clarity.is_none() {
+            (self.log)(&format!("track analysis key={key} failed"));
+        }
+        loudness.is_some() || clarity.is_some()
+    }
+
+    /// The whole track when it's short or of unknown length beyond 30 s,
+    /// otherwise 60 s around the middle.
+    fn loudness_window(duration: Option<Duration>) -> (Option<String>, Option<String>) {
+        let window = Self::LOUDNESS_WINDOW_SECS;
+        match duration.map(|d| d.as_secs_f64()).filter(|&d| d > 0.0) {
+            Some(d) if d <= window + 15.0 => (None, None),
+            Some(d) => {
+                let start = d / 2.0 - window / 2.0;
+                (Some(format!("{start:.3}")), Some(format!("{:.3}", start + window)))
+            }
+            None => (Some("30.000".to_string()), Some(format!("{:.3}", 30.0 + window))),
+        }
     }
 
     // ---- disk cache -----------------------------------------------------------
@@ -657,7 +793,7 @@ impl MpvDeckHandle {
         super::playback_service::load_libmpv_once()
     }
 
-    fn create(pcm_path: &str, sample_rate: u32) -> Result<Self, String> {
+    fn create(pcm_path: &str, sample_rate: u32, channels: usize) -> Result<Self, String> {
         let lib = Self::load_library()?;
         unsafe {
             let mpv_create: FnMpvCreate = *lib
@@ -704,7 +840,7 @@ impl MpvDeckHandle {
             set_prop("ao-pcm-waveheader", "no");
             set_prop("untimed", "yes");
             set_prop("audio-samplerate", &sample_rate.to_string());
-            set_prop("audio-channels", "mono");
+            set_prop("audio-channels", if channels == 2 { "stereo" } else { "mono" });
             set_prop("audio-format", "s16");
             set_prop("vid", "no");
             set_prop("replaygain", "no");

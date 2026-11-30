@@ -550,15 +550,6 @@ impl Prefs {
         self.set_string("lw_loudness_mode", stored);
     }
 
-    pub fn headphone_profile(&self) -> String {
-        self.get_string("lw_headphone_profile")
-            .unwrap_or_else(|| "off".to_string())
-    }
-
-    pub fn set_headphone_profile(&self, id: &str) {
-        self.set_string("lw_headphone_profile", id.trim());
-    }
-
     // -- Timed AutoMix -------------------------------------------------------
     pub fn auto_mix_enabled(&self) -> bool {
         self.get_bool("lw_automix_enabled").unwrap_or(false)
@@ -1143,7 +1134,7 @@ impl Prefs {
             .collect()
     }
 
-    // -- Equalizer & Studio Master Clarity -----------------------------------
+    // -- Equalizer -------------------------------------------------------------
     pub fn equalizer_enabled(&self) -> bool {
         self.get_bool("lw_eq_enabled").unwrap_or(false)
     }
@@ -1177,13 +1168,22 @@ impl Prefs {
         self.set_bool("lw_studio_clarity_enabled", v);
     }
 
-    pub fn studio_clarity_preset(&self) -> String {
-        self.get_string("lw_studio_clarity_preset")
-            .unwrap_or_else(|| "reference".to_string())
+    /// Active AutoEq profile as JSON, empty when none.
+    pub fn equalizer_autoeq(&self) -> String {
+        self.get_string("lw_eq_autoeq").unwrap_or_default()
     }
 
-    pub fn set_studio_clarity_preset(&self, v: &str) {
-        self.set_string("lw_studio_clarity_preset", v);
+    pub fn set_equalizer_autoeq(&self, json: &str) {
+        self.set_string("lw_eq_autoeq", json);
+    }
+
+    /// User-saved EQ presets as a JSON array.
+    pub fn equalizer_user_presets(&self) -> String {
+        self.get_string("lw_eq_user_presets").unwrap_or_default()
+    }
+
+    pub fn set_equalizer_user_presets(&self, json: &str) {
+        self.set_string("lw_eq_user_presets", json);
     }
 
     // -- Profile picture & display name (local overrides) --------------------

@@ -8,7 +8,7 @@
 //!   `MixGuard` watchdog and `MixFaultBudget` step-down.
 //! - WASAPI exclusive overlap guard, hardware-to-software volume fallback,
 //!   auto-pause/device-recovery on endpoint disconnect or monitor sleep.
-//! - Full DSP filter chain (10-band EQ + Crystalizer + Headphone + Scaletempo +
+//! - Full DSP filter chain (graphic EQ + Scaletempo +
 //!   `@lwdj` live mix EQ + ReplayGain loudness).
 //! - Queue, shuffle/repeat, speed/pitch, sleep timer, endless radio, session
 //!   persistence, Last.fm scrobbling, YT watch history, and SMTC/MPRIS hooks.
@@ -29,10 +29,14 @@ use serde_json::{Map, Value};
 use tokio::sync::{mpsc, Mutex as AsyncMutex};
 use tokio::task::JoinHandle;
 
-use crate::audio::audio_graph::merge_equalizer_and_headphone;
+use crate::audio::audio_graph::merge_af_chains;
 use crate::audio::automix_analyzer::{AnalysisSide, AutomixAnalyzer, LogHook, MpvSerializer, WantedHook};
+use crate::audio::clarity_analysis::ClarityProfile;
+use crate::audio::eq_dsp::{clarity_lavfi, clarity_live_commands};
+
+/// Turns the real-time clarity analysis (spectrum tap) on or off.
+pub type LiveClarityHook = Arc<dyn Fn(bool) + Send + Sync>;
 use crate::audio::dj_mix_planner::{DjBeatLock, DjEq, DjMixPlan, DjMixPlanner};
-use crate::audio::headphone_profiles::HeadphoneProfiles;
 use crate::audio::loudness::LoudnessMath;
 use crate::audio::mix_guard::{check_mix, DeckReading, MixFaultBudget, MixGuardInput, MixRepair};
 use crate::audio::mix_planner::{is_filter_graph_error, MixPlan, MixPlanner, MixStyle, MixTrackInfo};
@@ -146,9 +150,6 @@ impl PrefsHandle {
     pub fn loudness_mode(&self) -> String {
         self.prefs.loudness_mode()
     }
-    pub fn headphone_profile(&self) -> String {
-        self.prefs.headphone_profile()
-    }
     pub fn auto_mix_enabled(&self) -> bool {
         self.prefs.auto_mix_enabled()
     }
@@ -160,9 +161,6 @@ impl PrefsHandle {
     }
     pub fn equalizer_enabled(&self) -> bool {
         self.prefs.equalizer_enabled()
-    }
-    pub fn studio_clarity_enabled(&self) -> bool {
-        self.prefs.studio_clarity_enabled()
     }
     pub fn recommendation_source(&self) -> String {
         self.prefs.recommendation_source()
@@ -343,6 +341,7 @@ struct RawMpvEventEndFile {
 const MPV_EVENT_NONE: c_int = 0;
 const MPV_EVENT_SHUTDOWN: c_int = 1;
 const MPV_EVENT_LOG_MESSAGE: c_int = 2;
+const MPV_EVENT_START_FILE: c_int = 6;
 const MPV_EVENT_END_FILE: c_int = 7;
 const MPV_EVENT_AUDIO_RECONFIG: c_int = 18;
 const MPV_EVENT_PROPERTY_CHANGE: c_int = 22;
@@ -602,6 +601,9 @@ impl LibmpvDeck {
                 .name(format!("lw-mpv-{}", config.role))
                 .spawn(move || {
                     let ctx_ptr = ctx_addr as *mut c_void;
+                    // Last `pause` value: a queued (gapless) file starts without
+                    // `pause` changing, so `playing` is restored from this.
+                    let mut paused = false;
                     while !stop_clone.load(Ordering::Relaxed) {
                         let ev = mpv_wait_event(ctx_ptr, 0.25);
                         if ev.is_null() {
@@ -613,6 +615,11 @@ impl LibmpvDeck {
                             MPV_EVENT_SHUTDOWN => break,
                             MPV_EVENT_AUDIO_RECONFIG => {
                                 let _ = tx.send(DeckEvent::AudioParams);
+                            }
+                            MPV_EVENT_START_FILE => {
+                                if let Ok(mut st) = state_clone.lock() {
+                                    st.playing = !paused;
+                                }
                             }
                             MPV_EVENT_END_FILE => {
                                 if !ev_ref.data.is_null() {
@@ -672,7 +679,7 @@ impl LibmpvDeck {
                                 let name = CStr::from_ptr(prop.name).to_string_lossy();
                                 match (name.as_ref(), prop.format) {
                                     ("pause", MPV_FORMAT_FLAG) => {
-                                        let paused = *(prop.data as *const c_int) != 0;
+                                        paused = *(prop.data as *const c_int) != 0;
                                         let playing = !paused;
                                         if let Ok(mut st) = state_clone.lock() {
                                             st.playing = playing;
@@ -940,16 +947,42 @@ const ARM_LEAD: Duration = Duration::from_secs(14);
 const DJ_EQ_BANDS: &str =
     "equalizer@lwlo=f=90:t=o:w=2:g=0,equalizer@lwhi=f=6000:t=o:w=2:g=0";
 
+/// How long before the end the next track is handed to mpv for gapless playback.
+const GAPLESS_QUEUE_LEAD: Duration = Duration::from_secs(20);
+/// Closer to the end than this, a queued entry is left alone.
+const GAPLESS_MIN_REQUEUE: Duration = Duration::from_secs(3);
+
+#[derive(Debug, Clone)]
+struct GaplessNext {
+    deck_id: u64,
+    index: usize,
+    track: PlayableTrack,
+    stream: ResolvedStream,
+    gain_db: Option<f64>,
+}
+
+/// mpv's length-prefixed quoting, so commas / `=` in a value can't split
+/// a `loadfile` option list.
+fn mpv_quote(value: &str) -> String {
+    format!("%{}%{}", value.len(), value)
+}
+
+/// Local paths become `file:` URIs, as in [`PlaybackService::open`].
+fn mpv_play_url(raw: &str) -> String {
+    let local = raw.starts_with('/') || raw.contains(":\\");
+    if local && !raw.starts_with("file:") {
+        if let Ok(u) = url::Url::from_file_path(raw) {
+            return u.to_string();
+        }
+    }
+    raw.to_string()
+}
+
 fn ms_epoch_now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
-}
-
-fn crystalizer_strip_regex() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r",?crystalizer=[^,\]]*").expect("valid crystalizer regex"))
 }
 
 fn bracket_strip_regex() -> &'static Regex {
@@ -1034,12 +1067,16 @@ struct PlaybackData {
     last_was_dash: bool,
     eq_filter: String,
     processing_disabled: bool,
-    hp_filter: String,
     current_audio_filter: String,
     current_audio_device: String,
     album_replay_gain_db: HashMap<String, f64>,
+    /// Album mode with measured loudness: one gain per album, set by the
+    /// first measured track of that album.
+    album_measured_gain_db: HashMap<String, f64>,
+    /// Next track already appended to the primary deck's mpv playlist, so
+    /// mpv plays into it with no gap.
+    gapless_next: Option<GaplessNext>,
     dj_eq_broken: bool,
-    eq_extras_dropped: bool,
     on_processing_changed: Option<Arc<dyn Fn() + Send + Sync>>,
 
     // Dual-engine Crossfade & Standby
@@ -1081,6 +1118,8 @@ struct PlaybackData {
     resume_key: String,
 
     af_written: HashMap<u64, String>,
+    /// Real-time clarity estimate for the playing stream: (url, profile).
+    live_clarity: Option<(String, ClarityProfile)>,
     primary_af_changed_at: Option<Instant>,
     last_toggle_time: Option<Instant>,
     user_paused: bool,
@@ -1135,12 +1174,12 @@ impl Default for PlaybackData {
             last_was_dash: false,
             eq_filter: String::new(),
             processing_disabled: false,
-            hp_filter: String::new(),
             current_audio_filter: String::new(),
             current_audio_device: "auto".to_string(),
             album_replay_gain_db: HashMap::new(),
+            album_measured_gain_db: HashMap::new(),
+            gapless_next: None,
             dj_eq_broken: false,
-            eq_extras_dropped: false,
             on_processing_changed: None,
             standby_armed: false,
             standby_ready: false,
@@ -1176,6 +1215,7 @@ impl Default for PlaybackData {
             resume_at: None,
             resume_key: String::new(),
             af_written: HashMap::new(),
+            live_clarity: None,
             primary_af_changed_at: None,
             last_toggle_time: None,
             user_paused: false,
@@ -1198,6 +1238,7 @@ pub struct PlaybackService {
     mpv_lock: Arc<AsyncMutex<()>>,
     prefetch_lock: Arc<AsyncMutex<()>>,
     analyzer: OnceLock<Arc<AutomixAnalyzer>>,
+    live_clarity_hook: OnceLock<LiveClarityHook>,
     snapshot_listeners: Mutex<Vec<SnapshotListenerFn>>,
     smtc: Mutex<Option<Arc<SmtcService>>>,
     mpris: Mutex<Option<Arc<MprisService>>>,
@@ -1269,6 +1310,7 @@ impl PlaybackService {
             mpv_lock: Arc::new(AsyncMutex::new(())),
             prefetch_lock: Arc::new(AsyncMutex::new(())),
             analyzer: OnceLock::new(),
+            live_clarity_hook: OnceLock::new(),
             snapshot_listeners: Mutex::new(Vec::new()),
             smtc: Mutex::new(None),
             mpris: Mutex::new(None),
@@ -1415,10 +1457,6 @@ impl PlaybackService {
         }
     }
 
-    fn headphone_active(&self) -> bool {
-        HeadphoneProfiles::by_id(Some(&self.prefs.headphone_profile())).id != "off"
-    }
-
     /// True while bit-perfect / WASAPI exclusive must stay off.
     pub fn processing_blocks_exclusive(&self) -> bool {
         if self.prefs.crossfade_enabled() || self.prefs.auto_mix_enabled() {
@@ -1427,10 +1465,7 @@ impl PlaybackService {
         if self.prefs.loudness_mode() != "off" {
             return true;
         }
-        if self.headphone_active() {
-            return true;
-        }
-        if self.prefs.equalizer_enabled() || self.prefs.studio_clarity_enabled() {
+        if self.prefs.equalizer_enabled() {
             return true;
         }
         let snap = self.snapshot();
@@ -1660,6 +1695,7 @@ impl PlaybackService {
                             this.tick_scrobble(v);
                             this.maybe_prefetch_from_position(v);
                             this.update_crossfade_schedule(v);
+                            this.maybe_queue_gapless(v);
                             this.update_snapshot(|s| {
                                 s.position_ms = v.as_millis() as u64;
                             });
@@ -1878,7 +1914,17 @@ impl PlaybackService {
         }
     }
 
-    pub async fn apply_audio_prefs(&self) {
+    pub async fn apply_audio_prefs(self: &Arc<Self>) {
+        let (current, standby, duration) = {
+            let d = self.data.lock().expect("playback lock poisoned");
+            (d.snapshot.stream.clone(), d.standby_stream.clone(), d.snapshot.duration())
+        };
+        if let Some(s) = current {
+            self.request_loudness(&s, Some(duration));
+        }
+        if let Some(s) = standby {
+            self.request_loudness(&s, None);
+        }
         self.rebuild_processing_filter();
         if !self.data.lock().is_ok_and(|d| d.exclusive_applied) {
             let album = self
@@ -2998,6 +3044,7 @@ impl PlaybackService {
     }
 
     fn on_filter_graph_error(self: &Arc<Self>, text: &str) {
+        let clarity_on = self.clarity_on();
         let action_needed = {
             let mut d = self.data.lock().expect("playback lock poisoned");
             if !d.filter_error_logged {
@@ -3005,12 +3052,7 @@ impl PlaybackService {
                 let clipped: String = text.chars().take(120).collect();
                 self.crumb(&format!("filter rejected (not a stream error): {clipped}"));
             }
-            let user_chain = merge_equalizer_and_headphone(&d.eq_filter, &d.hp_filter);
-            if !d.eq_extras_dropped && user_chain.contains("crystalizer") {
-                d.eq_extras_dropped = true;
-                self.crumb("eq extras rejected -> dropped, reopening");
-                true
-            } else if !d.processing_disabled && !user_chain.is_empty() {
+            if !d.processing_disabled && (!d.eq_filter.is_empty() || clarity_on) {
                 d.processing_disabled = true;
                 self.crumb("processing filter rejected -> disabled, reopening");
                 true
@@ -3153,12 +3195,27 @@ impl PlaybackService {
     }
 
     fn write_af(&self, player: &Arc<dyn MpvDeck>, af: &str) {
-        let already = {
+        let written = {
             let d = self.data.lock().expect("playback lock poisoned");
-            d.af_written.get(&player.id()).map(String::as_str) == Some(af)
+            d.af_written.get(&player.id()).cloned()
         };
-        if already {
+        if written.as_deref() == Some(af) {
             return;
+        }
+        // Same clarity graph, new values: change them in place (no rebuild,
+        // no dropout). Falls through to a full write if any command fails.
+        if let Some(cmds) = written.as_deref().and_then(|w| clarity_live_commands(w, af)) {
+            let label = if af.contains("@lwdj:") { "lwdj" } else { "lwcl" };
+            let ok = cmds.iter().all(|(target, key, value)| {
+                player
+                    .command(&["af-command", label, key, value, target])
+                    .is_ok()
+            });
+            if ok {
+                let mut d = self.data.lock().expect("playback lock poisoned");
+                d.af_written.insert(player.id(), af.to_string());
+                return;
+            }
         }
         if player.set_property("af", af).is_ok() {
             let mut d = self.data.lock().expect("playback lock poisoned");
@@ -3888,37 +3945,139 @@ impl PlaybackService {
     }
 
     fn rebuild_processing_filter(&self) {
-        let hp = HeadphoneProfiles::by_id(Some(&self.prefs.headphone_profile()))
-            .lavfi_filter()
-            .to_string();
         let timed_mix = self.timed_mix_enabled();
         let mut d = self.data.lock().expect("playback lock poisoned");
-        d.hp_filter = hp.clone();
-        let mut eq = d.eq_filter.clone();
-        if d.eq_extras_dropped {
-            eq = crystalizer_strip_regex().replace_all(&eq, "").into_owned();
-            if eq.ends_with("lavfi=[]") {
-                eq.clear();
-            }
-        }
         let chain = if d.processing_disabled {
             String::new()
         } else {
-            merge_equalizer_and_headphone(&eq, &hp)
+            d.eq_filter.clone()
         };
-        if !timed_mix || d.dj_eq_broken {
-            d.current_audio_filter = chain;
-            return;
+        d.current_audio_filter = Self::with_dj(&chain, timed_mix && !d.dj_eq_broken);
+    }
+
+    /// `chain` with the AutoMix DJ EQ stage merged in when `dj` is set.
+    fn with_dj(chain: &str, dj: bool) -> String {
+        if !dj {
+            return chain.to_string();
         }
-        let merged = merge_equalizer_and_headphone(&chain, &format!("lavfi=[{DJ_EQ_BANDS}]"));
-        d.current_audio_filter = merged.replacen("format=floatp,lavfi=[", "format=floatp,@lwdj:lavfi=[", 1);
+        let merged = merge_af_chains(chain, &format!("lavfi=[{DJ_EQ_BANDS}]"));
+        merged.replacen("format=floatp,lavfi=[", "format=floatp,@lwdj:lavfi=[", 1)
+    }
+
+    fn clarity_on(&self) -> bool {
+        self.prefs.raw_prefs().studio_clarity_enabled()
+    }
+
+    /// Studio Master Clarity chain for the stream on `deck_id` while it's on
+    /// and the EQ is idle. The profile is the track's full analysis, else
+    /// the real-time estimate, else flat; all three build the same filter
+    /// graph, so moving between them is a live update, not a rebuild.
+    fn clarity_chain(&self, d: &PlaybackData, deck_id: u64) -> Option<String> {
+        if d.processing_disabled || !d.eq_filter.is_empty() || !self.clarity_on() {
+            return None;
+        }
+        let profile = self
+            .deck_stream(d, deck_id)
+            .and_then(|s| {
+                let analysed = self
+                    .analyzer
+                    .get()
+                    .and_then(|a| a.cached_clarity(&Self::loudness_key(s)));
+                analysed.or_else(|| {
+                    d.live_clarity
+                        .as_ref()
+                        .filter(|(url, _)| *url == s.url)
+                        .map(|(_, p)| p.clone())
+                })
+            })
+            .unwrap_or_else(ClarityProfile::flat);
+        Some(format!("format=floatp,lavfi=[{}]", clarity_lavfi(&profile)))
+    }
+
+    fn deck_stream<'a>(&self, d: &'a PlaybackData, deck_id: u64) -> Option<&'a ResolvedStream> {
+        if d.player.as_ref().is_some_and(|p| p.id() == deck_id) {
+            d.snapshot.stream.as_ref()
+        } else if d.standby_player.as_ref().is_some_and(|p| p.id() == deck_id) {
+            d.standby_stream.as_ref()
+        } else {
+            None
+        }
+    }
+
+    pub fn set_live_clarity_hook(&self, hook: LiveClarityHook) {
+        let _ = self.live_clarity_hook.set(hook);
+    }
+
+    /// Real-time clarity estimate from the spectrum tap for the stream at
+    /// `url`. Ignored once that stream's full analysis is in.
+    pub fn on_live_clarity(&self, url: &str, profile: ClarityProfile) {
+        let player = {
+            let mut d = self.data.lock().expect("playback lock poisoned");
+            let Some(stream) = d.snapshot.stream.as_ref().filter(|s| s.url == url) else {
+                return;
+            };
+            let key = Self::loudness_key(stream);
+            if d.exclusive_applied
+                || self
+                    .analyzer
+                    .get()
+                    .is_some_and(|a| a.cached_clarity(&key).is_some())
+            {
+                return;
+            }
+            d.live_clarity = Some((url.to_string(), profile));
+            d.player.clone()
+        };
+        if let Some(p) = player {
+            self.apply_rate_and_pitch_to(&p);
+        }
+    }
+
+    /// Live analysis is needed while clarity would play on the current
+    /// stream and its full analysis isn't in yet.
+    fn sync_live_clarity(&self) {
+        let Some(hook) = self.live_clarity_hook.get() else {
+            return;
+        };
+        let wanted = self.clarity_on()
+            && self.data.lock().is_ok_and(|d| {
+                !d.exclusive_applied
+                    && !d.processing_disabled
+                    && d.eq_filter.is_empty()
+                    && d.snapshot.stream.as_ref().is_some_and(|s| {
+                        !self
+                            .analyzer
+                            .get()
+                            .is_some_and(|a| a.cached_clarity(&Self::loudness_key(s)).is_some())
+                    })
+            });
+        hook(wanted);
+    }
+
+    /// The `af` for one deck: its clarity chain when that applies,
+    /// otherwise the shared EQ / DJ chain; pitch handling on top.
+    fn deck_af(&self, d: &PlaybackData, deck_id: u64) -> String {
+        match self.clarity_chain(d, deck_id) {
+            Some(chain) => {
+                let chain = if self.timed_mix_enabled() && !d.dj_eq_broken {
+                    Self::with_dj(&chain, true)
+                } else {
+                    chain.replacen("format=floatp,lavfi=[", "format=floatp,@lwcl:lavfi=[", 1)
+                };
+                Self::with_tempo(d, chain)
+            }
+            None => Self::playback_af_from(d),
+        }
     }
 
     fn playback_af_from(d: &PlaybackData) -> String {
-        let base = &d.current_audio_filter;
+        Self::with_tempo(d, d.current_audio_filter.clone())
+    }
+
+    fn with_tempo(d: &PlaybackData, base: String) -> String {
         let pitch = d.snapshot.pitch.clamp(0.5, 1.5);
         if (pitch - 1.0).abs() <= 0.005 {
-            return base.clone();
+            return base;
         }
         let rate = if d.snapshot.speed <= 0.0 {
             1.0
@@ -3955,6 +4114,7 @@ impl PlaybackService {
     }
 
     fn apply_rate_and_pitch_to(&self, player: &Arc<dyn MpvDeck>) {
+        self.sync_live_clarity();
         let (rate, pitch, exclusive, af) = {
             let d = self.data.lock().expect("playback lock poisoned");
             let r = if d.snapshot.speed <= 0.0 {
@@ -3966,7 +4126,7 @@ impl PlaybackService {
             let af = if d.exclusive_applied {
                 String::new()
             } else {
-                Self::playback_af_from(&d)
+                self.deck_af(&d, player.id())
             };
             (r, p, d.exclusive_applied, af)
         };
@@ -4014,7 +4174,17 @@ impl PlaybackService {
             let _ = player.set_property("replaygain-fallback", "0");
             return;
         }
-        let fallback = self.loudness_fallback_db(album);
+        let stream_key = self.data.lock().ok().and_then(|d| {
+            let id = player.id();
+            if d.player.as_ref().is_some_and(|p| p.id() == id) {
+                d.snapshot.stream.as_ref().map(Self::loudness_key)
+            } else if d.standby_player.as_ref().is_some_and(|p| p.id() == id) {
+                d.standby_stream.as_ref().map(Self::loudness_key)
+            } else {
+                None
+            }
+        });
+        let fallback = self.loudness_fallback_db(album, stream_key.as_deref());
         let _ = player.set_property("replaygain", mode);
         let _ = player.set_property(
             "replaygain-preamp",
@@ -4024,7 +4194,59 @@ impl PlaybackService {
         let _ = player.set_property("replaygain-fallback", &format!("{fallback:.2}"));
     }
 
-    fn loudness_fallback_db(&self, album: &str) -> f64 {
+    /// Loudness key for a stream: the same source shares one measurement.
+    fn loudness_key(s: &ResolvedStream) -> String {
+        AutomixAnalyzer::source_id(if s.cache_key.is_empty() { &s.url } else { &s.cache_key })
+    }
+
+    /// Measures `stream` in the background (unless already known) and
+    /// re-applies the gain to the decks once the result is in.
+    fn request_loudness(self: &Arc<Self>, stream: &ResolvedStream, duration: Option<Duration>) {
+        let loudness_on = LoudnessMath::normalize_mode(Some(&self.prefs.loudness_mode())) != "off";
+        if !(loudness_on || self.clarity_on())
+            || self.data.lock().is_ok_and(|d| d.exclusive_applied)
+        {
+            return;
+        }
+        let analyzer = Arc::clone(self.analyzer());
+        let key = Self::loudness_key(stream);
+        if analyzer.cached_loudness(&key).is_some() && analyzer.cached_clarity(&key).is_some() {
+            return;
+        }
+        let (url, headers) = (stream.url.clone(), stream.request_headers.clone());
+        let this = Arc::clone(self);
+        tokio::spawn(async move {
+            if analyzer.analyze_track(&key, &url, &headers, duration).await {
+                let album = this.snapshot().current.map(|c| c.album).unwrap_or_default();
+                this.apply_loudness(&album);
+                // Picks up the track's clarity chain on whichever deck has it.
+                if !this.data.lock().is_ok_and(|d| d.exclusive_applied) {
+                    this.apply_rate_and_pitch();
+                }
+            }
+        });
+    }
+
+    /// Gain for streams without ReplayGain tags (mpv's
+    /// `replaygain-fallback`). Uses the measured loudness when it's in,
+    /// otherwise a shared album tag gain or the fixed fallback.
+    fn loudness_fallback_db(&self, album: &str, stream_key: Option<&str>) -> f64 {
+        let measured = stream_key
+            .and_then(|k| self.analyzer.get().and_then(|a| a.cached_loudness(k)));
+        if let Some(m) = measured {
+            let own = LoudnessMath::measured_gain_db(m.lufs, m.peak);
+            let album_key = album.trim().to_lowercase();
+            if self.prefs.loudness_mode() != "album" || album_key.is_empty() {
+                return own;
+            }
+            let album_gain = self.data.lock().ok().map(|mut d| {
+                *d.album_measured_gain_db
+                    .entry(album_key)
+                    .or_insert_with(|| LoudnessMath::target_gain_db(m.lufs))
+            });
+            // One gain for the whole album, but never past this track's peak.
+            return album_gain.map_or(own, |g| g.min(LoudnessMath::peak_ceiling_db(m.peak)));
+        }
         if self.prefs.loudness_mode() != "album" {
             return LoudnessMath::FALLBACK_DB;
         }
@@ -4999,18 +5221,22 @@ impl PlaybackService {
         if self.data.lock().is_ok_and(|d| d.unavailable.contains(&qk)) {
             return;
         }
-        if self.local_stream(&track).is_some() {
+        let duration = Some(track.duration()).filter(|d| !d.is_zero());
+        if let Some(local) = self.local_stream(&track) {
+            self.request_loudness(&local, duration);
             self.prefetch_artwork(&track);
             return;
         }
         let cache_key = self.play_cache_key(&track, false);
-        let hit = self
+        let cached = self
             .data
             .lock()
             .ok()
-            .and_then(|mut d| d.play_cache.get(&cache_key))
-            .is_some();
-        if hit {
+            .and_then(|mut d| d.play_cache.get(&cache_key));
+        if let Some(ref s) = cached {
+            self.request_loudness(s, duration);
+        }
+        if cached.is_some() {
             self.prefetch_artwork(&track);
             if !track.video_id.is_empty() {
                 self.tube.prefetch_next_track(&track.video_id);
@@ -5032,6 +5258,7 @@ impl PlaybackService {
             stream.is_some()
         ));
         if let Some(ref s) = stream {
+            self.request_loudness(s, duration);
             if !s.artwork_url.is_empty()
                 && !( !track.album.trim().is_empty()
                     && !s.album_title.trim().is_empty()
@@ -5191,6 +5418,7 @@ impl PlaybackService {
             d.snapshot.bitrate_kbps = stream.bitrate_kbps;
             d.snapshot.is_buffering = true;
             d.snapshot.error = None;
+            d.gapless_next = None;
         }
         self.emit_snapshot(self.snapshot());
 
@@ -5325,6 +5553,8 @@ impl PlaybackService {
                 self.apply_loudness_to(Some(&p), &track.album);
                 self.apply_rate_and_pitch_to(&p);
                 self.capture_album_gain(track);
+                let duration = Some(track.duration()).filter(|d| !d.is_zero());
+                self.request_loudness(stream, duration);
             }
         }
     }
@@ -5595,6 +5825,233 @@ impl PlaybackService {
         true
     }
 
+    /// Appends the next track to the primary deck's mpv playlist in the last
+    /// [`GAPLESS_QUEUE_LEAD`] of the current one, so mpv decodes straight
+    /// into it with the audio output left open (sample-accurate, no gap).
+    /// Only when the next stream is already resolved and no crossfade /
+    /// AutoMix overlap is planned. Re-queues if the queue or the next
+    /// track's loudness gain changes while there is still time.
+    fn maybe_queue_gapless(self: &Arc<Self>, position: Duration) {
+        if self.overlap_enabled() {
+            return;
+        }
+        let (player, next_index, next, remaining, queued) = {
+            let d = self.data.lock().expect("playback lock poisoned");
+            let duration = d.snapshot.duration();
+            if d.resolving
+                || d.crossfading
+                || d.exclusive_applied
+                || d.snapshot.error.is_some()
+                || duration.is_zero()
+                || d.snapshot.repeat_mode == RepeatMode::One
+            {
+                return;
+            }
+            let remaining = duration.saturating_sub(position);
+            if remaining > GAPLESS_QUEUE_LEAD {
+                return;
+            }
+            let Some(player) = d.player.clone() else {
+                return;
+            };
+            let Some(ni) = Self::next_index_from(&d, false) else {
+                return;
+            };
+            let Some(next) = d.snapshot.queue.get(ni).cloned() else {
+                return;
+            };
+            (player, ni, next, remaining, d.gapless_next.clone())
+        };
+        let Some(stream) = self.next_stream_for(&next) else {
+            return;
+        };
+        let gain = self.gapless_gain_db(&next, &stream);
+
+        if let Some(q) = queued {
+            let still_queued = q.deck_id == player.id()
+                && player
+                    .get_property("playlist-count")
+                    .and_then(|c| c.trim().parse::<i64>().ok())
+                    .is_some_and(|c| c >= 2);
+            let same_gain = match (q.gain_db, gain) {
+                (Some(a), Some(b)) => (a - b).abs() < 0.1,
+                (None, None) => true,
+                _ => false,
+            };
+            if still_queued
+                && q.index == next_index
+                && q.track.queue_key() == next.queue_key()
+                && q.stream.url == stream.url
+                && same_gain
+            {
+                return;
+            }
+            // Swapping the entry right at the boundary could cut the new file.
+            if still_queued && remaining < GAPLESS_MIN_REQUEUE {
+                return;
+            }
+        }
+
+        // Only one mpv command sequence at a time; an open in flight wins.
+        let Ok(_guard) = self.mpv_lock.try_lock() else {
+            return;
+        };
+        let headers: String = stream
+            .request_headers
+            .iter()
+            .map(|(k, v)| format!("{k}: {v}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        // File-local options switch exactly when mpv reaches this entry.
+        let mut options = vec![
+            "start=none".to_string(),
+            format!("http-header-fields={}", mpv_quote(&headers)),
+        ];
+        if let Some(g) = gain {
+            options.push(format!("replaygain-fallback={g:.2}"));
+        }
+        let url = mpv_play_url(&stream.url);
+        // Leaves only the playing file, then queues the next one after it.
+        let _ = player.command(&["playlist-clear"]);
+        match player.command(&["loadfile", &url, "append", &options.join(",")]) {
+            Ok(()) => {
+                self.crumb(&format!(
+                    "gapless queued key={} remaining_ms={} gain={}",
+                    next.queue_key(),
+                    remaining.as_millis(),
+                    gain.map_or("none".to_string(), |g| format!("{g:.2}"))
+                ));
+                if let Ok(mut d) = self.data.lock() {
+                    d.gapless_next = Some(GaplessNext {
+                        deck_id: player.id(),
+                        index: next_index,
+                        track: next,
+                        stream,
+                        gain_db: gain,
+                    });
+                }
+            }
+            Err(e) => {
+                self.crumb(&format!("gapless queue failed: {e}"));
+                if let Ok(mut d) = self.data.lock() {
+                    d.gapless_next = None;
+                }
+            }
+        }
+    }
+
+    /// The `replaygain-fallback` the queued track should start with.
+    fn gapless_gain_db(&self, track: &PlayableTrack, stream: &ResolvedStream) -> Option<f64> {
+        if LoudnessMath::normalize_mode(Some(&self.prefs.loudness_mode())) == "off" {
+            return None;
+        }
+        Some(self.loudness_fallback_db(&track.album, Some(&Self::loudness_key(stream))))
+    }
+
+    /// At end of file: if mpv is already playing the queued next track,
+    /// switch the app's state over to it without reloading anything.
+    /// `false` when nothing valid is queued (the caller opens normally).
+    fn advance_gapless(self: &Arc<Self>) -> bool {
+        let (q, player) = {
+            let mut d = self.data.lock().expect("playback lock poisoned");
+            let queued = d.gapless_next.take();
+            let Some(player) = d.player.clone() else {
+                return false;
+            };
+            let Some(q) = queued else {
+                return false;
+            };
+            // The queue may have changed after the entry was appended.
+            let still_next = q.deck_id == player.id()
+                && Self::next_index_from(&d, false) == Some(q.index)
+                && d.snapshot
+                    .queue
+                    .get(q.index)
+                    .is_some_and(|t| t.queue_key() == q.track.queue_key());
+            if !still_next {
+                return false;
+            }
+            (q, player)
+        };
+        // A normal open since queueing would have replaced mpv's playlist.
+        let entries = player
+            .get_property("playlist-count")
+            .and_then(|c| c.trim().parse::<i64>().ok())
+            .unwrap_or(0);
+        if entries < 2 {
+            return false;
+        }
+
+        let key = q.track.queue_key();
+        // on_track_completed already flushed the finished track's scrobble.
+        self.crumb(&format!("gapless advance key={key}"));
+
+        let mut track = {
+            let d = self.data.lock().expect("playback lock poisoned");
+            d.snapshot.queue.get(q.index).cloned().unwrap_or_else(|| q.track.clone())
+        };
+        let album_disagrees = !track.album.trim().is_empty()
+            && !q.stream.album_title.trim().is_empty()
+            && !Self::same_album(&track.album, &q.stream.album_title);
+        if !album_disagrees && !q.stream.artwork_url.is_empty() {
+            track.artwork_url = q.stream.artwork_url.clone();
+            if track.album.is_empty() {
+                track.album = q.stream.album_title.clone();
+            }
+        }
+
+        let generation = {
+            let mut d = self.data.lock().expect("playback lock poisoned");
+            d.resolve_generation += 1;
+            d.active_queue_key = key.clone();
+            d.audio_clock_key = key.clone();
+            d.audio_clock_start = Some(Instant::now());
+            d.audio_open_done_at = Some(Instant::now());
+            d.playback_attempt = 0;
+            d.last_was_dash = q.stream.mime_type.contains("dash");
+            if let Some(slot) = d.snapshot.queue.get_mut(q.index) {
+                *slot = track.clone();
+            }
+            d.snapshot.current_index = q.index as i32;
+            d.snapshot.current = Some(track.clone());
+            d.snapshot.stream = Some(q.stream.clone());
+            d.snapshot.bitrate_kbps = q.stream.bitrate_kbps;
+            d.snapshot.is_playing = true;
+            d.snapshot.is_buffering = false;
+            d.snapshot.position_ms = 0;
+            d.snapshot.duration_ms = track.duration_ms.max(0) as u64;
+            d.snapshot.error = None;
+            d.resolve_generation
+        };
+
+        // The file-local gain is live; set the deck-wide value too so later
+        // property writes start from the right number.
+        self.apply_loudness_to(Some(&player), &track.album);
+        // The new file's own clarity chain; filters run before the AO
+        // buffer, so the change lands on its first decoded frames.
+        self.apply_rate_and_pitch_to(&player);
+        self.emit_snapshot(self.snapshot());
+        self.begin_scrobble_window(&track);
+        self.refresh_ao_format();
+        self.request_loudness(&q.stream, Some(track.duration()).filter(|d| !d.is_zero()));
+        if !OfficialArtworkService::is_official_artwork(&track.artwork_url) {
+            self.resolve_official_artwork_in_background(track.clone(), key.clone(), generation);
+        }
+        // Album ReplayGain tags are only readable once mpv has loaded the file.
+        let this = Arc::clone(self);
+        let tag_track = track.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            if this.data.lock().is_ok_and(|d| d.active_queue_key == tag_track.queue_key()) {
+                this.capture_album_gain(&tag_track);
+            }
+        });
+        self.prefetch_neighbors(true);
+        self.maybe_refill_radio();
+        self.schedule_persist();
+        true
+    }
+
     fn on_track_completed(self: &Arc<Self>) {
         let (user_paused, crossfading) = {
             let d = self.data.lock().expect("playback lock poisoned");
@@ -5666,6 +6123,10 @@ impl PlaybackService {
             tokio::spawn(async move {
                 this.on_player_error(false).await;
             });
+            return;
+        }
+
+        if self.advance_gapless() {
             return;
         }
 
@@ -6629,6 +7090,73 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn gapless_queues_next_track_and_takes_over_without_reloading() {
+        let (svc, factory, dir) = test_service();
+        svc.prefs.raw_prefs().set_crossfade(false, None);
+        svc.prefs.raw_prefs().set_auto_mix_enabled(false);
+        svc.prefs.raw_prefs().set_loudness_mode("off");
+        let file1 = dir.join("gap1.flac");
+        let file2 = dir.join("gap2.flac");
+        std::fs::write(&file1, b"fLaCmock").unwrap();
+        std::fs::write(&file2, b"fLaCmock").unwrap();
+        let mut t1 = PlayableTrack::new("Gap One", "Artist");
+        t1.playback_url = file1.to_string_lossy().into_owned();
+        let mut t2 = PlayableTrack::new("Gap Two", "Artist");
+        t2.playback_url = file2.to_string_lossy().into_owned();
+        svc.play_queue(vec![t1, t2], 0, "Gapless Test", false, false)
+            .await;
+        let deck = factory.decks.lock().unwrap().last().cloned().unwrap();
+        {
+            let mut d = svc.data.lock().unwrap();
+            d.resolving = false;
+            d.snapshot.duration_ms = 180_000;
+        }
+
+        // Too early: nothing queued.
+        svc.maybe_queue_gapless(Duration::from_secs(60));
+        assert!(svc.data.lock().unwrap().gapless_next.is_none());
+
+        svc.maybe_queue_gapless(Duration::from_secs(170));
+        let appended = deck.inner.lock().unwrap().commands.iter().any(|c| {
+            c.first().map(String::as_str) == Some("loadfile")
+                && c.get(2).map(String::as_str) == Some("append")
+                && c.get(3).is_some_and(|o| o.contains("start=none"))
+        });
+        assert!(appended, "next track appended to mpv's playlist");
+        assert!(svc.data.lock().unwrap().gapless_next.is_some());
+
+        // mpv has rolled into the queued file.
+        deck.inner
+            .lock()
+            .unwrap()
+            .props
+            .insert("playlist-count".into(), "2".into());
+        let opens_before = deck.inner.lock().unwrap().opened_urls.len();
+        assert!(svc.advance_gapless());
+        let snap = svc.snapshot();
+        assert_eq!(snap.current_index, 1);
+        assert_eq!(snap.current.as_ref().map(|t| t.title.as_str()), Some("Gap Two"));
+        assert!(snap.is_playing);
+        assert_eq!(deck.inner.lock().unwrap().opened_urls.len(), opens_before, "no reload");
+        assert!(svc.data.lock().unwrap().gapless_next.is_none());
+
+        // Nothing queued any more: the normal open path takes over.
+        assert!(!svc.advance_gapless());
+
+        svc.dispose_player().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mpv_option_quoting_and_local_urls() {
+        assert_eq!(mpv_quote("a: 1,b: 2"), "%9%a: 1,b: 2");
+        assert_eq!(mpv_quote(""), "%0%");
+        assert_eq!(mpv_play_url("https://x/y.m4a?a=1"), "https://x/y.m4a?a=1");
+        assert!(mpv_play_url(&std::env::temp_dir().join("a b.flac").to_string_lossy())
+            .starts_with("file:"));
+    }
+
+    #[tokio::test]
     async fn plays_local_queue_persists_and_restores_session() {
         let (svc, factory, dir) = test_service();
         let file1 = dir.join("song1.flac");
@@ -6709,30 +7237,23 @@ mod tests {
         svc.prefs.raw_prefs().set_equalizer_enabled(true);
         assert!(svc.processing_blocks_exclusive());
 
-        svc.set_audio_filter("format=floatp,lavfi=[crystalizer=i=1.5,equalizer=f=100:g=3]".into())
+        svc.set_audio_filter("format=floatp,lavfi=[equalizer=f=100:g=3]".into())
             .await;
         tokio::time::sleep(Duration::from_millis(80)).await;
         {
             let d = svc.data.lock().unwrap();
-            assert!(d.current_audio_filter.contains("crystalizer"));
+            assert!(d.current_audio_filter.contains("equalizer=f=100"));
             assert!(d.current_audio_filter.contains("@lwdj"));
         }
 
-        // First rejection drops crystalizer
-        svc.on_filter_graph_error("avfiltergraph: crystalizer missing");
-        {
-            let d = svc.data.lock().unwrap();
-            assert!(d.eq_extras_dropped);
-            assert!(!d.processing_disabled);
-        }
-        // Second rejection disables user chain while keeping @lwdj
+        // First rejection disables user chain while keeping @lwdj
         svc.on_filter_graph_error("avfiltergraph: equalizer failed");
         {
             let d = svc.data.lock().unwrap();
             assert!(d.processing_disabled);
             assert!(d.current_audio_filter.contains("@lwdj"));
         }
-        // Third rejection disables @lwdj
+        // Second rejection disables @lwdj
         svc.on_filter_graph_error("avfiltergraph: lwdj failed");
         {
             let d = svc.data.lock().unwrap();
