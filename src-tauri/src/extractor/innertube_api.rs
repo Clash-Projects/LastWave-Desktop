@@ -51,6 +51,28 @@ use super::yt_auth_store::YtAuthStore;
 pub const MUSIC_API: &str = "https://music.youtube.com/youtubei/v1";
 pub const YOUTUBE_API: &str = "https://www.youtube.com/youtubei/v1";
 pub const MUSIC_ORIGIN: &str = "https://music.youtube.com";
+
+/// Google's short-lived session cookies: adopted on rotation even when the
+/// saved jar doesn't have them yet.
+const ROTATION_COOKIE_NAMES: [&str; 5] = [
+    "__Secure-1PSIDTS",
+    "__Secure-3PSIDTS",
+    "__Secure-1PSIDCC",
+    "__Secure-3PSIDCC",
+    "SIDCC",
+];
+
+/// The rotation token in a `RotateCookiesPage` response.
+fn rotate_cookies_token(html: &str) -> Option<String> {
+    static CALL_ARG: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"\(\s*'(\d{6,})'\s*,").unwrap());
+    static QUOTED: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r#""(\d{10,})""#).unwrap());
+    CALL_ARG
+        .captures(html)
+        .or_else(|| QUOTED.captures(html))
+        .map(|c| c[1].to_string())
+}
 pub const YOUTUBE_ORIGIN: &str = "https://www.youtube.com";
 pub const WEB_USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0";
@@ -1062,6 +1084,8 @@ pub struct InnerTubeMusicApi {
     connection: RwLock<YtConnection>,
     persisted_cookies: RwLock<String>,
     rotation_lock: AsyncMutex<()>,
+    /// One `rotate_session_cookies` at a time.
+    rotate_lock: AsyncMutex<()>,
     on_cookies_rotated: RwLock<Option<CookieRotationCallback>>,
     auth_stale: AtomicBool,
     auth_retries: AtomicU32,
@@ -1104,6 +1128,7 @@ impl InnerTubeMusicApi {
             connection: RwLock::new(YtConnection::default()),
             persisted_cookies: RwLock::new(String::new()),
             rotation_lock: AsyncMutex::new(()),
+            rotate_lock: AsyncMutex::new(()),
             on_cookies_rotated: RwLock::new(None),
             auth_stale: AtomicBool::new(false),
             auth_retries: AtomicU32::new(0),
@@ -1347,8 +1372,11 @@ impl InnerTubeMusicApi {
     // Cookie Normalization & Set-Cookie Rotation
 
     /// Merges `Set-Cookie` header lines into a `Cookie` header `jar`.
-    /// Only updates keys already present in `jar`, scoped to youtube.com/google.com,
-    /// ignoring deletions (`Max-Age <= 0`, expired, empty/`EXPIRED`/`deleted`).
+    /// Updates keys already in `jar` and adopts Google's short-lived rotation
+    /// cookies (`__Secure-*PSIDTS`, `__Secure-*PSIDCC`, `SIDCC`); tracking
+    /// cookies are ignored. Scoped to youtube.com/google.com, ignoring
+    /// deletions (`Max-Age <= 0`, expired, empty/`EXPIRED`/`deleted`) so a
+    /// rotation can never shrink the session.
     pub fn merge_rotated_cookies(
         jar: &str,
         set_cookies: &[String],
@@ -1393,9 +1421,10 @@ impl InnerTubeMusicApi {
             }
             let name = first[..eq].trim();
             let value = first[eq + 1..].trim();
-            let Some(&idx) = index_by_name.get(name) else {
+            let idx = index_by_name.get(name).copied();
+            if idx.is_none() && !ROTATION_COOKIE_NAMES.contains(&name) {
                 continue;
-            };
+            }
             if value.is_empty() || value == "EXPIRED" || value == "deleted" {
                 continue;
             }
@@ -1436,9 +1465,18 @@ impl InnerTubeMusicApi {
             if !scoped {
                 continue;
             }
-            if pairs[idx].1 != value {
-                pairs[idx].1 = value.to_string();
-                changed = true;
+            match idx {
+                Some(i) => {
+                    if pairs[i].1 != value {
+                        pairs[i].1 = value.to_string();
+                        changed = true;
+                    }
+                }
+                None => {
+                    index_by_name.insert(name.to_string(), pairs.len());
+                    pairs.push((name.to_string(), value.to_string()));
+                    changed = true;
+                }
             }
         }
 
@@ -1454,12 +1492,23 @@ impl InnerTubeMusicApi {
         )
     }
 
+    /// Absorbs `Set-Cookie`s from an InnerTube reply to a request that
+    /// carried the current jar.
     async fn absorb_rotated_cookies(
         &self,
         sent_cookie: Option<&str>,
         set_cookies: &[String],
         host: &str,
     ) {
+        if sent_cookie.is_none() || sent_cookie != Some(self.connection().cookies.as_str()) {
+            return;
+        }
+        self.apply_rotated_set_cookies(set_cookies, host).await;
+    }
+
+    /// Merges `set_cookies` into the live jar and persists the result
+    /// (secure store, auth store, rotation callback).
+    async fn apply_rotated_set_cookies(&self, set_cookies: &[String], host: &str) {
         if set_cookies.is_empty() {
             return;
         }
@@ -1473,9 +1522,6 @@ impl InnerTubeMusicApi {
             .map(|g| g.clone())
             .unwrap_or_default();
         if current.cookies != persisted {
-            return;
-        }
-        if sent_cookie != Some(current.cookies.as_str()) {
             return;
         }
         let Some(next) = Self::merge_rotated_cookies(&current.cookies, set_cookies, host) else {
@@ -1507,6 +1553,102 @@ impl InnerTubeMusicApi {
 
     pub async fn flush_pending_writes(&self) {
         let _guard = self.rotation_lock.lock().await;
+    }
+
+    async fn absorb_response_cookies(&self, res: &reqwest::Response) {
+        let set_cookies: Vec<String> = res
+            .headers()
+            .get_all(reqwest::header::SET_COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok().map(str::to_string))
+            .collect();
+        let host = res.url().host_str().unwrap_or_default().to_string();
+        self.apply_rotated_set_cookies(&set_cookies, &host).await;
+    }
+
+    /// Pure-HTTP refresh of the short-lived `__Secure-*PSIDTS` / `SIDCC`
+    /// cookies: `accounts.youtube.com/RotateCookiesPage` + `/RotateCookies`,
+    /// falling back to an authenticated GET of music.youtube.com. Needs no
+    /// WebView, so it also works for pasted cookies. `true` when the jar
+    /// changed (or a concurrent call already rotated it).
+    pub async fn rotate_session_cookies(&self) -> bool {
+        let initial = self.connection().cookies;
+        let _guard = self.rotate_lock.lock().await;
+        let conn = self.connection();
+        if conn.cookies != initial {
+            return true;
+        }
+        if !conn.connected || initial.is_empty() {
+            return false;
+        }
+        let timeout = Duration::from_secs(8);
+
+        let page = self
+            .client
+            .get(format!(
+                "https://accounts.youtube.com/RotateCookiesPage?origin={MUSIC_ORIGIN}&yt_pid=1"
+            ))
+            .header(USER_AGENT, WEB_USER_AGENT)
+            .header(REFERER, format!("{MUSIC_ORIGIN}/"))
+            .header(COOKIE, self.connection().cookies)
+            .send();
+        let html = match tokio::time::timeout(timeout, page).await {
+            Ok(Ok(res)) => {
+                self.absorb_response_cookies(&res).await;
+                res.text().await.unwrap_or_default()
+            }
+            _ => String::new(),
+        };
+
+        if let Some(token) = rotate_cookies_token(&html) {
+            let post = self
+                .client
+                .post("https://accounts.youtube.com/RotateCookies")
+                .header(USER_AGENT, WEB_USER_AGENT)
+                .header(ORIGIN, MUSIC_ORIGIN)
+                .header(REFERER, "https://accounts.youtube.com/")
+                .header("Content-Type", "application/json; charset=utf-8")
+                .header(COOKIE, self.connection().cookies)
+                .body(json!([null, token, 1]).to_string())
+                .send();
+            if let Ok(Ok(res)) = tokio::time::timeout(timeout, post).await {
+                self.absorb_response_cookies(&res).await;
+            }
+        }
+
+        if self.connection().cookies == initial {
+            let home = self
+                .client
+                .get(format!("{MUSIC_ORIGIN}/"))
+                .header(USER_AGENT, WEB_USER_AGENT)
+                .header(COOKIE, self.connection().cookies)
+                .send();
+            if let Ok(Ok(res)) = tokio::time::timeout(timeout, home).await {
+                self.absorb_response_cookies(&res).await;
+            }
+        }
+        self.connection().cookies != initial
+    }
+
+    /// A signed-out or 401 reply: refresh the cookies over HTTP and check
+    /// again before declaring the session dead.
+    async fn try_rotate_then_verify(self: &Arc<Self>) -> bool {
+        self.auth_retries.store(0, Ordering::Relaxed);
+        if !self.rotate_session_cookies().await {
+            self.set_auth_stale(true);
+            return false;
+        }
+        match self.verify_connection(true).await {
+            Ok(()) => true,
+            Err(InnerTubeError::InvalidFormat(_)) | Err(InnerTubeError::Http(401)) => {
+                self.set_auth_stale(true);
+                false
+            }
+            Err(_) => {
+                self.schedule_auth_retry();
+                !self.auth_stale()
+            }
+        }
     }
 
     /// Normalizes raw cookie exports (header string, Netscape cookies.txt TSV,
@@ -1724,19 +1866,15 @@ impl InnerTubeMusicApi {
             self.set_auth_stale(false);
             return false;
         }
-        match self.verify_connection(true).await {
+        match self.verify_connection(false).await {
             Ok(()) => {
                 self.auth_retries.store(0, Ordering::Relaxed);
+                self.set_auth_stale(false);
                 true
             }
-            Err(InnerTubeError::InvalidFormat(_)) => {
-                self.auth_retries.store(0, Ordering::Relaxed);
-                false
-            }
-            Err(InnerTubeError::Http(401)) => {
-                self.auth_retries.store(0, Ordering::Relaxed);
-                self.set_auth_stale(true);
-                false
+            // Signed out or 401: usually just expired short-lived cookies.
+            Err(InnerTubeError::InvalidFormat(_)) | Err(InnerTubeError::Http(401)) => {
+                self.try_rotate_then_verify().await
             }
             Err(_) => {
                 self.schedule_auth_retry();
@@ -8813,6 +8951,38 @@ mod tests {
 
         let missing_sapisid = InnerTubeMusicApi::normalize_cookies("SID=1; HSID=2");
         assert!(missing_sapisid.is_err());
+    }
+
+    #[test]
+    fn merge_rotated_cookies_adopts_short_lived_rotation_cookies() {
+        let jar = "SID=keep_me; __Secure-1PSIDTS=old";
+        let set_cookies = vec![
+            "__Secure-1PSIDTS=new; Domain=.youtube.com; Secure".to_string(),
+            "__Secure-3PSIDTS=fresh3; Domain=.youtube.com; Secure".to_string(),
+            "SIDCC=cc; Domain=.google.com".to_string(),
+            "NID=tracker; Domain=.google.com".to_string(),
+            "__Secure-1PSIDCC=x; Max-Age=0; Domain=.youtube.com".to_string(),
+        ];
+        let rotated =
+            InnerTubeMusicApi::merge_rotated_cookies(jar, &set_cookies, "accounts.youtube.com")
+                .unwrap();
+        assert_eq!(
+            rotated,
+            "SID=keep_me; __Secure-1PSIDTS=new; __Secure-3PSIDTS=fresh3; SIDCC=cc"
+        );
+    }
+
+    #[test]
+    fn rotate_cookies_token_is_read_from_the_page() {
+        assert_eq!(
+            rotate_cookies_token("init(  '1234567890' , 1)").as_deref(),
+            Some("1234567890")
+        );
+        assert_eq!(
+            rotate_cookies_token(r#"{"a":"12345678901"}"#).as_deref(),
+            Some("12345678901")
+        );
+        assert_eq!(rotate_cookies_token("nothing here"), None);
     }
 
     #[test]
