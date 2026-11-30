@@ -3,6 +3,7 @@
   import { windowState } from '$src/app/window.svelte';
   import { isTauriRuntime } from '$src/lib/ipc';
   import { EQ_FREQUENCIES, EQ_PRESETS, featuresStore } from '$src/state/features.svelte';
+  import Buttons from '$src/ui/components/Buttons.svelte';
   import Switch from '$src/ui/components/Switch.svelte';
   import WaveSlider from '$src/ui/components/WaveSlider.svelte';
   import { waveTooltip } from '$src/ui/components/tooltip';
@@ -122,8 +123,8 @@
       <svg viewBox="0 0 330 68" class="h-[68px] w-full overflow-visible" aria-label="EQ frequency response curve">
         <defs>
           <linearGradient id="lw-eq-curve-grad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color={isProcessing ? '#E5B760' : 'var(--lw-text-tertiary)'} stop-opacity={isProcessing ? '0.28' : '0.09'} />
-            <stop offset="100%" stop-color={isProcessing ? '#E5B760' : 'var(--lw-text-tertiary)'} stop-opacity="0" />
+            <stop offset="0%" stop-color={isProcessing ? 'var(--lw-accent-ink)' : 'var(--lw-text-tertiary)'} stop-opacity={isProcessing ? '0.28' : '0.09'} />
+            <stop offset="100%" stop-color={isProcessing ? 'var(--lw-accent-ink)' : 'var(--lw-text-tertiary)'} stop-opacity="0" />
           </linearGradient>
         </defs>
         <line x1="0" y1="34" x2="330" y2="34" stroke="var(--lw-divider)" stroke-width="1" />
@@ -132,7 +133,7 @@
           <path
             d={curveGeometry.line}
             fill="none"
-            stroke={isProcessing ? '#E5B760' : 'var(--lw-text-tertiary)'}
+            stroke={isProcessing ? 'var(--lw-accent-ink)' : 'var(--lw-text-tertiary)'}
             stroke-opacity={isProcessing ? '0.95' : '0.45'}
             stroke-width="2"
             stroke-linecap="round"
@@ -142,7 +143,7 @@
               cx={pt.x}
               cy={pt.y}
               r="2.4"
-              fill={isProcessing ? '#E5B760' : 'var(--lw-text-tertiary)'}
+              fill={isProcessing ? 'var(--lw-accent-ink)' : 'var(--lw-text-tertiary)'}
               fill-opacity={isProcessing ? '1' : '0.5'}
             />
           {/each}
@@ -154,18 +155,15 @@
     <div use:waveSmoothScroll={{ axis: 'x', drag: true }} class="lw-scroll-x flex items-center gap-1.5 pb-0.5">
       {#each presetNames as name (name)}
         {@const selected = featuresStore.eqPreset.toLowerCase() === name.toLowerCase()}
-        {@const isMaster = name === 'Studio Master'}
-        <button
-          type="button"
+        <Buttons
+          variant="chip"
+          size="sm"
+          active={selected}
+          class="!h-7 !px-2.5 !text-[11px]"
           onclick={() => featuresStore.applyEqPreset(name)}
-          class="shrink-0 cursor-pointer rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors {selected
-            ? isMaster
-              ? 'border-transparent bg-[#8A6D3B] font-semibold text-white'
-              : 'border-transparent bg-[var(--lw-text-primary)] font-semibold text-[var(--lw-bg)]'
-            : 'border-[var(--lw-outline-soft)] bg-[var(--lw-surface)] text-[var(--lw-text-secondary)] hover:bg-[var(--lw-wash-hover)] hover:text-[var(--lw-text-primary)]'}"
         >
           {name}
-        </button>
+        </Buttons>
       {/each}
     </div>
 
