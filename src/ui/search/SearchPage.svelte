@@ -40,6 +40,16 @@
   let { initialQuery = '' }: { initialQuery?: string } = $props();
   let query = $derived(initialQuery);
 
+  // The page's own search box; it follows the route so the title bar and recent searches stay in sync.
+  let draft = $state('');
+  let searchInput = $state<HTMLInputElement>();
+  $effect(() => {
+    draft = query;
+  });
+  $effect(() => {
+    searchInput?.focus();
+  });
+
   function searchFor(text: string) {
     const t = text.trim();
     if (t) void libraryStore.recordSearchQuery(t);
@@ -193,6 +203,25 @@
 {/snippet}
 
 <div class="mx-auto w-full max-w-[1440px] space-y-6 px-6 py-6 pb-12 md:px-8">
+  {#if !q}
+    <h1 class="text-[22px] font-bold tracking-[-0.4px] leading-tight">Search</h1>
+  {/if}
+  <form class="page-search" role="search" onsubmit={(e) => (e.preventDefault(), searchFor(draft))}>
+    <WaveIcon name="search" size={18} />
+    <input
+      bind:this={searchInput}
+      bind:value={draft}
+      type="search"
+      placeholder="Search songs, albums, artists, playlists"
+      aria-label="Search"
+      enterkeyhint="search"
+    />
+    {#if draft}
+      <button type="button" class="page-search-clear" aria-label="Clear search" onclick={() => ((draft = ''), searchFor(''), searchInput?.focus())}>
+        <WaveIcon name="close" size={13} />
+      </button>
+    {/if}
+  </form>
   {#if q}
     <div class="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Result type">
       {#each FILTERS as f (f.id)}
@@ -204,8 +233,6 @@
         </span>
       {/if}
     </div>
-  {:else}
-    <h1 class="text-[22px] font-bold tracking-[-0.4px] leading-tight">Search</h1>
   {/if}
 
   {#if !q}
@@ -388,6 +415,43 @@
 </div>
 
 <style>
+  .page-search {
+    display: flex;
+    max-width: 640px;
+    height: 46px;
+    align-items: center;
+    gap: 10px;
+    padding: 0 8px 0 16px;
+    border: 1px solid var(--lw-outline);
+    border-radius: 12px;
+    background: var(--lw-surface);
+    color: var(--lw-text-secondary);
+    transition: border-color var(--lw-motion-fast) ease, background-color var(--lw-motion-fast) ease;
+  }
+  .page-search:focus-within {
+    border-color: var(--lw-focus-ring, var(--lw-accent));
+    background: var(--lw-surface-raised);
+  }
+  .page-search input {
+    min-width: 0;
+    flex: 1;
+    background: transparent;
+    color: var(--lw-text-primary);
+    font-size: 15px;
+    outline: none;
+  }
+  .page-search input::-webkit-search-cancel-button { display: none; }
+  .page-search-clear {
+    display: grid;
+    width: 30px;
+    height: 30px;
+    flex: none;
+    place-items: center;
+    border-radius: 8px;
+    cursor: pointer;
+  }
+  .page-search-clear:hover { background: var(--lw-wash-hover); color: var(--lw-text-primary); }
+
   .result-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
