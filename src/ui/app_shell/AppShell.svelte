@@ -36,6 +36,7 @@
   import PlayerDock from '$src/ui/player_dock/PlayerDock.svelte';
   import PodcastsPage from '$src/ui/podcasts/PodcastsPage.svelte';
   import QueuePanel from '$src/ui/queue/QueuePanel.svelte';
+  import MoodPage from '$src/ui/moods/MoodPage.svelte';
   import SearchPage from '$src/ui/search/SearchPage.svelte';
   import SettingsPage from '$src/ui/settings/SettingsPage.svelte';
   import StatsPage from '$src/ui/stats/StatsPage.svelte';
@@ -135,6 +136,13 @@
               <HomeLayoutPage />
             {:else if router.matches('/search')}
               <SearchPage initialQuery={decodeURIComponent(router.segment(1))} />
+            {:else if router.matches('/mood')}
+              <MoodPage
+                index={Number(router.segment(1)) || 0}
+                browseId={decodeURIComponent(router.segment(2))}
+                params={decodeURIComponent(router.segment(3))}
+                title={decodeURIComponent(router.segment(4))}
+              />
             {:else if router.path === '/genres'}
               <GenresPage />
             {:else if router.matches('/genre')}
