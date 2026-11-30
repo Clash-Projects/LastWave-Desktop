@@ -4,6 +4,7 @@ pub mod allocator_tuning;
 pub mod audio_analysis;
 pub mod audio_graph;
 pub mod automix_analyzer;
+pub mod clarity_analysis;
 pub mod dj_mix_planner;
 pub mod autoeq;
 pub mod eq_dsp;
