@@ -31,6 +31,7 @@ use tokio::task::JoinHandle;
 
 use crate::audio::audio_graph::merge_af_chains;
 use crate::audio::automix_analyzer::{AnalysisSide, AutomixAnalyzer, LogHook, MpvSerializer, WantedHook};
+use crate::audio::eq_dsp::clarity_stages;
 use crate::audio::dj_mix_planner::{DjBeatLock, DjEq, DjMixPlan, DjMixPlanner};
 use crate::audio::loudness::LoudnessMath;
 use crate::audio::mix_guard::{check_mix, DeckReading, MixFaultBudget, MixGuardInput, MixRepair};
@@ -3034,6 +3035,7 @@ impl PlaybackService {
     }
 
     fn on_filter_graph_error(self: &Arc<Self>, text: &str) {
+        let clarity_on = self.clarity_on();
         let action_needed = {
             let mut d = self.data.lock().expect("playback lock poisoned");
             if !d.filter_error_logged {
@@ -3041,7 +3043,7 @@ impl PlaybackService {
                 let clipped: String = text.chars().take(120).collect();
                 self.crumb(&format!("filter rejected (not a stream error): {clipped}"));
             }
-            if !d.processing_disabled && !d.eq_filter.is_empty() {
+            if !d.processing_disabled && (!d.eq_filter.is_empty() || clarity_on) {
                 d.processing_disabled = true;
                 self.crumb("processing filter rejected -> disabled, reopening");
                 true
@@ -3926,19 +3928,61 @@ impl PlaybackService {
         } else {
             d.eq_filter.clone()
         };
-        if !timed_mix || d.dj_eq_broken {
-            d.current_audio_filter = chain;
-            return;
+        d.current_audio_filter = Self::with_dj(&chain, timed_mix && !d.dj_eq_broken);
+    }
+
+    /// `chain` with the AutoMix DJ EQ stage merged in when `dj` is set.
+    fn with_dj(chain: &str, dj: bool) -> String {
+        if !dj {
+            return chain.to_string();
         }
-        let merged = merge_af_chains(&chain, &format!("lavfi=[{DJ_EQ_BANDS}]"));
-        d.current_audio_filter = merged.replacen("format=floatp,lavfi=[", "format=floatp,@lwdj:lavfi=[", 1);
+        let merged = merge_af_chains(chain, &format!("lavfi=[{DJ_EQ_BANDS}]"));
+        merged.replacen("format=floatp,lavfi=[", "format=floatp,@lwdj:lavfi=[", 1)
+    }
+
+    fn clarity_on(&self) -> bool {
+        self.prefs.raw_prefs().studio_clarity_enabled()
+    }
+
+    /// Studio Master Clarity chain for the stream on `deck_id`: only while
+    /// it's on, the EQ is idle and that stream has been analysed.
+    fn clarity_chain(&self, d: &PlaybackData, deck_id: u64) -> Option<String> {
+        if d.processing_disabled || !d.eq_filter.is_empty() || !self.clarity_on() {
+            return None;
+        }
+        let stream = if d.player.as_ref().is_some_and(|p| p.id() == deck_id) {
+            d.snapshot.stream.as_ref()
+        } else if d.standby_player.as_ref().is_some_and(|p| p.id() == deck_id) {
+            d.standby_stream.as_ref()
+        } else {
+            None
+        };
+        let stream = stream?;
+        let profile = self.analyzer.get()?.cached_clarity(&Self::loudness_key(stream))?;
+        let stages = clarity_stages(&profile);
+        (!stages.is_empty()).then(|| format!("format=floatp,lavfi=[{}]", stages.join(",")))
+    }
+
+    /// The `af` for one deck: its clarity chain when that applies,
+    /// otherwise the shared EQ / DJ chain; pitch handling on top.
+    fn deck_af(&self, d: &PlaybackData, deck_id: u64) -> String {
+        match self.clarity_chain(d, deck_id) {
+            Some(chain) => {
+                let dj = self.timed_mix_enabled() && !d.dj_eq_broken;
+                Self::with_tempo(d, Self::with_dj(&chain, dj))
+            }
+            None => Self::playback_af_from(d),
+        }
     }
 
     fn playback_af_from(d: &PlaybackData) -> String {
-        let base = &d.current_audio_filter;
+        Self::with_tempo(d, d.current_audio_filter.clone())
+    }
+
+    fn with_tempo(d: &PlaybackData, base: String) -> String {
         let pitch = d.snapshot.pitch.clamp(0.5, 1.5);
         if (pitch - 1.0).abs() <= 0.005 {
-            return base.clone();
+            return base;
         }
         let rate = if d.snapshot.speed <= 0.0 {
             1.0
@@ -3986,7 +4030,7 @@ impl PlaybackService {
             let af = if d.exclusive_applied {
                 String::new()
             } else {
-                Self::playback_af_from(&d)
+                self.deck_af(&d, player.id())
             };
             (r, p, d.exclusive_applied, af)
         };
@@ -4062,26 +4106,27 @@ impl PlaybackService {
     /// Measures `stream` in the background (unless already known) and
     /// re-applies the gain to the decks once the result is in.
     fn request_loudness(self: &Arc<Self>, stream: &ResolvedStream, duration: Option<Duration>) {
-        if LoudnessMath::normalize_mode(Some(&self.prefs.loudness_mode())) == "off"
+        let loudness_on = LoudnessMath::normalize_mode(Some(&self.prefs.loudness_mode())) != "off";
+        if !(loudness_on || self.clarity_on())
             || self.data.lock().is_ok_and(|d| d.exclusive_applied)
         {
             return;
         }
         let analyzer = Arc::clone(self.analyzer());
         let key = Self::loudness_key(stream);
-        if analyzer.cached_loudness(&key).is_some() {
+        if analyzer.cached_loudness(&key).is_some() && analyzer.cached_clarity(&key).is_some() {
             return;
         }
         let (url, headers) = (stream.url.clone(), stream.request_headers.clone());
         let this = Arc::clone(self);
         tokio::spawn(async move {
-            if analyzer
-                .measure_loudness(&key, &url, &headers, duration)
-                .await
-                .is_some()
-            {
+            if analyzer.analyze_track(&key, &url, &headers, duration).await {
                 let album = this.snapshot().current.map(|c| c.album).unwrap_or_default();
                 this.apply_loudness(&album);
+                // Picks up the track's clarity chain on whichever deck has it.
+                if !this.data.lock().is_ok_and(|d| d.exclusive_applied) {
+                    this.apply_rate_and_pitch();
+                }
             }
         });
     }
@@ -5886,6 +5931,9 @@ impl PlaybackService {
         // The file-local gain is live; set the deck-wide value too so later
         // property writes start from the right number.
         self.apply_loudness_to(Some(&player), &track.album);
+        // The new file's own clarity chain; filters run before the AO
+        // buffer, so the change lands on its first decoded frames.
+        self.apply_rate_and_pitch_to(&player);
         self.emit_snapshot(self.snapshot());
         self.begin_scrobble_window(&track);
         self.refresh_ao_format();
