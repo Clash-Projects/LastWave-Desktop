@@ -348,6 +348,21 @@ pub fn eq_clear_autoeq(state: State<'_, AppState>) -> EqualizerState {
 }
 
 #[tauri::command]
+pub fn eq_save_user_preset(
+    state: State<'_, AppState>,
+    name: String,
+) -> Result<EqualizerState, String> {
+    state.equalizer.save_user_preset(&name)?;
+    Ok(state.equalizer.state())
+}
+
+#[tauri::command]
+pub fn eq_delete_user_preset(state: State<'_, AppState>, name: String) -> EqualizerState {
+    state.equalizer.delete_user_preset(&name);
+    state.equalizer.state()
+}
+
+#[tauri::command]
 pub fn eq_presets() -> Vec<EqPreset> {
     EqualizerPresets::ALL.to_vec()
 }

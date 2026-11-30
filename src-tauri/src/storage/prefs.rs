@@ -1169,6 +1169,15 @@ impl Prefs {
         self.set_string("lw_eq_autoeq", json);
     }
 
+    /// User-saved EQ presets as a JSON array.
+    pub fn equalizer_user_presets(&self) -> String {
+        self.get_string("lw_eq_user_presets").unwrap_or_default()
+    }
+
+    pub fn set_equalizer_user_presets(&self, json: &str) {
+        self.set_string("lw_eq_user_presets", json);
+    }
+
     // -- Profile picture & display name (local overrides) --------------------
     pub fn profile_picture_path(&self) -> String {
         self.get_string("lw_profile_picture_path")

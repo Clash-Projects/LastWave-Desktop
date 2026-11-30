@@ -1,8 +1,10 @@
+use std::borrow::Cow;
 use std::sync::{Arc, RwLock};
 
 use crate::audio::eq_dsp::equalizer_stages;
 use crate::models::equalizer_models::{
     EqPreset, EqualizerPresets, EqualizerState, ParametricEq, EQ_BAND_FREQS_HZ, EQ_MAX_GAIN_DB,
+    MAX_PRESET_NAME_CHARS, MAX_USER_PRESETS,
 };
 use crate::storage::prefs::Prefs;
 
@@ -47,6 +49,7 @@ impl EqualizerController {
     fn load_from_prefs(&self) {
         let enabled = self.prefs.equalizer_enabled();
         let preset_name = self.prefs.equalizer_preset();
+        let user_presets = Self::load_user_presets(&self.prefs.equalizer_user_presets());
 
         let parsed: Vec<f64> = self
             .prefs
@@ -61,7 +64,7 @@ impl EqualizerController {
                 .into_iter()
                 .map(|g| g.clamp(-EQ_MAX_GAIN_DB, EQ_MAX_GAIN_DB))
                 .collect()
-        } else if let Some(found) = EqualizerPresets::by_name(&preset_name) {
+        } else if let Some(found) = Self::find_preset(&user_presets, &preset_name) {
             found.gains_db.to_vec()
         } else {
             EqualizerPresets::FLAT.gains_db.to_vec()
@@ -75,7 +78,7 @@ impl EqualizerController {
                 preset_name,
                 gains_db: gains,
                 autoeq,
-                ..Default::default()
+                user_presets,
             };
         }
 
@@ -138,9 +141,96 @@ impl EqualizerController {
     }
 
     pub fn set_preset(&self, preset_name: &str) {
-        if let Some(preset) = EqualizerPresets::by_name(preset_name) {
+        let found = Self::find_preset(&self.state().user_presets, preset_name);
+        if let Some(preset) = found {
             self.apply_preset(&preset);
         }
+    }
+
+    /// Built-in presets first, then the user's.
+    fn find_preset(user_presets: &[EqPreset], name: &str) -> Option<EqPreset> {
+        EqualizerPresets::by_name(name).or_else(|| {
+            user_presets
+                .iter()
+                .find(|p| p.name.eq_ignore_ascii_case(name))
+                .cloned()
+        })
+    }
+
+    /// Saved presets from prefs; malformed entries are dropped.
+    fn load_user_presets(json: &str) -> Vec<EqPreset> {
+        let mut presets: Vec<EqPreset> = serde_json::from_str(json).unwrap_or_default();
+        presets.retain(|p| {
+            !p.name.trim().is_empty()
+                && p.gains_db.len() == EQ_BAND_FREQS_HZ.len()
+                && p.gains_db.iter().all(|g| g.is_finite())
+        });
+        for p in &mut presets {
+            p.gains_db = Cow::Owned(
+                p.gains_db
+                    .iter()
+                    .map(|g| g.clamp(-EQ_MAX_GAIN_DB, EQ_MAX_GAIN_DB))
+                    .collect(),
+            );
+        }
+        presets.truncate(MAX_USER_PRESETS);
+        presets
+    }
+
+    /// Saves the current bands as a user preset, replacing one with the
+    /// same name. At most [`MAX_USER_PRESETS`].
+    pub fn save_user_preset(&self, name: &str) -> Result<(), String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Give the preset a name".to_string());
+        }
+        if name.chars().count() > MAX_PRESET_NAME_CHARS {
+            return Err(format!("Keep the name under {MAX_PRESET_NAME_CHARS} characters"));
+        }
+        if EqualizerPresets::by_name(name).is_some()
+            || name.eq_ignore_ascii_case(EqualizerPresets::CUSTOM_NAME)
+        {
+            return Err("A built-in preset already uses that name".to_string());
+        }
+        let json = {
+            let mut guard = self
+                .state
+                .write()
+                .map_err(|_| "Equalizer is unavailable".to_string())?;
+            let preset = EqPreset {
+                name: Cow::Owned(name.to_string()),
+                gains_db: Cow::Owned(guard.gains_db.clone()),
+            };
+            let existing = guard
+                .user_presets
+                .iter()
+                .position(|p| p.name.eq_ignore_ascii_case(name));
+            match existing {
+                Some(i) => guard.user_presets[i] = preset,
+                None if guard.user_presets.len() >= MAX_USER_PRESETS => {
+                    return Err(format!(
+                        "You can save up to {MAX_USER_PRESETS} presets. Delete one to save another."
+                    ));
+                }
+                None => guard.user_presets.push(preset),
+            }
+            guard.preset_name = name.to_string();
+            serde_json::to_string(&guard.user_presets).unwrap_or_default()
+        };
+        self.prefs.set_equalizer_user_presets(&json);
+        self.prefs.set_equalizer_preset(name);
+        Ok(())
+    }
+
+    pub fn delete_user_preset(&self, name: &str) {
+        let json = {
+            let Ok(mut guard) = self.state.write() else {
+                return;
+            };
+            guard.user_presets.retain(|p| !p.name.eq_ignore_ascii_case(name));
+            serde_json::to_string(&guard.user_presets).unwrap_or_default()
+        };
+        self.prefs.set_equalizer_user_presets(&json);
     }
 
     /// Sets or clears the AutoEq headphone correction. Setting one turns the
@@ -270,6 +360,36 @@ mod tests {
 
         ctrl.set_autoeq(None);
         assert_eq!(EqualizerController::new(prefs).state().autoeq, None);
+    }
+
+    #[test]
+    fn user_presets_save_overwrite_cap_and_delete() {
+        let prefs = Arc::new(Prefs::in_memory());
+        let ctrl = EqualizerController::new(Arc::clone(&prefs));
+        ctrl.set_band_gain(3, 4.0);
+        ctrl.save_user_preset("  My Cans ").unwrap();
+        assert_eq!(ctrl.state().preset_name, "My Cans");
+        assert!(ctrl.save_user_preset("rock").is_err());
+        assert!(ctrl.save_user_preset("   ").is_err());
+
+        for i in 1..20 {
+            ctrl.save_user_preset(&format!("P{i}")).unwrap();
+        }
+        assert_eq!(ctrl.state().user_presets.len(), 20);
+        assert!(ctrl.save_user_preset("One too many").is_err());
+        // Overwriting an existing name is fine at the cap.
+        ctrl.set_band_gain(3, -2.0);
+        ctrl.save_user_preset("my cans").unwrap();
+        assert_eq!(ctrl.state().user_presets.len(), 20);
+
+        let reloaded = EqualizerController::new(Arc::clone(&prefs));
+        assert_eq!(reloaded.state().user_presets.len(), 20);
+        reloaded.reset();
+        reloaded.set_preset("MY CANS");
+        assert!((reloaded.state().gains_db[3] + 2.0).abs() < 1e-9);
+
+        reloaded.delete_user_preset("my cans");
+        assert_eq!(EqualizerController::new(prefs).state().user_presets.len(), 19);
     }
 
     #[test]

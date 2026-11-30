@@ -724,6 +724,8 @@ pub fn run() {
             commands::player::autoeq_search,
             commands::player::eq_apply_autoeq,
             commands::player::eq_clear_autoeq,
+            commands::player::eq_save_user_preset,
+            commands::player::eq_delete_user_preset,
             commands::player::audio_output_state,
             commands::player::audio_output_refresh_devices,
             commands::player::audio_output_select_device,
