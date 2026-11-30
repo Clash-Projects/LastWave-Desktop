@@ -36,7 +36,7 @@ interface BackendYtEntity {
   artworkUrl?: string;
 }
 
-interface BackendYtHomeShelf {
+export interface BackendYtHomeShelf {
   title: string;
   subtitle?: string;
   tracks?: BackendYtTrack[];
@@ -71,6 +71,29 @@ interface BackendDownloadEntry {
   progress?: number;
   sizeBytes?: number;
   localPath?: string;
+}
+
+function ytEntityKind(raw: string | undefined): HomeEntityItem['kind'] {
+  const kind = (raw || '').toLowerCase();
+  return kind === 'artist' || kind === 'playlist' || kind === 'mix' ? kind : 'album';
+}
+
+export function mapYtShelf(shelf: BackendYtHomeShelf): HomeShelfItem {
+  return {
+    title: shelf.title || 'Recommended',
+    subtitle: shelf.subtitle || '',
+    tracks: (shelf.tracks ?? []).map(mapYtTrack),
+    trackCards: (shelf.trackCards ?? []).map(mapYtTrack),
+    entities: (shelf.entities ?? []).map((e) => ({
+      kind: ytEntityKind(e.kind),
+      id: e.browseId || e.playlistId || e.name,
+      name: e.name || '',
+      subtitle: e.subtitle || e.artist || '',
+      browseId: e.browseId || '',
+      playlistId: e.playlistId || '',
+      artworkUrl: e.artworkUrl || '',
+    })),
+  };
 }
 
 export function mapYtTrack(t: BackendYtTrack): Track {
@@ -265,40 +288,15 @@ class LibraryStore {
     const nextArtists: Artist[] = [];
 
     for (const shelf of shelves) {
-      const tracks = (shelf.tracks ?? []).map(mapYtTrack);
-      const trackCards = (shelf.trackCards ?? []).map(mapYtTrack);
-      const entities: HomeEntityItem[] = (shelf.entities ?? []).map((e) => {
-        const rawKind = (e.kind || '').toLowerCase();
-        const kind: HomeEntityItem['kind'] =
-          rawKind === 'artist'
-            ? 'artist'
-            : rawKind === 'playlist'
-              ? 'playlist'
-              : rawKind === 'mix'
-                ? 'mix'
-                : 'album';
+      const mapped = mapYtShelf(shelf);
+      for (const e of shelf.entities ?? []) {
+        const kind = ytEntityKind(e.kind);
         if (kind === 'album') nextAlbums.push(mapYtAlbum(e));
         else if (kind === 'artist') nextArtists.push(mapYtArtist(e));
-        return {
-          kind,
-          id: e.browseId || e.playlistId || e.name,
-          name: e.name || '',
-          subtitle: e.subtitle || e.artist || '',
-          browseId: e.browseId || '',
-          playlistId: e.playlistId || '',
-          artworkUrl: e.artworkUrl || '',
-        };
-      });
-
-      nextTracks.push(...tracks, ...trackCards);
-      if (tracks.length > 0 || trackCards.length > 0 || entities.length > 0) {
-        mappedShelves.push({
-          title: shelf.title || 'Recommended',
-          subtitle: shelf.subtitle || '',
-          tracks,
-          trackCards,
-          entities,
-        });
+      }
+      nextTracks.push(...mapped.tracks, ...mapped.trackCards);
+      if (mapped.tracks.length > 0 || mapped.trackCards.length > 0 || mapped.entities.length > 0) {
+        mappedShelves.push(mapped);
       }
     }
 
