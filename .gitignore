@@ -22,3 +22,6 @@ Thumbs.db
 
 # libmpv frameworks fetched by src-tauri/build.rs on macOS
 src-tauri/frameworks/
+
+# Native libmpv binaries staged by the build script
+src-tauri/resources/libmpv/

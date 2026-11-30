@@ -237,20 +237,18 @@ class PlayerStore {
             }
           : undefined);
       if (quality && this.currentTrack) applyStreamQuality(this.currentTrack, quality);
-      if (snap.error) {
-        this.lastError = snap.error;
-      } else {
-        this.lastError = null;
+      if (snap.error !== undefined) {
+        this.lastError = snap.error || null;
       }
     };
 
+    const unlisten = await ipcListen<BackendPlayerSnapshot>('player:snapshot', applySnap);
     let initial = await ipcInvoke<BackendPlayerSnapshot>('player_snapshot');
     if (!initial?.current && (!initial?.queue || initial.queue.length === 0)) {
       await ipcInvoke('player_restore_session');
       initial = await ipcInvoke<BackendPlayerSnapshot>('player_snapshot');
     }
     applySnap(initial);
-    const unlisten = await ipcListen<BackendPlayerSnapshot>('player:snapshot', applySnap);
 
     // Smoothly interpolate the seekbar between 200ms backend ticks.
     const smoothTimer = setInterval(() => {

@@ -56,6 +56,7 @@ jobs:
             libappindicator3-dev \
             librsvg2-dev \
             patchelf \
+            libmpv1 \
             libdbus-1-dev
       - name: Cargo check (workspace)
         run: cargo check --workspace
@@ -134,6 +135,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path portable/lastwave | Out-Null
           Copy-Item target/release/lastwave.exe portable/lastwave/
           Copy-Item -Recurse src-tauri/assets portable/lastwave/assets
+          Copy-Item -Recurse src-tauri/resources/libmpv portable/lastwave/libmpv
 
       - name: Upload Windows Artifact
         uses: actions/upload-artifact@v4
@@ -193,6 +195,7 @@ jobs:
             libappindicator3-dev \
             librsvg2-dev \
             patchelf \
+            libmpv-dev \
             libxdo-dev \
             libssl-dev \
             libdbus-1-dev
@@ -217,11 +220,32 @@ jobs:
           releaseDraft: true
           prerelease: false
 
+      - name: Stage libmpv for Linux portable and AppImage builds
+        run: bash scripts/prepare-libmpv-linux.sh
+
+      - name: Test bundled Linux libmpv
+        run: cargo test -p lastwave bundled_libmpv_loads_with_its_dependencies --lib -- --ignored
+
+      - name: Build Tauri AppImage (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tauriScript: bun run tauri
+          args: --bundles appimage --config src-tauri/tauri.appimage.conf.json
+          tagName: ${{ github.ref_name }}
+          releaseName: LastWave ${{ github.ref_name }}
+          releaseBody: 'See the assets to download and install this version.'
+          releaseDraft: true
+          prerelease: false
+
       - name: Prepare Linux portable bundle
         run: |
           mkdir -p portable/lastwave
           cp target/release/lastwave portable/lastwave/
           cp -r src-tauri/assets portable/lastwave/assets
+          cp -r src-tauri/resources/libmpv portable/lastwave/libmpv
 
       - name: Upload Linux Artifact
         uses: actions/upload-artifact@v4

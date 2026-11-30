@@ -1,0 +1,13 @@
+{
+  "bundle": {
+    "targets": ["deb", "rpm"],
+    "linux": {
+      "deb": {
+        "depends": ["libmpv2 | libmpv1"]
+      },
+      "rpm": {
+        "depends": ["mpv-libs"]
+      }
+    }
+  }
+}

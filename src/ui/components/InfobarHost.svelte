@@ -4,6 +4,7 @@
   import { prefersReducedMotion } from 'svelte/motion';
   import { featuresStore } from '$src/state/features.svelte';
   import { settingsStore } from '$src/state/settings.svelte';
+  import { playerStore } from '$src/state/player.svelte';
   import type { ToastMessage } from '$src/state/types';
   import { waveTooltip } from '$src/ui/components/tooltip';
   import { waveSlide } from '$src/ui/theme/motion';
@@ -20,9 +21,47 @@
   let stackDuration = $derived(
     settingsStore.reduceMotion || prefersReducedMotion.current ? 0 : WaveMotion.normalMs,
   );
+
+  let dismissedPlayerError = $state<string | null>(null);
+  $effect(() => {
+    if (!playerStore.lastError) dismissedPlayerError = null;
+  });
 </script>
 
 <div data-lw="infobar-host" class="notification-stack">
+  {#if playerStore.lastError && playerStore.lastError !== dismissedPlayerError}
+    <div class="notification-slot">
+      <div class="notification" style:--notification-tone={'var(--lw-danger)'}>
+        <div class="notification-icon" aria-hidden="true">
+          <WaveIcon name="error" size={16} />
+        </div>
+        <div class="notification-content" role="alert" aria-atomic="true">
+          <div class="notification-title">Playback unavailable</div>
+          {#if playerStore.lastError.includes('could not load libmpv')}
+            <p class="playback-error-detail">
+              LastWave could not load its audio engine (libmpv). Reinstall LastWave or restore
+              the missing libmpv library and its dependencies, then restart the app.
+            </p>
+            <details class="playback-error-detail">
+              <summary>Technical details</summary>
+              <pre class="playback-error-diagnostics">{playerStore.lastError}</pre>
+            </details>
+          {:else}
+            <p class="playback-error-detail">{playerStore.lastError}</p>
+          {/if}
+        </div>
+        <button
+          type="button"
+          class="notification-dismiss lw-press"
+          use:waveTooltip={'Dismiss'}
+          onclick={() => { dismissedPlayerError = playerStore.lastError; }}
+          aria-label="Dismiss playback error"
+        >
+          <WaveIcon name="close" size={12} />
+        </button>
+      </div>
+    </div>
+  {/if}
   {#each featuresStore.toasts as toast (toast.id)}
     {@const look = appearance[toast.severity] ?? appearance.info}
     <div class="notification-slot" animate:flip={{ duration: stackDuration, easing: cubicOut }}>
@@ -127,6 +166,22 @@
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 3;
     line-clamp: 3;
+  }
+
+  .playback-error-detail {
+    margin: 4px 0 0;
+    color: var(--lw-text-secondary);
+    font-size: 12px;
+    line-height: 1.4;
+  }
+
+  .playback-error-diagnostics {
+    max-height: 180px;
+    margin-top: 6px;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font: inherit;
   }
 
   .notification-action,

@@ -396,61 +396,54 @@ pub(crate) fn load_libmpv_once() -> Result<Arc<libloading::Library>, String> {
         #[cfg(target_os = "macos")]
         let names = ["@rpath/Mpv.framework/Mpv", "Mpv.framework/Mpv", "libmpv.2.dylib", "libmpv.dylib"];
         #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
-        let names = ["libmpv.so.2", "libmpv.so"];
+        let names = ["libmpv.so.2", "libmpv.so.1", "libmpv.so"];
 
-        for name in names {
-            if let Ok(lib) = unsafe { libloading::Library::new(name) } {
-                return Ok(Arc::new(lib));
-            }
-        }
-
-        let mut search_dirs: Vec<PathBuf> = Vec::new();
-        if let Ok(exe) = std::env::current_exe() {
-            if let Some(dir) = exe.parent() {
-                search_dirs.push(dir.to_path_buf());
-                search_dirs.push(dir.join("resources"));
-                // .app bundle: Contents/MacOS/<exe> -> Contents/{Frameworks,Resources}
-                #[cfg(target_os = "macos")]
-                {
-                    search_dirs.push(dir.join("../Frameworks"));
-                    search_dirs.push(dir.join("../Resources"));
-                }
-            }
-        }
-        // dyld's default fallback skips Homebrew on Apple Silicon and MacPorts,
-        // and Finder-launched apps get no DYLD_* env vars.
-        #[cfg(target_os = "macos")]
-        for d in ["/opt/homebrew/lib", "/usr/local/lib", "/opt/local/lib"] {
-            search_dirs.push(PathBuf::from(d));
-        }
-        if let Ok(cwd) = std::env::current_dir() {
-            search_dirs.push(cwd.clone());
-            search_dirs.push(cwd.join("src-tauri"));
-            search_dirs.push(cwd.join("src-tauri").join("resources"));
-            search_dirs.push(cwd.join("src-tauri").join("frameworks"));
-            search_dirs.push(cwd.join("frameworks"));
-        }
-        #[cfg(target_os = "windows")]
-        {
-            if let Some(local_app) = dirs::data_local_dir() {
-                search_dirs.push(local_app.join("Programs").join("LastWave"));
-            }
-        }
-
-        for dir in search_dirs {
+        let mut errors = Vec::new();
+        // Prefer the version shipped with the app over an unrelated system install.
+        for dir in crate::audio::mpv_paths::libmpv_search_dirs() {
             for name in names {
                 let candidate = dir.join(name);
                 if candidate.is_file() {
-                    if let Ok(lib) = unsafe { libloading::Library::new(&candidate) } {
-                        return Ok(Arc::new(lib));
+                    match load_libmpv_path(&candidate) {
+                        Ok(lib) => return Ok(Arc::new(lib)),
+                        Err(err) => errors.push(format!("{}: {err}", candidate.display())),
                     }
                 }
             }
         }
 
-        Err("could not load libmpv shared library".to_string())
+        for name in names {
+            match unsafe { libloading::Library::new(name) } {
+                Ok(lib) => return Ok(Arc::new(lib)),
+                Err(err) => errors.push(format!("{name}: {err}")),
+            }
+        }
+
+        Err(format!("could not load libmpv shared library\n{}", errors.join("\n")))
     });
     res.clone()
+}
+
+fn load_libmpv_path(path: &std::path::Path) -> Result<libloading::Library, String> {
+    #[cfg(target_os = "windows")]
+    {
+        // Resolve dependent DLLs beside libmpv as well as in standard system locations.
+        // LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR requires an absolute path.
+        let path = path.canonicalize().map_err(|e| e.to_string())?;
+        use libloading::os::windows::{LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR};
+        unsafe {
+            libloading::os::windows::Library::load_with_flags(
+                path,
+                LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
+            )
+                .map(Into::into)
+                .map_err(|e| e.to_string())
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    unsafe {
+        libloading::Library::new(path).map_err(|e| e.to_string())
+    }
 }
 
 impl LibmpvDeck {
@@ -1556,9 +1549,9 @@ impl PlaybackService {
 
     // ---- Player Lifecycle & Event Stream Binding --------------------------
 
-    pub async fn ensure_player(self: &Arc<Self>) {
+    pub async fn ensure_player(self: &Arc<Self>) -> bool {
         if self.data.lock().is_ok_and(|d| d.player.is_some()) {
-            return;
+            return true;
         }
         let cache_dir = mpv_cache_dir_path();
         ensure_dir_exists_async(&cache_dir).await;
@@ -1603,7 +1596,7 @@ impl PlaybackService {
                     d.snapshot.error = Some(err);
                 }
                 self.emit_snapshot(self.snapshot());
-                return;
+                return false;
             }
         };
         let deck_id = deck.id();
@@ -1611,7 +1604,7 @@ impl PlaybackService {
             let mut d = self.data.lock().expect("playback lock poisoned");
             if d.player.is_some() {
                 deck.dispose();
-                return;
+                return true;
             }
             if !initial_af.is_empty() {
                 d.af_written.insert(deck_id, initial_af);
@@ -1632,6 +1625,7 @@ impl PlaybackService {
             self.apply_loudness(&album);
             self.apply_rate_and_pitch();
         }
+        true
     }
 
     fn bind_player_events(self: &Arc<Self>, deck: &Arc<dyn MpvDeck>) {
@@ -3429,7 +3423,9 @@ impl PlaybackService {
         endless_radio: bool,
     ) {
         self.cancel_crossfade();
-        self.ensure_player().await;
+        if !self.ensure_player().await {
+            return;
+        }
         if tracks.is_empty() {
             return;
         }
@@ -3656,7 +3652,9 @@ impl PlaybackService {
         if debounced {
             return;
         }
-        self.ensure_player().await;
+        if !self.ensure_player().await {
+            return;
+        }
         let snap = self.snapshot();
         if snap.error.is_some() {
             self.retry().await;
@@ -3693,7 +3691,9 @@ impl PlaybackService {
         if let Ok(mut d) = self.data.lock() {
             d.user_paused = false;
         }
-        self.ensure_player().await;
+        if !self.ensure_player().await {
+            return;
+        }
         let snap = self.snapshot();
         if snap.current.is_some() && snap.stream.is_none() && snap.current_index >= 0 {
             let resume_at = snap.position();
@@ -3793,7 +3793,9 @@ impl PlaybackService {
         lock_software_volume: bool,
         output_format: Option<PcmFormat>,
     ) {
-        self.ensure_player().await;
+        if !self.ensure_player().await {
+            return;
+        }
         if !cfg!(target_os = "windows") {
             if let Ok(mut d) = self.data.lock() {
                 d.lock_software_volume = false;
@@ -6901,6 +6903,35 @@ mod tests {
     use crate::integrations::lastfm::lastfm_api::LastFmApiService;
     use crate::integrations::lastfm::rate_guard::LastFmRateGuard;
 
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    #[cfg_attr(target_os = "linux", ignore = "requires staged portable libmpv; run after prepare-libmpv-linux.sh")]
+    #[test]
+    fn bundled_libmpv_loads_with_its_dependencies() {
+        #[cfg(target_os = "windows")]
+        let filename = "libmpv-2.dll";
+        #[cfg(target_os = "linux")]
+        let filename = "libmpv.so";
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("resources/libmpv").join(filename);
+        let library = load_libmpv_path(&path).expect("load bundled libmpv library");
+        unsafe {
+            library.get::<FnMpvCreate>(b"mpv_create\0").expect("mpv_create export");
+            library.get::<FnMpvInitialize>(b"mpv_initialize\0").expect("mpv_initialize export");
+            library.get::<FnMpvCommand>(b"mpv_command\0").expect("mpv_command export");
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn system_libmpv_loads_with_its_dependencies() {
+        let library = load_libmpv_once().expect("install system libmpv to run Linux audio tests");
+        unsafe {
+            library.get::<FnMpvCreate>(b"mpv_create\0").expect("mpv_create export");
+            library.get::<FnMpvInitialize>(b"mpv_initialize\0").expect("mpv_initialize export");
+            library.get::<FnMpvCommand>(b"mpv_command\0").expect("mpv_command export");
+        }
+    }
+
     #[derive(Default)]
     struct FakeDeckState {
         props: HashMap<String, String>,
@@ -7038,18 +7069,23 @@ mod tests {
 
     struct FakeFactory {
         decks: Mutex<Vec<Arc<FakeMpvDeck>>>,
+        error: Mutex<Option<String>>,
     }
 
     impl FakeFactory {
         fn new() -> Self {
             Self {
                 decks: Mutex::new(Vec::new()),
+                error: Mutex::new(None),
             }
         }
     }
 
     impl MpvDeckFactory for FakeFactory {
         fn create(&self, config: DeckConfig) -> Result<Arc<dyn MpvDeck>, String> {
+            if let Some(error) = self.error.lock().unwrap().clone() {
+                return Err(error);
+            }
             let d = FakeMpvDeck::new(config.initial_af);
             self.decks.lock().unwrap().push(Arc::clone(&d));
             Ok(d)
@@ -7087,6 +7123,33 @@ mod tests {
             factory.clone(),
         );
         (svc, factory, dir)
+    }
+
+    #[tokio::test]
+    async fn player_initialization_failure_remains_visible_after_playback_requests() {
+        let (svc, factory, _) = test_service();
+        let error = "could not load libmpv shared library";
+        *factory.error.lock().unwrap() = Some(error.into());
+
+        svc.play_queue(
+            vec![PlayableTrack::new("Track", "Artist")],
+            0,
+            "Test",
+            false,
+            false,
+        )
+        .await;
+
+        let snap = svc.snapshot();
+        assert_eq!(snap.error.as_deref(), Some(error));
+        assert!(!snap.is_buffering);
+        assert!(!snap.is_playing);
+        assert!(snap.queue.is_empty(), "failed initialization must stop queue resolution");
+
+        svc.play_resume().await;
+        svc.toggle().await;
+        assert_eq!(svc.snapshot().error.as_deref(), Some(error));
+        assert!(factory.decks.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

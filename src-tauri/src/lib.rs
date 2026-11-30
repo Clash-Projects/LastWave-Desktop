@@ -371,6 +371,9 @@ pub fn run() {
         .setup(move |app| {
             DiagnosticsLog::info("tauri setup start");
             let handle = app.handle().clone();
+            if let Ok(dir) = handle.path().resource_dir() {
+                crate::audio::mpv_paths::set_resource_dir(dir);
+            }
             start_instance_wake_listener(handle.clone(), wake_port_path.clone());
             let state = app.state::<AppState>();
             state.set_app_handle(handle.clone());
