@@ -28,13 +28,62 @@ const CUSTOM_SURFACE_PROPS = [
   '--lw-outline',
   '--lw-outline-soft',
   '--lw-divider',
+  '--lw-glass-veil',
 ] as const;
+
+const ARTWORK_FADE_MS = 1400;
+const HEX6 = /^#[0-9a-fA-F]{6}$/;
+/** Artwork base currently painted (mid-fade value while blending). */
+let shownArtworkBase: string | null = null;
+let fadeFrame = 0;
+
+function mixHex(a: string, b: string, t: number): string {
+  const pa = parseInt(a.slice(1, 7), 16);
+  const pb = parseInt(b.slice(1, 7), 16);
+  const ch = (shift: number) =>
+    Math.round(((pa >> shift) & 255) + (((pb >> shift) & 255) - ((pa >> shift) & 255)) * t);
+  return '#' + ((1 << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0)).toString(16).slice(1);
+}
+
+/** Custom/artwork surface ladder from [base]; null clears back to the stylesheet theme. */
+function applySurfaces(
+  root: HTMLElement,
+  base: string | null,
+  glass: boolean,
+  hazeMaterial: WaveThemeOptions['hazeMaterial']
+) {
+  for (const prop of CUSTOM_SURFACE_PROPS) {
+    root.style.removeProperty(prop);
+  }
+  if (!base) return;
+  const s = surfacesFromCustomBase(base);
+  if (glass) {
+    // Glass films come from app.css (WaveSurfaces.glass); only the page colour under the
+    // cover wash and the opaque floating layer follow the custom/artwork base.
+    root.style.setProperty('--lw-glass-veil', s.background);
+    root.style.setProperty('--lw-surface-raised', s.surfaceRaised);
+    return;
+  }
+  const solid = hazeMaterial === 'solid';
+  root.style.setProperty('--lw-bg', s.background);
+  root.style.setProperty('--lw-surface', s.surface);
+  root.style.setProperty('--lw-surface-raised', s.surfaceRaised);
+  root.style.setProperty('--lw-surface-overlay', s.surfaceOverlay);
+  root.style.setProperty('--lw-panel-translucent', solid ? s.surface : s.panelTranslucent);
+  root.style.setProperty('--lw-dock-translucent', solid ? s.background : s.dockTranslucent);
+  root.style.setProperty('--lw-rail-translucent', solid ? s.background : s.railTranslucent);
+  root.style.setProperty('--lw-outline', s.outline);
+  root.style.setProperty('--lw-outline-soft', s.outlineSoft);
+  root.style.setProperty('--lw-divider', s.outlineSoft);
+}
 
 export function applyWaveThemeToDocument(opts: WaveThemeOptions) {
   const root = document.documentElement;
   const effectiveBase =
     opts.mode === 'artwork' && opts.artworkColor ? opts.artworkColor : opts.customBase;
   const isCustomOrArtwork = opts.mode === 'custom' || (opts.mode === 'artwork' && Boolean(opts.artworkColor));
+  // Flutter `effectiveGlass`: performance mode drops glass entirely.
+  const glass = opts.glass && !opts.performanceMode;
   const effectiveLight =
     opts.mode === 'light' || (opts.mode === 'custom' && isLightBase(opts.customBase));
 
@@ -58,7 +107,7 @@ export function applyWaveThemeToDocument(opts: WaveThemeOptions) {
     delete root.dataset.liquidGlass;
   } else {
     delete root.dataset.pluginTheme;
-    if (opts.glass) {
+    if (glass) {
       root.dataset.glass = 'true';
     } else {
       delete root.dataset.glass;
@@ -90,6 +139,8 @@ export function applyWaveThemeToDocument(opts: WaveThemeOptions) {
 
   if (opts.pluginOverride) {
     // Let active plugin theme/palette CSS win cleanly without inline Appearance tokens bleeding over.
+    cancelAnimationFrame(fadeFrame);
+    shownArtworkBase = null;
     for (const prop of CUSTOM_SURFACE_PROPS) {
       root.style.removeProperty(prop);
     }
@@ -99,22 +150,30 @@ export function applyWaveThemeToDocument(opts: WaveThemeOptions) {
     root.style.removeProperty('--lw-font-family');
     root.style.removeProperty('--lw-font-display');
   } else {
-    if (isCustomOrArtwork && !opts.glass) {
-      const s = surfacesFromCustomBase(effectiveBase);
-      root.style.setProperty('--lw-bg', s.background);
-      root.style.setProperty('--lw-surface', s.surface);
-      root.style.setProperty('--lw-surface-raised', s.surfaceRaised);
-      root.style.setProperty('--lw-surface-overlay', s.surfaceOverlay);
-      root.style.setProperty('--lw-panel-translucent', opts.hazeMaterial === 'solid' ? s.surface : s.panelTranslucent);
-      root.style.setProperty('--lw-dock-translucent', opts.hazeMaterial === 'solid' ? s.background : s.dockTranslucent);
-      root.style.setProperty('--lw-rail-translucent', opts.hazeMaterial === 'solid' ? s.background : s.railTranslucent);
-      root.style.setProperty('--lw-outline', s.outline);
-      root.style.setProperty('--lw-outline-soft', s.outlineSoft);
-      root.style.setProperty('--lw-divider', s.outlineSoft);
+    const artworkBase = opts.mode === 'artwork' && isCustomOrArtwork && HEX6.test(effectiveBase) ? effectiveBase : null;
+    cancelAnimationFrame(fadeFrame);
+    if (
+      artworkBase &&
+      shownArtworkBase &&
+      shownArtworkBase.toLowerCase() !== artworkBase.toLowerCase() &&
+      !root.hasAttribute('data-reduced-motion')
+    ) {
+      // Artwork theme only: the page colours blend into the new cover's over 1.4s (the glass
+      // cover cross-fades for the same time). Theme switches stay instant. A call mid-fade
+      // restarts from the colour on screen, so it never snaps.
+      const from = shownArtworkBase;
+      const start = performance.now();
+      const step = (now: number) => {
+        const t = Math.min(1, (now - start) / ARTWORK_FADE_MS);
+        const eased = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2; // easeInOut
+        shownArtworkBase = mixHex(from, artworkBase, eased);
+        applySurfaces(root, shownArtworkBase, glass, opts.hazeMaterial);
+        if (t < 1) fadeFrame = requestAnimationFrame(step);
+      };
+      step(start);
     } else {
-      for (const prop of CUSTOM_SURFACE_PROPS) {
-        root.style.removeProperty(prop);
-      }
+      applySurfaces(root, isCustomOrArtwork ? effectiveBase : null, glass, opts.hazeMaterial);
+      shownArtworkBase = artworkBase;
     }
 
     const safeAccent = opts.accent || WaveColors.defaultAccent;
