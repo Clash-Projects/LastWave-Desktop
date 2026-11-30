@@ -250,3 +250,26 @@ export function waveBreakpointFor(width: number): WaveBreakpoint {
   if (width >= 900) return 'normal';
   return 'compact';
 }
+
+/// Glassmorphism dim for dark themes (Flutter `glassDim`): 62% by default, lower for pale
+/// covers so the top of the wash stays dark enough for primary text.
+// shortcut: uses the track's single accent colour, not the brightest palette swatch; upgrade if pale covers wash out.
+export function glassDim(coverColor: string | null | undefined): number {
+  if (!coverColor || !/^#[0-9a-fA-F]{6}/.test(coverColor)) return 0.62;
+  return Math.max(0.15, Math.min(0.62, 0.13 / (relativeLuminance(coverColor) * 0.94 + 1e-6)));
+}
+
+/// Flutter `glassTone` (before its 22% lerp toward the page colour, done in CSS): saturation
+/// capped, lightness banded, stepped until secondary text keeps WCAG AA.
+export function glassTone(hex: string, light: boolean): string {
+  if (!/^#[0-9a-fA-F]{6}/.test(hex)) return hex;
+  const [r, g, b] = hexToRgb(hex);
+  const [h, s, l0] = rgbToHsl(r, g, b);
+  const text = light ? WaveColors.lightTextSecondary : WaveColors.textSecondary;
+  const sat = Math.min(s, 0.55);
+  let l = light ? Math.min(0.93, Math.max(0.84, l0)) : Math.min(0.26, Math.max(0.1, l0));
+  for (let i = 0; i < 40 && contrastRatio(text, hslToHex(h, sat, l)) < 4.6; i++) {
+    l = Math.max(0, Math.min(1, l + (light ? 0.01 : -0.01)));
+  }
+  return hslToHex(h, sat, l);
+}

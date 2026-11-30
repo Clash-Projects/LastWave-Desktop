@@ -72,6 +72,7 @@
   
   /* Neutral Graphite Midnight — matches LastWave Desktop tokens.dart */
   --lw-bg: #0e0e0e;
+  --lw-glass-veil: #0e0e0e;
   --lw-bg-deep: #0a0a0a;
   --lw-surface: #161616;
   --lw-surface-raised: #1e1e1e;
@@ -144,6 +145,7 @@
 :root:is([data-theme="amoled"], [data-theme="volt"]) {
   color-scheme: dark;
   --lw-bg: #000000;
+  --lw-glass-veil: #000000;
   --lw-bg-deep: #000000;
   --lw-surface: #0a0a0a;
   --lw-surface-raised: #111111;
@@ -168,6 +170,7 @@
 
 :root[data-theme="volt"] {
   --lw-bg: #111410;
+  --lw-glass-veil: #111410;
   --lw-bg-deep: #0d100d;
   --lw-surface: #191e17;
   --lw-surface-raised: #222820;
@@ -195,6 +198,7 @@
   --lw-on-accent: #ffffff;
   --lw-accent-subtle: rgba(27, 26, 25, 0.10);
   --lw-bg: #f3f3f3;
+  --lw-glass-veil: #f3f3f3;
   --lw-bg-deep: #ececec;
   --lw-surface: #ffffff;
   --lw-surface-raised: #ffffff;
@@ -233,38 +237,58 @@
 }
 
 :root[data-glass="true"] {
+  /* WaveSurfaces.glass (Flutter): page and rail clear over the cover wash, every layer
+     above a thin white film; the floating layer (--lw-surface-raised) stays opaque. */
   --lw-bg: transparent;
-  --lw-rail-translucent: rgba(10, 10, 14, 0.72);
-  --lw-surface: rgba(255, 255, 255, 0.055);
-  --lw-surface-overlay: rgba(255, 255, 255, 0.085);
-  --lw-panel-translucent: rgba(18, 18, 22, 0.84);
-  --lw-dock-translucent: rgba(12, 12, 16, 0.78);
-  --lw-outline: rgba(255, 255, 255, 0.10);
-  --lw-outline-soft: rgba(255, 255, 255, 0.06);
+  --lw-surface: rgba(255, 255, 255, 0.06);
+  --lw-surface-overlay: rgba(255, 255, 255, 0.09);
+  --lw-panel-translucent: rgba(255, 255, 255, 0.06);
+  --lw-dock-translucent: rgba(0, 0, 0, 0.36);
+  --lw-rail-translucent: transparent;
+  --lw-outline: rgba(255, 255, 255, 0.16);
+  --lw-outline-soft: rgba(255, 255, 255, 0.08);
   --lw-divider: rgba(255, 255, 255, 0.08);
 }
 
+:root[data-theme="light"][data-glass="true"] {
+  --lw-surface: rgba(0, 0, 0, 0.04);
+  --lw-surface-overlay: rgba(0, 0, 0, 0.06);
+  --lw-panel-translucent: rgba(0, 0, 0, 0.04);
+  --lw-dock-translucent: rgba(255, 255, 255, 0.36);
+  --lw-outline: rgba(0, 0, 0, 0.12);
+  --lw-outline-soft: rgba(0, 0, 0, 0.07);
+  --lw-divider: rgba(0, 0, 0, 0.07);
+}
+
+/* Extra translucency: 15% less fill (WaveHazeScope.fillScale). */
 :root[data-liquid-glass="true"]:not([data-haze-material="solid"]):not([data-performance="true"]) {
   --lw-panel-translucent: rgba(18, 18, 22, 0.78);
   --lw-dock-translucent: rgba(12, 12, 16, 0.74);
   --lw-rail-translucent: rgba(10, 10, 14, 0.68);
 }
 
-:root[data-theme="light"][data-glass="true"] {
-  --lw-surface: rgba(0, 0, 0, 0.04);
-  --lw-surface-overlay: rgba(0, 0, 0, 0.06);
-  --lw-panel-translucent: rgba(255, 255, 255, 0.82);
-  --lw-dock-translucent: rgba(255, 255, 255, 0.80);
-  --lw-rail-translucent: transparent;
-  --lw-outline: rgba(0, 0, 0, 0.12);
-  --lw-outline-soft: rgba(0, 0, 0, 0.07);
-  --lw-divider: rgba(0, 0, 0, 0.07);
-}
-
 :root[data-theme="light"][data-liquid-glass="true"]:not([data-haze-material="solid"]):not([data-performance="true"]) {
   --lw-panel-translucent: rgba(255, 255, 255, 0.78);
   --lw-dock-translucent: rgba(255, 255, 255, 0.76);
   --lw-rail-translucent: transparent;
+}
+
+:root[data-glass="true"][data-liquid-glass="true"] {
+  --lw-panel-translucent: rgba(255, 255, 255, 0.051);
+  --lw-dock-translucent: rgba(0, 0, 0, 0.31);
+  --lw-rail-translucent: transparent;
+}
+
+:root[data-theme="light"][data-glass="true"][data-liquid-glass="true"] {
+  --lw-panel-translucent: rgba(0, 0, 0, 0.034);
+  --lw-dock-translucent: rgba(255, 255, 255, 0.31);
+}
+
+/* The glass stage is a fixed z-index:-10 layer; in-flow backgrounds paint over negative
+   z-index layers, so body/#app must be clear or they hide the cover wash. */
+:root[data-glass="true"] body,
+:root[data-glass="true"] #app {
+  background-color: transparent;
 }
 
 @layer components {
