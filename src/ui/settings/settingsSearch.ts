@@ -243,13 +243,6 @@ export function getSettingsSearchIndex(platform: HostPlatform = 'windows'): Sett
       keywords: 'addon url source lossless catalog provider server enable disable toggle on off',
     },
     {
-      id: 'experimental.main',
-      section: 'experimental',
-      title: 'Experimental',
-      subtitle: 'Opt-in desktop prototypes',
-      keywords: 'extra translucency liquid glass wavy seekbar timeline prototype beta',
-    },
-    {
       id: 'about.main',
       section: 'about',
       title: 'About LastWave',

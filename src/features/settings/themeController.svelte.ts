@@ -28,7 +28,6 @@ export function syncThemeDocument() {
     artworkColor: artworkPalette.base,
     hazeMaterial: settingsStore.hazeMaterial,
     hazeIntensity: settingsStore.hazeIntensity,
-    liquidGlass: settingsStore.liquidGlass,
     performanceMode: settingsStore.performanceMode,
     pluginOverride,
     pluginTheme,

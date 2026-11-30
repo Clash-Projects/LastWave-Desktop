@@ -17,6 +17,5 @@ export function resolveHazeBlur(level: LwHazeLevel, enableBlur = true): number {
   if (level === 'l1' && settingsStore.hazeIntensity === 'low') return 0;
   const intensityScale =
     settingsStore.hazeIntensity === 'low' ? 0.6 : settingsStore.hazeIntensity === 'high' ? 1.25 : 1.0;
-  const liquidScale = settingsStore.liquidGlass ? 1.45 : 1.0;
-  return Math.round(lwHazeSpecs[level].blurSigma * intensityScale * liquidScale);
+  return Math.round(lwHazeSpecs[level].blurSigma * intensityScale);
 }

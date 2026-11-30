@@ -110,21 +110,6 @@
     Number.isInteger(playerStore.speed) ? `${playerStore.speed.toFixed(0)}×` : `${playerStore.speed}×`
   );
 
-  // Wavy seekbar SVG path along played portion
-  let wavyPath = $derived.by(() => {
-    if (!settingsStore.wavySeekbar || seekPct <= 0.5) return '';
-    const w = 200;
-    const endX = (seekPct / 100) * w;
-    const amp = 2.1;
-    const freq = 0.22;
-    let d = `M 0 6`;
-    for (let x = 2; x <= endX; x += 2) {
-      const y = 6 + Math.sin(x * freq) * amp;
-      d += ` L ${x.toFixed(1)} ${y.toFixed(2)}`;
-    }
-    return d;
-  });
-
   function ratioFromClientX(el: HTMLDivElement | null, clientX: number): number {
     if (!el) return 0;
     const rect = el.getBoundingClientRect();
@@ -373,16 +358,9 @@
           </div>
         {/if}
 
-        {#if settingsStore.wavySeekbar && wavyPath}
-          <svg class="dock-wavy-svg" viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true">
-            <line x1="0" y1="6" x2="200" y2="6" stroke="var(--lw-wash-pressed)" stroke-width="2.6" stroke-linecap="round" />
-            <path d={wavyPath} fill="none" stroke="var(--lw-text-primary)" stroke-width="2.6" stroke-linecap="round" />
-          </svg>
-        {:else}
-          <div class="dock-slider-track">
-            <div class="dock-slider-fill" style:width="{seekPct}%"></div>
-          </div>
-        {/if}
+        <div class="dock-slider-track">
+          <div class="dock-slider-fill" style:width="{seekPct}%"></div>
+        </div>
 
         {#if track && duration > 0}
           <div class="dock-slider-thumb" style:left="{seekPct}%"></div>
@@ -1096,11 +1074,6 @@
     height: 100%;
     border-radius: 999px;
     background: var(--lw-text-primary);
-  }
-  .dock-wavy-svg {
-    width: 100%;
-    height: 12px;
-    overflow: visible;
   }
   .dock-slider-thumb {
     position: absolute;

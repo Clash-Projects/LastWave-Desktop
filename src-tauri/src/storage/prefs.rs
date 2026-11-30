@@ -826,14 +826,6 @@ impl Prefs {
         }
     }
 
-    pub fn liquid_glass(&self) -> bool {
-        self.get_bool("lw_liquid_glass").unwrap_or(false)
-    }
-
-    pub fn set_liquid_glass(&self, v: bool) {
-        self.set_bool("lw_liquid_glass", v);
-    }
-
     pub fn glassmorphism(&self) -> bool {
         self.get_bool("lw_glassmorphism").unwrap_or(false)
     }
@@ -848,14 +840,6 @@ impl Prefs {
 
     pub fn set_app_font(&self, v: &str) {
         self.set_string("lw_app_font", v);
-    }
-
-    pub fn wavy_seekbar(&self) -> bool {
-        self.get_bool("lw_wavy_seekbar").unwrap_or(false)
-    }
-
-    pub fn set_wavy_seekbar(&self, v: bool) {
-        self.set_bool("lw_wavy_seekbar", v);
     }
 
     // -- Scrobbler -----------------------------------------------------------

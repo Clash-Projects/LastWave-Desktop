@@ -24,7 +24,6 @@ export const TRANSLATIONS: Record<string, Record<string, string>> = {
     settingsPlugins: 'Plugins & Themes',
     settingsScrobbler: 'Scrobbler',
     settingsSources: 'Sources',
-    settingsExperimental: 'Experimental',
     settingsAbout: 'About',
     play: 'Play',
     pause: 'Pause',

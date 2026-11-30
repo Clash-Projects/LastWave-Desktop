@@ -11,7 +11,6 @@ export interface WaveThemeOptions {
   artworkColor?: string | null;
   hazeMaterial?: 'automatic' | 'haze' | 'solid';
   hazeIntensity?: 'low' | 'medium' | 'high';
-  liquidGlass?: boolean;
   performanceMode?: boolean;
   pluginOverride?: boolean;
   pluginTheme?: boolean;
@@ -104,18 +103,12 @@ export function applyWaveThemeToDocument(opts: WaveThemeOptions) {
   if (opts.pluginTheme) {
     root.dataset.pluginTheme = 'true';
     delete root.dataset.glass;
-    delete root.dataset.liquidGlass;
   } else {
     delete root.dataset.pluginTheme;
     if (glass) {
       root.dataset.glass = 'true';
     } else {
       delete root.dataset.glass;
-    }
-    if (opts.liquidGlass) {
-      root.dataset.liquidGlass = 'true';
-    } else {
-      delete root.dataset.liquidGlass;
     }
   }
 

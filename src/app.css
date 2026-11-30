@@ -260,32 +260,6 @@
   --lw-divider: rgba(0, 0, 0, 0.07);
 }
 
-/* Extra translucency: 15% less fill (WaveHazeScope.fillScale). Glass has its own liquid films
-   below; without :not([data-glass]) these darker fills outrank them and the rail, dock and
-   panels lose the glass. */
-:root[data-liquid-glass="true"]:not([data-glass="true"]):not([data-haze-material="solid"]):not([data-performance="true"]) {
-  --lw-panel-translucent: rgba(18, 18, 22, 0.78);
-  --lw-dock-translucent: rgba(12, 12, 16, 0.74);
-  --lw-rail-translucent: rgba(10, 10, 14, 0.68);
-}
-
-:root[data-theme="light"][data-liquid-glass="true"]:not([data-glass="true"]):not([data-haze-material="solid"]):not([data-performance="true"]) {
-  --lw-panel-translucent: rgba(255, 255, 255, 0.78);
-  --lw-dock-translucent: rgba(255, 255, 255, 0.76);
-  --lw-rail-translucent: transparent;
-}
-
-:root[data-glass="true"][data-liquid-glass="true"] {
-  --lw-panel-translucent: rgba(255, 255, 255, 0.051);
-  --lw-dock-translucent: rgba(0, 0, 0, 0.31);
-  --lw-rail-translucent: transparent;
-}
-
-:root[data-theme="light"][data-glass="true"][data-liquid-glass="true"] {
-  --lw-panel-translucent: rgba(0, 0, 0, 0.034);
-  --lw-dock-translucent: rgba(255, 255, 255, 0.31);
-}
-
 /* The glass stage is a fixed z-index:-10 layer; in-flow backgrounds paint over negative
    z-index layers, so body/#app must be clear or they hide the cover wash. */
 :root[data-glass="true"] body,

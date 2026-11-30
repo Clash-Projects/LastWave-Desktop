@@ -144,8 +144,6 @@ pub fn prefs_get_all_settings(state: State<'_, AppState>) -> Value {
     m.insert("accentSource".into(), Value::String(p.accent_source()));
     m.insert("accentColor".into(), Value::from(p.accent_color()));
     m.insert("glassmorphism".into(), Value::Bool(p.glassmorphism()));
-    m.insert("liquidGlass".into(), Value::Bool(p.liquid_glass()));
-    m.insert("wavySeekbar".into(), Value::Bool(p.wavy_seekbar()));
     m.insert("appFont".into(), Value::String(p.app_font()));
     m.insert("uiScale".into(), Value::from(p.ui_scale()));
     m.insert("nowPlayingStyle".into(), Value::String(p.now_playing_style()));

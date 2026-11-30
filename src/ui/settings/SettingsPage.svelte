@@ -107,7 +107,6 @@
     { id: 'appearance', label: 'Appearance', icon: 'brush' },
     { id: 'lastfm', label: 'Scrobbler', icon: 'heart' },
     { id: 'sources', label: 'Sources', icon: 'cloud' },
-    { id: 'experimental', label: 'Experimental', icon: 'bug' },
     { id: 'about', label: 'About', icon: 'info' },
   ];
 
@@ -1980,47 +1979,6 @@
         <p class="text-[12px] leading-relaxed text-[var(--lw-text-secondary)]">
           Paste the full addon URL from your dashboard. Anyone holding it plays on your quota — keep the dashboard backup safe.
         </p>
-      </div>
-    </div>
-
-  {:else if activeSection === 'experimental'}
-    <div id="settings-group-experimental.main" class="lw-settings-group" data-spotlight={highlightId === 'experimental.main'}>
-      {@render groupHeader('Experimental', 'Opt-in desktop prototypes')}
-      <div class="lw-settings-group-body space-y-3">
-        <div class="flex items-center justify-between gap-3 py-1">
-          <div class="min-w-0 flex-1">
-            <div class="text-[13.5px] font-semibold">Extra translucency</div>
-            <div class="text-[12px] text-[var(--lw-text-secondary)]">
-              Stronger Haze on panels (may cost FPS)
-            </div>
-          </div>
-          <Switch
-            label="Extra translucency"
-            checked={settingsStore.liquidGlass}
-            onchange={(v) => {
-              settingsStore.liquidGlass = v;
-              settingsStore.saveBoolPref('lw_liquid_glass', v);
-              syncThemeDocument();
-            }}
-          />
-        </div>
-
-        <div class="flex items-center justify-between gap-3 py-1">
-          <div class="min-w-0 flex-1">
-            <div class="text-[13.5px] font-semibold">Wavy seekbar</div>
-            <div class="text-[12px] text-[var(--lw-text-secondary)]">
-              Experimental timeline treatment
-            </div>
-          </div>
-          <Switch
-            label="Wavy seekbar"
-            checked={settingsStore.wavySeekbar}
-            onchange={(v) => {
-              settingsStore.wavySeekbar = v;
-              settingsStore.saveBoolPref('lw_wavy_seekbar', v);
-            }}
-          />
-        </div>
       </div>
     </div>
 
