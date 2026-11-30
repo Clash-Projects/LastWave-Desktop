@@ -72,7 +72,7 @@ export const CUSTOM_THEME_PRESETS: ReadonlyArray<{ name: string; color: string }
   { name: 'Sky', color: '#E3ECF7' },
 ];
 
-function hexToRgb(hex: string): [number, number, number] {
+export function hexToRgb(hex: string): [number, number, number] {
   const clean = hex.replace('#', '');
   const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean;
   const n = parseInt(full.slice(0, 6), 16);
@@ -84,7 +84,7 @@ function rgbToHex(r: number, g: number, b: number): string {
   return '#' + [clamp(r), clamp(g), clamp(b)].map((v) => v.toString(16).padStart(2, '0')).join('');
 }
 
-function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
+export function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
   const rn = r / 255;
   const gn = g / 255;
   const bn = b / 255;
@@ -101,7 +101,7 @@ function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
   return [h * 60, s, l];
 }
 
-function hslToHex(h: number, s: number, l: number): string {
+export function hslToHex(h: number, s: number, l: number): string {
   const sc = Math.max(0, Math.min(1, s));
   const lc = Math.max(0, Math.min(1, l));
   const c = (1 - Math.abs(2 * lc - 1)) * sc;
