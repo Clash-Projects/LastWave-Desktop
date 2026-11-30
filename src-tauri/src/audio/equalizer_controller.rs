@@ -72,6 +72,7 @@ impl EqualizerController {
                 enabled,
                 preset_name,
                 gains_db: gains,
+                ..Default::default()
             };
         }
 
@@ -268,6 +269,7 @@ mod tests {
                 g[0] = 4.0;
                 g
             },
+            ..Default::default()
         };
         let eq_only = EqualizerController::format_mpv_filter(&state);
         // Max boost = 4.0, so band 0 (25 Hz) becomes 0.0 (skipped) and the
