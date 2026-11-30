@@ -11,6 +11,8 @@
   import States from '$src/ui/components/States.svelte';
   import { goArtist, goPlaylist } from '$src/ui/navigation/waveNav';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
+  import MoodTile from '$src/ui/moods/MoodTile.svelte';
+  import { fetchMoodChips, moodPath, MOOD_TILE_COUNT, type MoodChip } from '$src/ui/moods/moods';
   import {
     fetchPlaylistResults,
     fetchSearchResults,
@@ -24,24 +26,6 @@
     type SearchResults,
     type TopResult,
   } from './searchResults';
-
-  const BROWSE_CATEGORIES = [
-    { name: 'Hip-Hop/Rap', tint: '#C45C1A', query: 'hip hop' },
-    { name: 'Pop', tint: '#C45A88', query: 'pop' },
-    { name: 'R&B', tint: '#7A4FC4', query: 'r&b' },
-    { name: 'Electronic', tint: '#1A8A8A', query: 'electronic' },
-    { name: 'Rock', tint: '#B03A4A', query: 'rock' },
-    { name: 'Jazz', tint: '#2E6B8A', query: 'jazz' },
-    { name: 'Indie', tint: '#3D8A62', query: 'indie' },
-    { name: 'K-Pop', tint: '#C44A7A', query: 'k-pop' },
-    { name: 'Latin', tint: '#C46A2A', query: 'latin' },
-    { name: 'Classical', tint: '#5A6A7A', query: 'classical' },
-    { name: 'Country', tint: '#8A6A2E', query: 'country' },
-    { name: 'Afrobeats', tint: '#C48A1A', query: 'afrobeats' },
-    { name: 'Charts', tint: '#4A6AC4', query: 'top' },
-    { name: 'Chill', tint: '#3A7A8A', query: 'chill' },
-    { name: 'Workout', tint: '#C43A3A', query: 'workout' },
-  ];
 
   type Filter = 'all' | 'songs' | 'albums' | 'artists' | 'playlists';
   const FILTERS: ReadonlyArray<{ id: Filter; label: string }> = [
@@ -62,6 +46,13 @@
     router.navigate(t ? `/search/${encodeURIComponent(t)}` : '/search');
   }
   let filter = $state<Filter>('all');
+
+  // YT Music's own mood chips, each opening the page YT Music itself opens.
+  let moods = $state<MoodChip[] | null>(null);
+  $effect(() => {
+    if (q || moods) return;
+    void fetchMoodChips().then((chips) => (moods = chips));
+  });
 
   interface RemoteResults {
     query: string;
@@ -254,16 +245,19 @@
       </Shelf>
     {/if}
 
-    <Shelf title="Browse genres & moods">
-      <div class="genre-grid">
-        {#each BROWSE_CATEGORIES as cat (cat.name)}
-          <button type="button" onclick={() => searchFor(cat.query)} class="genre-tile" style:--genre-tint={cat.tint}>
-            <span class="relative z-10">{cat.name}</span>
-            <span class="genre-cue"><WaveIcon name="arrowRight" size={15} /></span>
-          </button>
-        {/each}
-      </div>
-    </Shelf>
+    {#if moods === null || moods.length}
+      <Shelf title="Moods & moments">
+        <div class="mood-grid">
+          {#if moods === null}
+            {#each Array(MOOD_TILE_COUNT) as _, i (i)}<div class="lw-skeleton mood-skeleton"></div>{/each}
+          {:else}
+            {#each moods as chip, i (chip.params)}
+              <MoodTile {chip} index={i} onclick={() => router.navigate(moodPath(chip, i))} />
+            {/each}
+          {/if}
+        </div>
+      </Shelf>
+    {/if}
   {:else if searching && empty}
     <div class="grid gap-5 lg:grid-cols-[minmax(0,420px)_1fr]" role="status" aria-label={`Searching for ${q}`}>
       <div class="lw-skeleton h-[200px] rounded-[16px]"></div>
@@ -495,41 +489,14 @@
   }
   .recent-search-remove:hover { background: var(--lw-wash-hover); color: var(--lw-text-primary); }
 
-  .genre-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(141px, 1fr)); gap: 10px; }
-  .genre-tile {
-    position: relative;
-    display: flex;
-    min-height: 81px;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 8px;
-    overflow: hidden;
-    padding: 13px;
-    border: 1px solid color-mix(in srgb, var(--genre-tint) 30%, var(--lw-outline));
-    border-radius: 12px;
-    background: color-mix(in srgb, var(--genre-tint) 13%, var(--lw-surface));
-    cursor: pointer;
-    font-size: 14px;
-    font-weight: 700;
-    text-align: left;
-    transition: border-color var(--lw-motion-fast), transform var(--lw-motion-fast) var(--ease-wave);
+  /* 5 x 2 like YT Music's ten mood chips; fewer columns when the page is narrow. */
+  .mood-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
   }
-  .genre-tile::after {
-    position: absolute;
-    right: -13px;
-    bottom: -30px;
-    width: 98px;
-    aspect-ratio: 1;
-    border: 1px solid color-mix(in srgb, var(--genre-tint) 49%, transparent);
-    border-radius: 50%;
-    background: repeating-radial-gradient(circle, transparent 0 6px, color-mix(in srgb, var(--genre-tint) 32%, transparent) 7px 8px);
-    content: '';
-    transition: transform var(--lw-motion-normal) var(--ease-wave);
-  }
-  .genre-tile:active { transform: scale(calc(1 - 0.02 * var(--lw-motion-factor))); }
-  .genre-cue { display: flex; flex: none; color: var(--lw-text-secondary); }
-  @media (hover: hover) and (pointer: fine) {
-    .genre-tile:hover { border-color: color-mix(in srgb, var(--genre-tint) 65%, var(--lw-outline)); }
-    .genre-tile:hover::after { transform: translate(calc(-4px * var(--lw-motion-factor)), calc(-3px * var(--lw-motion-factor))); }
-  }
+  @media (min-width: 760px) { .mood-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media (min-width: 1040px) { .mood-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  @media (min-width: 1320px) { .mood-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+  .mood-skeleton { aspect-ratio: 1.72; min-height: 96px; max-height: 128px; border-radius: 12px; }
 </style>
