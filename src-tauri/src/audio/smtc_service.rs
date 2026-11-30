@@ -408,7 +408,8 @@ mod win {
     use windows::core::{factory, HSTRING};
     use windows::Foundation::{EventRegistrationToken, TimeSpan, TypedEventHandler, Uri};
     use windows::Media::{
-        MediaPlaybackStatus, MediaPlaybackType, SystemMediaTransportControls,
+        MediaPlaybackStatus, MediaPlaybackType, PlaybackPositionChangeRequestedEventArgs,
+        SystemMediaTransportControls,
         SystemMediaTransportControlsButton, SystemMediaTransportControlsButtonPressedEventArgs,
         SystemMediaTransportControlsTimelineProperties,
     };
@@ -423,6 +424,7 @@ mod win {
     pub(super) struct WindowsSmtc {
         smtc: SystemMediaTransportControls,
         token: EventRegistrationToken,
+        seek_token: EventRegistrationToken,
         last_art_url: String,
     }
 
@@ -457,6 +459,7 @@ mod win {
                 let _ = smtc.SetIsNextEnabled(false);
                 let _ = smtc.SetIsPreviousEnabled(false);
                 let _ = smtc.SetPlaybackStatus(MediaPlaybackStatus::Stopped);
+                let seek_ref = Arc::clone(&handler_ref);
 
                 let cb = TypedEventHandler::<
                     SystemMediaTransportControls,
@@ -497,9 +500,33 @@ mod win {
                 });
 
                 let token = smtc.ButtonPressed(&cb).ok()?;
+
+                // Scrubbing in the Windows media flyout. The seek range comes
+                // from UpdateTimelineProperties (ISystemMediaTransportControls2).
+                let seek_cb = TypedEventHandler::<
+                    SystemMediaTransportControls,
+                    PlaybackPositionChangeRequestedEventArgs,
+                >::new(move |_, args| {
+                    if let Some(args) = args.as_ref() {
+                        if let Ok(pos) = args.RequestedPlaybackPosition() {
+                            let ms = pos.Duration / MS_TO_100NS;
+                            if ms >= 0 {
+                                let cb_opt = seek_ref.lock().ok().and_then(|g| g.clone());
+                                if let Some(cb) = cb_opt {
+                                    cb(MediaControlAction::Seek(Duration::from_millis(ms as u64)));
+                                }
+                            }
+                        }
+                    }
+                    Ok(())
+                });
+                let seek_token = smtc
+                    .PlaybackPositionChangeRequested(&seek_cb)
+                    .unwrap_or(EventRegistrationToken { Value: 0 });
                 Some(Self {
                     smtc,
                     token,
+                    seek_token,
                     last_art_url: String::new(),
                 })
             }
@@ -573,6 +600,9 @@ mod win {
         fn drop(&mut self) {
             if self.token.Value != 0 {
                 let _ = self.smtc.RemoveButtonPressed(self.token);
+            }
+            if self.seek_token.Value != 0 {
+                let _ = self.smtc.RemovePlaybackPositionChangeRequested(self.seek_token);
             }
         }
     }
