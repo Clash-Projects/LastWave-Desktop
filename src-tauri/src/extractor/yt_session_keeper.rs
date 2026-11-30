@@ -85,13 +85,22 @@ impl YtSessionKeeper {
         if !conn.connected {
             return false;
         }
-        if !allow_create_window && !web_login.has_cached_window().await {
-            return false;
-        }
         if self.running.swap(true, Ordering::AcqRel) {
             return false;
         }
         let _guard = RunningGuard(&self.running);
+
+        // Pure-HTTP cookie rotation first: no WebView, works for pasted
+        // cookies too, and keeps the saved session alive across restarts.
+        if api.rotate_session_cookies().await && api.verify_connection(true).await.is_ok() {
+            if let Some(providers) = library_providers {
+                providers.invalidate_account_surfaces();
+            }
+            return true;
+        }
+        if !allow_create_window && !web_login.has_cached_window().await {
+            return false;
+        }
 
         let Some(header) = web_login
             .refresh_silently(SILENT_REFRESH_TIMEOUT, allow_create_window)

@@ -582,7 +582,10 @@ impl YtWebLogin {
                 return Some(created);
             }
             if attempt == 1 {
-                if cfg!(target_os = "windows") {
+                // A fresh profile only for an interactive sign-in: a silent
+                // background refresh must never wipe the saved Google login
+                // over a transient WebView2 lock.
+                if cfg!(target_os = "windows") && show {
                     reset_webview_profile("auth");
                 }
                 tokio::time::sleep(Duration::from_millis(800)).await;

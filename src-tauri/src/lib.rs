@@ -327,10 +327,17 @@ fn shutdown_audio_and_resources(app: &tauri::AppHandle) {
 
     let playback = Arc::clone(&state.playback);
     let audio_output = Arc::clone(&state.audio_output);
+    let tube = Arc::clone(&state.tube);
     let (done_tx, done_rx) = std::sync::mpsc::sync_channel::<()>(1);
     let _ = std::thread::Builder::new()
         .name("lw-shutdown".to_string())
         .spawn(move || {
+            // Let an in-flight cookie rotation finish writing before exit
+            // (close, quit, or handing over to the updater).
+            tauri::async_runtime::block_on(async {
+                let _ = tokio::time::timeout(Duration::from_millis(300), tube.flush_pending_writes())
+                    .await;
+            });
             playback.shutdown_sync();
             audio_output.dispose();
             let _ = done_tx.send(());
