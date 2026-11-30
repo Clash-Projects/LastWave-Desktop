@@ -211,7 +211,6 @@
         </main>
       </div>
 
-      <WidgetSandboxHost />
       {#if !floatDock && !isImmersive}
         {#if uiSlots.playerBarOverride}
           <div data-lw="player-bar" class="relative z-20 h-[var(--lw-dock-h,68px)] w-full flex-none">
@@ -223,6 +222,8 @@
       {/if}
     </div>
   </WaveResizeArea>
+  <!-- Floating widgets sit outside the shell so its route transforms never re-anchor them. -->
+  <WidgetSandboxHost />
 {/if}
 
 <CommandPalette />
