@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::sync::{Arc, RwLock};
 
-use crate::audio::eq_dsp::equalizer_stages;
+use crate::audio::eq_dsp::{clarity_stages, equalizer_stages};
 use crate::models::equalizer_models::{
     EqPreset, EqualizerPresets, EqualizerState, ParametricEq, EQ_BAND_FREQS_HZ, EQ_MAX_GAIN_DB,
     MAX_PRESET_NAME_CHARS, MAX_USER_PRESETS,
@@ -79,6 +79,7 @@ impl EqualizerController {
                 gains_db: gains,
                 autoeq,
                 user_presets,
+                clarity: self.prefs.studio_clarity_enabled(),
             };
         }
 
@@ -254,6 +255,14 @@ impl EqualizerController {
         self.apply_to_player();
     }
 
+    pub fn set_clarity(&self, on: bool) {
+        if let Ok(mut guard) = self.state.write() {
+            guard.clarity = on;
+        }
+        self.prefs.set_studio_clarity_enabled(on);
+        self.apply_to_player();
+    }
+
     pub fn reset(&self) {
         self.apply_preset(&EqualizerPresets::FLAT);
     }
@@ -279,12 +288,17 @@ impl EqualizerController {
             .join(",")
     }
 
-    /// The libmpv `af` value; empty when the EQ is off or flat.
+    /// The libmpv `af` value: the EQ when it's on and not flat, otherwise
+    /// Studio Master Clarity when that's on, otherwise empty.
     pub fn format_mpv_filter(s: &EqualizerState) -> String {
-        if !s.enabled {
-            return String::new();
+        let mut stages = if s.enabled {
+            equalizer_stages(&s.gains_db, s.autoeq.as_ref())
+        } else {
+            Vec::new()
+        };
+        if stages.is_empty() && s.clarity {
+            stages = clarity_stages();
         }
-        let stages = equalizer_stages(&s.gains_db, s.autoeq.as_ref());
         if stages.is_empty() {
             return String::new();
         }
@@ -360,6 +374,28 @@ mod tests {
 
         ctrl.set_autoeq(None);
         assert_eq!(EqualizerController::new(prefs).state().autoeq, None);
+    }
+
+    #[test]
+    fn clarity_plays_only_while_the_eq_is_off_or_flat() {
+        let prefs = Arc::new(Prefs::in_memory());
+        let ctrl = EqualizerController::new(Arc::clone(&prefs));
+        let clarity = format!(
+            "format=floatp,lavfi=[{}]",
+            crate::audio::eq_dsp::clarity_stages().join(",")
+        );
+        ctrl.set_clarity(true);
+        assert_eq!(ctrl.current_mpv_filter(), clarity);
+        assert!(EqualizerController::new(Arc::clone(&prefs)).state().clarity);
+
+        ctrl.set_preset("Rock");
+        let eq = ctrl.current_mpv_filter();
+        assert_ne!(eq, clarity, "the EQ replaces clarity");
+
+        ctrl.set_enabled(false);
+        assert_eq!(ctrl.current_mpv_filter(), clarity);
+        ctrl.set_clarity(false);
+        assert_eq!(ctrl.current_mpv_filter(), "");
     }
 
     #[test]

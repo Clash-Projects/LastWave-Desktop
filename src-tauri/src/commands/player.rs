@@ -318,6 +318,12 @@ pub fn eq_set_band_gain(
 }
 
 #[tauri::command]
+pub fn eq_set_clarity(state: State<'_, AppState>, enabled: bool) -> EqualizerState {
+    state.equalizer.set_clarity(enabled);
+    state.equalizer.state()
+}
+
+#[tauri::command]
 pub fn eq_reset(state: State<'_, AppState>) -> EqualizerState {
     state.equalizer.reset();
     state.equalizer.state()

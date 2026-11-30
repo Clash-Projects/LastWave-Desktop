@@ -1160,6 +1160,14 @@ impl Prefs {
         self.set_string("lw_eq_gains", v);
     }
 
+    pub fn studio_clarity_enabled(&self) -> bool {
+        self.get_bool("lw_studio_clarity_enabled").unwrap_or(false)
+    }
+
+    pub fn set_studio_clarity_enabled(&self, v: bool) {
+        self.set_bool("lw_studio_clarity_enabled", v);
+    }
+
     /// Active AutoEq profile as JSON, empty when none.
     pub fn equalizer_autoeq(&self) -> String {
         self.get_string("lw_eq_autoeq").unwrap_or_default()

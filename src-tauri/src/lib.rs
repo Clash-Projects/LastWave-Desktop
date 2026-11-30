@@ -719,6 +719,7 @@ pub fn run() {
             commands::player::eq_toggle_enabled,
             commands::player::eq_set_preset,
             commands::player::eq_set_band_gain,
+            commands::player::eq_set_clarity,
             commands::player::eq_reset,
             commands::player::eq_presets,
             commands::player::autoeq_search,

@@ -31,6 +31,19 @@ const FIT_ITERATIONS: usize = 4;
 const MAX_STAGE_GAIN_DB: f64 = 24.0;
 /// Graphic gains below this are treated as flat.
 const FLAT_EPS_DB: f64 = 0.05;
+/// Studio Master Clarity: a fixed corrective curve (hz, width, gain dB).
+/// Low-end weight, a cut in the 200-500 Hz mud/box region, presence at
+/// 2.8 kHz, a narrow dip in the 6.5 kHz harshness band and a broad air
+/// lift. Net shape: about -1.8 dB at 220 Hz, +1.5 dB at 2.8 kHz,
+/// +2 dB at 13 kHz; the headroom stage pulls it under 0 dB.
+const CLARITY: [(f64, Width, f64); 6] = [
+    (50.0, Width::Q(0.8), 1.0),
+    (220.0, Width::Q(0.9), -1.8),
+    (450.0, Width::Q(1.3), -0.7),
+    (2_800.0, Width::Q(0.9), 1.2),
+    (6_500.0, Width::Q(2.5), -0.6),
+    (13_000.0, Width::Octaves(2.0), 2.0),
+];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Width {
@@ -287,11 +300,16 @@ fn realize(graphic_gains: &[f64], autoeq: Option<&ParametricEq>) -> Vec<(Stage, 
         out.extend(bank.into_iter().zip(gains));
     }
 
+    with_headroom(out)
+}
+
+/// Appends a flat stage that pulls the chain down by its loudest boost so
+/// peaks can't clip.
+fn with_headroom(mut out: Vec<(Stage, f64)>) -> Vec<(Stage, f64)> {
     if out.is_empty() {
         return out;
     }
-    // Pull the chain down by its loudest boost so peaks can't clip.
-    let peak = grid
+    let peak = grid()
         .iter()
         .map(|&f| total_db(&out, f, DESIGN_FS))
         .fold(f64::MIN, f64::max);
@@ -301,14 +319,32 @@ fn realize(graphic_gains: &[f64], autoeq: Option<&ParametricEq>) -> Vec<(Stage, 
     out
 }
 
-/// `equalizer` filter strings for the graphic gains plus an optional AutoEq
-/// profile. Empty when nothing needs processing.
-pub fn equalizer_stages(graphic_gains: &[f64], autoeq: Option<&ParametricEq>) -> Vec<String> {
-    realize(graphic_gains, autoeq)
+fn to_mpv(stages: Vec<(Stage, f64)>) -> Vec<String> {
+    stages
         .into_iter()
         .filter(|(_, g)| g.abs() >= 0.01)
         .map(|(s, g)| s.mpv(g))
         .collect()
+}
+
+/// `equalizer` filter strings for the graphic gains plus an optional AutoEq
+/// profile. Empty when nothing needs processing.
+pub fn equalizer_stages(graphic_gains: &[f64], autoeq: Option<&ParametricEq>) -> Vec<String> {
+    to_mpv(realize(graphic_gains, autoeq))
+}
+
+fn clarity() -> Vec<(Stage, f64)> {
+    with_headroom(
+        CLARITY
+            .iter()
+            .map(|&(hz, width, g)| (Stage { hz, width }, g))
+            .collect(),
+    )
+}
+
+/// `equalizer` filter strings for Studio Master Clarity.
+pub fn clarity_stages() -> Vec<String> {
+    to_mpv(clarity())
 }
 
 #[cfg(test)]
@@ -393,6 +429,25 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn clarity_cuts_mud_lifts_presence_and_air_without_boosting() {
+        let stages = clarity();
+        let headroom = stages.last().unwrap().1;
+        assert!((headroom + 2.0).abs() < 0.1, "headroom {headroom}");
+        let shape = |f: f64| total_db(&stages, f, DESIGN_FS) - headroom;
+        assert!(shape(220.0) < -1.5);
+        assert!(shape(2_800.0) > 1.2);
+        assert!(shape(13_000.0) > 1.8);
+        for fs in [44_100.0, 48_000.0, 96_000.0] {
+            let loudest = grid()
+                .iter()
+                .map(|&f| total_db(&stages, f, fs))
+                .fold(f64::MIN, f64::max);
+            assert!(loudest <= 0.06, "{fs}: clarity boosts by {loudest} dB");
+        }
+        assert!(clarity_stages().iter().all(|s| s.starts_with("equalizer=")));
     }
 
     #[test]

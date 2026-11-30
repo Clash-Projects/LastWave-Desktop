@@ -320,6 +320,9 @@ pub struct EqualizerState {
     /// User-saved presets, at most [`MAX_USER_PRESETS`].
     #[serde(default)]
     pub user_presets: Vec<EqPreset>,
+    /// Studio Master Clarity curve; used only while the EQ is off or flat.
+    #[serde(default)]
+    pub clarity: bool,
 }
 
 fn default_preset_name() -> String {
@@ -338,6 +341,7 @@ impl Default for EqualizerState {
             gains_db: default_gains_db(),
             autoeq: None,
             user_presets: Vec::new(),
+            clarity: false,
         }
     }
 }
