@@ -1,9 +1,10 @@
-/// ReplayGain-style loudness correction aimed at about -14 LUFS.
+/// Loudness normalization aimed at about -14 LUFS.
 ///
 /// Tag math follows LastWave-Native `LoudnessNormalizer`: stored
 /// ReplayGain already targets the -18 LUFS reference, so a +4 dB preamp
-/// lands near -14 LUFS. This module does not measure loudness. When a
-/// stream or file exposes no gain tag, playback uses [`LoudnessMath::FALLBACK_DB`].
+/// lands near -14 LUFS. Streams without tags are measured
+/// (`loudness_meter`); until a measurement is in, playback uses
+/// [`LoudnessMath::FALLBACK_DB`].
 pub struct LoudnessMath;
 
 impl LoudnessMath {
@@ -135,22 +136,6 @@ impl LoudnessMath {
         }
         Some(gain)
     }
-
-    pub fn settings_subtitle(mode: &str) -> String {
-        let fallback = format!("{:.0}", Self::FALLBACK_DB);
-        match Self::normalize_mode(Some(mode)) {
-            "track" => format!(
-                "Targets about -14 LUFS when the file exposes ReplayGain (+{:.0} dB on the -18 LUFS reference). No gain tag: fixed {} dB, not a loudness scan.",
-                Self::PREAMP_DB,
-                fallback,
-            ),
-            "album" => format!(
-                "Uses one album ReplayGain for the current album when those tags agree; otherwise the track gain. No gain tag: fixed {} dB, not a loudness scan.",
-                fallback,
-            ),
-            _ => "Leaves the decoded level alone.".to_string(),
-        }
-    }
 }
 
 #[cfg(test)]
@@ -212,16 +197,6 @@ mod tests {
         // Peak 1.0 -> 0 dBFS ceiling caps +2.0 to 0.0
         let capped = LoudnessMath::correction_db("track", Some(-2.0), None, Some(1.0)).unwrap();
         assert!((capped - 0.0).abs() < 1e-9);
-    }
-
-    #[test]
-    fn settings_subtitle_matches_modes() {
-        assert_eq!(
-            LoudnessMath::settings_subtitle("off"),
-            "Leaves the decoded level alone."
-        );
-        assert!(LoudnessMath::settings_subtitle("track").contains("-14 LUFS"));
-        assert!(LoudnessMath::settings_subtitle("album").contains("album ReplayGain"));
     }
 
     #[test]

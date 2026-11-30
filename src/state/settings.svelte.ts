@@ -58,7 +58,7 @@ class SettingsStore {
   losslessQuality = $state(27);
   downloadQuality = $state(27);
   preferLossless = $state(true);
-  loudnessMode = $state<'off' | 'track' | 'album' | 'lufs'>('track');
+  loudnessMode = $state<'off' | 'track' | 'album'>('track');
   exclusiveMode = $state(false);
   bitPerfectEnabled = $state(false);
   gaplessPlayback = $state(true);
@@ -241,8 +241,8 @@ class SettingsStore {
         }
       }
       if (typeof all.loudnessMode === 'string') {
-        const lm = all.loudnessMode as 'off' | 'track' | 'album' | 'lufs';
-        if (lm === 'off' || lm === 'track' || lm === 'album' || lm === 'lufs') {
+        const lm = all.loudnessMode as 'off' | 'track' | 'album';
+        if (lm === 'off' || lm === 'track' || lm === 'album') {
           this.loudnessMode = lm;
         }
       }

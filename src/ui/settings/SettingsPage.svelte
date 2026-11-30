@@ -464,13 +464,11 @@
   function loudnessSubtitle(mode: string): string {
     switch (mode) {
       case 'track':
-        return 'Evens out volume song by song (-14 LUFS)';
+        return 'Every song plays at the same loudness (-14 LUFS)';
       case 'album':
-        return 'Keeps album dynamics intact while normalizing overall loudness';
-      case 'lufs':
-        return 'Targets EBU R128 -14 dB integrated loudness';
+        return 'One level per album, so its quiet and loud songs keep their difference';
       default:
-        return 'Off — untouched bit-exact gain';
+        return 'Every song plays at its original level';
     }
   }
 
@@ -970,9 +968,9 @@
             label="Normalization"
             value={settingsStore.loudnessMode}
             options={[
-              { value: 'off', label: 'Off' },
-              { value: 'track', label: 'Track' },
-              { value: 'album', label: 'Album' },
+              { value: 'off', label: 'Off', hint: 'Original level, untouched' },
+              { value: 'track', label: 'Track', hint: 'Same loudness for every song' },
+              { value: 'album', label: 'Album', hint: 'Same loudness per album' },
             ]}
             onchange={(mode) => {
               settingsStore.loudnessMode = mode as typeof settingsStore.loudnessMode;
