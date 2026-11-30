@@ -591,9 +591,14 @@ class PluginManager {
       });
     }
 
+    // An update (same id already installed) keeps the user's on/off choice; only a fresh install
+    // switches on. Updates used to enable + activate, so a silent auto-update of another theme
+    // replaced the active one (e.g. Retro "stopping" shortly after launch).
+    const previous = this.plugins.find((p) => p.manifest.id === manifest.id);
+    const enabled = previous ? previous.enabled : true;
     const record: PluginRecord = {
       manifest,
-      enabled: true,
+      enabled,
       builtin: false,
       cssCode: manifest.type !== 'widget' ? content : undefined,
       sourceCode: manifest.type === 'widget' ? content : undefined,
@@ -604,9 +609,13 @@ class PluginManager {
     // (syncPluginScripts skips ids that already have a cleanup registered).
     this.stopPluginScript(manifest.id);
     this.plugins = [record, ...this.plugins.filter((p) => p.manifest.id !== manifest.id)];
-    if (manifest.type === 'palette') this.activatePalette(manifest.id);
-    else if (manifest.type === 'theme') this.activateTheme(manifest.id);
-    else if (manifest.type === 'snippet') this.syncSnippets();
+    if (manifest.type === 'palette') {
+      if (enabled) this.activatePalette(manifest.id);
+    } else if (manifest.type === 'theme') {
+      if (enabled) this.activateTheme(manifest.id);
+    } else if (manifest.type === 'snippet') {
+      this.syncSnippets();
+    }
     savePluginRecords(this.plugins);
   }
 
