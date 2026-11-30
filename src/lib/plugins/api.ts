@@ -8,6 +8,7 @@ import { libraryStore } from '$src/state/library.svelte';
 import { playerStore, type PlayerEventType } from '$src/state/player.svelte';
 import { settingsStore } from '$src/state/settings.svelte';
 import { createPluginStorage } from './storage';
+import { getThemeVariant, onThemeVariantChange } from './themeVariant';
 import type {
   CustomAppRouteSlot,
   LastWaveAPI,
@@ -178,6 +179,10 @@ export function installLastWaveApi(): LastWaveAPI {
       ) => featuresStore.showToast({ title, subtitle, severity }),
     }),
     storage: (pluginId: string) => createPluginStorage(pluginId),
+    theme: Object.freeze({
+      getVariant: () => getThemeVariant(),
+      onVariantChange: (fn: (variant: string | null) => void) => onThemeVariantChange(fn),
+    }),
   });
 
   window.LastWave = api;

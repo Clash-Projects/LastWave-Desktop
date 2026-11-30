@@ -24,7 +24,9 @@ import type {
   PluginRecord,
   PluginSource,
   PluginType,
+  PluginVariant,
 } from './types';
+import { saveVariantFor, savedVariantFor, setActiveThemeVariant } from './themeVariant';
 import { uiSlots } from './uiSlots.svelte';
 
 const VALID_TYPES = new Set<PluginType>(['palette', 'theme', 'snippet', 'widget']);
@@ -56,6 +58,25 @@ function defaultEntryFor(type: PluginType): string {
   return 'widget.js';
 }
 
+function normalizeVariants(raw: unknown): PluginVariant[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: PluginVariant[] = [];
+  for (const v of raw) {
+    if (!v || typeof v !== 'object') continue;
+    const { id, name, swatch } = v as Record<string, unknown>;
+    if (typeof id !== 'string' || !/^[a-z0-9-]{1,40}$/i.test(id) || out.some((o) => o.id === id)) continue;
+    out.push({
+      id,
+      name: typeof name === 'string' && name.trim() ? name.trim().slice(0, 40) : id,
+      swatch:
+        Array.isArray(swatch) && swatch.length >= 3 && swatch.every((c) => typeof c === 'string' && /^#[0-9a-f]{3,8}$/i.test(c))
+          ? (swatch.slice(0, 3) as [string, string, string])
+          : undefined,
+    });
+  }
+  return out.length > 1 ? out : undefined;
+}
+
 function normalizeManifest(raw: Partial<PluginManifest> & { type?: string }): PluginManifest | null {
   if (!raw || typeof raw !== 'object') return null;
   if (!raw.id || !raw.name || !raw.type || !VALID_TYPES.has(raw.type as PluginType)) {
@@ -84,6 +105,7 @@ function normalizeManifest(raw: Partial<PluginManifest> & { type?: string }): Pl
     commit: raw.commit ? String(raw.commit) : undefined,
     subpath: raw.subpath ? String(raw.subpath) : undefined,
     swatch: raw.swatch,
+    variants: raw.type === 'theme' ? normalizeVariants(raw.variants) : undefined,
     sourceUrl: raw.sourceUrl,
   };
 }
@@ -117,6 +139,7 @@ function normalizeMarketplaceEntry(raw: Partial<MarketplacePluginEntry> & Record
     commit: typeof raw.commit === 'string' ? raw.commit : undefined,
     subpath: typeof raw.subpath === 'string' ? raw.subpath : '',
     swatch: Array.isArray(raw.swatch) && raw.swatch.length >= 3 ? (raw.swatch.slice(0, 3) as [string, string, string]) : undefined,
+    variants: type === 'theme' ? normalizeVariants(raw.variants) : undefined,
   };
 }
 
@@ -164,6 +187,8 @@ class PluginManager {
   pluginsDir = $state('');
   activePaletteId = $state<string | null>(null);
   activeThemeId = $state<string | null>(null);
+  /** Variant of the active theme (null when it has none); mirrors themeVariant.ts for the UI. */
+  activeThemeVariant = $state<string | null>(null);
   autoUpdatePlugins = $state(
     typeof localStorage !== 'undefined' ? localStorage.getItem(AUTO_UPDATE_KEY) !== 'false' : true
   );
@@ -446,6 +471,7 @@ class PluginManager {
       applyPaletteCss(null);
       applyThemeCss(null);
       applySnippetsCss([]);
+      this.syncThemeVariant();
       this.syncPluginScripts();
       return;
     }
@@ -461,6 +487,8 @@ class PluginManager {
     );
     this.activeThemeId = theme?.manifest.id ?? null;
     applyThemeCss(theme?.cssCode ?? null);
+    // Before scripts start, so a theme reads its variant on its first run.
+    this.syncThemeVariant();
 
     this.syncSnippets();
     this.syncPluginScripts();
@@ -536,8 +564,32 @@ class PluginManager {
     }
     const target = this.plugins.find((p) => p.manifest.id === id && p.manifest.type === 'theme');
     applyThemeCss(this.safeMode || this.allDisabled ? null : (target?.cssCode ?? null));
+    this.syncThemeVariant();
     this.syncPluginScripts();
     savePluginRecords(this.plugins);
+  }
+
+  /** Saved variant of the active theme, else its first one; null when it has no variants. */
+  private syncThemeVariant() {
+    const theme =
+      this.activeThemeId && !this.safeMode && !this.allDisabled
+        ? this.plugins.find((p) => p.manifest.id === this.activeThemeId)
+        : undefined;
+    const variants = theme?.manifest.variants;
+    let next: string | null = null;
+    if (theme && variants?.length) {
+      const saved = savedVariantFor(theme.manifest.id);
+      next = variants.some((v) => v.id === saved) ? saved : variants[0].id;
+    }
+    this.activeThemeVariant = next;
+    setActiveThemeVariant(next);
+  }
+
+  /** Store variant chip: remember [variantId] for [themeId] and make that theme active with it. */
+  useThemeVariant(themeId: string, variantId: string) {
+    saveVariantFor(themeId, variantId);
+    if (this.activeThemeId === themeId) this.syncThemeVariant();
+    else this.activateTheme(themeId);
   }
 
   async togglePlugin(id: string) {

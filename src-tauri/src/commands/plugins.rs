@@ -59,6 +59,9 @@ pub struct PluginManifestDisk {
     pub subpath: Option<String>,
     #[serde(default)]
     pub swatch: Option<Vec<String>>,
+    /// Theme colour schemes picked in the Store; passed through as-is, validated by the frontend.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variants: Option<serde_json::Value>,
     #[serde(default)]
     pub source_url: Option<String>,
 }
@@ -355,6 +358,7 @@ mod tests {
             commit: Some("0123456789abcdef0123456789abcdef01234567".to_string()),
             subpath: None,
             swatch: None,
+            variants: None,
             source_url: None,
         }
     }

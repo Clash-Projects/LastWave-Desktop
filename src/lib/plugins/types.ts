@@ -11,6 +11,13 @@ export interface PluginAuthorObject {
 
 export type PluginAuthor = PluginAuthorObject | string;
 
+/** One colour scheme of a theme, picked in the Store (like Spicetify color schemes). */
+export interface PluginVariant {
+  id: string;
+  name: string;
+  swatch?: [string, string, string];
+}
+
 export interface PluginManifest {
   id: string;
   name: string;
@@ -35,6 +42,7 @@ export interface PluginManifest {
   icon?: string;
   route?: string;
   swatch?: [string, string, string];
+  variants?: PluginVariant[];
   sourceUrl?: string;
 }
 
@@ -70,6 +78,7 @@ export interface MarketplacePluginEntry {
   commit?: string;
   subpath?: string;
   swatch?: [string, string, string];
+  variants?: PluginVariant[];
 }
 
 export interface HydratedPluginDetails {
@@ -204,6 +213,11 @@ export interface LastWaveAPI {
     readonly showToast: (title: string, subtitle?: string, severity?: 'info' | 'success' | 'warning' | 'error') => void;
   };
   readonly storage: (pluginId: string) => ScopedPluginStorage;
+  /** Active theme variant chosen in the Store; themes switch their look on change. */
+  readonly theme: {
+    readonly getVariant: () => string | null;
+    readonly onVariantChange: (fn: (variant: string | null) => void) => () => void;
+  };
 }
 
 declare global {
