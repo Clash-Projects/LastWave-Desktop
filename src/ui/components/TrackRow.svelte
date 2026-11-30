@@ -142,7 +142,7 @@
     </div>
   {/if}
 
-  {#if showQuality}
+  {#if showQuality && track.codec}
     <div class="ml-2 hidden w-16 shrink-0 items-center lg:flex">
       <span class="rounded-[6px] border border-[var(--lw-outline)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--lw-text-tertiary)]">
         {track.codec}

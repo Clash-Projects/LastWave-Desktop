@@ -102,7 +102,8 @@
     if (track.qualityTier === 'cdFlac') return 'LOSSLESS';
     if (track.bitDepth >= 24 || track.sampleRateHz > 48000) return 'HI-RES';
     if (track.codec.toUpperCase() === 'FLAC' || track.codec.toUpperCase() === 'ALAC') return 'LOSSLESS';
-    return track.codec.toUpperCase() || 'AUDIO';
+    // Empty until the stream resolves: hides the badge instead of guessing.
+    return track.codec.toUpperCase();
   });
 
   let speedLabel = $derived(

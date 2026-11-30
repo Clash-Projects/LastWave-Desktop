@@ -73,7 +73,7 @@
       {/if}
       {#if track}
         <div class="mt-3 space-y-1 border-t border-[var(--lw-divider)] pt-2.5 text-[12px] text-[var(--lw-text-secondary)]">
-          <div class="flex justify-between"><span>Source</span><span class="text-[var(--lw-text-primary)]">{track.codec}</span></div>
+          <div class="flex justify-between"><span>Source</span><span class="text-[var(--lw-text-primary)]">{track.codec || '—'}</span></div>
           <div class="flex justify-between"><span>Sample Rate</span><span class="tabular-nums text-[var(--lw-text-primary)]">{(track.sampleRateHz / 1000).toFixed(1)} kHz{track.bitDepth > 0 ? ` / ${track.bitDepth}-bit` : ''}</span></div>
           <div class="flex justify-between"><span>Output Driver</span><span class="text-[var(--lw-text-primary)]">{device?.driver ?? audioCopy.driverName} {settingsStore.exclusiveMode ? 'Exclusive' : 'Shared'}</span></div>
         </div>

@@ -583,7 +583,12 @@ class LibraryStore {
         status: 'queued',
         progress: 0,
         sizeMb: 0,
-        format: `${track.codec}${track.bitDepth > 0 ? ` ${track.bitDepth}-bit` : ''} / ${(track.sampleRateHz / 1000).toFixed(1)} kHz`,
+        format: [
+          [track.codec, track.bitDepth > 0 ? `${track.bitDepth}-bit` : ''].filter(Boolean).join(' '),
+          track.sampleRateHz > 0 ? `${(track.sampleRateHz / 1000).toFixed(1)} kHz` : '',
+        ]
+          .filter(Boolean)
+          .join(' / '),
         localPath: '',
       },
       ...this.downloads,

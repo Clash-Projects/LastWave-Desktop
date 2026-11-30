@@ -35,7 +35,7 @@ export function downloadTrack(track: Track) {
   libraryStore.enqueueDownload(track);
   featuresStore.showToast({
     title: 'Saved for offline playback',
-    subtitle: `${track.title} · ${track.codec}`,
+    subtitle: track.codec ? `${track.title} · ${track.codec}` : track.title,
     severity: 'success',
   });
 }

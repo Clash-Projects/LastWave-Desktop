@@ -890,7 +890,12 @@
             <div class="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11.5px] text-[var(--lw-text-secondary)] tabular-nums">
               <span>
                 {playerStore.currentTrack
-                  ? `${playerStore.currentTrack.codec} · ${(playerStore.currentTrack.sampleRateHz / 1000).toFixed(1)} kHz`
+                  ? [
+                      playerStore.currentTrack.codec,
+                      playerStore.currentTrack.sampleRateHz > 0 ? `${(playerStore.currentTrack.sampleRateHz / 1000).toFixed(1)} kHz` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ') || 'Resolving stream…'
                   : 'Idle'}
               </span>
               <span>→</span>

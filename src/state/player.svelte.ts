@@ -104,11 +104,13 @@ function fromPlayableTrack(item: BackendPlayableTrack, fallbackIdx: number): Tra
     durationSec: Math.max(0, Math.round((item.durationMs || 0) / 1000)),
     artworkUrl: item.artworkUrl || '',
     accentColor: '#7c9bff',
+    // Unknown until the backend reports the resolved stream (applyStreamQuality); fake
+    // OPUS/16-bit/256 kbps values used to show in plugins and on tracks restored while paused.
     qualityTier: 'high',
-    sampleRateHz: 48000,
-    bitDepth: 16,
-    codec: 'OPUS',
-    bitrateKbps: 256,
+    sampleRateHz: 0,
+    bitDepth: 0,
+    codec: '',
+    bitrateKbps: 0,
     isLocal: Boolean(item.playbackUrl)
   };
 }
