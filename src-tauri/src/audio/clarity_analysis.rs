@@ -20,6 +20,11 @@
 //!
 //! The curve is clamped to +/-3 dB and sampled at the graphic EQ bands;
 //! `eq_dsp` fits it with `equalizer` stages and adds headroom.
+//!
+//! [`LiveAnalyzer`] runs the same design on windows of the playing audio,
+//! so a track that hasn't been analysed yet is corrected while it plays:
+//! the estimate eases in over ~8 s and every band moves at most 0.5 dB per
+//! update.
 
 use std::f64::consts::PI;
 
@@ -59,6 +64,16 @@ pub struct ClarityProfile {
 }
 
 impl ClarityProfile {
+    /// No correction: every band at 0 dB, no notches.
+    pub fn flat() -> Self {
+        Self {
+            gains_db: vec![0.0; EQ_BAND_FREQS_HZ.len()],
+            notches: Vec::new(),
+            hi_slope_db_oct: 0.0,
+            cutoff_hz: 20_000.0,
+        }
+    }
+
     /// Rejects profiles that don't fit the current band layout (e.g. an
     /// older disk cache entry).
     pub fn is_valid(&self) -> bool {
@@ -214,7 +229,11 @@ fn interp(xs: &[f64], ys: &[f64], x: f64) -> f64 {
 
 /// Analyses interleaved 16-bit PCM. `None` for silence or under ~0.35 s.
 pub fn analyze(pcm: &[i16], rate: u32, channels: usize) -> Option<ClarityProfile> {
-    let spec = Spectrum::of_mid(pcm, rate, channels)?;
+    design(&Spectrum::of_mid(pcm, rate, channels)?, rate)
+}
+
+/// The correction for a measured spectrum. `None` for silence.
+fn design(spec: &Spectrum, rate: u32) -> Option<ClarityProfile> {
     if spec.density_db(100.0, 10_000.0) < SILENCE_DB {
         return None;
     }
@@ -339,6 +358,134 @@ pub fn analyze(pcm: &[i16], rate: u32, channels: usize) -> Option<ClarityProfile
         hi_slope_db_oct: hi_slope,
         cutoff_hz: cutoff,
     })
+}
+
+/// Samples per live window (mono).
+pub const LIVE_WINDOW: usize = FFT_SIZE;
+/// Windows (~1 s at an 85 ms hop) before the first estimate.
+const LIVE_MIN_WINDOWS: usize = 12;
+/// Windows (~8 s) until the estimate applies in full.
+const LIVE_FULL_WINDOWS: usize = 96;
+/// The running spectrum averages over about the last 30 s.
+const LIVE_MEMORY_WINDOWS: usize = 360;
+/// Largest change per band per update, dB.
+const LIVE_SLEW_DB: f64 = 0.5;
+
+/// Real-time clarity: a running Welch spectrum of the playing audio and a
+/// correction that follows it smoothly.
+pub struct LiveAnalyzer {
+    power: Vec<f64>,
+    windows: usize,
+    rate: u32,
+    hann: Vec<f64>,
+    re: Vec<f64>,
+    im: Vec<f64>,
+    applied: Option<ClarityProfile>,
+    /// Resonance cuts chosen once the estimate is in full; only their
+    /// gains ease in after that, so the frequencies never jump.
+    notch_targets: Option<Vec<PeqFilter>>,
+}
+
+impl Default for LiveAnalyzer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LiveAnalyzer {
+    pub fn new() -> Self {
+        Self {
+            power: vec![0.0; FFT_SIZE / 2 + 1],
+            windows: 0,
+            rate: 0,
+            hann: (0..FFT_SIZE)
+                .map(|i| 0.5 - 0.5 * (2.0 * PI * i as f64 / FFT_SIZE as f64).cos())
+                .collect(),
+            re: vec![0.0; FFT_SIZE],
+            im: vec![0.0; FFT_SIZE],
+            applied: None,
+            notch_targets: None,
+        }
+    }
+
+    /// Starts over (new track).
+    pub fn reset(&mut self) {
+        self.power.fill(0.0);
+        self.windows = 0;
+        self.applied = None;
+        self.notch_targets = None;
+    }
+
+    /// Adds one [`LIVE_WINDOW`]-sample mono window at `rate`.
+    pub fn push(&mut self, mono: &[f32], rate: u32) {
+        if mono.len() != FFT_SIZE || rate == 0 {
+            return;
+        }
+        if rate != self.rate {
+            self.reset();
+            self.rate = rate;
+        }
+        for i in 0..FFT_SIZE {
+            self.re[i] = f64::from(mono[i]) * self.hann[i];
+            self.im[i] = 0.0;
+        }
+        fft(&mut self.re, &mut self.im);
+        self.windows += 1;
+        // Plain mean until the memory is full, then an exponential average.
+        let weight = 1.0 / self.windows.min(LIVE_MEMORY_WINDOWS) as f64;
+        for (k, p) in self.power.iter_mut().enumerate() {
+            let now = self.re[k] * self.re[k] + self.im[k] * self.im[k];
+            *p += (now - *p) * weight;
+        }
+    }
+
+    /// The correction to apply now; `None` until ~1 s of non-silent audio.
+    pub fn profile(&mut self) -> Option<ClarityProfile> {
+        if self.windows < LIVE_MIN_WINDOWS {
+            return None;
+        }
+        let spec = Spectrum {
+            power: self.power.clone(),
+            bin_hz: f64::from(self.rate) / FFT_SIZE as f64,
+        };
+        let target = design(&spec, self.rate)?;
+        let confidence = (self.windows as f64 / LIVE_FULL_WINDOWS as f64).min(1.0);
+        if confidence >= 1.0 && self.notch_targets.is_none() {
+            self.notch_targets = Some(target.notches.clone());
+        }
+        let step = |from: f64, to: f64| {
+            let moved = from + (to - from).clamp(-LIVE_SLEW_DB, LIVE_SLEW_DB);
+            (moved * 10.0).round() / 10.0
+        };
+        let prev = self.applied.take().unwrap_or_else(ClarityProfile::flat);
+        let gains_db = target
+            .gains_db
+            .iter()
+            .zip(&prev.gains_db)
+            .map(|(&to, &from)| step(from, to * confidence))
+            .collect();
+        let notches = self
+            .notch_targets
+            .iter()
+            .flatten()
+            .enumerate()
+            .map(|(i, n)| {
+                let from = prev.notches.get(i).map_or(0.0, |p| p.gain_db);
+                PeqFilter {
+                    gain_db: step(from, n.gain_db),
+                    ..n.clone()
+                }
+            })
+            .collect();
+        let out = ClarityProfile {
+            gains_db,
+            notches,
+            hi_slope_db_oct: target.hi_slope_db_oct,
+            cutoff_hz: target.cutoff_hz,
+        };
+        self.applied = Some(out.clone());
+        Some(out)
+    }
 }
 
 #[cfg(test)]
@@ -484,6 +631,57 @@ mod tests {
             p.cutoff_hz
         );
         assert!(p.gains_db[band(16000)] <= 0.0, "{:?}", p.gains_db);
+    }
+
+    #[test]
+    fn live_estimate_eases_in_slews_and_converges_on_the_offline_design() {
+        let pcm = tones(
+            18_000.0,
+            |f| {
+                if (180.0..350.0).contains(&f) {
+                    1.6
+                } else {
+                    1.0
+                }
+            },
+            None,
+        );
+        let offline = analyze(&pcm, RATE, 2).unwrap();
+        let mono: Vec<f32> = pcm
+            .chunks_exact(2)
+            .map(|f| f32::from(f[0]) / 32768.0)
+            .collect();
+
+        let mut live = LiveAnalyzer::new();
+        let mut last: Option<ClarityProfile> = None;
+        let mut first_seen = None;
+        // Cycle the 4 s signal for ~20 s of 85 ms hops.
+        for n in 0..240 {
+            let start = (n * 4_096) % (mono.len() - LIVE_WINDOW);
+            live.push(&mono[start..start + LIVE_WINDOW], RATE);
+            let Some(p) = live.profile() else {
+                assert!(n + 1 < LIVE_MIN_WINDOWS);
+                continue;
+            };
+            assert!(p.is_valid());
+            first_seen.get_or_insert(n);
+            let prev = last
+                .as_ref()
+                .map_or_else(ClarityProfile::flat, Clone::clone);
+            for (a, b) in p.gains_db.iter().zip(&prev.gains_db) {
+                assert!((a - b).abs() <= LIVE_SLEW_DB + 0.051, "jump {b} -> {a}");
+            }
+            last = Some(p);
+        }
+        assert_eq!(first_seen, Some(LIVE_MIN_WINDOWS - 1));
+        let last = last.unwrap();
+        for (i, (a, b)) in last.gains_db.iter().zip(&offline.gains_db).enumerate() {
+            assert!((a - b).abs() <= 0.6, "band {i}: live {a} vs offline {b}");
+        }
+        assert!(last.gains_db[band(250)] <= -1.0);
+
+        live.reset();
+        assert!(live.profile().is_none());
     }
 
     #[test]
