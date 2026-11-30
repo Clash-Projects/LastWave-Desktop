@@ -5,6 +5,7 @@ pub mod audio_analysis;
 pub mod audio_graph;
 pub mod automix_analyzer;
 pub mod dj_mix_planner;
+pub mod eq_dsp;
 pub mod equalizer_controller;
 pub mod format_negotiator;
 pub mod loudness;

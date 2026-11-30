@@ -1,0 +1,405 @@
+//! Builds the libmpv `af` stages for the equalizer.
+//!
+//! The Windows libmpv we ship links an ffmpeg whose only EQ filter is
+//! `equalizer` (an RBJ peaking biquad): no shelves, no `volume`. So every
+//! stage here is an `equalizer`:
+//! - AutoEq peaking filters map 1:1.
+//! - AutoEq shelves are least-squares fitted with octave-wide stages.
+//! - The graphic bands are fitted so the response follows the sliders
+//!   instead of piling up where neighbouring bands overlap.
+//! - Headroom is one 30-octave-wide stage (flat within 0.01 dB over
+//!   20 Hz-20 kHz) set to the inverse of the chain's peak boost.
+
+use std::f64::consts::{LN_2, PI};
+
+use crate::models::equalizer_models::{
+    ParametricEq, PeqFilterKind, EQ_BAND_FREQS_HZ, EQ_BAND_WIDTH_OCT,
+};
+
+/// Sample rate the fits are designed at. The result stays within ~1 dB
+/// below 16 kHz at 44.1-96 kHz.
+const DESIGN_FS: f64 = 48_000.0;
+const FLAT_STAGE: Stage = Stage {
+    hz: 2_000.0,
+    width: Width::Octaves(30.0),
+};
+const SHELF_BANK_HZ: [f64; 11] = [
+    20.0, 40.0, 80.0, 160.0, 320.0, 640.0, 1280.0, 2560.0, 5120.0, 10240.0, 16000.0,
+];
+const GRID_POINTS: usize = 121;
+const FIT_ITERATIONS: usize = 4;
+const MAX_STAGE_GAIN_DB: f64 = 24.0;
+/// Graphic gains below this are treated as flat.
+const FLAT_EPS_DB: f64 = 0.05;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Width {
+    Octaves(f64),
+    Q(f64),
+}
+
+/// One `equalizer` stage (gain is kept alongside, not in here).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Stage {
+    hz: f64,
+    width: Width,
+}
+
+impl Stage {
+    /// Magnitude in dB at `f`, matching ffmpeg's `equalizer` coefficients.
+    fn db(&self, gain: f64, f: f64, fs: f64) -> f64 {
+        if gain.abs() < 1e-9 {
+            return 0.0;
+        }
+        let a = 10f64.powf(gain / 40.0);
+        let w0 = 2.0 * PI * self.hz / fs;
+        let alpha = match self.width {
+            Width::Octaves(bw) => w0.sin() * (LN_2 / 2.0 * bw * w0 / w0.sin()).sinh(),
+            Width::Q(q) => w0.sin() / (2.0 * q),
+        };
+        let c = w0.cos();
+        biquad_db(
+            [1.0 + alpha * a, -2.0 * c, 1.0 - alpha * a],
+            [1.0 + alpha / a, -2.0 * c, 1.0 - alpha / a],
+            f,
+            fs,
+        )
+    }
+
+    fn mpv(&self, gain: f64) -> String {
+        let (t, w) = match self.width {
+            Width::Octaves(bw) => ("o", bw),
+            Width::Q(q) => ("q", q),
+        };
+        format!("equalizer=f={:.1}:t={t}:w={w:.3}:g={gain:.2}", self.hz)
+    }
+}
+
+fn biquad_db(b: [f64; 3], a: [f64; 3], f: f64, fs: f64) -> f64 {
+    let w = 2.0 * PI * f / fs;
+    let (c1, s1, c2, s2) = (w.cos(), w.sin(), (2.0 * w).cos(), (2.0 * w).sin());
+    let (nr, ni) = (b[0] + b[1] * c1 + b[2] * c2, -(b[1] * s1 + b[2] * s2));
+    let (dr, di) = (a[0] + a[1] * c1 + a[2] * c2, -(a[1] * s1 + a[2] * s2));
+    10.0 * ((nr * nr + ni * ni) / (dr * dr + di * di)).log10()
+}
+
+/// Exact RBJ shelf response, the curve AutoEq designed its profile with.
+fn shelf_db(low: bool, f0: f64, gain: f64, q: f64, f: f64, fs: f64) -> f64 {
+    let a = 10f64.powf(gain / 40.0);
+    let w0 = 2.0 * PI * f0 / fs;
+    let c = w0.cos();
+    let s = 2.0 * a.sqrt() * w0.sin() / (2.0 * q);
+    let (ap, am) = (a + 1.0, a - 1.0);
+    if low {
+        biquad_db(
+            [
+                a * (ap - am * c + s),
+                2.0 * a * (am - ap * c),
+                a * (ap - am * c - s),
+            ],
+            [ap + am * c + s, -2.0 * (am + ap * c), ap + am * c - s],
+            f,
+            fs,
+        )
+    } else {
+        biquad_db(
+            [
+                a * (ap + am * c + s),
+                -2.0 * a * (am + ap * c),
+                a * (ap + am * c - s),
+            ],
+            [ap - am * c + s, 2.0 * (am - ap * c), ap - am * c - s],
+            f,
+            fs,
+        )
+    }
+}
+
+/// Log-spaced points from `lo` to `hi` Hz.
+fn log_grid(lo: f64, hi: f64) -> Vec<f64> {
+    (0..GRID_POINTS)
+        .map(|i| lo * (hi / lo).powf(i as f64 / (GRID_POINTS - 1) as f64))
+        .collect()
+}
+
+/// The audible band, 20 Hz - 20 kHz.
+fn grid() -> Vec<f64> {
+    log_grid(20.0, 20_000.0)
+}
+
+fn total_db(stages: &[(Stage, f64)], f: f64, fs: f64) -> f64 {
+    stages.iter().map(|(s, g)| s.db(*g, f, fs)).sum()
+}
+
+/// Gauss-Newton least squares: gains for `stages` whose summed dB response
+/// matches `target` on `grid`.
+fn fit(stages: &[Stage], target: &[f64], grid: &[f64]) -> Vec<f64> {
+    let n = stages.len();
+    let mut g = vec![0.0; n];
+    for _ in 0..FIT_ITERATIONS {
+        let mut m = vec![vec![0.0; n]; n];
+        let mut v = vec![0.0; n];
+        for (&f, &t) in grid.iter().zip(target) {
+            let current: f64 = stages
+                .iter()
+                .zip(&g)
+                .map(|(s, &gk)| s.db(gk, f, DESIGN_FS))
+                .sum();
+            let row: Vec<f64> = stages
+                .iter()
+                .zip(&g)
+                .map(|(s, &gk)| s.db(gk + 0.5, f, DESIGN_FS) - s.db(gk - 0.5, f, DESIGN_FS))
+                .collect();
+            for i in 0..n {
+                v[i] += row[i] * (t - current);
+                for j in 0..n {
+                    m[i][j] += row[i] * row[j];
+                }
+            }
+        }
+        for (i, row) in m.iter_mut().enumerate() {
+            row[i] += 1e-6;
+        }
+        let Some(step) = solve(m, v) else {
+            break;
+        };
+        for (gk, dk) in g.iter_mut().zip(step) {
+            *gk = (*gk + dk).clamp(-MAX_STAGE_GAIN_DB, MAX_STAGE_GAIN_DB);
+        }
+    }
+    g
+}
+
+/// Gaussian elimination with partial pivoting.
+fn solve(mut m: Vec<Vec<f64>>, mut v: Vec<f64>) -> Option<Vec<f64>> {
+    let n = v.len();
+    for col in 0..n {
+        let pivot = (col..n).max_by(|&a, &b| m[a][col].abs().total_cmp(&m[b][col].abs()))?;
+        if m[pivot][col].abs() < 1e-12 {
+            return None;
+        }
+        m.swap(col, pivot);
+        v.swap(col, pivot);
+        for r in 0..n {
+            if r == col {
+                continue;
+            }
+            let factor = m[r][col] / m[col][col];
+            if factor == 0.0 {
+                continue;
+            }
+            for c in col..n {
+                m[r][c] -= factor * m[col][c];
+            }
+            v[r] -= factor * v[col];
+        }
+    }
+    Some((0..n).map(|i| v[i] / m[i][i]).collect())
+}
+
+/// Slider curve: linear in dB between band centres on a log-frequency axis.
+fn graphic_target_db(gains: &[f64], f: f64) -> f64 {
+    let x = f.log2();
+    let xs: Vec<f64> = EQ_BAND_FREQS_HZ
+        .iter()
+        .map(|&hz| f64::from(hz).log2())
+        .collect();
+    let last = xs.len() - 1;
+    if x <= xs[0] {
+        return gains[0];
+    }
+    if x >= xs[last] {
+        return gains[last];
+    }
+    let i = xs.windows(2).position(|w| x <= w[1]).unwrap_or(last - 1);
+    let t = (x - xs[i]) / (xs[i + 1] - xs[i]);
+    gains[i] + t * (gains[i + 1] - gains[i])
+}
+
+/// Every stage with its gain, headroom included.
+fn realize(graphic_gains: &[f64], autoeq: Option<&ParametricEq>) -> Vec<(Stage, f64)> {
+    let grid = grid();
+    let mut out: Vec<(Stage, f64)> = Vec::new();
+
+    if let Some(peq) = autoeq {
+        for f in peq
+            .filters
+            .iter()
+            .filter(|f| f.kind == PeqFilterKind::Peaking)
+        {
+            out.push((
+                Stage {
+                    hz: f.freq_hz,
+                    width: Width::Q(f.q),
+                },
+                f.gain_db,
+            ));
+        }
+        let shelves: Vec<_> = peq
+            .filters
+            .iter()
+            .filter(|f| f.kind != PeqFilterKind::Peaking)
+            .collect();
+        if !shelves.is_empty() {
+            let target: Vec<f64> = grid
+                .iter()
+                .map(|&hz| {
+                    shelves
+                        .iter()
+                        .map(|s| {
+                            let low = s.kind == PeqFilterKind::LowShelf;
+                            shelf_db(low, s.freq_hz, s.gain_db, s.q, hz, DESIGN_FS)
+                        })
+                        .sum()
+                })
+                .collect();
+            let bank: Vec<Stage> = std::iter::once(FLAT_STAGE)
+                .chain(SHELF_BANK_HZ.iter().map(|&hz| Stage {
+                    hz,
+                    width: Width::Octaves(1.0),
+                }))
+                .collect();
+            let gains = fit(&bank, &target, &grid);
+            out.extend(bank.into_iter().zip(gains));
+        }
+    }
+
+    let graphic_on = graphic_gains.len() == EQ_BAND_FREQS_HZ.len()
+        && graphic_gains.iter().any(|g| g.abs() >= FLAT_EPS_DB);
+    if graphic_on {
+        // Fit only where the sliders are defined; outside it a 2/3-octave
+        // bank can't hold the end values and would drag the fit off.
+        let lo = f64::from(EQ_BAND_FREQS_HZ[0]);
+        let hi = f64::from(EQ_BAND_FREQS_HZ[EQ_BAND_FREQS_HZ.len() - 1]);
+        let band_grid = log_grid(lo, hi);
+        let target: Vec<f64> = band_grid
+            .iter()
+            .map(|&f| graphic_target_db(graphic_gains, f))
+            .collect();
+        let bank: Vec<Stage> = EQ_BAND_FREQS_HZ
+            .iter()
+            .map(|&hz| Stage {
+                hz: f64::from(hz),
+                width: Width::Octaves(EQ_BAND_WIDTH_OCT),
+            })
+            .collect();
+        let gains = fit(&bank, &target, &band_grid);
+        out.extend(bank.into_iter().zip(gains));
+    }
+
+    if out.is_empty() {
+        return out;
+    }
+    // Pull the chain down by its loudest boost so peaks can't clip.
+    let peak = grid
+        .iter()
+        .map(|&f| total_db(&out, f, DESIGN_FS))
+        .fold(f64::MIN, f64::max);
+    if peak > FLAT_EPS_DB {
+        out.push((FLAT_STAGE, -peak));
+    }
+    out
+}
+
+/// `equalizer` filter strings for the graphic gains plus an optional AutoEq
+/// profile. Empty when nothing needs processing.
+pub fn equalizer_stages(graphic_gains: &[f64], autoeq: Option<&ParametricEq>) -> Vec<String> {
+    realize(graphic_gains, autoeq)
+        .into_iter()
+        .filter(|(_, g)| g.abs() >= 0.01)
+        .map(|(s, g)| s.mpv(g))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::equalizer_models::EqualizerPresets;
+
+    fn hd600() -> ParametricEq {
+        ParametricEq::parse(
+            "Sennheiser HD 600",
+            "oratory1990",
+            "Preamp: -6.3 dB\n\
+             Filter 1: ON LSC Fc 105 Hz Gain 6.5 dB Q 0.70\n\
+             Filter 2: ON PK Fc 125 Hz Gain -2.7 dB Q 0.55\n\
+             Filter 3: ON PK Fc 8445 Hz Gain 3.3 dB Q 1.61\n\
+             Filter 6: ON HSC Fc 10000 Hz Gain -3.1 dB Q 0.70\n",
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn flat_stage_is_flat_across_the_audible_band() {
+        for fs in [44_100.0, 48_000.0, 96_000.0] {
+            for f in [20.0, 100.0, 1000.0, 10_000.0, 20_000.0] {
+                assert!((FLAT_STAGE.db(-6.0, f, fs) + 6.0).abs() < 0.05, "{fs} {f}");
+            }
+        }
+    }
+
+    #[test]
+    fn flat_input_needs_no_stages() {
+        assert!(equalizer_stages(&[0.0; 15], None).is_empty());
+    }
+
+    #[test]
+    fn graphic_fit_follows_sliders_and_never_boosts() {
+        let rock = EqualizerPresets::by_name("Rock").unwrap().gains_db.to_vec();
+        let stages = realize(&rock, None);
+        let peak_db = stages.last().unwrap().1;
+        for (i, &hz) in EQ_BAND_FREQS_HZ.iter().enumerate() {
+            // Compare the shape: undo the headroom stage.
+            let got = total_db(&stages, f64::from(hz), DESIGN_FS) - peak_db;
+            assert!((got - rock[i]).abs() < 0.5, "{hz} Hz: {got} vs {}", rock[i]);
+        }
+        let loudest = grid()
+            .iter()
+            .map(|&f| total_db(&stages, f, DESIGN_FS))
+            .fold(f64::MIN, f64::max);
+        assert!(loudest <= 0.06, "chain still boosts by {loudest} dB");
+    }
+
+    #[test]
+    fn autoeq_shelves_are_fitted_within_a_db() {
+        let peq = hd600();
+        let stages = realize(&[0.0; 15], Some(&peq));
+        let headroom = stages.last().unwrap().1;
+        for fs in [44_100.0, 48_000.0] {
+            for f in grid().into_iter().filter(|&f| f <= 16_000.0) {
+                let want: f64 = peq
+                    .filters
+                    .iter()
+                    .map(|p| match p.kind {
+                        PeqFilterKind::Peaking => Stage {
+                            hz: p.freq_hz,
+                            width: Width::Q(p.q),
+                        }
+                        .db(p.gain_db, f, fs),
+                        k => shelf_db(
+                            k == PeqFilterKind::LowShelf,
+                            p.freq_hz,
+                            p.gain_db,
+                            p.q,
+                            f,
+                            fs,
+                        ),
+                    })
+                    .sum();
+                let got = total_db(&stages, f, fs) - headroom;
+                assert!(
+                    (got - want).abs() < 1.0,
+                    "{fs} Hz rate, {f:.0} Hz: {got} vs {want}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn peaking_filters_map_one_to_one() {
+        let stages = equalizer_stages(&[0.0; 15], Some(&hd600()));
+        assert!(stages.contains(&"equalizer=f=125.0:t=q:w=0.550:g=-2.70".to_string()));
+        assert!(stages.contains(&"equalizer=f=8445.0:t=q:w=1.610:g=3.30".to_string()));
+        assert!(stages.iter().all(|s| s.starts_with("equalizer=")));
+    }
+}

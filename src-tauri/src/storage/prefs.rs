@@ -1160,6 +1160,15 @@ impl Prefs {
         self.set_string("lw_eq_gains", v);
     }
 
+    /// Active AutoEq profile as JSON, empty when none.
+    pub fn equalizer_autoeq(&self) -> String {
+        self.get_string("lw_eq_autoeq").unwrap_or_default()
+    }
+
+    pub fn set_equalizer_autoeq(&self, json: &str) {
+        self.set_string("lw_eq_autoeq", json);
+    }
+
     // -- Profile picture & display name (local overrides) --------------------
     pub fn profile_picture_path(&self) -> String {
         self.get_string("lw_profile_picture_path")

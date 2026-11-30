@@ -1,14 +1,14 @@
 use std::sync::{Arc, RwLock};
 
+use crate::audio::eq_dsp::equalizer_stages;
 use crate::models::equalizer_models::{
-    EqPreset, EqualizerPresets, EqualizerState, EQ_BAND_FREQS_HZ, EQ_BAND_WIDTH_OCT,
-    EQ_MAX_GAIN_DB,
+    EqPreset, EqualizerPresets, EqualizerState, ParametricEq, EQ_BAND_FREQS_HZ, EQ_MAX_GAIN_DB,
 };
 use crate::storage::prefs::Prefs;
 
 pub type AudioFilterSink = Arc<dyn Fn(&str) + Send + Sync>;
 
-/// Controller for the 15-band graphic equalizer.
+/// Controller for the 15-band graphic equalizer and AutoEq correction.
 pub struct EqualizerController {
     prefs: Arc<Prefs>,
     state: RwLock<EqualizerState>,
@@ -67,11 +67,14 @@ impl EqualizerController {
             EqualizerPresets::FLAT.gains_db.to_vec()
         };
 
+        let autoeq = serde_json::from_str::<ParametricEq>(&self.prefs.equalizer_autoeq()).ok();
+
         if let Ok(mut guard) = self.state.write() {
             *guard = EqualizerState {
                 enabled,
                 preset_name,
                 gains_db: gains,
+                autoeq,
                 ..Default::default()
             };
         }
@@ -140,6 +143,27 @@ impl EqualizerController {
         }
     }
 
+    /// Sets or clears the AutoEq headphone correction. Setting one turns the
+    /// equalizer on so the correction is heard.
+    pub fn set_autoeq(&self, autoeq: Option<ParametricEq>) {
+        let json = autoeq
+            .as_ref()
+            .and_then(|p| serde_json::to_string(p).ok())
+            .unwrap_or_default();
+        let enable = autoeq.is_some();
+        if let Ok(mut guard) = self.state.write() {
+            guard.autoeq = autoeq;
+            if enable {
+                guard.enabled = true;
+            }
+        }
+        self.prefs.set_equalizer_autoeq(&json);
+        if enable {
+            self.prefs.set_equalizer_enabled(true);
+        }
+        self.apply_to_player();
+    }
+
     pub fn reset(&self) {
         self.apply_preset(&EqualizerPresets::FLAT);
     }
@@ -165,34 +189,16 @@ impl EqualizerController {
             .join(",")
     }
 
+    /// The libmpv `af` value; empty when the EQ is off or flat.
     pub fn format_mpv_filter(s: &EqualizerState) -> String {
-        if !s.is_processing_active() {
+        if !s.enabled {
             return String::new();
         }
-        let gains = s.combined_gains_db();
-        if gains.iter().all(|g| g.abs() < 0.05) {
+        let stages = equalizer_stages(&s.gains_db, s.autoeq.as_ref());
+        if stages.is_empty() {
             return String::new();
         }
-
-        let mut filters: Vec<String> = Vec::new();
-        // Auto pre-amp: pull the whole signal down by the largest boost so the
-        // EQ can never push peaks past full scale.
-        let max_boost = gains.iter().copied().fold(0.0_f64, f64::max);
-        // Pre-amp WITHOUT the `volume` filter: shifting every band down by the
-        // largest boost gives the same headroom using `equalizer` alone.
-        let shift = if max_boost > 0.05 { max_boost } else { 0.0 };
-
-        for (i, &freq) in EQ_BAND_FREQS_HZ.iter().enumerate() {
-            let gain = gains[i] - shift;
-            if gain.abs() < 0.05 {
-                continue;
-            }
-            filters.push(format!(
-                "equalizer=f={freq}:t=o:w={EQ_BAND_WIDTH_OCT:.3}:g={gain:.1}"
-            ));
-        }
-
-        format!("format=floatp,lavfi=[{}]", filters.join(","))
+        format!("format=floatp,lavfi=[{}]", stages.join(","))
     }
 }
 
@@ -201,7 +207,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use super::EqualizerController;
-    use crate::models::equalizer_models::{EqualizerPresets, EqualizerState};
+    use crate::models::equalizer_models::{EqualizerPresets, EqualizerState, ParametricEq};
     use crate::storage::prefs::Prefs;
 
     #[test]
@@ -246,6 +252,27 @@ mod tests {
     }
 
     #[test]
+    fn autoeq_profile_persists_and_enables_the_eq() {
+        let prefs = Arc::new(Prefs::in_memory());
+        let ctrl = EqualizerController::new(Arc::clone(&prefs));
+        let peq = ParametricEq::parse(
+            "HD 600",
+            "oratory1990",
+            "Preamp: -3 dB\nFilter 1: ON PK Fc 1000 Hz Gain -3.0 dB Q 1.00\n",
+        )
+        .unwrap();
+        ctrl.set_autoeq(Some(peq.clone()));
+        assert!(ctrl.state().enabled);
+        assert!(ctrl.current_mpv_filter().contains("equalizer=f=1000.0:t=q:w=1.000:g=-3.00"));
+
+        let reloaded = EqualizerController::new(Arc::clone(&prefs));
+        assert_eq!(reloaded.state().autoeq, Some(peq));
+
+        ctrl.set_autoeq(None);
+        assert_eq!(EqualizerController::new(prefs).state().autoeq, None);
+    }
+
+    #[test]
     fn old_ten_band_gains_fall_back_to_named_preset() {
         let prefs = Arc::new(Prefs::in_memory());
         prefs.set_equalizer_enabled(true);
@@ -272,11 +299,12 @@ mod tests {
             ..Default::default()
         };
         let eq_only = EqualizerController::format_mpv_filter(&state);
-        // Max boost = 4.0, so band 0 (25 Hz) becomes 0.0 (skipped) and the
-        // other 14 shift to -4.0.
-        assert!(!eq_only.contains("f=25:"));
-        assert!(eq_only.contains("equalizer=f=40:t=o:w=0.667:g=-4.0"));
-        assert!(eq_only.contains("equalizer=f=16000:t=o:w=0.667:g=-4.0"));
-        assert_eq!(eq_only.matches("equalizer=").count(), 14);
+        assert!(eq_only.starts_with("format=floatp,lavfi=[equalizer=f=25.0:t=o:w=0.667:g="));
+        // A boost gets a flat headroom stage pulling the chain back down.
+        assert!(eq_only.contains("equalizer=f=2000.0:t=o:w=30.000:g=-"));
+
+        let mut off = state.clone();
+        off.enabled = false;
+        assert_eq!(EqualizerController::format_mpv_filter(&off), "");
     }
 }
