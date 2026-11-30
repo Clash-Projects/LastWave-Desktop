@@ -663,3 +663,14 @@ pub async fn addons_status(state: State<'_, AppState>) -> Result<AddonsStatusRes
         items,
     })
 }
+
+/// Flutter `applyWindowMaterial`: Mica tinted to the theme's brightness. Only visible where the
+/// page is not painted (resize edges, before first paint); Windows 10 has no Mica, so errors are
+/// ignored and the opaque page is the fallback.
+#[tauri::command]
+pub fn set_window_material(window: WebviewWindow, dark: bool) {
+    #[cfg(windows)]
+    let _ = window_vibrancy::apply_mica(&window, Some(dark));
+    #[cfg(not(windows))]
+    let _ = (window, dark);
+}

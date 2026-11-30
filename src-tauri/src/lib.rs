@@ -427,6 +427,8 @@ pub fn run() {
             app.manage(Arc::clone(&taskbar_controls));
             #[cfg(windows)]
             if let Some(win) = app.get_webview_window("main") {
+                // Dark Mica from the first frame; the theme retints it via set_window_material.
+                let _ = window_vibrancy::apply_mica(&win, Some(true));
                 if let Ok(hwnd) = win.hwnd() {
                     let initial_snap = state.playback.snapshot();
                     let _ = win.set_title(&crate::audio::taskbar_controls::format_window_title(&initial_snap));
@@ -728,6 +730,7 @@ pub fn run() {
             commands::player::audio_output_toggle_mute,
             // commands::settings
             commands::settings::prefs_get,
+            commands::settings::set_window_material,
             commands::settings::prefs_set_bool,
             commands::settings::prefs_set_int,
             commands::settings::prefs_set_double,

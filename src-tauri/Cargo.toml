@@ -63,6 +63,8 @@ symphonia-opus = "0.1.3"
 filmcraft-ac3 = "0.9.0"
 
 [target.'cfg(windows)'.dependencies]
+# Native Mica under the webview (Flutter: flutter_acrylic WindowEffect.mica). Already in Tauri's tree.
+window-vibrancy = "0.8"
 webview2-com = "0.39"
 windows-core = "0.58"
 windows-core-062 = { package = "windows-core", version = "0.62" }
