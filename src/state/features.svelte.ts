@@ -349,7 +349,10 @@ class FeaturesStore {
 
   async refreshAudioOutput() {
     if (!isTauriRuntime()) return;
-    const state = await ipcInvoke<BackendAudioOutputState>('audio_output_state');
+    // A fresh device scan, so plugged-in earphones / speakers show up.
+    const state =
+      (await ipcInvoke<BackendAudioOutputState>('audio_output_refresh_devices')) ??
+      (await ipcInvoke<BackendAudioOutputState>('audio_output_state'));
     if (!state) return;
 
     if (state.platform === 'windows' || state.platform === 'macos' || state.platform === 'linux') {

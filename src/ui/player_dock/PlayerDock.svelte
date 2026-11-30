@@ -41,6 +41,7 @@
   let sleepDialogEl = $state<HTMLDialogElement | null>(null);
 
   function hoverDockSubmenu(key: 'output' | 'sleep') {
+    if (key === 'output' && dockSubmenu !== 'output') void featuresStore.refreshAudioOutput();
     if (dockSubCloseTimer) {
       clearTimeout(dockSubCloseTimer);
       dockSubCloseTimer = null;
@@ -625,7 +626,10 @@
           <button
             type="button"
             data-highlighted={dockSubmenu === 'output'}
-            onclick={() => (dockSubmenu = dockSubmenu === 'output' ? null : 'output')}
+            onclick={() => {
+              if (dockSubmenu !== 'output') void featuresStore.refreshAudioOutput();
+              dockSubmenu = dockSubmenu === 'output' ? null : 'output';
+            }}
             class="lw-menu-row"
           >
             <WaveIcon name="speaker" size={15} />
