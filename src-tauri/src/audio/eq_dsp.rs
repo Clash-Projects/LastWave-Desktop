@@ -268,27 +268,35 @@ fn realize(graphic_gains: &[f64], autoeq: Option<&ParametricEq>) -> Vec<(Stage, 
     let graphic_on = graphic_gains.len() == EQ_BAND_FREQS_HZ.len()
         && graphic_gains.iter().any(|g| g.abs() >= FLAT_EPS_DB);
     if graphic_on {
-        // Fit only where the sliders are defined; outside it a 2/3-octave
-        // bank can't hold the end values and would drag the fit off.
-        let lo = f64::from(EQ_BAND_FREQS_HZ[0]);
-        let hi = f64::from(EQ_BAND_FREQS_HZ[EQ_BAND_FREQS_HZ.len() - 1]);
-        let band_grid = log_grid(lo, hi);
-        let target: Vec<f64> = band_grid
-            .iter()
-            .map(|&f| graphic_target_db(graphic_gains, f))
-            .collect();
-        let bank: Vec<Stage> = EQ_BAND_FREQS_HZ
-            .iter()
-            .map(|&hz| Stage {
-                hz: f64::from(hz),
-                width: Width::Octaves(EQ_BAND_WIDTH_OCT),
-            })
-            .collect();
-        let gains = fit(&bank, &target, &band_grid);
-        out.extend(bank.into_iter().zip(gains));
+        out.extend(graphic_bank(graphic_gains));
     }
 
     with_headroom(out)
+}
+
+/// The 15 graphic stages fitted to `gains` (all 0 dB for flat input).
+fn graphic_bank(gains: &[f64]) -> Vec<(Stage, f64)> {
+    let bank: Vec<Stage> = EQ_BAND_FREQS_HZ
+        .iter()
+        .map(|&hz| Stage {
+            hz: f64::from(hz),
+            width: Width::Octaves(EQ_BAND_WIDTH_OCT),
+        })
+        .collect();
+    if gains.len() != bank.len() || gains.iter().all(|g| g.abs() < FLAT_EPS_DB) {
+        return bank.into_iter().map(|s| (s, 0.0)).collect();
+    }
+    // Fit only where the sliders are defined; outside it a 2/3-octave
+    // bank can't hold the end values and would drag the fit off.
+    let lo = f64::from(EQ_BAND_FREQS_HZ[0]);
+    let hi = f64::from(EQ_BAND_FREQS_HZ[EQ_BAND_FREQS_HZ.len() - 1]);
+    let band_grid = log_grid(lo, hi);
+    let target: Vec<f64> = band_grid
+        .iter()
+        .map(|&f| graphic_target_db(gains, f))
+        .collect();
+    let fitted = fit(&bank, &target, &band_grid);
+    bank.into_iter().zip(fitted).collect()
 }
 
 /// Appends a flat stage that pulls the chain down by its loudest boost so
@@ -321,23 +329,120 @@ pub fn equalizer_stages(graphic_gains: &[f64], autoeq: Option<&ParametricEq>) ->
     to_mpv(realize(graphic_gains, autoeq))
 }
 
-fn clarity(profile: &ClarityProfile) -> Vec<(Stage, f64)> {
-    let notches = ParametricEq {
-        name: String::new(),
-        source: String::new(),
-        preamp_db: 0.0,
-        filters: profile.notches.clone(),
-    };
-    realize(
-        &profile.gains_db,
-        (!notches.filters.is_empty()).then_some(&notches),
-    )
+/// Resonance cut slots in the clarity layout; unused ones sit at 0 dB.
+const CLARITY_NOTCH_SLOTS: usize = 3;
+
+/// Studio Master Clarity in a fixed layout: 15 bank stages `lwc0`-`lwc14`,
+/// notch slots `lwn0`-`lwn2` and the headroom stage `lwhr`. Every profile
+/// gives the same filter graph, so updates are `af-command`s (see
+/// [`clarity_live_commands`]) instead of a graph rebuild.
+fn clarity(profile: &ClarityProfile) -> Vec<(String, Stage, f64)> {
+    let mut out: Vec<(String, Stage, f64)> = graphic_bank(&profile.gains_db)
+        .into_iter()
+        .enumerate()
+        .map(|(i, (s, g))| (format!("lwc{i}"), s, g))
+        .collect();
+    for i in 0..CLARITY_NOTCH_SLOTS {
+        let (hz, q, g) = profile
+            .notches
+            .get(i)
+            .map_or((1_000.0, 8.0, 0.0), |n| (n.freq_hz, n.q, n.gain_db));
+        out.push((
+            format!("lwn{i}"),
+            Stage {
+                hz,
+                width: Width::Q(q),
+            },
+            g,
+        ));
+    }
+    let peak = grid()
+        .iter()
+        .map(|&f| {
+            out.iter()
+                .map(|(_, s, g)| s.db(*g, f, DESIGN_FS))
+                .sum::<f64>()
+        })
+        .fold(f64::MIN, f64::max);
+    out.push(("lwhr".to_string(), FLAT_STAGE, 0.0 - peak.max(0.0)));
+    out
 }
 
-/// `equalizer` filter strings for a track's Studio Master Clarity profile:
-/// the fitted correction curve, its resonance cuts and headroom.
-pub fn clarity_stages(profile: &ClarityProfile) -> Vec<String> {
-    to_mpv(clarity(profile))
+/// The clarity `lavfi` graph body (stages joined by commas).
+pub fn clarity_lavfi(profile: &ClarityProfile) -> String {
+    clarity(profile)
+        .into_iter()
+        .map(|(name, s, g)| {
+            s.mpv(g)
+                .replacen("equalizer=", &format!("equalizer@{name}="), 1)
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// The clarity stage values in an `af` string, and the string with those
+/// values blanked (its shape).
+fn clarity_values(af: &str) -> (String, Vec<(String, String, String)>) {
+    let mut shape = String::with_capacity(af.len());
+    let mut values = Vec::new();
+    for (i, token) in af.split(',').enumerate() {
+        if i > 0 {
+            shape.push(',');
+        }
+        let parsed = token.find("equalizer@lw").and_then(|pos| {
+            let (head, rest) = token.split_at(pos);
+            let (inst, body) = rest.split_once('=')?;
+            let name = &inst["equalizer@".len()..];
+            let notch = name.starts_with("lwn");
+            (name.starts_with("lwc") || notch || name == "lwhr")
+                .then_some((head, inst, body, notch))
+        });
+        let Some((head, inst, body, notch)) = parsed else {
+            shape.push_str(token);
+            continue;
+        };
+        let (params, tail) = body.find(']').map_or((body, ""), |e| body.split_at(e));
+        shape.push_str(head);
+        shape.push_str(inst);
+        shape.push('=');
+        for (j, kv) in params.split(':').enumerate() {
+            if j > 0 {
+                shape.push(':');
+            }
+            match kv.split_once('=') {
+                Some((k, v)) if k == "g" || (k == "f" && notch) => {
+                    shape.push_str(k);
+                    shape.push_str("=*");
+                    values.push((inst.to_string(), k.to_string(), v.to_string()));
+                }
+                _ => shape.push_str(kv),
+            }
+        }
+        shape.push_str(tail);
+    }
+    (shape, values)
+}
+
+/// When `next` is a clarity `af` that differs from `prev` only in clarity
+/// gains and notch frequencies: the `(target, command, value)` triples for
+/// mpv's `af-command` that turn the live graph into `next`.
+pub fn clarity_live_commands(prev: &str, next: &str) -> Option<Vec<(String, String, String)>> {
+    if !next.contains("equalizer@lwc0=") {
+        return None;
+    }
+    let (prev_shape, prev_values) = clarity_values(prev);
+    let (next_shape, next_values) = clarity_values(next);
+    if prev_shape != next_shape || prev_values.len() != next_values.len() {
+        return None;
+    }
+    Some(
+        next_values
+            .into_iter()
+            .zip(prev_values)
+            .filter(|(n, p)| n != p)
+            .map(|(n, _)| n)
+            .collect(),
+    )
 }
 
 #[cfg(test)]
@@ -441,7 +546,9 @@ mod tests {
             hi_slope_db_oct: -4.0,
             cutoff_hz: 20_000.0,
         };
-        let stages = clarity(&profile);
+        let named = clarity(&profile);
+        assert_eq!(named.len(), 15 + CLARITY_NOTCH_SLOTS + 1);
+        let stages: Vec<(Stage, f64)> = named.iter().map(|(_, s, g)| (*s, *g)).collect();
         let headroom = stages.last().unwrap().1;
         assert!(headroom < -2.0, "headroom {headroom}");
         let shape = |f: f64| total_db(&stages, f, DESIGN_FS) - headroom;
@@ -455,8 +562,51 @@ mod tests {
                 .fold(f64::MIN, f64::max);
             assert!(loudest <= 0.1, "{fs}: clarity boosts by {loudest} dB");
         }
-        let rendered = clarity_stages(&profile);
-        assert!(rendered.contains(&"equalizer=f=1000.0:t=q:w=8.000:g=-2.00".to_string()));
+        let rendered = clarity_lavfi(&profile);
+        assert!(rendered.contains("equalizer@lwn0=f=1000.0:t=q:w=8.000:g=-2.00"));
+        assert!(rendered.contains("equalizer@lwn2=f=1000.0:t=q:w=8.000:g=0.00"));
+        assert!(rendered.starts_with("equalizer@lwc0=f=25.0:"));
+        assert!(rendered.contains("equalizer@lwhr=f=2000.0:t=o:w=30.000:g=-"));
+    }
+
+    #[test]
+    fn clarity_updates_are_live_commands_not_rebuilds() {
+        let wrap = |p: &ClarityProfile| {
+            format!(
+                "scaletempo:scale=1.0,format=floatp,@lwcl:lavfi=[{}]",
+                clarity_lavfi(p)
+            )
+        };
+        let flat = wrap(&ClarityProfile::flat());
+        let mut moved = ClarityProfile::flat();
+        moved.gains_db[5] = -1.5;
+        moved
+            .notches
+            .push(crate::models::equalizer_models::PeqFilter {
+                kind: PeqFilterKind::Peaking,
+                freq_hz: 3_150.0,
+                gain_db: -1.0,
+                q: 8.0,
+            });
+        let next = wrap(&moved);
+        let cmds = clarity_live_commands(&flat, &next).expect("same graph");
+        assert!(cmds.contains(&("equalizer@lwn0".into(), "f".into(), "3150.0".into())));
+        assert!(cmds.contains(&("equalizer@lwn0".into(), "g".into(), "-1.00".into())));
+        assert!(cmds
+            .iter()
+            .any(|(t, k, _)| t == "equalizer@lwhr" && k == "g"));
+        assert!(cmds.iter().all(|(t, _, _)| t.starts_with("equalizer@lw")));
+        assert_eq!(clarity_live_commands(&next, &next), Some(Vec::new()));
+
+        // A different graph (EQ chain, other tempo) needs a real rebuild.
+        assert!(clarity_live_commands("", &next).is_none());
+        let other_tempo = next.replace("scale=1.0", "scale=1.1");
+        assert!(clarity_live_commands(&flat, &other_tempo).is_none());
+        assert!(clarity_live_commands(
+            &flat,
+            "format=floatp,lavfi=[equalizer=f=25.0:t=o:w=0.667:g=1.00]"
+        )
+        .is_none());
     }
 
     #[test]
