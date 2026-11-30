@@ -8,6 +8,7 @@
   import type {
     MarketplacePluginEntry,
     PluginRecord,
+    PluginVariant,
     PluginType,
   } from '$src/lib/plugins/types';
   import { featuresStore } from '$src/state/features.svelte';
@@ -43,6 +44,7 @@
     coverUrl: string | null;
     fallbackUrl: string | null;
     swatch?: [string, string, string];
+    variants?: PluginVariant[];
     marketEntry?: MarketplacePluginEntry;
     installedRecord?: PluginRecord;
     hasUpdate: boolean;
@@ -123,6 +125,7 @@
       coverUrl: firstPreview ? resolvePluginAssetUrl(entry, firstPreview, false) : null,
       fallbackUrl: firstPreview ? resolvePluginAssetUrl(entry, firstPreview, true) : null,
       swatch: entry.swatch,
+      variants: entry.variants ?? installed?.manifest.variants,
       marketEntry: entry,
       installedRecord: installed,
       hasUpdate: Boolean(installed && installed.manifest.version !== entry.version),
@@ -154,6 +157,7 @@
       coverUrl: firstPreview ? resolvePluginAssetUrl(m, firstPreview, false) : null,
       fallbackUrl: firstPreview ? resolvePluginAssetUrl(m, firstPreview, true) : null,
       swatch: m.swatch,
+      variants: m.variants,
       installedRecord: rec,
       hasUpdate: false,
     };
@@ -217,6 +221,27 @@
       featuresStore.showToast({
         title: `Failed (${card.name})`,
         subtitle: err instanceof Error ? err.message : 'Network or manifest error',
+        severity: 'error',
+      });
+    } finally {
+      busyId = null;
+    }
+  }
+
+  /** Variant chip: install the theme if needed, then make it active with that colour scheme. */
+  async function pickVariant(e: MouseEvent, card: StoreCardModel, variantId: string) {
+    e.stopPropagation();
+    if (busyId) return;
+    busyId = card.id;
+    try {
+      if (!card.installedRecord && card.marketEntry) {
+        await pluginManager.installFromRegistry(card.marketEntry);
+      }
+      pluginManager.useThemeVariant(card.id, variantId);
+    } catch (err) {
+      featuresStore.showToast({
+        title: `Failed (${card.name})`,
+        subtitle: err instanceof Error ? err.message : String(err),
         severity: 'error',
       });
     } finally {
@@ -314,6 +339,31 @@
       <p class="mt-2 line-clamp-2 flex-1 text-[12px] leading-relaxed text-[var(--lw-text-secondary)]">
         {card.description}
       </p>
+
+      {#if card.variants}
+        <div class="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="{card.name} variants">
+          {#each card.variants as v (v.id)}
+            {@const on = pluginManager.activeThemeId === card.id && pluginManager.activeThemeVariant === v.id}
+            <button
+              type="button"
+              aria-pressed={on}
+              disabled={busyId === card.id || pluginManager.safeMode || pluginManager.allDisabled}
+              onclick={(e) => void pickVariant(e, card, v.id)}
+              use:waveTooltip={card.installedRecord ? `Use ${v.name}` : `Install with ${v.name}`}
+              class="variant-chip flex h-6 cursor-pointer items-center gap-1.5 rounded-full border px-2 text-[10.5px] font-semibold transition-colors disabled:cursor-default disabled:opacity-50 {on
+                ? 'border-[var(--lw-accent)] text-[var(--lw-text-primary)]'
+                : 'border-[var(--lw-divider)] text-[var(--lw-text-secondary)] hover:border-[var(--lw-outline)] hover:text-[var(--lw-text-primary)]'}"
+            >
+              {#if v.swatch}
+                <span class="flex h-2.5 w-5 overflow-hidden rounded-full" aria-hidden="true">
+                  {#each v.swatch as hex, i (i)}<span class="flex-1" style:background={hex}></span>{/each}
+                </span>
+              {/if}
+              {v.name}
+            </button>
+          {/each}
+        </div>
+      {/if}
 
       {#if card.installedRecord?.error}
         <div class="mt-2 truncate text-[11px] text-[var(--lw-danger)]">
