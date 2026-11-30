@@ -16,3 +16,14 @@ Tauri v2 Rust backend for LastWave Desktop.
 # Check & run all workspace unit tests
 .\scripts\check.ps1
 ```
+
+### Native Linux plugin dialog layout check
+
+```sh
+node scripts/test-plugin-dialog-layout.mjs
+```
+
+Requires Python 3 with PyGObject, GTK 3, WebKit2 4.1 introspection bindings,
+and a graphical display (or `xvfb-run`). The check renders the actual Svelte
+detail modal in WebKitGTK and verifies content height, viewport fit, scrolling,
+and header position with short/long READMEs, theme overrides, and UI scaling.

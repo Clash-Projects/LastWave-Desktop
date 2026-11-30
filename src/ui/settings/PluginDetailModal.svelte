@@ -255,7 +255,7 @@
   class="plugin-detail-dialog"
 >
   {#if selection}
-    <div class="flex items-center justify-between border-b border-[var(--lw-divider)] px-5 py-3.5">
+    <div class="flex shrink-0 items-center justify-between border-b border-[var(--lw-divider)] px-5 py-3.5">
       <div class="flex items-center gap-2 text-[12px] text-[var(--lw-text-secondary)]">
         <span class="rounded-[6px] bg-[var(--lw-wash)] px-2 py-0.5 text-[10.5px] font-semibold uppercase tracking-[0.5px] text-[var(--lw-text-primary)]">
           {type}
@@ -276,7 +276,8 @@
       </button>
     </div>
 
-    <div use:waveSmoothScroll class="lw-scroll min-h-0 flex-1 space-y-5 overflow-y-auto p-5 md:p-6">
+    <!-- Content-based flex sizing avoids a collapsed auto-height dialog in WebKitGTK. -->
+    <div use:waveSmoothScroll class="lw-scroll min-h-0 flex-auto space-y-5 overflow-y-auto p-5 md:p-6">
       <!-- Multi-Image Hero Gallery / Palette Swatch Stage -->
       <div class="space-y-2.5">
         {#if hasUsableScreenshots}
