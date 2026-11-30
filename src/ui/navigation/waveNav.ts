@@ -1,4 +1,5 @@
 import { router } from '$src/app/router.svelte';
+import type { HomeEntityItem } from '$src/state/types';
 import { libraryStore } from '$src/state/library.svelte';
 
 export function goHome() {
@@ -31,6 +32,21 @@ export function goPlaylist(id: string, source: 'local' | 'youtube' | 'spotify' |
   if (source === 'youtube') router.navigate(`/yt-playlist/${id}`);
   else if (source === 'spotify') router.navigate(`/spotify-playlist/${id}`);
   else router.navigate(`/playlist/${id}`);
+}
+
+/** Opens a YT shelf card (album, artist, playlist or mix) on its own page. */
+export function openHomeEntity(e: HomeEntityItem) {
+  if (e.kind === 'artist') {
+    if (e.browseId) goArtist(e.browseId);
+    return;
+  }
+  if (e.kind === 'playlist' || e.kind === 'mix') {
+    const pid = e.playlistId || e.browseId;
+    if (pid) goPlaylist(pid, 'youtube');
+    return;
+  }
+  if (e.browseId) goAlbum(e.browseId);
+  else if (e.playlistId) goPlaylist(e.playlistId, 'youtube');
 }
 
 export function goGenre(id: string) {

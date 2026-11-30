@@ -4,11 +4,10 @@
   import { libraryStore } from '$src/state/library.svelte';
   import { formatDuration, playerStore } from '$src/state/player.svelte';
   import { settingsStore } from '$src/state/settings.svelte';
-  import type { HomeEntityItem } from '$src/state/types';
   import Artwork from '$src/ui/components/Artwork.svelte';
   import ShelfRail from '$src/ui/components/ShelfRail.svelte';
   import { contextMenu } from '$src/ui/components/contextMenuState.svelte';
-  import { goAlbum, goArtist, goPlaylist } from '$src/ui/navigation/waveNav';
+  import { goAlbum, goArtist, openHomeEntity } from '$src/ui/navigation/waveNav';
   import WaveEntrance from '$src/ui/theme/WaveEntrance.svelte';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
   import HomeSpotlight from './HomeSpotlight.svelte';
@@ -49,20 +48,6 @@
   );
   let quickPicks = $derived(libraryStore.tracks.slice(0, 9));
   let charts = $derived(libraryStore.tracks.slice(0, 5));
-
-  function openEntity(e: HomeEntityItem) {
-    if (e.kind === 'artist') {
-      if (e.browseId) goArtist(e.browseId);
-      return;
-    }
-    if (e.kind === 'playlist' || e.kind === 'mix') {
-      const pid = e.playlistId || e.browseId;
-      if (pid) goPlaylist(pid, 'youtube');
-      return;
-    }
-    if (e.browseId) goAlbum(e.browseId);
-    else if (e.playlistId) goPlaylist(e.playlistId, 'youtube');
-  }
 </script>
 
 <div class="home-page" data-lw="home-page">
@@ -213,7 +198,7 @@
           {#if entity.kind === 'artist'}
             <button
               type="button"
-              onclick={() => openEntity(entity)}
+              onclick={() => openHomeEntity(entity)}
               class="group min-w-0 cursor-pointer text-center"
             >
               <div class="mx-auto aspect-square w-full max-w-[124px] transition-transform duration-[110ms] ease-[var(--ease-wave)] group-hover:scale-[1.03] group-active:scale-[0.97]">
@@ -225,7 +210,7 @@
           {:else}
             <button
               type="button"
-              onclick={() => openEntity(entity)}
+              onclick={() => openHomeEntity(entity)}
               class="group min-w-0 cursor-pointer text-left"
             >
               <div class="relative aspect-square overflow-hidden rounded-[12px] transition-all duration-[110ms] ease-[var(--ease-wave)] group-hover:scale-[1.03] group-hover:shadow-[var(--lw-shadow-lift)] group-active:scale-[0.97]">
