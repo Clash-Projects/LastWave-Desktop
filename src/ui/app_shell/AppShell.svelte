@@ -105,7 +105,10 @@
         {/if}
       {/if}
 
-      <div class="relative flex min-h-0 flex-1 overflow-hidden">
+      <div
+        class="relative flex min-h-0 flex-1 overflow-hidden"
+        style:--lw-rail-dock-gap={floatDock ? 'var(--lw-dock-h, 68px)' : '0px'}
+      >
         <!-- SideRail stays visible on Now Playing unless full-screen immersive (matches app_shell.dart) -->
         {#if !isImmersive}
           {#if uiSlots.sideRailOverride}
@@ -205,18 +208,21 @@
             {/each}
           </div>
 
-          {#if floatDock}
-            <div class="pointer-events-auto absolute inset-x-0 bottom-0 z-20">
-              {#if uiSlots.playerBarOverride}
-                <div data-lw="player-bar" class="relative z-20 h-[var(--lw-dock-h,68px)] w-full flex-none">
-                  <CustomAppHost app={uiSlots.playerBarOverride} />
-                </div>
-              {:else}
-                <PlayerDock />
-              {/if}
-            </div>
-          {/if}
         </main>
+
+        <!-- Glass: the dock spans the whole window over the page and rail (Flutter left:0/right:0);
+             the rail stops above it. -->
+        {#if floatDock}
+          <div class="pointer-events-auto absolute inset-x-0 bottom-0 z-20">
+            {#if uiSlots.playerBarOverride}
+              <div data-lw="player-bar" class="relative z-20 h-[var(--lw-dock-h,68px)] w-full flex-none">
+                <CustomAppHost app={uiSlots.playerBarOverride} />
+              </div>
+            {:else}
+              <PlayerDock />
+            {/if}
+          </div>
+        {/if}
       </div>
 
       {#if !floatDock && !isImmersive}

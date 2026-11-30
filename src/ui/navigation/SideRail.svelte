@@ -86,6 +86,7 @@
     flex: 0 0 var(--lw-shell-rail-width);
     width: var(--lw-shell-rail-width);
     min-width: 0;
+    margin-bottom: var(--lw-rail-dock-gap, 0px);
     overflow: hidden;
     border-right: 1px solid var(--lw-divider);
     background: var(--lw-rail-translucent);
