@@ -131,6 +131,7 @@ interface BackendEqState {
   gainsDb?: number[];
   autoeq?: ParametricEq | null;
   userPresets?: UserEqPreset[];
+  clarity?: boolean;
 }
 
 /** Rust `Result::Err(String)` arrives as the rejected value. */
@@ -232,6 +233,7 @@ interface BackendPodcastShelf {
 
 class FeaturesStore {
   eqEnabled = $state(false);
+  clarity = $state(false);
   eqPreset = $state('Default');
   eqBands = $state<number[]>([...EQ_PRESETS.Default]);
   autoeq = $state<ParametricEq | null>(null);
@@ -310,6 +312,7 @@ class FeaturesStore {
     if (eq.autoeq !== undefined) this.autoeq = eq.autoeq;
     if (Array.isArray(eq.userPresets)) this.userPresets = eq.userPresets;
     if (typeof eq.enabled === 'boolean') this.eqEnabled = eq.enabled;
+    if (typeof eq.clarity === 'boolean') this.clarity = eq.clarity;
     if (typeof eq.presetName === 'string' && eq.presetName) this.eqPreset = eq.presetName;
     if (Array.isArray(eq.gainsDb) && eq.gainsDb.length === this.eqBands.length) {
       this.eqBands = [...eq.gainsDb];
@@ -814,6 +817,11 @@ class FeaturesStore {
   setEqEnabled(enabled: boolean) {
     this.eqEnabled = enabled;
     void ipcInvoke('eq_set_enabled', { enabled });
+  }
+
+  setClarity(enabled: boolean) {
+    this.clarity = enabled;
+    void ipcInvoke('eq_set_clarity', { enabled });
   }
 
   resetEq() {

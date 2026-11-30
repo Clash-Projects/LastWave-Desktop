@@ -95,6 +95,13 @@ export function getSettingsSearchIndex(platform: HostPlatform = 'windows'): Sett
         'lossless hi-res flac atmos opus mp3 prefer lossless streaming download quality bitrate data saver',
     },
     {
+      id: 'audio.clarity',
+      section: 'audio',
+      title: 'Studio Master Clarity',
+      subtitle: 'One switch for a clearer sound',
+      keywords: 'studio master clarity clear vocals instruments separation detail enhance',
+    },
+    {
       id: 'audio.loudness',
       section: 'audio',
       title: 'Loudness',

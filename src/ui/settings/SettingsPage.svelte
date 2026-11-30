@@ -959,6 +959,33 @@
         </div>
       </div>
 
+      <!-- Studio Master Clarity -->
+      <div id="settings-group-audio.clarity" class="lw-settings-group" data-spotlight={highlightId === 'audio.clarity'}>
+        {@render groupHeader('Studio Master Clarity', 'Cleaner low-mids, forward vocals, open highs')}
+        <div class="lw-settings-group-body">
+          <div class="flex items-center justify-between gap-3 py-1">
+            <div class="min-w-0 flex-1">
+              <div class="text-[13.5px] font-semibold">Studio Master Clarity</div>
+              <div class="text-[12px] text-[var(--lw-text-secondary)]">
+                {!featuresStore.clarity
+                  ? 'Off. Music plays as mastered.'
+                  : settingsStore.exclusiveMode
+                    ? 'Paused while bit-perfect output is on'
+                    : featuresStore.eqEnabled &&
+                        (featuresStore.autoeq || featuresStore.eqBands.some((g) => Math.abs(g) >= 0.05))
+                      ? 'Paused while the equalizer is on'
+                      : 'On. Clears muddy low-mids and lifts presence and air.'}
+              </div>
+            </div>
+            <Switch
+              label="Studio Master Clarity"
+              checked={featuresStore.clarity}
+              onchange={(v) => featuresStore.setClarity(v)}
+            />
+          </div>
+        </div>
+      </div>
+
       <!-- Loudness -->
       <div id="settings-group-audio.loudness" class="lw-settings-group" data-spotlight={highlightId === 'audio.loudness'}>
         {@render groupHeader('Loudness', loudnessSubtitle(settingsStore.loudnessMode))}
