@@ -784,6 +784,7 @@ class FeaturesStore {
   applyEqPreset(name: string) {
     const preset = EQ_PRESETS[name];
     if (!preset) return;
+    this.eqEnabled = true; // backend enables on preset pick
     this.eqPreset = name;
     this.eqBands = [...preset];
     void ipcInvoke('eq_set_preset', { presetName: name });
@@ -792,6 +793,7 @@ class FeaturesStore {
   setEqBand(index: number, db: number) {
     const clamped = Math.max(-8, Math.min(8, Math.round(db * 10) / 10));
     this.eqBands[index] = clamped;
+    this.eqEnabled = true; // backend enables on band change
     this.eqPreset = 'Custom';
     void ipcInvoke('eq_set_band_gain', { bandIndex: index, gainDb: clamped });
   }

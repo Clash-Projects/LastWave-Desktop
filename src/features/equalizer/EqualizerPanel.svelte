@@ -28,26 +28,29 @@
     return hz >= 1000 ? `${hz / 1000}k` : String(hz);
   }
 
+  const MAX_DB = 8;
+
   let isProcessing = $derived(featuresStore.eqEnabled);
 
   let statusSubtitle = $derived(
-    isProcessing ? `${featuresStore.eqPreset} preset active` : 'Bypassed (Bit-Perfect output)'
+    isProcessing ? featuresStore.eqPreset : 'Off · audio passes through unchanged'
   );
 
-  // Smooth cubic bezier SVG path matching OG _EqCurvePainter (330x68 coordinate box)
+  function fmtDb(db: number): string {
+    return `${db > 0 ? '+' : ''}${db.toFixed(1)}`;
+  }
+
+  // Response curve in a 330x96 box; gain +-MAX_DB spans 80% of the height.
+  const CURVE_W = 330;
+  const CURVE_H = 96;
+  const dbToY = (db: number) =>
+    CURVE_H / 2 - (Math.max(-MAX_DB, Math.min(MAX_DB, db)) / MAX_DB) * CURVE_H * 0.4;
+
   let curveGeometry = $derived.by(() => {
-    const gains = featuresStore.combinedEqGainsDb;
-    const w = 330;
-    const h = 68;
-    const zeroY = h / 2;
+    const gains = featuresStore.eqBands;
     const n = gains.length;
-    if (n === 0) return { points: [], line: '', fill: '' };
-    const pts = gains.map((g, i) => {
-      const x = (i / (n - 1)) * w;
-      const norm = Math.max(-1, Math.min(1, g / 8));
-      const y = zeroY - norm * (h * 0.41);
-      return { x, y };
-    });
+    if (n < 2) return { line: '', fill: '' };
+    const pts = gains.map((g, i) => ({ x: (i / (n - 1)) * CURVE_W, y: dbToY(g) }));
     let line = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
     for (let i = 0; i < pts.length - 1; i++) {
       const p0 = pts[i];
@@ -55,8 +58,8 @@
       const cx = (p0.x + p1.x) / 2;
       line += ` C ${cx.toFixed(1)} ${p0.y.toFixed(1)}, ${cx.toFixed(1)} ${p1.y.toFixed(1)}, ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}`;
     }
-    const fill = `${line} L ${w} ${zeroY} L 0 ${zeroY} Z`;
-    return { points: pts, line, fill };
+    const zeroY = CURVE_H / 2;
+    return { line, fill: `${line} L ${CURVE_W} ${zeroY} L 0 ${zeroY} Z` };
   });
 </script>
 
@@ -78,13 +81,7 @@
     />
     <div class="min-w-0 flex-1">
       <h2 class="truncate text-[13.5px] font-semibold text-[var(--lw-text-primary)]">Equalizer</h2>
-      <p
-        class="truncate text-[11px] {isProcessing
-          ? 'text-[var(--lw-accent-ink)]'
-          : 'text-[var(--lw-text-tertiary)]'}"
-      >
-        {statusSubtitle}
-      </p>
+      <p class="truncate text-[11px] text-[var(--lw-text-secondary)]">{statusSubtitle}</p>
     </div>
 
     <Switch
@@ -92,16 +89,6 @@
       onchange={(v) => featuresStore.setEqEnabled(v)}
       label="Enable Equalizer"
     />
-
-    <button
-      type="button"
-      use:waveTooltip={'Reset all bands to flat (0 dB)'}
-      onclick={() => featuresStore.resetEq()}
-      aria-label="Reset equalizer to flat"
-      class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[8px] text-[var(--lw-text-secondary)] hover:bg-[var(--lw-wash-hover)] hover:text-[var(--lw-text-primary)]"
-    >
-      <WaveIcon name="refresh" size={13} />
-    </button>
 
     {#if !embedded}
       <button
@@ -117,102 +104,151 @@
   </div>
 
   <!-- Body -->
-  <div use:waveSmoothScroll class="lw-scroll flex-1 space-y-3.5 px-4 py-3">
-    <!-- Live Frequency Response Visualizer -->
-    <div class="rounded-[10px] border border-[var(--lw-outline-soft)] bg-[var(--lw-surface)] px-3 py-2">
-      <svg viewBox="0 0 330 68" class="h-[68px] w-full overflow-visible" aria-label="EQ frequency response curve">
+  <div use:waveSmoothScroll class="lw-scroll flex-1 space-y-4 px-4 py-4">
+    <!-- Response curve -->
+    <div
+      class="rounded-[12px] border border-[var(--lw-outline-soft)] bg-[var(--lw-surface)] px-3 py-2.5 transition-opacity {isProcessing
+        ? ''
+        : 'opacity-55'}"
+    >
+      <svg
+        viewBox="0 0 {CURVE_W} {CURVE_H}"
+        preserveAspectRatio="none"
+        class="h-[96px] w-full overflow-visible"
+        role="img"
+        aria-label="Equalizer response curve"
+      >
         <defs>
           <linearGradient id="lw-eq-curve-grad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color={isProcessing ? 'var(--lw-accent-ink)' : 'var(--lw-text-tertiary)'} stop-opacity={isProcessing ? '0.28' : '0.09'} />
-            <stop offset="100%" stop-color={isProcessing ? 'var(--lw-accent-ink)' : 'var(--lw-text-tertiary)'} stop-opacity="0" />
+            <stop offset="0%" stop-color="var(--lw-accent-ink)" stop-opacity="0.22" />
+            <stop offset="50%" stop-color="var(--lw-accent-ink)" stop-opacity="0.04" />
+            <stop offset="100%" stop-color="var(--lw-accent-ink)" stop-opacity="0.22" />
           </linearGradient>
         </defs>
-        <line x1="0" y1="34" x2="330" y2="34" stroke="var(--lw-divider)" stroke-width="1" />
+        {#each [MAX_DB / 2, -MAX_DB / 2] as db (db)}
+          <line
+            x1="0"
+            x2={CURVE_W}
+            y1={dbToY(db)}
+            y2={dbToY(db)}
+            stroke="var(--lw-divider)"
+            stroke-dasharray="2 4"
+            vector-effect="non-scaling-stroke"
+          />
+        {/each}
+        <line
+          x1="0"
+          x2={CURVE_W}
+          y1={CURVE_H / 2}
+          y2={CURVE_H / 2}
+          stroke="var(--lw-outline)"
+          vector-effect="non-scaling-stroke"
+        />
         {#if curveGeometry.line}
           <path d={curveGeometry.fill} fill="url(#lw-eq-curve-grad)" />
           <path
             d={curveGeometry.line}
             fill="none"
-            stroke={isProcessing ? 'var(--lw-accent-ink)' : 'var(--lw-text-tertiary)'}
-            stroke-opacity={isProcessing ? '0.95' : '0.45'}
+            stroke="var(--lw-accent-ink)"
             stroke-width="2"
             stroke-linecap="round"
+            vector-effect="non-scaling-stroke"
           />
-          {#each curveGeometry.points as pt, i (i)}
-            <circle
-              cx={pt.x}
-              cy={pt.y}
-              r="2.4"
-              fill={isProcessing ? 'var(--lw-accent-ink)' : 'var(--lw-text-tertiary)'}
-              fill-opacity={isProcessing ? '1' : '0.5'}
-            />
-          {/each}
         {/if}
       </svg>
     </div>
 
-    <!-- Horizontal Preset Pills -->
-    <div use:waveSmoothScroll={{ axis: 'x', drag: true }} class="lw-scroll-x flex items-center gap-1.5 pb-0.5">
-      {#each presetNames as name (name)}
-        {@const selected = featuresStore.eqPreset.toLowerCase() === name.toLowerCase()}
-        <Buttons
-          variant="chip"
-          size="sm"
-          active={selected}
-          class="!h-7 !px-2.5 !text-[11px]"
-          onclick={() => featuresStore.applyEqPreset(name)}
-        >
-          {name}
-        </Buttons>
-      {/each}
-    </div>
-
-    <!-- 15-Band Vertical Slider Rack -->
-    <div class="rounded-[12px] border border-[var(--lw-outline-soft)] bg-[var(--lw-surface)] px-2.5 py-3">
-      <div class="relative grid grid-cols-15">
-        <!-- Center 0dB guide line behind sliders -->
-        <div
-          class="pointer-events-none absolute right-2 left-2 h-px bg-[var(--lw-divider)] opacity-70"
-          style:top="88px"
-          aria-hidden="true"
-        ></div>
-        {#each EQ_FREQUENCIES as hz, idx (hz)}
-          {@const val = featuresStore.eqBands[idx] ?? 0}
-          <div class="flex flex-col items-center gap-1.5">
-            <span
-              class="h-4 text-[8.5px] font-semibold tracking-tight tabular-nums {val !== 0 && featuresStore.eqEnabled
-                ? val > 0
-                  ? 'text-[var(--lw-accent-ink)]'
-                  : 'text-[var(--lw-text-primary)]'
-                : 'text-[var(--lw-text-tertiary)]'}"
-            >
-              {val > 0 ? '+' : ''}{val.toFixed(1)}
-            </span>
-
-            <WaveSlider
-              orientation="vertical"
-              height={128}
-              min={-8}
-              max={8}
-              step={0.5}
-              disabled={!featuresStore.eqEnabled}
-              label={`${fmtFreq(hz)} Hz gain`}
-              valuetext={`${val > 0 ? '+' : ''}${val.toFixed(1)} dB`}
-              value={val}
-              oninput={(v) => featuresStore.setEqBand(idx, v)}
-            />
-
-            <button
-              type="button"
-              use:waveTooltip={'Double-click to reset band'}
-              ondblclick={() => featuresStore.setEqBand(idx, 0)}
-              class="cursor-pointer rounded-[4px] bg-[var(--lw-wash)] px-0.5 py-0.5 text-[8.5px] font-medium text-[var(--lw-text-secondary)] tabular-nums hover:text-[var(--lw-text-primary)]"
-            >
-              {fmtFreq(hz)}
-            </button>
-          </div>
+    <!-- Presets -->
+    <section>
+      <div class="mb-2 text-[11px] font-semibold tracking-[0.6px] text-[var(--lw-text-tertiary)] uppercase">
+        Presets
+      </div>
+      <div class="flex flex-wrap gap-1.5">
+        {#each presetNames as name (name)}
+          <Buttons
+            variant="chip"
+            size="sm"
+            active={isProcessing && featuresStore.eqPreset.toLowerCase() === name.toLowerCase()}
+            class="!h-7 !px-2.5 !text-[11.5px]"
+            onclick={() => featuresStore.applyEqPreset(name)}
+          >
+            {name}
+          </Buttons>
         {/each}
       </div>
-    </div>
+    </section>
+
+    <!-- Bands -->
+    <section>
+      <div class="mb-2 flex items-center justify-between">
+        <span class="text-[11px] font-semibold tracking-[0.6px] text-[var(--lw-text-tertiary)] uppercase">
+          Bands
+        </span>
+        <button
+          type="button"
+          onclick={() => featuresStore.resetEq()}
+          class="flex cursor-pointer items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[11.5px] font-medium text-[var(--lw-text-secondary)] hover:bg-[var(--lw-wash-hover)] hover:text-[var(--lw-text-primary)]"
+        >
+          <WaveIcon name="refresh" size={11} />
+          Reset to flat
+        </button>
+      </div>
+
+      <div
+        class="rounded-[12px] border border-[var(--lw-outline-soft)] bg-[var(--lw-surface)] px-2 py-3 transition-opacity {isProcessing
+          ? ''
+          : 'opacity-55'}"
+      >
+        <div class="grid grid-cols-[20px_repeat(15,minmax(0,1fr))]">
+          <!-- dB scale, aligned with the 140px faders -->
+          <div class="flex flex-col" aria-hidden="true">
+            <div class="h-5"></div>
+            <div class="relative h-[140px] text-[9px] text-[var(--lw-text-tertiary)] tabular-nums">
+              <span class="absolute top-0 left-0 -translate-y-1/2">+{MAX_DB}</span>
+              <span class="absolute top-1/2 left-0 -translate-y-1/2">0</span>
+              <span class="absolute bottom-0 left-0 translate-y-1/2">&minus;{MAX_DB}</span>
+            </div>
+          </div>
+
+          {#each EQ_FREQUENCIES as hz, idx (hz)}
+            {@const val = featuresStore.eqBands[idx] ?? 0}
+            <div class="flex min-w-0 flex-col items-center">
+              <span
+                class="flex h-5 items-start text-[9.5px] font-semibold tabular-nums {val === 0
+                  ? 'text-[var(--lw-text-tertiary)]'
+                  : 'text-[var(--lw-text-primary)]'}"
+              >
+                {val === 0 ? '0' : fmtDb(val)}
+              </span>
+
+              <div
+                class="flex h-[140px] w-full justify-center"
+                role="presentation"
+                ondblclick={() => featuresStore.setEqBand(idx, 0)}
+              >
+                <WaveSlider
+                  orientation="vertical"
+                  height={140}
+                  min={-MAX_DB}
+                  max={MAX_DB}
+                  step={0.5}
+                  label={`${fmtFreq(hz)}Hz gain`}
+                  valuetext={`${fmtDb(val)} dB`}
+                  value={val}
+                  oninput={(v) => featuresStore.setEqBand(idx, v)}
+                />
+              </div>
+
+              <span class="mt-2 text-[9.5px] font-medium text-[var(--lw-text-secondary)] tabular-nums">
+                {fmtFreq(hz)}
+              </span>
+            </div>
+          {/each}
+        </div>
+        <p class="mt-3 text-center text-[10.5px] text-[var(--lw-text-tertiary)]">
+          Hz &middot; double-click a band to reset it
+        </p>
+      </div>
+    </section>
   </div>
 </WaveHaze>

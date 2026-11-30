@@ -35,6 +35,9 @@
     max > min ? Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100)) : 0
   );
 
+  // Bipolar ranges (EQ gain) fill from the zero point instead of the bottom.
+  let zeroPct = $derived(min < 0 && max > 0 ? (-min / (max - min)) * 100 : 0);
+
   $effect(() => {
     if (!inputEl) return;
     inputEl.style.setProperty('--attr-min', String(min));
@@ -59,9 +62,15 @@
 {#if orientation === 'vertical'}
   <div class="wave-vslider {disabled ? 'disabled' : ''} {className}" style:height="{height}px">
     <div class="vslider-track" aria-hidden="true">
-      <div class="vslider-zero"></div>
-      <div class="vslider-fill" style:height="{pct}%"></div>
+      <div
+        class="vslider-fill"
+        style:bottom="{Math.min(pct, zeroPct)}%"
+        style:height="{Math.abs(pct - zeroPct)}%"
+      ></div>
     </div>
+    {#if zeroPct > 0}
+      <div class="vslider-zero" style:bottom="{zeroPct}%" aria-hidden="true"></div>
+    {/if}
     <input
       bind:this={inputEl}
       type="range"
@@ -77,7 +86,7 @@
       class="vslider-input"
       style:width="{height}px"
     />
-    <div class="vslider-thumb" style:bottom="calc({pct}% - 5px)" aria-hidden="true"></div>
+    <div class="vslider-thumb" style:bottom="calc({pct}% - 4px)" aria-hidden="true"></div>
   </div>
 {:else}
   <input
@@ -179,7 +188,8 @@
   .wave-vslider {
     position: relative;
     display: flex;
-    width: 24px;
+    width: 100%;
+    max-width: 24px;
     align-items: center;
     justify-content: center;
   }
@@ -190,48 +200,48 @@
 
   .vslider-track {
     position: relative;
-    width: 3px;
+    width: 4px;
     height: 100%;
-    overflow: hidden;
     border-radius: 999px;
-    background: var(--lw-outline);
+    background: var(--lw-wash-hover);
   }
 
   .vslider-zero {
     position: absolute;
-    top: 50%;
-    left: -3px;
-    right: -3px;
+    left: 50%;
+    width: 12px;
     height: 1px;
+    transform: translate(-50%, 0.5px);
     background: var(--lw-text-tertiary);
-    opacity: 0.45;
+    pointer-events: none;
   }
 
   .vslider-fill {
     position: absolute;
-    bottom: 0;
     left: 0;
     right: 0;
     border-radius: 999px;
-    background: var(--lw-accent);
+    background: var(--lw-accent-ink);
   }
 
   .vslider-thumb {
     position: absolute;
     left: 50%;
-    width: 10px;
-    height: 10px;
+    width: 16px;
+    height: 8px;
     transform: translateX(-50%);
-    border-radius: 50%;
+    border-radius: 4px;
     background: var(--lw-text-primary);
-    border: 1.5px solid var(--lw-surface);
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+    box-shadow:
+      0 0 0 1.5px var(--lw-surface),
+      0 1px 4px rgba(0, 0, 0, 0.4);
     pointer-events: none;
     transition: transform 110ms var(--ease-wave);
   }
 
-  .wave-vslider:not(.disabled):hover .vslider-thumb {
-    transform: translateX(-50%) scale(1.18);
+  .wave-vslider:not(.disabled):hover .vslider-thumb,
+  .wave-vslider:has(.vslider-input:active) .vslider-thumb {
+    transform: translateX(-50%) scale(1.12);
   }
 
   .vslider-input {
