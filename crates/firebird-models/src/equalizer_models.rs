@@ -1,4 +1,4 @@
-//! 10-band Equalizer models and presets ported from LastWave-Native.
+//! Equalizer models and presets ported from LastWave-Native.
 //!
 //! Center frequencies map directly to the ISO octave bands. Gain range is
 //! ±8 dB to guarantee clean, unclipped, audiophile-grade output.
@@ -47,9 +47,7 @@ impl EqualizerPresets {
         &[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
     );
 
-    /// Crystal-open audiophile reference curve for Studio Master Clarity.
-    /// Tight, controlled sub-bass depth, deliberate low-mid dip that removes
-    /// congestion, natural vocal body, presence lift and a silky air shelf.
+    /// Tight sub-bass, low-mid dip, presence lift and an air shelf.
     pub const STUDIO_MASTER: EqPreset = EqPreset::new(
         "Studio Master",
         &[2.7, 2.2, 0.6, -2.6, -0.6, 1.2, 3.0, 4.0, 4.3, 4.8],
@@ -159,77 +157,6 @@ impl EqualizerPresets {
     }
 }
 
-/// Output preset descriptor for the native Studio Master Clarity chain.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ClarityPreset {
-    pub index: i32,
-    pub key: Cow<'static, str>,
-    pub display_name: Cow<'static, str>,
-    pub description: Cow<'static, str>,
-    pub trims_db: Cow<'static, [f64]>,
-}
-
-pub struct ClarityPresets;
-
-impl ClarityPresets {
-    pub const REFERENCE: ClarityPreset = ClarityPreset {
-        index: 0,
-        key: Cow::Borrowed("reference"),
-        display_name: Cow::Borrowed("Reference"),
-        description: Cow::Borrowed(
-            "Unmodified audiophile reference curve; all stage trims 0 dB.",
-        ),
-        trims_db: Cow::Borrowed(&[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
-    };
-
-    pub const SPEAKER: ClarityPreset = ClarityPreset {
-        index: 1,
-        key: Cow::Borrowed("speaker"),
-        display_name: Cow::Borrowed("Speaker"),
-        description: Cow::Borrowed(
-            "Reduced sub-bass (-1.5 dB) and gentler air (-0.5 dB) for small desktop drivers.",
-        ),
-        trims_db: Cow::Borrowed(&[0.0, -1.5, 0.0, 0.0, 0.0, -0.5, 0.0, 0.0]),
-    };
-
-    pub const HEADPHONE: ClarityPreset = ClarityPreset {
-        index: 2,
-        key: Cow::Borrowed("headphone"),
-        display_name: Cow::Borrowed("Headphone"),
-        description: Cow::Borrowed(
-            "Lighter bass (-0.5 dB) and softer presence (-1.0 dB) for close-coupled drivers.",
-        ),
-        trims_db: Cow::Borrowed(&[0.0, -0.5, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0]),
-    };
-
-    pub const DAC: ClarityPreset = ClarityPreset {
-        index: 3,
-        key: Cow::Borrowed("dac"),
-        display_name: Cow::Borrowed("DAC"),
-        description: Cow::Borrowed(
-            "Gentler air (-1.5 dB shelf, -1.0 dB exciter) for revealing external DAC chains.",
-        ),
-        trims_db: Cow::Borrowed(&[0.0, 0.0, 0.0, 0.0, 0.0, -1.5, 0.0, -1.0]),
-    };
-
-    pub const ALL: [ClarityPreset; 4] = [
-        Self::REFERENCE,
-        Self::SPEAKER,
-        Self::HEADPHONE,
-        Self::DAC,
-    ];
-
-    pub fn by_key(key: &str) -> ClarityPreset {
-        let target = key.to_lowercase();
-        Self::ALL
-            .iter()
-            .find(|p| p.key.to_lowercase() == target)
-            .cloned()
-            .unwrap_or(Self::REFERENCE)
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EqualizerState {
@@ -239,10 +166,6 @@ pub struct EqualizerState {
     pub preset_name: String,
     #[serde(default = "default_gains_db")]
     pub gains_db: Vec<f64>,
-    #[serde(default)]
-    pub studio_clarity_enabled: bool,
-    #[serde(default = "default_clarity_preset_key")]
-    pub clarity_preset_key: String,
 }
 
 fn default_preset_name() -> String {
@@ -253,67 +176,35 @@ fn default_gains_db() -> Vec<f64> {
     vec![0.0; EQ_BAND_FREQS_HZ.len()]
 }
 
-fn default_clarity_preset_key() -> String {
-    "reference".to_string()
-}
-
 impl Default for EqualizerState {
     fn default() -> Self {
         Self {
             enabled: false,
             preset_name: default_preset_name(),
             gains_db: default_gains_db(),
-            studio_clarity_enabled: false,
-            clarity_preset_key: default_clarity_preset_key(),
         }
     }
 }
 
 impl EqualizerState {
-    /// Active [`ClarityPreset`] descriptor.
-    pub fn clarity_preset(&self) -> ClarityPreset {
-        ClarityPresets::by_key(&self.clarity_preset_key)
-    }
-
-    /// Combined curve with Studio Master Clarity trims factored in.
+    /// Gains actually sent to the filter: the user curve when enabled, flat otherwise.
     pub fn combined_gains_db(&self) -> Vec<f64> {
-        let clarity = ClarityPresets::by_key(&self.clarity_preset_key);
-        let trims = clarity.trims_db.as_ref();
         (0..EQ_BAND_FREQS_HZ.len())
             .map(|i| {
-                let mut gain = if self.enabled {
-                    self.gains_db.get(i).copied().unwrap_or(0.0)
-                } else {
-                    0.0
-                };
-                if self.studio_clarity_enabled {
-                    let sm_gain = EqualizerPresets::STUDIO_MASTER.gains_db[i];
-                    let mut trim = 0.0;
-                    if i == 1 {
-                        trim = trims.get(1).copied().unwrap_or(0.0); // 63Hz
-                    } else if i == 3 {
-                        trim = trims.get(2).copied().unwrap_or(0.0); // 250Hz
-                    } else if i == 4 {
-                        trim = trims.get(3).copied().unwrap_or(0.0); // 500Hz
-                    } else if i == 6 || i == 7 {
-                        trim = trims.get(4).copied().unwrap_or(0.0); // 2k-4k presence
-                    } else if i >= 8 {
-                        trim = trims.get(5).copied().unwrap_or(0.0); // 8k-16k air
-                        // The "exciter" stage trims the very top band too (DAC target).
-                        if i == 9 {
-                            trim += trims.get(7).copied().unwrap_or(0.0);
-                        }
-                    }
-                    gain += sm_gain + trim;
+                if !self.enabled {
+                    return 0.0;
                 }
-                gain.clamp(-EQ_MAX_GAIN_DB, EQ_MAX_GAIN_DB)
+                self.gains_db
+                    .get(i)
+                    .copied()
+                    .unwrap_or(0.0)
+                    .clamp(-EQ_MAX_GAIN_DB, EQ_MAX_GAIN_DB)
             })
             .collect()
     }
 
-    /// Whether any audio filtering is active (EQ enabled or Studio Clarity active).
     pub fn is_processing_active(&self) -> bool {
-        self.enabled || self.studio_clarity_enabled
+        self.enabled
     }
 }
 
@@ -332,27 +223,23 @@ mod tests {
             "Studio Master"
         );
         assert!(EqualizerPresets::by_name("nonexistent").is_none());
-        assert_eq!(ClarityPresets::by_key("DAC").index, 3);
-        assert_eq!(ClarityPresets::by_key("unknown").key, "reference");
     }
 
     #[test]
-    fn combined_gains_clamps_and_applies_clarity_trims() {
-        let state = EqualizerState {
+    fn combined_gains_clamps_and_respects_enabled() {
+        let mut state = EqualizerState {
             enabled: true,
-            preset_name: "Bass Boost".to_string(),
-            gains_db: vec![6.0, 5.0, 3.5, 1.5, 0.0, 0.0, 0.0, 0.0, 0.0, 5.0],
-            studio_clarity_enabled: true,
-            clarity_preset_key: "dac".to_string(),
+            preset_name: "Custom".to_string(),
+            gains_db: vec![9.0, -2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
         };
         let combined = state.combined_gains_db();
-        assert_eq!(combined.len(), 10);
-        // Band 0: 6.0 + 2.7 = 8.7 -> clamped to 8.0
-        assert!((combined[0] - 8.0).abs() < 1e-9);
-        // Band 8: 0.0 + 4.3 + (-1.5) = 2.8
-        assert!((combined[8] - 2.8).abs() < 1e-9);
-        // Band 9: 5.0 + 4.8 + (-1.5) + (-1.0) = 7.3
-        assert!((combined[9] - 7.3).abs() < 1e-9);
+        assert_eq!(combined.len(), EQ_BAND_FREQS_HZ.len());
+        assert!((combined[0] - EQ_MAX_GAIN_DB).abs() < 1e-9);
+        assert!((combined[1] + 2.0).abs() < 1e-9);
         assert!(state.is_processing_active());
+
+        state.enabled = false;
+        assert!(state.combined_gains_db().iter().all(|g| *g == 0.0));
+        assert!(!state.is_processing_active());
     }
 }

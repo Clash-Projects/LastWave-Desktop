@@ -120,7 +120,7 @@ export function getSettingsSearchIndex(platform: HostPlatform = 'windows'): Sett
       section: 'audio',
       title: 'Equalizer & Sound FX',
       subtitle: '10-band ISO curves',
-      keywords: 'eq equalizer studio master clarity preset bands sound fx preamp',
+      keywords: 'eq equalizer preset bands sound fx',
     },
     {
       id: 'downloads.offline',

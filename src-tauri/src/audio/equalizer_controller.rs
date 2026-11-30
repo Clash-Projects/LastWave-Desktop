@@ -1,13 +1,13 @@
 use std::sync::{Arc, RwLock};
 
 use crate::models::equalizer_models::{
-    ClarityPreset, EqPreset, EqualizerPresets, EqualizerState, EQ_BAND_FREQS_HZ, EQ_MAX_GAIN_DB,
+    EqPreset, EqualizerPresets, EqualizerState, EQ_BAND_FREQS_HZ, EQ_MAX_GAIN_DB,
 };
 use crate::storage::prefs::Prefs;
 
 pub type AudioFilterSink = Arc<dyn Fn(&str) + Send + Sync>;
 
-/// Controller for the 10-band Equalizer and Studio Master Clarity DSP chain.
+/// Controller for the graphic equalizer.
 pub struct EqualizerController {
     prefs: Arc<Prefs>,
     state: RwLock<EqualizerState>,
@@ -46,8 +46,6 @@ impl EqualizerController {
     fn load_from_prefs(&self) {
         let enabled = self.prefs.equalizer_enabled();
         let preset_name = self.prefs.equalizer_preset();
-        let studio_clarity_enabled = self.prefs.studio_clarity_enabled();
-        let clarity_preset_key = self.prefs.studio_clarity_preset();
 
         let mut gains = EqualizerPresets::FLAT.gains_db.to_vec();
         let stored_gains_raw = self.prefs.equalizer_gains();
@@ -72,8 +70,6 @@ impl EqualizerController {
                 enabled,
                 preset_name,
                 gains_db: gains,
-                studio_clarity_enabled,
-                clarity_preset_key,
             };
         }
 
@@ -135,33 +131,6 @@ impl EqualizerController {
         self.apply_to_player();
     }
 
-    pub fn set_studio_clarity_enabled(&self, enabled: bool) {
-        if let Ok(mut guard) = self.state.write() {
-            guard.studio_clarity_enabled = enabled;
-        }
-        self.prefs.set_studio_clarity_enabled(enabled);
-        self.apply_to_player();
-    }
-
-    pub fn toggle_studio_clarity(&self) {
-        let next = !self.state().studio_clarity_enabled;
-        self.set_studio_clarity_enabled(next);
-    }
-
-    pub fn set_clarity_preset(&self, key: &str) {
-        if let Ok(mut guard) = self.state.write() {
-            guard.clarity_preset_key = key.to_string();
-            guard.studio_clarity_enabled = true;
-        }
-        self.prefs.set_studio_clarity_preset(key);
-        self.prefs.set_studio_clarity_enabled(true);
-        self.apply_to_player();
-    }
-
-    pub fn set_clarity_target(&self, target: &ClarityPreset) {
-        self.set_clarity_preset(&target.key);
-    }
-
     pub fn set_preset(&self, preset_name: &str) {
         if let Some(preset) = EqualizerPresets::by_name(preset_name) {
             self.apply_preset(&preset);
@@ -218,15 +187,6 @@ impl EqualizerController {
             filters.push(format!("equalizer=f={freq}:t=o:w=1:g={gain:.1}"));
         }
 
-        // Studio Master Clarity: a touch of transient sharpening on top of the
-        // curve, scaled by the output target (gentler for DACs / headphones).
-        if s.studio_clarity_enabled {
-            let preset = s.clarity_preset();
-            let exciter_trim = preset.trims_db.get(7).copied().unwrap_or(0.0);
-            let intensity = (1.3 + exciter_trim * 0.15).clamp(0.6, 2.0);
-            filters.push(format!("crystalizer=i={intensity:.2}:c=1"));
-        }
-
         format!("format=floatp,lavfi=[{}]", filters.join(","))
     }
 }
@@ -236,7 +196,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use super::EqualizerController;
-    use crate::models::equalizer_models::{ClarityPresets, EqualizerPresets, EqualizerState};
+    use crate::models::equalizer_models::{EqualizerPresets, EqualizerState};
     use crate::storage::prefs::Prefs;
 
     #[test]
@@ -281,25 +241,15 @@ mod tests {
     }
 
     #[test]
-    fn format_mpv_filter_applies_headroom_shift_and_crystalizer() {
-        let mut state = EqualizerState {
+    fn format_mpv_filter_applies_headroom_shift() {
+        let state = EqualizerState {
             enabled: true,
             preset_name: "Custom".to_string(),
             gains_db: vec![4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-            studio_clarity_enabled: false,
-            clarity_preset_key: "reference".to_string(),
         };
         let eq_only = EqualizerController::format_mpv_filter(&state);
         // Max boost = 4.0, so band 0 (31 Hz) becomes 0.0 (skipped) and others shift to -4.0.
         assert!(!eq_only.contains("f=31:"));
         assert!(eq_only.contains("equalizer=f=63:t=o:w=1:g=-4.0"));
-        assert!(!eq_only.contains("crystalizer"));
-
-        state.enabled = false;
-        state.studio_clarity_enabled = true;
-        state.clarity_preset_key = ClarityPresets::DAC.key.to_string();
-        let clarity = EqualizerController::format_mpv_filter(&state);
-        // DAC exciter trim is -1.0 -> 1.3 + (-1.0 * 0.15) = 1.15
-        assert!(clarity.contains("crystalizer=i=1.15:c=1"));
     }
 }

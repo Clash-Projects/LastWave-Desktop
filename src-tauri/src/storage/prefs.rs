@@ -1143,7 +1143,7 @@ impl Prefs {
             .collect()
     }
 
-    // -- Equalizer & Studio Master Clarity -----------------------------------
+    // -- Equalizer -------------------------------------------------------------
     pub fn equalizer_enabled(&self) -> bool {
         self.get_bool("lw_eq_enabled").unwrap_or(false)
     }
@@ -1167,23 +1167,6 @@ impl Prefs {
 
     pub fn set_equalizer_gains(&self, v: &str) {
         self.set_string("lw_eq_gains", v);
-    }
-
-    pub fn studio_clarity_enabled(&self) -> bool {
-        self.get_bool("lw_studio_clarity_enabled").unwrap_or(false)
-    }
-
-    pub fn set_studio_clarity_enabled(&self, v: bool) {
-        self.set_bool("lw_studio_clarity_enabled", v);
-    }
-
-    pub fn studio_clarity_preset(&self) -> String {
-        self.get_string("lw_studio_clarity_preset")
-            .unwrap_or_else(|| "reference".to_string())
-    }
-
-    pub fn set_studio_clarity_preset(&self, v: &str) {
-        self.set_string("lw_studio_clarity_preset", v);
     }
 
     // -- Profile picture & display name (local overrides) --------------------

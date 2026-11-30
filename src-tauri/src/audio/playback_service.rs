@@ -8,7 +8,7 @@
 //!   `MixGuard` watchdog and `MixFaultBudget` step-down.
 //! - WASAPI exclusive overlap guard, hardware-to-software volume fallback,
 //!   auto-pause/device-recovery on endpoint disconnect or monitor sleep.
-//! - Full DSP filter chain (10-band EQ + Crystalizer + Headphone + Scaletempo +
+//! - Full DSP filter chain (graphic EQ + Headphone + Scaletempo +
 //!   `@lwdj` live mix EQ + ReplayGain loudness).
 //! - Queue, shuffle/repeat, speed/pitch, sleep timer, endless radio, session
 //!   persistence, Last.fm scrobbling, YT watch history, and SMTC/MPRIS hooks.
@@ -160,9 +160,6 @@ impl PrefsHandle {
     }
     pub fn equalizer_enabled(&self) -> bool {
         self.prefs.equalizer_enabled()
-    }
-    pub fn studio_clarity_enabled(&self) -> bool {
-        self.prefs.studio_clarity_enabled()
     }
     pub fn recommendation_source(&self) -> String {
         self.prefs.recommendation_source()
@@ -947,11 +944,6 @@ fn ms_epoch_now() -> i64 {
         .unwrap_or(0)
 }
 
-fn crystalizer_strip_regex() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r",?crystalizer=[^,\]]*").expect("valid crystalizer regex"))
-}
-
 fn bracket_strip_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"\s*[(\[][^)\]]*[)\]]").expect("valid bracket regex"))
@@ -1039,7 +1031,6 @@ struct PlaybackData {
     current_audio_device: String,
     album_replay_gain_db: HashMap<String, f64>,
     dj_eq_broken: bool,
-    eq_extras_dropped: bool,
     on_processing_changed: Option<Arc<dyn Fn() + Send + Sync>>,
 
     // Dual-engine Crossfade & Standby
@@ -1140,7 +1131,6 @@ impl Default for PlaybackData {
             current_audio_device: "auto".to_string(),
             album_replay_gain_db: HashMap::new(),
             dj_eq_broken: false,
-            eq_extras_dropped: false,
             on_processing_changed: None,
             standby_armed: false,
             standby_ready: false,
@@ -1430,7 +1420,7 @@ impl PlaybackService {
         if self.headphone_active() {
             return true;
         }
-        if self.prefs.equalizer_enabled() || self.prefs.studio_clarity_enabled() {
+        if self.prefs.equalizer_enabled() {
             return true;
         }
         let snap = self.snapshot();
@@ -3006,11 +2996,7 @@ impl PlaybackService {
                 self.crumb(&format!("filter rejected (not a stream error): {clipped}"));
             }
             let user_chain = merge_equalizer_and_headphone(&d.eq_filter, &d.hp_filter);
-            if !d.eq_extras_dropped && user_chain.contains("crystalizer") {
-                d.eq_extras_dropped = true;
-                self.crumb("eq extras rejected -> dropped, reopening");
-                true
-            } else if !d.processing_disabled && !user_chain.is_empty() {
+            if !d.processing_disabled && !user_chain.is_empty() {
                 d.processing_disabled = true;
                 self.crumb("processing filter rejected -> disabled, reopening");
                 true
@@ -3894,13 +3880,7 @@ impl PlaybackService {
         let timed_mix = self.timed_mix_enabled();
         let mut d = self.data.lock().expect("playback lock poisoned");
         d.hp_filter = hp.clone();
-        let mut eq = d.eq_filter.clone();
-        if d.eq_extras_dropped {
-            eq = crystalizer_strip_regex().replace_all(&eq, "").into_owned();
-            if eq.ends_with("lavfi=[]") {
-                eq.clear();
-            }
-        }
+        let eq = d.eq_filter.clone();
         let chain = if d.processing_disabled {
             String::new()
         } else {
@@ -6709,30 +6689,23 @@ mod tests {
         svc.prefs.raw_prefs().set_equalizer_enabled(true);
         assert!(svc.processing_blocks_exclusive());
 
-        svc.set_audio_filter("format=floatp,lavfi=[crystalizer=i=1.5,equalizer=f=100:g=3]".into())
+        svc.set_audio_filter("format=floatp,lavfi=[equalizer=f=100:g=3]".into())
             .await;
         tokio::time::sleep(Duration::from_millis(80)).await;
         {
             let d = svc.data.lock().unwrap();
-            assert!(d.current_audio_filter.contains("crystalizer"));
+            assert!(d.current_audio_filter.contains("equalizer=f=100"));
             assert!(d.current_audio_filter.contains("@lwdj"));
         }
 
-        // First rejection drops crystalizer
-        svc.on_filter_graph_error("avfiltergraph: crystalizer missing");
-        {
-            let d = svc.data.lock().unwrap();
-            assert!(d.eq_extras_dropped);
-            assert!(!d.processing_disabled);
-        }
-        // Second rejection disables user chain while keeping @lwdj
+        // First rejection disables user chain while keeping @lwdj
         svc.on_filter_graph_error("avfiltergraph: equalizer failed");
         {
             let d = svc.data.lock().unwrap();
             assert!(d.processing_disabled);
             assert!(d.current_audio_filter.contains("@lwdj"));
         }
-        // Third rejection disables @lwdj
+        // Second rejection disables @lwdj
         svc.on_filter_graph_error("avfiltergraph: lwdj failed");
         {
             let d = svc.data.lock().unwrap();

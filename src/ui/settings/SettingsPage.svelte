@@ -899,7 +899,7 @@
                   : 'Idle'}
               </span>
               <span>→</span>
-              <span>{featuresStore.eqEnabled || featuresStore.studioClarity ? '10-Band DSP' : 'Direct PCM'}</span>
+              <span>{featuresStore.eqEnabled ? '10-Band DSP' : 'Direct PCM'}</span>
               <span>→</span>
               <span>{featuresStore.selectedDevice?.name ?? 'System Default'}</span>
             </div>

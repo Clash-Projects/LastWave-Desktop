@@ -10,9 +10,7 @@ use crate::audio::headphone_profiles::{HeadphoneProfile, HeadphoneProfiles};
 use crate::audio::output_controller::AudioOutputState;
 use crate::audio::spectrum_stream::SpectrumFrame;
 use crate::commands::state::AppState;
-use crate::models::equalizer_models::{
-    ClarityPreset, ClarityPresets, EqPreset, EqualizerPresets, EqualizerState,
-};
+use crate::models::equalizer_models::{EqPreset, EqualizerPresets, EqualizerState};
 use crate::models::player_state::PlayerSnapshot;
 use crate::models::stream_models::PlayableTrack;
 
@@ -320,27 +318,6 @@ pub fn eq_set_band_gain(
 }
 
 #[tauri::command]
-pub fn eq_set_studio_clarity_enabled(
-    state: State<'_, AppState>,
-    enabled: bool,
-) -> EqualizerState {
-    state.equalizer.set_studio_clarity_enabled(enabled);
-    state.equalizer.state()
-}
-
-#[tauri::command]
-pub fn eq_toggle_studio_clarity(state: State<'_, AppState>) -> EqualizerState {
-    state.equalizer.toggle_studio_clarity();
-    state.equalizer.state()
-}
-
-#[tauri::command]
-pub fn eq_set_clarity_preset(state: State<'_, AppState>, key: String) -> EqualizerState {
-    state.equalizer.set_clarity_preset(&key);
-    state.equalizer.state()
-}
-
-#[tauri::command]
 pub fn eq_reset(state: State<'_, AppState>) -> EqualizerState {
     state.equalizer.reset();
     state.equalizer.state()
@@ -349,11 +326,6 @@ pub fn eq_reset(state: State<'_, AppState>) -> EqualizerState {
 #[tauri::command]
 pub fn eq_presets() -> Vec<EqPreset> {
     EqualizerPresets::ALL.to_vec()
-}
-
-#[tauri::command]
-pub fn eq_clarity_presets() -> Vec<ClarityPreset> {
-    ClarityPresets::ALL.to_vec()
 }
 
 #[tauri::command]

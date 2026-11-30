@@ -622,7 +622,7 @@ impl AudioOutputController {
             && device.as_ref().is_some_and(|d| d.exclusive_supported)
             && decision.as_ref().and_then(|d| d.output).is_some();
 
-        let peq = self.prefs.equalizer_enabled() || self.prefs.studio_clarity_enabled();
+        let peq = self.prefs.equalizer_enabled();
         let headphone = HeadphoneProfiles::by_id(Some(&self.prefs.headphone_profile())).id != "off";
         let loudness_on = self.prefs.loudness_mode() != "off";
         let auto_mix = self.prefs.auto_mix_enabled();
