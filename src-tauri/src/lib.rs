@@ -721,7 +721,6 @@ pub fn run() {
             commands::player::eq_set_band_gain,
             commands::player::eq_reset,
             commands::player::eq_presets,
-            commands::player::headphone_profiles_list,
             commands::player::audio_output_state,
             commands::player::audio_output_refresh_devices,
             commands::player::audio_output_select_device,

@@ -150,16 +150,6 @@
     { value: 4, label: 'Data saver', desc: 'Low bitrate stream for metered networks' },
   ] as const;
 
-  const HEADPHONE_PROFILES = [
-    { value: 'off', label: 'Off', hint: undefined },
-    { value: 'sony-wh-1000xm5', label: 'Sony WH-1000XM5', hint: 'Harman over-ear curve' },
-    { value: 'bose-qc-ultra', label: 'Bose QC Ultra', hint: 'Balanced ANC target' },
-    { value: 'airpods-max', label: 'Apple AirPods Max', hint: 'Upper-mid studio trim' },
-    { value: 'sennheiser-hd600', label: 'Sennheiser HD 600', hint: 'Sub-bass extension' },
-    { value: 'ath-m50x', label: 'Audio-Technica ATH-M50x', hint: 'Tamed V-shape' },
-    { value: 'dt-770', label: 'Beyerdynamic DT 770', hint: 'Treble peak smoothing' },
-  ] as const;
-
   let activeSection = $state('general');
   let query = $state('');
   let selectedHitId = $state<string | null>(null);
@@ -987,26 +977,6 @@
             onchange={(mode) => {
               settingsStore.loudnessMode = mode as typeof settingsStore.loudnessMode;
               settingsStore.saveStringPref('lw_loudness_mode', mode);
-              void ipcInvoke('player_apply_audio_prefs');
-            }}
-          />
-        </div>
-      </div>
-
-      <!-- Headphone correction -->
-      <div id="settings-group-audio.headphones" class="lw-settings-group" data-spotlight={highlightId === 'audio.headphones'}>
-        {@render groupHeader('Headphone correction', 'A built-in curve for a few common headphones')}
-        <div class="lw-settings-group-body">
-          <Select
-            expanded
-            label="Headphone correction"
-            value={HEADPHONE_PROFILES.some((p) => p.value === featuresStore.headphoneProfile)
-              ? featuresStore.headphoneProfile
-              : 'off'}
-            options={HEADPHONE_PROFILES}
-            onchange={(id) => {
-              featuresStore.headphoneProfile = id;
-              settingsStore.saveStringPref('lw_headphone_profile', id);
               void ipcInvoke('player_apply_audio_prefs');
             }}
           />

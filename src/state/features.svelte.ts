@@ -192,8 +192,6 @@ class FeaturesStore {
   eqEnabled = $state(false);
   eqPreset = $state('Default');
   eqBands = $state<number[]>([...EQ_PRESETS.Default]);
-  eqPreampDb = $state(0);
-  headphoneProfile = $state('off');
 
   devices = $state<AudioDevice[]>([]);
   selectedDeviceId = $state('');
@@ -294,9 +292,6 @@ class FeaturesStore {
     }
     if (typeof all.lyricsAutoHideSeconds === 'number' && all.lyricsAutoHideSeconds >= 0) {
       this.lyricsAutoHideSeconds = all.lyricsAutoHideSeconds;
-    }
-    if (typeof all.headphoneProfile === 'string' && all.headphoneProfile) {
-      this.headphoneProfile = all.headphoneProfile;
     }
     const cur = playerStore.currentTrack;
     if (cur && this.lyricsByTrack[cur.id]) {

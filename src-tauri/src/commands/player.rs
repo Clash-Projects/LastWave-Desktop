@@ -6,7 +6,6 @@ use std::time::Duration;
 use tauri::ipc::Channel;
 use tauri::State;
 
-use crate::audio::headphone_profiles::{HeadphoneProfile, HeadphoneProfiles};
 use crate::audio::output_controller::AudioOutputState;
 use crate::audio::spectrum_stream::SpectrumFrame;
 use crate::commands::state::AppState;
@@ -326,11 +325,6 @@ pub fn eq_reset(state: State<'_, AppState>) -> EqualizerState {
 #[tauri::command]
 pub fn eq_presets() -> Vec<EqPreset> {
     EqualizerPresets::ALL.to_vec()
-}
-
-#[tauri::command]
-pub fn headphone_profiles_list() -> Vec<HeadphoneProfile> {
-    HeadphoneProfiles::ALL.to_vec()
 }
 
 // Audio output / WASAPI / bit-perfect

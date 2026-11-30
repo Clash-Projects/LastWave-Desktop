@@ -7,7 +7,6 @@ pub mod automix_analyzer;
 pub mod dj_mix_planner;
 pub mod equalizer_controller;
 pub mod format_negotiator;
-pub mod headphone_profiles;
 pub mod loudness;
 pub mod mix_guard;
 pub mod mix_planner;

@@ -550,15 +550,6 @@ impl Prefs {
         self.set_string("lw_loudness_mode", stored);
     }
 
-    pub fn headphone_profile(&self) -> String {
-        self.get_string("lw_headphone_profile")
-            .unwrap_or_else(|| "off".to_string())
-    }
-
-    pub fn set_headphone_profile(&self, id: &str) {
-        self.set_string("lw_headphone_profile", id.trim());
-    }
-
     // -- Timed AutoMix -------------------------------------------------------
     pub fn auto_mix_enabled(&self) -> bool {
         self.get_bool("lw_automix_enabled").unwrap_or(false)

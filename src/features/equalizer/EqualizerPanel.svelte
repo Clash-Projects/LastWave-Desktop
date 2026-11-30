@@ -1,10 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { windowState } from '$src/app/window.svelte';
-  import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
+  import { isTauriRuntime } from '$src/lib/ipc';
   import { EQ_FREQUENCIES, EQ_PRESETS, featuresStore } from '$src/state/features.svelte';
-  import { settingsStore } from '$src/state/settings.svelte';
-  import Select from '$src/ui/components/Select.svelte';
   import Switch from '$src/ui/components/Switch.svelte';
   import WaveSlider from '$src/ui/components/WaveSlider.svelte';
   import { waveTooltip } from '$src/ui/components/tooltip';
@@ -19,26 +17,11 @@
   let { embedded = false }: Props = $props();
 
   const presetNames = Object.keys(EQ_PRESETS);
-  const headphoneOptions = [
-    { value: 'off', label: 'Off (No AutoEQ)' },
-    { value: 'sony-wh-1000xm5', label: 'Sony WH-1000XM5' },
-    { value: 'bose-qc-ultra', label: 'Bose QC Ultra' },
-    { value: 'airpods-max', label: 'Apple AirPods Max' },
-    { value: 'sennheiser-hd600', label: 'Sennheiser HD 600' },
-    { value: 'ath-m50x', label: 'Audio-Technica ATH-M50x' },
-    { value: 'dt-770', label: 'Beyerdynamic DT 770' },
-  ];
 
   onMount(() => {
     if (!isTauriRuntime()) return;
     void featuresStore.refreshEqState();
   });
-
-  function changeHeadphoneProfile(id: string) {
-    featuresStore.headphoneProfile = id;
-    settingsStore.saveStringPref('lw_headphone_profile', id);
-    void ipcInvoke('player_apply_audio_prefs');
-  }
 
   function fmtFreq(hz: number): string {
     return hz >= 1000 ? `${hz / 1000}k` : String(hz);
@@ -231,37 +214,6 @@
             </button>
           </div>
         {/each}
-      </div>
-    </div>
-
-    <!-- Pre-Amp & AutoEQ -->
-    <div class="space-y-3 rounded-[12px] border border-[var(--lw-outline-soft)] bg-[var(--lw-surface)] p-3">
-      <div>
-        <div class="mb-1.5 flex items-center justify-between text-[12px]">
-          <span class="text-[var(--lw-text-secondary)]">Pre-Amp Headroom</span>
-          <span class="font-semibold text-[var(--lw-text-primary)] tabular-nums">
-            {featuresStore.eqPreampDb > 0 ? '+' : ''}{featuresStore.eqPreampDb.toFixed(1)} dB
-          </span>
-        </div>
-        <WaveSlider
-          min={-12}
-          max={6}
-          step={0.5}
-          label="Pre-Amp Headroom"
-          valuetext={`${featuresStore.eqPreampDb.toFixed(1)} dB`}
-          bind:value={featuresStore.eqPreampDb}
-        />
-      </div>
-
-      <div class="border-t border-[var(--lw-divider)] pt-2.5">
-        <div class="mb-1.5 text-[12px] font-medium text-[var(--lw-text-secondary)]">AutoEQ Headphone Curve</div>
-        <Select
-          label="AutoEQ Headphone Curve"
-          value={featuresStore.headphoneProfile}
-          options={headphoneOptions}
-          onchange={changeHeadphoneProfile}
-          class="w-full"
-        />
       </div>
     </div>
   </div>

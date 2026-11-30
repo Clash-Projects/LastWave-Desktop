@@ -8,7 +8,7 @@
 //!   `MixGuard` watchdog and `MixFaultBudget` step-down.
 //! - WASAPI exclusive overlap guard, hardware-to-software volume fallback,
 //!   auto-pause/device-recovery on endpoint disconnect or monitor sleep.
-//! - Full DSP filter chain (graphic EQ + Headphone + Scaletempo +
+//! - Full DSP filter chain (graphic EQ + Scaletempo +
 //!   `@lwdj` live mix EQ + ReplayGain loudness).
 //! - Queue, shuffle/repeat, speed/pitch, sleep timer, endless radio, session
 //!   persistence, Last.fm scrobbling, YT watch history, and SMTC/MPRIS hooks.
@@ -29,10 +29,9 @@ use serde_json::{Map, Value};
 use tokio::sync::{mpsc, Mutex as AsyncMutex};
 use tokio::task::JoinHandle;
 
-use crate::audio::audio_graph::merge_equalizer_and_headphone;
+use crate::audio::audio_graph::merge_af_chains;
 use crate::audio::automix_analyzer::{AnalysisSide, AutomixAnalyzer, LogHook, MpvSerializer, WantedHook};
 use crate::audio::dj_mix_planner::{DjBeatLock, DjEq, DjMixPlan, DjMixPlanner};
-use crate::audio::headphone_profiles::HeadphoneProfiles;
 use crate::audio::loudness::LoudnessMath;
 use crate::audio::mix_guard::{check_mix, DeckReading, MixFaultBudget, MixGuardInput, MixRepair};
 use crate::audio::mix_planner::{is_filter_graph_error, MixPlan, MixPlanner, MixStyle, MixTrackInfo};
@@ -145,9 +144,6 @@ impl PrefsHandle {
     }
     pub fn loudness_mode(&self) -> String {
         self.prefs.loudness_mode()
-    }
-    pub fn headphone_profile(&self) -> String {
-        self.prefs.headphone_profile()
     }
     pub fn auto_mix_enabled(&self) -> bool {
         self.prefs.auto_mix_enabled()
@@ -1026,7 +1022,6 @@ struct PlaybackData {
     last_was_dash: bool,
     eq_filter: String,
     processing_disabled: bool,
-    hp_filter: String,
     current_audio_filter: String,
     current_audio_device: String,
     album_replay_gain_db: HashMap<String, f64>,
@@ -1126,7 +1121,6 @@ impl Default for PlaybackData {
             last_was_dash: false,
             eq_filter: String::new(),
             processing_disabled: false,
-            hp_filter: String::new(),
             current_audio_filter: String::new(),
             current_audio_device: "auto".to_string(),
             album_replay_gain_db: HashMap::new(),
@@ -1405,19 +1399,12 @@ impl PlaybackService {
         }
     }
 
-    fn headphone_active(&self) -> bool {
-        HeadphoneProfiles::by_id(Some(&self.prefs.headphone_profile())).id != "off"
-    }
-
     /// True while bit-perfect / WASAPI exclusive must stay off.
     pub fn processing_blocks_exclusive(&self) -> bool {
         if self.prefs.crossfade_enabled() || self.prefs.auto_mix_enabled() {
             return true;
         }
         if self.prefs.loudness_mode() != "off" {
-            return true;
-        }
-        if self.headphone_active() {
             return true;
         }
         if self.prefs.equalizer_enabled() {
@@ -2995,8 +2982,7 @@ impl PlaybackService {
                 let clipped: String = text.chars().take(120).collect();
                 self.crumb(&format!("filter rejected (not a stream error): {clipped}"));
             }
-            let user_chain = merge_equalizer_and_headphone(&d.eq_filter, &d.hp_filter);
-            if !d.processing_disabled && !user_chain.is_empty() {
+            if !d.processing_disabled && !d.eq_filter.is_empty() {
                 d.processing_disabled = true;
                 self.crumb("processing filter rejected -> disabled, reopening");
                 true
@@ -3874,23 +3860,18 @@ impl PlaybackService {
     }
 
     fn rebuild_processing_filter(&self) {
-        let hp = HeadphoneProfiles::by_id(Some(&self.prefs.headphone_profile()))
-            .lavfi_filter()
-            .to_string();
         let timed_mix = self.timed_mix_enabled();
         let mut d = self.data.lock().expect("playback lock poisoned");
-        d.hp_filter = hp.clone();
-        let eq = d.eq_filter.clone();
         let chain = if d.processing_disabled {
             String::new()
         } else {
-            merge_equalizer_and_headphone(&eq, &hp)
+            d.eq_filter.clone()
         };
         if !timed_mix || d.dj_eq_broken {
             d.current_audio_filter = chain;
             return;
         }
-        let merged = merge_equalizer_and_headphone(&chain, &format!("lavfi=[{DJ_EQ_BANDS}]"));
+        let merged = merge_af_chains(&chain, &format!("lavfi=[{DJ_EQ_BANDS}]"));
         d.current_audio_filter = merged.replacen("format=floatp,lavfi=[", "format=floatp,@lwdj:lavfi=[", 1);
     }
 

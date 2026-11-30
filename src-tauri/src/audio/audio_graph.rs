@@ -1,9 +1,9 @@
-/// Joins libmpv `af` pieces so equalizer and headphone correction occupy
-/// one chain instead of replacing each other.
-pub fn merge_equalizer_and_headphone(equalizer_af: &str, headphone_af: &str) -> String {
+/// Joins two libmpv `af` pieces (e.g. the user EQ and the AutoMix DJ EQ)
+/// into one chain instead of replacing each other.
+pub fn merge_af_chains(first_af: &str, second_af: &str) -> String {
     let mut inner: Vec<&str> = Vec::new();
 
-    for af in [equalizer_af, headphone_af] {
+    for af in [first_af, second_af] {
         let trimmed = af.trim();
         if trimmed.is_empty() {
             continue;
@@ -37,18 +37,18 @@ pub fn merge_equalizer_and_headphone(equalizer_af: &str, headphone_af: &str) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::merge_equalizer_and_headphone;
+    use super::merge_af_chains;
 
     #[test]
     fn merges_empty_and_single_chains() {
-        assert_eq!(merge_equalizer_and_headphone("", ""), "");
-        assert_eq!(merge_equalizer_and_headphone("   ", "  "), "");
+        assert_eq!(merge_af_chains("", ""), "");
+        assert_eq!(merge_af_chains("   ", "  "), "");
         assert_eq!(
-            merge_equalizer_and_headphone("format=floatp,lavfi=[equalizer=f=31:g=2]", ""),
+            merge_af_chains("format=floatp,lavfi=[equalizer=f=31:g=2]", ""),
             "format=floatp,lavfi=[equalizer=f=31:g=2]"
         );
         assert_eq!(
-            merge_equalizer_and_headphone("", "lavfi=[equalizer=f=1000:g=-1.5]"),
+            merge_af_chains("", "lavfi=[equalizer=f=1000:g=-1.5]"),
             "format=floatp,lavfi=[equalizer=f=1000:g=-1.5]"
         );
     }
@@ -58,7 +58,7 @@ mod tests {
         let eq = "format=floatp,lavfi=[equalizer=f=63:width_type=q:w=1.41:g=3]";
         let hp = "format=floatp,lavfi=[volume=-2.0dB,equalizer=f=200:t=q:w=1.2:g=-2.0]";
         assert_eq!(
-            merge_equalizer_and_headphone(eq, hp),
+            merge_af_chains(eq, hp),
             "format=floatp,lavfi=[equalizer=f=63:width_type=q:w=1.41:g=3,volume=-2.0dB,equalizer=f=200:t=q:w=1.2:g=-2.0]"
         );
     }
@@ -66,11 +66,11 @@ mod tests {
     #[test]
     fn absorbs_unwrapped_and_empty_lavfi_bodies() {
         assert_eq!(
-            merge_equalizer_and_headphone("format=floatp,lavfi=[]", "lavfi=[]"),
+            merge_af_chains("format=floatp,lavfi=[]", "lavfi=[]"),
             ""
         );
         assert_eq!(
-            merge_equalizer_and_headphone("volume=-1dB", "lavfi=[aresample=48000]"),
+            merge_af_chains("volume=-1dB", "lavfi=[aresample=48000]"),
             "format=floatp,lavfi=[volume=-1dB,aresample=48000]"
         );
     }

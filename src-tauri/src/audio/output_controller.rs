@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 use tokio::task::JoinHandle;
 
 use super::format_negotiator::{BitPerfectEvalInput, FormatNegotiator};
-use super::headphone_profiles::HeadphoneProfiles;
 use super::wasapi_engine::{
     wasapi_log, BoxFuture, WasapiBackend, WasapiDeviceEvent, WasapiEngine, HOTPLUG_DEBOUNCE,
 };
@@ -623,7 +622,6 @@ impl AudioOutputController {
             && decision.as_ref().and_then(|d| d.output).is_some();
 
         let peq = self.prefs.equalizer_enabled();
-        let headphone = HeadphoneProfiles::by_id(Some(&self.prefs.headphone_profile())).id != "off";
         let loudness_on = self.prefs.loudness_mode() != "off";
         let auto_mix = self.prefs.auto_mix_enabled();
         let crossfade = self.prefs.crossfade_enabled();
@@ -642,7 +640,7 @@ impl AudioOutputController {
             exclusive_requested,
             exclusive_active,
             device_available: device.is_some() || !self.engine.is_supported(),
-            dsp_active: headphone,
+            dsp_active: false,
             peq_active: peq,
             software_volume: software_vol,
             crossfade,
@@ -680,7 +678,7 @@ impl AudioOutputController {
             source,
             output,
             resampling: decision.as_ref().is_some_and(|d| d.resampling),
-            dsp_active: headphone || loudness_on || auto_mix,
+            dsp_active: loudness_on || auto_mix,
             peq_active: peq,
             software_volume: software_vol,
             hardware_volume: hw,

@@ -102,13 +102,6 @@ export function getSettingsSearchIndex(platform: HostPlatform = 'windows'): Sett
       keywords: 'loudness replaygain normalization volume lufs',
     },
     {
-      id: 'audio.headphones',
-      section: 'audio',
-      title: 'Headphone correction',
-      subtitle: 'Built-in curves for common headphones',
-      keywords: 'headphone autoeq eq correction sony bose airpods sennheiser',
-    },
-    {
       id: 'audio.automix',
       section: 'audio',
       title: 'AutoMix',
