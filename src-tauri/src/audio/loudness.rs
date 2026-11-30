@@ -26,6 +26,29 @@ impl LoudnessMath {
 
     pub const MODES: [&'static str; 3] = ["off", "track", "album"];
 
+    /// Measured gain never lets the measured peak go above -1 dBFS.
+    pub const PEAK_HEADROOM_DB: f64 = 1.0;
+
+    /// Gain that brings a measured track to [`Self::TARGET_LUFS`], clamped.
+    pub fn target_gain_db(lufs: f64) -> f64 {
+        (Self::TARGET_LUFS - lufs).clamp(-Self::CLAMP_DB, Self::CLAMP_DB)
+    }
+
+    /// Most gain a track with sample `peak` (1.0 = full scale) can take
+    /// before its peak passes -[`Self::PEAK_HEADROOM_DB`] dBFS.
+    pub fn peak_ceiling_db(peak: f64) -> f64 {
+        if peak.is_finite() && peak > 0.0 {
+            -Self::PEAK_HEADROOM_DB - 20.0 * peak.log10()
+        } else {
+            Self::CLAMP_DB
+        }
+    }
+
+    /// Track-mode gain for a measured track.
+    pub fn measured_gain_db(lufs: f64, peak: f64) -> f64 {
+        Self::target_gain_db(lufs).min(Self::peak_ceiling_db(peak))
+    }
+
     pub fn normalize_mode(raw: Option<&str>) -> &'static str {
         let id = raw.unwrap_or("").trim().to_ascii_lowercase();
         match id.as_str() {
@@ -199,5 +222,16 @@ mod tests {
         );
         assert!(LoudnessMath::settings_subtitle("track").contains("-14 LUFS"));
         assert!(LoudnessMath::settings_subtitle("album").contains("album ReplayGain"));
+    }
+
+    #[test]
+    fn measured_gain_targets_minus_14_and_respects_the_peak() {
+        // Loud master: -8 LUFS -> -6 dB.
+        assert!((LoudnessMath::measured_gain_db(-8.0, 1.0) + 6.0).abs() < 1e-9);
+        // Quiet track: -24 LUFS wants +10 dB, but a 0.5 peak allows only ~+5 dB.
+        let g = LoudnessMath::measured_gain_db(-24.0, 0.5);
+        assert!((g - (-1.0 + 6.0206)).abs() < 0.01, "{g}");
+        // Clamped to +-15 dB.
+        assert_eq!(LoudnessMath::target_gain_db(-60.0), LoudnessMath::CLAMP_DB);
     }
 }

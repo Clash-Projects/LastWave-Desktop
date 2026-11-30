@@ -10,6 +10,7 @@ pub mod eq_dsp;
 pub mod equalizer_controller;
 pub mod format_negotiator;
 pub mod loudness;
+pub mod loudness_meter;
 pub mod mix_guard;
 pub mod mix_planner;
 pub mod mpris_service;
