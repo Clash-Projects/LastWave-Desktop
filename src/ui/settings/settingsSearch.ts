@@ -208,6 +208,13 @@ export function getSettingsSearchIndex(platform: HostPlatform = 'windows'): Sett
       keywords: 'zoom scale interface size display resolution dpi ctrl+ ctrl- magnify window',
     },
     {
+      id: 'appearance.haze',
+      section: 'appearance',
+      title: 'Haze material',
+      subtitle: 'Automatic uses Haze L1–L3 as designed · Solid disables blur',
+      keywords: 'haze material blur glass frosted acrylic solid intensity low medium high transparency',
+    },
+    {
       id: 'appearance.surfaces',
       section: 'appearance',
       title: 'Surfaces',

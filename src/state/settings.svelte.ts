@@ -299,8 +299,12 @@ class SettingsStore {
       if (all.recommendationSource === 'spotify' || all.recommendationSource === 'youtube') {
         this.recommendationSource = all.recommendationSource;
       }
-      // Haze material/intensity are no longer user settings (always automatic/medium): an old
-      // saved "solid" or "low" must not silently keep blur off with no way to change it.
+      if (all.hazeMaterial === 'automatic' || all.hazeMaterial === 'haze' || all.hazeMaterial === 'solid') {
+        this.hazeMaterial = all.hazeMaterial;
+      }
+      if (all.hazeIntensity === 'low' || all.hazeIntensity === 'medium' || all.hazeIntensity === 'high') {
+        this.hazeIntensity = all.hazeIntensity;
+      }
       if (
         all.ambientStyle === 'apple' ||
         all.ambientStyle === 'soft' ||

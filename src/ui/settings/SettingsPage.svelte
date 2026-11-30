@@ -1519,6 +1519,49 @@
         </div>
       </div>
 
+      <!-- Haze material (matches Flutter appearance.haze) -->
+      <div id="settings-group-appearance.haze" class="lw-settings-group" data-spotlight={highlightId === 'appearance.haze'}>
+        {@render groupHeader(
+          'Haze material',
+          settingsStore.performanceMode
+            ? 'Solid mode active · Managed by Performance Mode'
+            : 'Automatic uses Haze L1–L3 as designed · Solid disables blur'
+        )}
+        <div class="lw-settings-group-body space-y-3 {settingsStore.performanceMode ? 'pointer-events-none opacity-45' : ''}">
+          <Select
+            expanded
+            label="Haze material"
+            value={settingsStore.performanceMode ? 'solid' : settingsStore.hazeMaterial}
+            options={[
+              { value: 'automatic', label: 'Automatic' },
+              { value: 'haze', label: 'Haze' },
+              { value: 'solid', label: 'Solid' },
+            ]}
+            onchange={(v) => {
+              settingsStore.hazeMaterial = v as typeof settingsStore.hazeMaterial;
+              settingsStore.saveStringPref('lw_haze_material', v);
+              syncThemeDocument();
+            }}
+          />
+          <div class="text-[13.5px] font-semibold">Haze intensity</div>
+          <div class="flex gap-1.5">
+            {#each ['low', 'medium', 'high'] as const as opt (opt)}
+              <Buttons
+                variant="toggle"
+                active={settingsStore.hazeIntensity === opt}
+                onclick={() => {
+                  settingsStore.hazeIntensity = opt;
+                  settingsStore.saveStringPref('lw_haze_intensity', opt);
+                  syncThemeDocument();
+                }}
+              >
+                {opt[0].toUpperCase() + opt.slice(1)}
+              </Buttons>
+            {/each}
+          </div>
+        </div>
+      </div>
+
       <!-- 5. Now Playing ambient -->
       <div id="settings-group-appearance.ambient" class="lw-settings-group" data-spotlight={highlightId === 'appearance.ambient'}>
         {@render groupHeader('Now Playing ambient', 'Background behind the cover and lyrics')}
