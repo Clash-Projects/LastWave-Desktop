@@ -265,6 +265,16 @@ impl AppState {
             playback.add_snapshot_listener(Arc::new(move |snap| {
                 spectrum_cb.update_playback(snap);
             }));
+            // Real-time Studio Master Clarity: playback says when it needs
+            // live analysis, the spectrum tap sends estimates back.
+            let spectrum_live = Arc::clone(&spectrum);
+            playback.set_live_clarity_hook(Arc::new(move |on| spectrum_live.set_clarity_live(on)));
+            let pb = Arc::downgrade(&playback);
+            spectrum.set_clarity_sink(Arc::new(move |url, profile| {
+                if let Some(pb) = pb.upgrade() {
+                    pb.on_live_clarity(url, profile);
+                }
+            }));
         }
         let jam_sync = Arc::new(JamSyncBridge::new(
             Arc::clone(&jam),

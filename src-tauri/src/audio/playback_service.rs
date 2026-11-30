@@ -31,7 +31,11 @@ use tokio::task::JoinHandle;
 
 use crate::audio::audio_graph::merge_af_chains;
 use crate::audio::automix_analyzer::{AnalysisSide, AutomixAnalyzer, LogHook, MpvSerializer, WantedHook};
-use crate::audio::eq_dsp::clarity_stages;
+use crate::audio::clarity_analysis::ClarityProfile;
+use crate::audio::eq_dsp::{clarity_lavfi, clarity_live_commands};
+
+/// Turns the real-time clarity analysis (spectrum tap) on or off.
+pub type LiveClarityHook = Arc<dyn Fn(bool) + Send + Sync>;
 use crate::audio::dj_mix_planner::{DjBeatLock, DjEq, DjMixPlan, DjMixPlanner};
 use crate::audio::loudness::LoudnessMath;
 use crate::audio::mix_guard::{check_mix, DeckReading, MixFaultBudget, MixGuardInput, MixRepair};
@@ -1114,6 +1118,8 @@ struct PlaybackData {
     resume_key: String,
 
     af_written: HashMap<u64, String>,
+    /// Real-time clarity estimate for the playing stream: (url, profile).
+    live_clarity: Option<(String, ClarityProfile)>,
     primary_af_changed_at: Option<Instant>,
     last_toggle_time: Option<Instant>,
     user_paused: bool,
@@ -1209,6 +1215,7 @@ impl Default for PlaybackData {
             resume_at: None,
             resume_key: String::new(),
             af_written: HashMap::new(),
+            live_clarity: None,
             primary_af_changed_at: None,
             last_toggle_time: None,
             user_paused: false,
@@ -1231,6 +1238,7 @@ pub struct PlaybackService {
     mpv_lock: Arc<AsyncMutex<()>>,
     prefetch_lock: Arc<AsyncMutex<()>>,
     analyzer: OnceLock<Arc<AutomixAnalyzer>>,
+    live_clarity_hook: OnceLock<LiveClarityHook>,
     snapshot_listeners: Mutex<Vec<SnapshotListenerFn>>,
     smtc: Mutex<Option<Arc<SmtcService>>>,
     mpris: Mutex<Option<Arc<MprisService>>>,
@@ -1302,6 +1310,7 @@ impl PlaybackService {
             mpv_lock: Arc::new(AsyncMutex::new(())),
             prefetch_lock: Arc::new(AsyncMutex::new(())),
             analyzer: OnceLock::new(),
+            live_clarity_hook: OnceLock::new(),
             snapshot_listeners: Mutex::new(Vec::new()),
             smtc: Mutex::new(None),
             mpris: Mutex::new(None),
@@ -3186,12 +3195,27 @@ impl PlaybackService {
     }
 
     fn write_af(&self, player: &Arc<dyn MpvDeck>, af: &str) {
-        let already = {
+        let written = {
             let d = self.data.lock().expect("playback lock poisoned");
-            d.af_written.get(&player.id()).map(String::as_str) == Some(af)
+            d.af_written.get(&player.id()).cloned()
         };
-        if already {
+        if written.as_deref() == Some(af) {
             return;
+        }
+        // Same clarity graph, new values: change them in place (no rebuild,
+        // no dropout). Falls through to a full write if any command fails.
+        if let Some(cmds) = written.as_deref().and_then(|w| clarity_live_commands(w, af)) {
+            let label = if af.contains("@lwdj:") { "lwdj" } else { "lwcl" };
+            let ok = cmds.iter().all(|(target, key, value)| {
+                player
+                    .command(&["af-command", label, key, value, target])
+                    .is_ok()
+            });
+            if ok {
+                let mut d = self.data.lock().expect("playback lock poisoned");
+                d.af_written.insert(player.id(), af.to_string());
+                return;
+            }
         }
         if player.set_property("af", af).is_ok() {
             let mut d = self.data.lock().expect("playback lock poisoned");
@@ -3944,23 +3968,90 @@ impl PlaybackService {
         self.prefs.raw_prefs().studio_clarity_enabled()
     }
 
-    /// Studio Master Clarity chain for the stream on `deck_id`: only while
-    /// it's on, the EQ is idle and that stream has been analysed.
+    /// Studio Master Clarity chain for the stream on `deck_id` while it's on
+    /// and the EQ is idle. The profile is the track's full analysis, else
+    /// the real-time estimate, else flat; all three build the same filter
+    /// graph, so moving between them is a live update, not a rebuild.
     fn clarity_chain(&self, d: &PlaybackData, deck_id: u64) -> Option<String> {
         if d.processing_disabled || !d.eq_filter.is_empty() || !self.clarity_on() {
             return None;
         }
-        let stream = if d.player.as_ref().is_some_and(|p| p.id() == deck_id) {
+        let profile = self
+            .deck_stream(d, deck_id)
+            .and_then(|s| {
+                let analysed = self
+                    .analyzer
+                    .get()
+                    .and_then(|a| a.cached_clarity(&Self::loudness_key(s)));
+                analysed.or_else(|| {
+                    d.live_clarity
+                        .as_ref()
+                        .filter(|(url, _)| *url == s.url)
+                        .map(|(_, p)| p.clone())
+                })
+            })
+            .unwrap_or_else(ClarityProfile::flat);
+        Some(format!("format=floatp,lavfi=[{}]", clarity_lavfi(&profile)))
+    }
+
+    fn deck_stream<'a>(&self, d: &'a PlaybackData, deck_id: u64) -> Option<&'a ResolvedStream> {
+        if d.player.as_ref().is_some_and(|p| p.id() == deck_id) {
             d.snapshot.stream.as_ref()
         } else if d.standby_player.as_ref().is_some_and(|p| p.id() == deck_id) {
             d.standby_stream.as_ref()
         } else {
             None
+        }
+    }
+
+    pub fn set_live_clarity_hook(&self, hook: LiveClarityHook) {
+        let _ = self.live_clarity_hook.set(hook);
+    }
+
+    /// Real-time clarity estimate from the spectrum tap for the stream at
+    /// `url`. Ignored once that stream's full analysis is in.
+    pub fn on_live_clarity(&self, url: &str, profile: ClarityProfile) {
+        let player = {
+            let mut d = self.data.lock().expect("playback lock poisoned");
+            let Some(stream) = d.snapshot.stream.as_ref().filter(|s| s.url == url) else {
+                return;
+            };
+            let key = Self::loudness_key(stream);
+            if d.exclusive_applied
+                || self
+                    .analyzer
+                    .get()
+                    .is_some_and(|a| a.cached_clarity(&key).is_some())
+            {
+                return;
+            }
+            d.live_clarity = Some((url.to_string(), profile));
+            d.player.clone()
         };
-        let stream = stream?;
-        let profile = self.analyzer.get()?.cached_clarity(&Self::loudness_key(stream))?;
-        let stages = clarity_stages(&profile);
-        (!stages.is_empty()).then(|| format!("format=floatp,lavfi=[{}]", stages.join(",")))
+        if let Some(p) = player {
+            self.apply_rate_and_pitch_to(&p);
+        }
+    }
+
+    /// Live analysis is needed while clarity would play on the current
+    /// stream and its full analysis isn't in yet.
+    fn sync_live_clarity(&self) {
+        let Some(hook) = self.live_clarity_hook.get() else {
+            return;
+        };
+        let wanted = self.clarity_on()
+            && self.data.lock().is_ok_and(|d| {
+                !d.exclusive_applied
+                    && !d.processing_disabled
+                    && d.eq_filter.is_empty()
+                    && d.snapshot.stream.as_ref().is_some_and(|s| {
+                        !self
+                            .analyzer
+                            .get()
+                            .is_some_and(|a| a.cached_clarity(&Self::loudness_key(s)).is_some())
+                    })
+            });
+        hook(wanted);
     }
 
     /// The `af` for one deck: its clarity chain when that applies,
@@ -3968,8 +4059,12 @@ impl PlaybackService {
     fn deck_af(&self, d: &PlaybackData, deck_id: u64) -> String {
         match self.clarity_chain(d, deck_id) {
             Some(chain) => {
-                let dj = self.timed_mix_enabled() && !d.dj_eq_broken;
-                Self::with_tempo(d, Self::with_dj(&chain, dj))
+                let chain = if self.timed_mix_enabled() && !d.dj_eq_broken {
+                    Self::with_dj(&chain, true)
+                } else {
+                    chain.replacen("format=floatp,lavfi=[", "format=floatp,@lwcl:lavfi=[", 1)
+                };
+                Self::with_tempo(d, chain)
             }
             None => Self::playback_af_from(d),
         }
@@ -4019,6 +4114,7 @@ impl PlaybackService {
     }
 
     fn apply_rate_and_pitch_to(&self, player: &Arc<dyn MpvDeck>) {
+        self.sync_live_clarity();
         let (rate, pitch, exclusive, af) = {
             let d = self.data.lock().expect("playback lock poisoned");
             let r = if d.snapshot.speed <= 0.0 {
