@@ -48,6 +48,7 @@ use crate::audio::wasapi_engine::wasapi_log;
 use crate::extractor::innertube_api::{InnerTubeMusicApi, YouTubeMusicTrack};
 use crate::integrations::artwork::official_artwork_service::OfficialArtworkService;
 use crate::integrations::lastfm::scrobble_repository::ScrobbleRepository;
+use crate::models::dac_device::DacDevice;
 use crate::models::pcm_format::{mpv_format_is_float, mpv_sample_format, pcm_from_mpv_out_params, PcmFormat};
 use crate::models::player_state::PlayerSnapshot;
 use crate::models::stream_models::{
@@ -6797,6 +6798,34 @@ impl PlaybackOutputSink for PlaybackService {
     }
 }
 
+/// Parses mpv's `audio-device-list` (JSON array of `{name, description}`),
+/// leaving out `auto`.
+fn parse_mpv_audio_devices(json: &str) -> Vec<DacDevice> {
+    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(json) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let name = item.get("name")?.as_str()?.trim();
+            if name.is_empty() || name == "auto" {
+                return None;
+            }
+            let description = item
+                .get("description")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|d| !d.is_empty())
+                .unwrap_or(name);
+            Some(DacDevice {
+                id: name.to_string(),
+                name: description.to_string(),
+                ..Default::default()
+            })
+        })
+        .collect()
+}
+
 /// Wrapper providing full `Arc<PlaybackService>` capability (including `ensure_player`
 /// inside `configure_wasapi`) as a `PlaybackOutputSink` for [`AudioOutputController`].
 pub struct PlaybackServiceOutputSink {
@@ -6868,6 +6897,14 @@ impl PlaybackOutputSink for PlaybackServiceOutputSink {
         Box::pin(async move {
             self.service.pause().await;
         })
+    }
+
+    fn mpv_audio_devices(&self) -> Vec<DacDevice> {
+        let player = self.service.data.lock().ok().and_then(|d| d.player.clone());
+        player
+            .and_then(|p| p.get_property("audio-device-list"))
+            .map(|json| parse_mpv_audio_devices(&json))
+            .unwrap_or_default()
     }
 }
 
@@ -7219,6 +7256,20 @@ mod tests {
 
         svc.dispose_player().await;
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mpv_audio_device_list_becomes_devices() {
+        let json = r#"[{"name":"auto","description":"Autoselect device"},
+            {"name":"coreaudio/AppleUSBAudioEngine:DAC","description":"USB DAC"},
+            {"name":"pipewire/alsa_output.hdmi","description":""}]"#;
+        let devices = parse_mpv_audio_devices(json);
+        assert_eq!(devices.len(), 2);
+        assert_eq!(devices[0].id, "coreaudio/AppleUSBAudioEngine:DAC");
+        assert_eq!(devices[0].name, "USB DAC");
+        assert_eq!(devices[0].mpv_device_name(), "coreaudio/AppleUSBAudioEngine:DAC");
+        assert_eq!(devices[1].name, "pipewire/alsa_output.hdmi");
+        assert!(parse_mpv_audio_devices("not json").is_empty());
     }
 
     #[test]

@@ -58,10 +58,12 @@ impl DacDevice {
         }
     }
 
+    /// mpv `audio-device` value. Ids that already name an mpv backend
+    /// (`wasapi/...`, `coreaudio/...`, `pipewire/...`) pass through.
     pub fn mpv_device_name(&self) -> String {
-        if self.id.is_empty() {
+        if self.id.is_empty() || self.id == "auto" {
             "auto".to_string()
-        } else if self.id.starts_with("wasapi/") {
+        } else if self.id.contains('/') {
             self.id.clone()
         } else {
             format!("wasapi/{}", self.id)

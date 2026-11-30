@@ -50,10 +50,9 @@ impl AudioOutputState {
             return None;
         }
         if self.selected_id.is_empty() {
-            if let Some(def) = self.devices.iter().find(|d| d.is_default) {
-                return Some(def);
-            }
-            return self.devices.first();
+            // No default flagged: stay on mpv's `auto` rather than pinning
+            // whichever device happens to be listed first.
+            return self.devices.iter().find(|d| d.is_default);
         }
         self.devices.iter().find(|d| d.id == self.selected_id)
     }
@@ -75,6 +74,11 @@ pub trait PlaybackOutputSink: Send + Sync {
     fn set_volume<'a>(&'a self, volume: f64, software: bool) -> BoxFuture<'a, ()>;
     fn unlock_software_volume(&self) -> BoxFuture<'_, ()>;
     fn pause(&self) -> BoxFuture<'_, ()>;
+    /// Output devices as libmpv lists them (`audio-device-list`): the
+    /// device source where WASAPI isn't available (macOS, Linux).
+    fn mpv_audio_devices(&self) -> Vec<DacDevice> {
+        Vec::new()
+    }
 }
 
 /// Default no-op sink used before a playback service is wired in.
@@ -321,7 +325,11 @@ impl AudioOutputController {
         if let Ok(mut guard) = self.inner.lock() {
             guard.state.probing = true;
         }
-        let devices = self.engine.enumerate_devices().await;
+        let devices = if self.engine.is_supported() {
+            self.engine.enumerate_devices().await
+        } else {
+            self.playback.mpv_audio_devices()
+        };
         if let Ok(mut guard) = self.inner.lock() {
             let mut selected = guard.state.selected_id.clone();
             if !selected.is_empty()
