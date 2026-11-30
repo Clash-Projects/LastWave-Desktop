@@ -2,22 +2,22 @@
   import { onMount } from 'svelte';
   import { windowState } from '$src/app/window.svelte';
   import { isTauriRuntime } from '$src/lib/ipc';
-  import { EQ_FREQUENCIES, EQ_PRESETS, featuresStore } from '$src/state/features.svelte';
-  import Buttons from '$src/ui/components/Buttons.svelte';
+  import { EQ_FREQUENCIES, featuresStore } from '$src/state/features.svelte';
   import Switch from '$src/ui/components/Switch.svelte';
   import WaveSlider from '$src/ui/components/WaveSlider.svelte';
   import { waveTooltip } from '$src/ui/components/tooltip';
   import { waveSmoothScroll } from '$src/ui/theme/smoothScroll';
   import WaveHaze from '$src/ui/theme/WaveHaze.svelte';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
+  import AutoEqSection from './AutoEqSection.svelte';
+  import EqPresets from './EqPresets.svelte';
+  import { autoEqDb, logFrequencies, logX, sliderDb } from './eqResponse';
 
   interface Props {
     embedded?: boolean;
   }
 
   let { embedded = false }: Props = $props();
-
-  const presetNames = Object.keys(EQ_PRESETS);
 
   onMount(() => {
     if (!isTauriRuntime()) return;
@@ -32,34 +32,50 @@
 
   let isProcessing = $derived(featuresStore.eqEnabled);
 
-  let statusSubtitle = $derived(
-    isProcessing ? featuresStore.eqPreset : 'Off · audio passes through unchanged'
-  );
+  let statusSubtitle = $derived.by(() => {
+    if (!isProcessing) return 'Off · audio passes through unchanged';
+    const hp = featuresStore.autoeq?.name;
+    return hp ? `${featuresStore.eqPreset} · ${hp}` : featuresStore.eqPreset;
+  });
 
   function fmtDb(db: number): string {
     return `${db > 0 ? '+' : ''}${db.toFixed(1)}`;
   }
 
-  // Response curve in a 330x96 box; gain +-MAX_DB spans 80% of the height.
+  // Response graph: 20 Hz - 20 kHz on a log axis in a 330x96 box.
   const CURVE_W = 330;
   const CURVE_H = 96;
-  const dbToY = (db: number) =>
-    CURVE_H / 2 - (Math.max(-MAX_DB, Math.min(MAX_DB, db)) / MAX_DB) * CURVE_H * 0.4;
+  const FREQS = logFrequencies(96);
+  const AXIS_HZ = [
+    { hz: 50, label: '50' },
+    { hz: 200, label: '200' },
+    { hz: 1000, label: '1k' },
+    { hz: 5000, label: '5k' },
+    { hz: 15000, label: '15k' },
+  ];
 
-  let curveGeometry = $derived.by(() => {
-    const gains = featuresStore.eqBands;
-    const n = gains.length;
-    if (n < 2) return { line: '', fill: '' };
-    const pts = gains.map((g, i) => ({ x: (i / (n - 1)) * CURVE_W, y: dbToY(g) }));
-    let line = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
-    for (let i = 0; i < pts.length - 1; i++) {
-      const p0 = pts[i];
-      const p1 = pts[i + 1];
-      const cx = (p0.x + p1.x) / 2;
-      line += ` C ${cx.toFixed(1)} ${p0.y.toFixed(1)}, ${cx.toFixed(1)} ${p1.y.toFixed(1)}, ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}`;
-    }
-    const zeroY = CURVE_H / 2;
-    return { line, fill: `${line} L ${CURVE_W} ${zeroY} L 0 ${zeroY} Z` };
+  let curve = $derived.by(() => {
+    const bands = featuresStore.eqBands;
+    const peq = featuresStore.autoeq;
+    const correction = FREQS.map((f) => autoEqDb(peq, f));
+    const total = FREQS.map((f, i) => sliderDb(bands, EQ_FREQUENCIES, f) + correction[i]);
+    const loudest = Math.max(...total.map(Math.abs), ...correction.map(Math.abs));
+    // Grow the scale in 4 dB steps so big AutoEq corrections stay on the graph.
+    const scale = Math.max(MAX_DB, Math.ceil(loudest / 4) * 4);
+    const y = (db: number) =>
+      CURVE_H / 2 - (Math.max(-scale, Math.min(scale, db)) / scale) * CURVE_H * 0.42;
+    const path = (vals: number[]) =>
+      vals
+        .map((v, i) => `${i ? 'L' : 'M'} ${(logX(FREQS[i]) * CURVE_W).toFixed(1)} ${y(v).toFixed(1)}`)
+        .join(' ');
+    const line = path(total);
+    return {
+      scale,
+      line,
+      fill: `${line} L ${CURVE_W} ${CURVE_H / 2} L 0 ${CURVE_H / 2} Z`,
+      correction: peq ? path(correction) : '',
+      guides: [y(scale / 2), y(-scale / 2)],
+    };
   });
 </script>
 
@@ -105,78 +121,104 @@
 
   <!-- Body -->
   <div use:waveSmoothScroll class="lw-scroll flex-1 space-y-4 px-4 py-4">
-    <!-- Response curve -->
+    <!-- Response graph -->
     <div
-      class="rounded-[12px] border border-[var(--lw-outline-soft)] bg-[var(--lw-surface)] px-3 py-2.5 transition-opacity {isProcessing
+      class="rounded-[12px] border border-[var(--lw-outline-soft)] bg-[var(--lw-surface)] px-3 pt-2.5 pb-2 transition-opacity {isProcessing
         ? ''
         : 'opacity-55'}"
     >
-      <svg
-        viewBox="0 0 {CURVE_W} {CURVE_H}"
-        preserveAspectRatio="none"
-        class="h-[96px] w-full overflow-visible"
-        role="img"
-        aria-label="Equalizer response curve"
-      >
-        <defs>
-          <linearGradient id="lw-eq-curve-grad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="var(--lw-accent-ink)" stop-opacity="0.22" />
-            <stop offset="50%" stop-color="var(--lw-accent-ink)" stop-opacity="0.04" />
-            <stop offset="100%" stop-color="var(--lw-accent-ink)" stop-opacity="0.22" />
-          </linearGradient>
-        </defs>
-        {#each [MAX_DB / 2, -MAX_DB / 2] as db (db)}
+      <div class="relative">
+        <span class="absolute top-0 left-0 text-[9px] text-[var(--lw-text-tertiary)] tabular-nums">
+          +{curve.scale} dB
+        </span>
+        <span class="absolute bottom-0 left-0 text-[9px] text-[var(--lw-text-tertiary)] tabular-nums">
+          &minus;{curve.scale} dB
+        </span>
+        <svg
+          viewBox="0 0 {CURVE_W} {CURVE_H}"
+          preserveAspectRatio="none"
+          class="h-[96px] w-full overflow-visible"
+          role="img"
+          aria-label="Equalizer frequency response"
+        >
+          <defs>
+            <linearGradient id="lw-eq-curve-grad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="var(--lw-accent-ink)" stop-opacity="0.22" />
+              <stop offset="50%" stop-color="var(--lw-accent-ink)" stop-opacity="0.04" />
+              <stop offset="100%" stop-color="var(--lw-accent-ink)" stop-opacity="0.22" />
+            </linearGradient>
+          </defs>
+          {#each AXIS_HZ as tick (tick.hz)}
+            <line
+              x1={logX(tick.hz) * CURVE_W}
+              x2={logX(tick.hz) * CURVE_W}
+              y1="0"
+              y2={CURVE_H}
+              stroke="var(--lw-divider)"
+              stroke-dasharray="2 4"
+              vector-effect="non-scaling-stroke"
+            />
+          {/each}
+          {#each curve.guides as gy, i (i)}
+            <line
+              x1="0"
+              x2={CURVE_W}
+              y1={gy}
+              y2={gy}
+              stroke="var(--lw-divider)"
+              stroke-dasharray="2 4"
+              vector-effect="non-scaling-stroke"
+            />
+          {/each}
           <line
             x1="0"
             x2={CURVE_W}
-            y1={dbToY(db)}
-            y2={dbToY(db)}
-            stroke="var(--lw-divider)"
-            stroke-dasharray="2 4"
+            y1={CURVE_H / 2}
+            y2={CURVE_H / 2}
+            stroke="var(--lw-outline)"
             vector-effect="non-scaling-stroke"
           />
-        {/each}
-        <line
-          x1="0"
-          x2={CURVE_W}
-          y1={CURVE_H / 2}
-          y2={CURVE_H / 2}
-          stroke="var(--lw-outline)"
-          vector-effect="non-scaling-stroke"
-        />
-        {#if curveGeometry.line}
-          <path d={curveGeometry.fill} fill="url(#lw-eq-curve-grad)" />
+          <path d={curve.fill} fill="url(#lw-eq-curve-grad)" />
+          {#if curve.correction}
+            <path
+              d={curve.correction}
+              fill="none"
+              stroke="var(--lw-text-secondary)"
+              stroke-width="1.25"
+              stroke-dasharray="4 3"
+              vector-effect="non-scaling-stroke"
+            />
+          {/if}
           <path
-            d={curveGeometry.line}
+            d={curve.line}
             fill="none"
             stroke="var(--lw-accent-ink)"
             stroke-width="2"
-            stroke-linecap="round"
+            stroke-linejoin="round"
             vector-effect="non-scaling-stroke"
           />
-        {/if}
-      </svg>
-    </div>
-
-    <!-- Presets -->
-    <section>
-      <div class="mb-2 text-[11px] font-semibold tracking-[0.6px] text-[var(--lw-text-tertiary)] uppercase">
-        Presets
+        </svg>
       </div>
-      <div class="flex flex-wrap gap-1.5">
-        {#each presetNames as name (name)}
-          <Buttons
-            variant="chip"
-            size="sm"
-            active={isProcessing && featuresStore.eqPreset.toLowerCase() === name.toLowerCase()}
-            class="!h-7 !px-2.5 !text-[11.5px]"
-            onclick={() => featuresStore.applyEqPreset(name)}
-          >
-            {name}
-          </Buttons>
+      <div class="relative mt-1 h-3 text-[9px] text-[var(--lw-text-tertiary)] tabular-nums" aria-hidden="true">
+        {#each AXIS_HZ as tick (tick.hz)}
+          <span class="absolute -translate-x-1/2" style:left="{logX(tick.hz) * 100}%">{tick.label}</span>
         {/each}
       </div>
-    </section>
+      {#if curve.correction}
+        <div class="mt-1.5 flex items-center gap-3 text-[10.5px] text-[var(--lw-text-secondary)]">
+          <span class="flex items-center gap-1.5">
+            <span class="h-0.5 w-3.5 rounded-full bg-[var(--lw-accent-ink)]"></span>Total
+          </span>
+          <span class="flex items-center gap-1.5">
+            <span class="w-3.5 border-t border-dashed border-[var(--lw-text-secondary)]"></span>Headphone correction
+          </span>
+        </div>
+      {/if}
+    </div>
+
+    <AutoEqSection />
+
+    <EqPresets />
 
     <!-- Bands -->
     <section>

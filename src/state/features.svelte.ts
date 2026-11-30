@@ -1,4 +1,5 @@
 import { untrack } from 'svelte';
+import { invoke } from '@tauri-apps/api/core';
 import { ipcInvoke, ipcListen, isTauriRuntime } from '$src/lib/ipc';
 import { needsRomanization } from '$src/features/lyrics/lyricAdapter';
 import { playerStore } from './player.svelte';
@@ -96,6 +97,47 @@ export const EQ_FREQUENCIES = [
   25, 40, 63, 100, 160, 250, 400, 630, 1000, 1600, 2500, 4000, 6300, 10000, 16000,
 ];
 
+export const MAX_USER_PRESETS = 20;
+
+export interface PeqFilter {
+  kind: 'peaking' | 'lowShelf' | 'highShelf';
+  freqHz: number;
+  gainDb: number;
+  q: number;
+}
+
+/** A parametric EQ profile, e.g. an AutoEq headphone correction. */
+export interface ParametricEq {
+  name: string;
+  source: string;
+  preampDb: number;
+  filters: PeqFilter[];
+}
+
+export interface AutoEqEntry {
+  name: string;
+  source: string;
+  path: string;
+}
+
+export interface UserEqPreset {
+  name: string;
+  gainsDb: number[];
+}
+
+interface BackendEqState {
+  enabled?: boolean;
+  presetName?: string;
+  gainsDb?: number[];
+  autoeq?: ParametricEq | null;
+  userPresets?: UserEqPreset[];
+}
+
+/** Rust `Result::Err(String)` arrives as the rejected value. */
+function errorText(err: unknown): string {
+  return typeof err === 'string' ? err : 'Something went wrong';
+}
+
 export const EQ_PRESETS: Record<string, number[]> = {
   Default: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
   'Studio Master': [2.7, 2.5, 2.2, 1.1, -0.5, -2.6, -1.2, 0.0, 1.2, 2.4, 3.3, 4.0, 4.2, 4.5, 4.8],
@@ -192,6 +234,8 @@ class FeaturesStore {
   eqEnabled = $state(false);
   eqPreset = $state('Default');
   eqBands = $state<number[]>([...EQ_PRESETS.Default]);
+  autoeq = $state<ParametricEq | null>(null);
+  userPresets = $state<UserEqPreset[]>([]);
 
   devices = $state<AudioDevice[]>([]);
   selectedDeviceId = $state('');
@@ -258,12 +302,13 @@ class FeaturesStore {
 
   async refreshEqState() {
     if (!isTauriRuntime()) return;
-    const eq = await ipcInvoke<{
-      enabled?: boolean;
-      presetName?: string;
-      gainsDb?: number[];
-    }>('eq_get_state');
-    if (!eq) return;
+    const eq = await ipcInvoke<BackendEqState>('eq_get_state');
+    if (eq) this.applyEqState(eq);
+  }
+
+  private applyEqState(eq: BackendEqState) {
+    if (eq.autoeq !== undefined) this.autoeq = eq.autoeq;
+    if (Array.isArray(eq.userPresets)) this.userPresets = eq.userPresets;
     if (typeof eq.enabled === 'boolean') this.eqEnabled = eq.enabled;
     if (typeof eq.presetName === 'string' && eq.presetName) this.eqPreset = eq.presetName;
     if (Array.isArray(eq.gainsDb) && eq.gainsDb.length === this.eqBands.length) {
@@ -766,10 +811,6 @@ class FeaturesStore {
     }
   }
 
-  get combinedEqGainsDb(): number[] {
-    return EQ_FREQUENCIES.map((_, i) => (this.eqEnabled ? (this.eqBands[i] ?? 0) : 0));
-  }
-
   setEqEnabled(enabled: boolean) {
     this.eqEnabled = enabled;
     void ipcInvoke('eq_set_enabled', { enabled });
@@ -782,7 +823,8 @@ class FeaturesStore {
   }
 
   applyEqPreset(name: string) {
-    const preset = EQ_PRESETS[name];
+    const preset =
+      EQ_PRESETS[name] ?? this.userPresets.find((p) => p.name.toLowerCase() === name.toLowerCase())?.gainsDb;
     if (!preset) return;
     this.eqEnabled = true; // backend enables on preset pick
     this.eqPreset = name;
@@ -796,6 +838,46 @@ class FeaturesStore {
     this.eqEnabled = true; // backend enables on band change
     this.eqPreset = 'Custom';
     void ipcInvoke('eq_set_band_gain', { bandIndex: index, gainDb: clamped });
+  }
+
+  /** Throws the backend's message when the list can't be loaded. */
+  async searchAutoEq(query: string): Promise<AutoEqEntry[]> {
+    if (!isTauriRuntime()) return [];
+    try {
+      return await invoke<AutoEqEntry[]>('autoeq_search', { query });
+    } catch (err) {
+      throw new Error(errorText(err));
+    }
+  }
+
+  async applyAutoEq(path: string): Promise<void> {
+    if (!isTauriRuntime()) return;
+    try {
+      this.applyEqState(await invoke<BackendEqState>('eq_apply_autoeq', { path }));
+    } catch (err) {
+      throw new Error(errorText(err));
+    }
+  }
+
+  clearAutoEq() {
+    this.autoeq = null;
+    void ipcInvoke<BackendEqState>('eq_clear_autoeq').then((eq) => eq && this.applyEqState(eq));
+  }
+
+  async saveUserPreset(name: string): Promise<void> {
+    if (!isTauriRuntime()) return;
+    try {
+      this.applyEqState(await invoke<BackendEqState>('eq_save_user_preset', { name }));
+    } catch (err) {
+      throw new Error(errorText(err));
+    }
+  }
+
+  deleteUserPreset(name: string) {
+    this.userPresets = this.userPresets.filter((p) => p.name !== name);
+    void ipcInvoke<BackendEqState>('eq_delete_user_preset', { name }).then(
+      (eq) => eq && this.applyEqState(eq)
+    );
   }
 
   getLyrics(trackId: string): LyricsDocument | null {
