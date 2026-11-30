@@ -84,7 +84,8 @@ pub fn measure(pcm: &[i16], sample_rate: u32, channels: usize) -> Option<Loudnes
         for frame in 0..hops * hop {
             let x = f64::from(pcm[frame * channels + ch]) / 32768.0;
             peak = peak.max(x.abs());
-            let y = filters[1].process(filters[0].process(x));
+            let y = filters[0].process(x);
+            let y = filters[1].process(y);
             hop_power[frame / hop] += y * y;
         }
     }
