@@ -8,6 +8,7 @@ use tauri::State;
 
 use crate::audio::output_controller::AudioOutputState;
 use crate::audio::spectrum_stream::SpectrumFrame;
+use crate::audio::autoeq::AutoEqEntry;
 use crate::commands::state::AppState;
 use crate::models::equalizer_models::{EqPreset, EqualizerPresets, EqualizerState};
 use crate::models::player_state::PlayerSnapshot;
@@ -319,6 +320,30 @@ pub fn eq_set_band_gain(
 #[tauri::command]
 pub fn eq_reset(state: State<'_, AppState>) -> EqualizerState {
     state.equalizer.reset();
+    state.equalizer.state()
+}
+
+#[tauri::command]
+pub async fn autoeq_search(
+    state: State<'_, AppState>,
+    query: String,
+) -> Result<Vec<AutoEqEntry>, String> {
+    state.autoeq.search(&query).await
+}
+
+#[tauri::command]
+pub async fn eq_apply_autoeq(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<EqualizerState, String> {
+    let peq = state.autoeq.fetch(&path).await?;
+    state.equalizer.set_autoeq(Some(peq));
+    Ok(state.equalizer.state())
+}
+
+#[tauri::command]
+pub fn eq_clear_autoeq(state: State<'_, AppState>) -> EqualizerState {
+    state.equalizer.set_autoeq(None);
     state.equalizer.state()
 }
 

@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
+use crate::audio::autoeq::AutoEqClient;
 use crate::audio::equalizer_controller::EqualizerController;
 use crate::audio::output_controller::AudioOutputController;
 use crate::audio::playback_service::{
@@ -80,6 +81,7 @@ pub struct AppState {
     pub discord_presence: Arc<DiscordPresenceService>,
     pub update_service: Arc<UpdateService>,
     pub equalizer: Arc<EqualizerController>,
+    pub autoeq: Arc<AutoEqClient>,
     pub audio_output: Arc<AudioOutputController>,
     pub playback: Arc<PlaybackService>,
     pub spectrum: Arc<SpectrumStreamController>,
@@ -245,6 +247,7 @@ impl AppState {
         });
 
         let equalizer = Arc::new(EqualizerController::new(Arc::clone(&prefs)));
+        let autoeq = Arc::new(AutoEqClient::new(http.clone()));
         let audio_output = Arc::new(AudioOutputController::new(Arc::clone(&prefs)));
         let playback = PlaybackService::new(
             Arc::clone(&tube),
@@ -301,6 +304,7 @@ impl AppState {
             discord_presence,
             update_service,
             equalizer,
+            autoeq,
             audio_output,
             playback,
             spectrum,
