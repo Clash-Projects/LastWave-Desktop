@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { dismissDialogOnBackdrop } from '$src/app/accessibility';
   import { pluginManager } from '$src/lib/plugins/pluginManager.svelte';
+  import { renderPluginReadme } from '$src/lib/plugins/readme';
   import {
     extractAuthorGithub,
     formatAuthorName,
@@ -75,9 +77,9 @@
     activeSlide = 0;
     failedImgs = {};
     fallbackImgs = {};
-    void pluginManager.hydratePluginDetails(
-      selection.kind === 'market' ? selection.entry : selection.record
-    );
+    const item = selection.kind === 'market' ? selection.entry : selection.record;
+    // Cache reads inside hydration must not become dependencies of this effect.
+    untrack(() => void pluginManager.hydratePluginDetails(item));
   });
 
   let manifest = $derived(hydrated?.manifest ?? installedRecord?.manifest);
@@ -147,20 +149,7 @@
     return chips;
   });
 
-  let readmeBlocks = $derived.by(() => {
-    const text = hydrated?.readme?.trim();
-    if (!text) return [];
-    return text.split(/\r?\n/).map((line) => {
-      const trimmed = line.trim();
-      if (trimmed.startsWith('## ')) return { kind: 'h2' as const, text: trimmed.slice(3) };
-      if (trimmed.startsWith('# ')) return { kind: 'h1' as const, text: trimmed.slice(2) };
-      if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
-        return { kind: 'li' as const, text: trimmed.slice(2) };
-      }
-      if (!trimmed) return { kind: 'spacer' as const, text: '' };
-      return { kind: 'p' as const, text: trimmed };
-    });
-  });
+  let readmeHtml = $derived(renderPluginReadme(hydrated?.readme ?? ''));
 
   let provenanceLabel = $derived.by(() => {
     if (installedRecord?.builtin) return 'Built-in Preset';
@@ -456,23 +445,12 @@
 
         {#if hydrated?.loading}
           <div class="text-[12px] text-[var(--lw-text-tertiary)]">Loading README & manifest details...</div>
-        {:else if readmeBlocks.length > 0}
-          <div class="space-y-1.5 rounded-[10px] border border-[var(--lw-outline-soft)] bg-[var(--lw-surface)] p-4 text-[12.5px] leading-relaxed text-[var(--lw-text-secondary)]">
-            {#each readmeBlocks as block, i (`${i}-${block.text}`)}
-              {#if block.kind === 'h1' || block.kind === 'h2'}
-                <div class="pt-1 text-[13.5px] font-semibold text-[var(--lw-text-primary)]">{block.text}</div>
-              {:else if block.kind === 'li'}
-                <div class="flex gap-2 pl-1">
-                  <span class="text-[var(--lw-accent-ink)]">•</span>
-                  <span>{block.text}</span>
-                </div>
-              {:else if block.kind === 'spacer'}
-                <div class="h-1"></div>
-              {:else}
-                <p>{block.text}</p>
-              {/if}
-            {/each}
+        {:else if readmeHtml}
+          <div class="plugin-readme rounded-[10px] border border-[var(--lw-outline-soft)] bg-[var(--lw-surface)] p-4 text-[12.5px] leading-relaxed text-[var(--lw-text-secondary)]">
+            {@html readmeHtml}
           </div>
+        {:else if hydrated}
+          <p class="text-[12px] text-[var(--lw-text-tertiary)]">No README is available for this plugin.</p>
         {/if}
 
         {#if tags.length > 0}
@@ -532,4 +510,42 @@
   .plugin-detail-dialog[open] {
     display: flex;
   }
+
+  .plugin-readme { overflow-x: auto; overflow-wrap: anywhere; }
+  .plugin-readme :global(> * + *) { margin-top: 0.75rem; }
+  .plugin-readme :global(h1),
+  .plugin-readme :global(h2),
+  .plugin-readme :global(h3),
+  .plugin-readme :global(h4),
+  .plugin-readme :global(h5),
+  .plugin-readme :global(h6) {
+    color: var(--lw-text-primary);
+    font-weight: 600;
+    line-height: 1.4;
+  }
+  .plugin-readme :global(h1) { font-size: 1.25rem; }
+  .plugin-readme :global(h2) { font-size: 1.1rem; }
+  .plugin-readme :global(ul) { list-style: disc; padding-left: 1.5rem; }
+  .plugin-readme :global(ol) { list-style: decimal; padding-left: 1.5rem; }
+  .plugin-readme :global(li > ul),
+  .plugin-readme :global(li > ol) { margin-top: 0.25rem; }
+  .plugin-readme :global(a) { color: var(--lw-accent-ink); text-decoration: underline; }
+  .plugin-readme :global(pre) {
+    overflow-x: auto;
+    padding: 0.75rem;
+    background: var(--lw-bg);
+    border-radius: 6px;
+  }
+  .plugin-readme :global(code) { font-family: monospace; font-size: 0.95em; }
+  .plugin-readme :global(:not(pre) > code) { background: var(--lw-wash); padding: 0.1em 0.3em; }
+  .plugin-readme :global(blockquote) {
+    border-left: 3px solid var(--lw-outline);
+    padding-left: 0.75rem;
+  }
+  .plugin-readme :global(table) { border-collapse: collapse; width: 100%; }
+  .plugin-readme :global(th),
+  .plugin-readme :global(td) { border: 1px solid var(--lw-outline-soft); padding: 0.4rem 0.6rem; }
+  .plugin-readme :global(th) { color: var(--lw-text-primary); font-weight: 600; }
+  .plugin-readme :global(img) { max-width: 100%; height: auto; }
+  .plugin-readme :global(hr) { border-top: 1px solid var(--lw-outline-soft); }
 </style>

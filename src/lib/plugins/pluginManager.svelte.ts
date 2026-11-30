@@ -170,6 +170,7 @@ class PluginManager {
   updatingAll = $state(false);
   private initialized = false;
   private scriptCleanups = new Map<string, () => void>();
+  private pendingDetails = new Map<string, Promise<HydratedPluginDetails>>();
 
   availableUpdates = $derived.by(() => {
     const marketById = new Map(this.marketplace.map((m) => [m.id, m]));
@@ -684,15 +685,30 @@ class PluginManager {
     }
   }
 
-  async hydratePluginDetails(item: MarketplacePluginEntry | PluginRecord): Promise<HydratedPluginDetails> {
+  hydratePluginDetails(item: MarketplacePluginEntry | PluginRecord): Promise<HydratedPluginDetails> {
     const isMarket = !('manifest' in item);
     const id = isMarket ? item.id : item.manifest.id;
     const key = isMarket ? `${id}@${item.commit || item.version}` : `${id}@${item.manifest.commit || item.manifest.version}`;
     const existing = this.detailsCache[key];
     if (existing && !existing.loading && (existing.manifest || existing.readme || existing.paletteTokens)) {
-      return existing;
+      return Promise.resolve(existing);
     }
 
+    const pending = this.pendingDetails.get(key);
+    if (pending) return pending;
+
+    const request = this.loadPluginDetails(item, key).finally(() => {
+      this.pendingDetails.delete(key);
+    });
+    this.pendingDetails.set(key, request);
+    return request;
+  }
+
+  private async loadPluginDetails(
+    item: MarketplacePluginEntry | PluginRecord,
+    key: string
+  ): Promise<HydratedPluginDetails> {
+    const isMarket = !('manifest' in item);
     const initialTokens = !isMarket && item.cssCode ? parsePaletteTokens(item.cssCode) : undefined;
     this.detailsCache = {
       ...this.detailsCache,
