@@ -2006,7 +2006,7 @@
           <div class="mb-2 text-[11px] font-bold tracking-[0.06em] text-[var(--lw-text-tertiary)] uppercase">Project</div>
           <div class="grid grid-cols-[repeat(auto-fill,minmax(190px,1fr))] gap-2">
             <Buttons variant="secondary" size="sm" class="!justify-start" onclick={() => openExternal('https://github.com/Clash-Projects/LastWave-Desktop')}>
-              <WaveIcon name="code" size={14} />
+              <WaveIcon name="terminal" size={14} />
               Source code
             </Buttons>
             <Buttons variant="secondary" size="sm" class="!justify-start" onclick={() => openExternal('https://github.com/Clash-Projects/LastWave-Desktop/releases')}>

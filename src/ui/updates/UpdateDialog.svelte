@@ -44,7 +44,7 @@
     void ipcListen<{ received: number; total: number }>('updates:progress', (p) => {
       received = p.received;
       total = p.total;
-    }).then((u) => (unlisten = u));
+    }).then((u) => (unlisten = u ?? undefined));
     return () => unlisten?.();
   });
 
