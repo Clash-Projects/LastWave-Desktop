@@ -1,6 +1,6 @@
 [package]
 name = "lastwave"
-version = "2.6.0"
+version = "3.0.0"
 description = "LastWave Desktop (Tauri v2 backend)"
 authors = ["LastWave"]
 edition = "2021"

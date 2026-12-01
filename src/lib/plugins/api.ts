@@ -88,7 +88,7 @@ export function installLastWaveApi(): LastWaveAPI {
   if (cachedApi) return cachedApi;
 
   const api: LastWaveAPI = Object.freeze({
-    version: '2.6.0',
+    version: '3.0.0',
     player: Object.freeze({
       play: () => {
         if (!playerStore.currentTrack && playerStore.queue.length > 0) {
