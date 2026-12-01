@@ -18,12 +18,12 @@
   <div class="flex items-end justify-between gap-3">
     <div class="min-w-0">
       {#if overline}
-        <p class="text-[10px] font-bold tracking-[1px] text-[var(--lw-text-tertiary)] uppercase">
+        <p class="text-[10.5px] font-bold tracking-[1px] text-[var(--lw-text-tertiary)] uppercase">
           {overline}
         </p>
       {/if}
       <div class="flex items-center gap-1.5">
-        <h2 class="truncate text-[15px] font-semibold tracking-[-0.1px] leading-[1.3] text-[var(--lw-text-primary)]">
+        <h2 class="truncate text-[15px] font-bold tracking-[-0.2px] leading-[1.25] text-[var(--lw-text-primary)]">
           {title}
         </h2>
         {#if count !== undefined}
