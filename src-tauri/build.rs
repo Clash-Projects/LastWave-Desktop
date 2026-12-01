@@ -44,7 +44,8 @@ fn fetch_windows_mpv(out: &Path) {
     let tmp = Path::new(&std::env::var("OUT_DIR").unwrap()).join("libmpv-windows");
     std::fs::create_dir_all(&tmp).unwrap();
     let archive = tmp.join("libmpv.7z");
-    run(Command::new("curl").args(["-fL", "--retry", "3", "--connect-timeout", "15", "--max-time", "300", URL, "-o"]).arg(&archive), "download Windows libmpv");
+    // --retry alone skips non-standard failures (CI once got HTTP 618 and the build died).
+    run(Command::new("curl").args(["-fL", "--retry", "5", "--retry-all-errors", "--retry-delay", "5", "--connect-timeout", "15", "--max-time", "300", URL, "-o"]).arg(&archive), "download Windows libmpv");
     let checksum = format!("{:x}", Sha256::digest(std::fs::read(&archive).expect("read libmpv archive")));
     assert_eq!(checksum, SHA256, "Windows libmpv archive checksum mismatch");
     // Windows' built-in bsdtar supports 7z; no separate 7-Zip install is needed.
@@ -65,7 +66,7 @@ fn fetch_mpv_frameworks(out: &Path) {
     std::fs::create_dir_all(&tmp).unwrap();
     let tarball = tmp.join("libmpv.tar.gz");
 
-    run(Command::new("curl").arg("-fsSL").arg(&url).arg("-o").arg(&tarball), "download libmpv");
+    run(Command::new("curl").args(["-fsSL", "--retry", "5", "--retry-all-errors", "--retry-delay", "5"]).arg(&url).arg("-o").arg(&tarball), "download libmpv");
     let sum = Command::new("shasum").args(["-a", "256"]).arg(&tarball).output().expect("run shasum");
     let sum = String::from_utf8_lossy(&sum.stdout);
     assert!(sum.starts_with(MPV_SHA256), "libmpv tarball checksum mismatch: {sum}");
