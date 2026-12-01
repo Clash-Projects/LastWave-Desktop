@@ -57,6 +57,7 @@ class SettingsStore {
   qualityTier = $state<'auto' | 'high' | 'cdFlac' | 'hiRes96' | 'hiRes192' | 'atmos'>('hiRes192');
   losslessQuality = $state(27);
   downloadQuality = $state(27);
+  audioCacheLimitMb = $state(1024);
   preferLossless = $state(true);
   loudnessMode = $state<'off' | 'track' | 'album'>('track');
   exclusiveMode = $state(false);
@@ -258,6 +259,9 @@ class SettingsStore {
           q >= 28 ? 'atmos' : q >= 27 ? 'hiRes192' : q >= 7 ? 'hiRes96' : q >= 6 ? 'cdFlac' : 'high';
       }
       if (typeof all.downloadQuality === 'number') this.downloadQuality = all.downloadQuality;
+      if (typeof all.audioCacheLimitMb === 'number') {
+        this.audioCacheLimitMb = Math.min(32768, Math.max(256, Math.round(all.audioCacheLimitMb)));
+      }
       if (typeof all.downloadDir === 'string') this.downloadDir = all.downloadDir;
       if (typeof all.downloadLyrics === 'boolean') this.embedLyrics = all.downloadLyrics;
       if (typeof all.downloadStructure === 'string' && all.downloadStructure) {

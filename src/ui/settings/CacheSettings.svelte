@@ -1,11 +1,18 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
+  import { settingsStore } from '$src/state/settings.svelte';
   import Buttons from '$src/ui/components/Buttons.svelte';
+  import Select from '$src/ui/components/Select.svelte';
 
   interface GroupStat {
     entries: number;
     chars: number;
+  }
+
+  interface AudioCacheStats {
+    usedBytes: number;
+    limitBytes: number;
   }
 
   const GROUP_LABELS: Record<string, string> = {
@@ -19,20 +26,39 @@
     genre: 'Genres',
   };
 
-  let stats = $state<Record<string, GroupStat>>({});
+  const CACHE_LIMIT_OPTIONS = [
+    { value: 512, label: '512 MB' },
+    { value: 1024, label: '1 GB (Default)' },
+    { value: 2048, label: '2 GB' },
+    { value: 4096, label: '4 GB' },
+    { value: 8192, label: '8 GB' },
+    { value: 16384, label: '16 GB' },
+  ];
 
-  function formatSize(chars: number): string {
-    if (chars < 1024) return `${chars} B`;
-    if (chars < 1024 * 1024) return `${Math.round(chars / 1024)} KB`;
-    return `${(chars / (1024 * 1024)).toFixed(1)} MB`;
+  let stats = $state<Record<string, GroupStat>>({});
+  let audioStats = $state<AudioCacheStats>({ usedBytes: 0, limitBytes: 1024 * 1024 * 1024 });
+
+  function formatSize(bytes: number): string {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+    if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  }
+
+  function formatLimit(mb: number): string {
+    return mb >= 1024 ? `${mb / 1024} GB` : `${mb} MB`;
   }
 
   async function refresh() {
     if (!isTauriRuntime()) return;
-    const raw = await ipcInvoke<Record<string, GroupStat>>('library_snapshot_cache_stats').catch(
-      () => null
-    );
+    const [raw, rawAudio] = await Promise.all([
+      ipcInvoke<Record<string, GroupStat>>('library_snapshot_cache_stats').catch(() => null),
+      ipcInvoke<AudioCacheStats>('audio_cache_stats').catch(() => null),
+    ]);
     stats = raw && typeof raw === 'object' ? raw : {};
+    if (rawAudio && typeof rawAudio.usedBytes === 'number') {
+      audioStats = rawAudio;
+    }
   }
 
   onMount(() => {
@@ -43,6 +69,19 @@
     if (!isTauriRuntime()) return;
     await ipcInvoke('library_snapshot_cache_clear', { group: null }).catch(() => null);
     await refresh();
+  }
+
+  async function clearAudioCache() {
+    if (!isTauriRuntime()) return;
+    await ipcInvoke('audio_cache_clear').catch(() => null);
+    await refresh();
+  }
+
+  async function updateAudioCacheLimit(mb: number) {
+    settingsStore.audioCacheLimitMb = mb;
+    settingsStore.saveIntPref('lw_audio_cache_limit_mb', mb);
+    // Give the backend prune task a moment if the limit was lowered.
+    setTimeout(() => void refresh(), 250);
   }
 
   let groupKeys = $derived(Object.keys(stats).sort());
@@ -74,4 +113,43 @@
   <p class="mt-2 text-[12px] leading-relaxed text-[var(--lw-text-secondary)]">
     Saved copies of pages so they open instantly and refresh in the background. Clearing them only makes the next open slower once. Downloads, artwork and your library are not affected.
   </p>
+
+  <div class="mt-4 border-t border-[var(--lw-border-subtle)] pt-3.5">
+    <div class="flex items-center justify-between gap-3">
+      <div class="min-w-0 flex-1">
+        <div class="text-[13.5px] font-semibold">Lossless audio cache</div>
+        <div class="text-[12px] text-[var(--lw-text-secondary)] tabular-nums">
+          {audioStats.usedBytes === 0
+            ? `No audio cached yet · ${formatLimit(settingsStore.audioCacheLimitMb)} limit`
+            : `${formatSize(audioStats.usedBytes)} used · ${formatLimit(settingsStore.audioCacheLimitMb)} limit`}
+        </div>
+      </div>
+      <div class="w-[170px] shrink-0">
+        <Select
+          expanded
+          label="Audio cache limit"
+          value={CACHE_LIMIT_OPTIONS.some((o) => o.value === settingsStore.audioCacheLimitMb)
+            ? settingsStore.audioCacheLimitMb
+            : 1024}
+          options={CACHE_LIMIT_OPTIONS}
+          onchange={(v) => void updateAudioCacheLimit(Number(v))}
+        />
+      </div>
+    </div>
+
+    <div class="mt-2.5 flex items-center">
+      <Buttons
+        variant="secondary"
+        size="sm"
+        disabled={audioStats.usedBytes === 0}
+        onclick={() => void clearAudioCache()}
+      >
+        Clear audio cache
+      </Buttons>
+    </div>
+
+    <p class="mt-2 text-[12px] leading-relaxed text-[var(--lw-text-secondary)]">
+      Temporarily stores streamed lossless tracks on disk for instant replays and faster Automix analysis. Oldest tracks are removed automatically when the limit is reached.
+    </p>
+  </div>
 </div>

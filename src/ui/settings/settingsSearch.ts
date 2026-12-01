@@ -39,7 +39,7 @@ export function getSettingsSearchIndex(platform: HostPlatform = 'windows'): Sett
       section: 'general',
       title: 'Cached data',
       subtitle: 'Pages saved on this device so they open instantly',
-      keywords: 'cache clear storage snapshot disk space lyrics home offline',
+      keywords: 'cache clear storage snapshot disk space lyrics home offline lossless audio flac limit',
     },
     {
       id: 'general.diagnostics',
