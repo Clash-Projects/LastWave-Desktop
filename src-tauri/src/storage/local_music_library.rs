@@ -32,6 +32,7 @@ pub struct ScannedLocalTrack {
     pub artwork_url: String,
     pub playback_url: String,
     pub added_at_millis: i64,
+    pub duration_seconds: i64,
 }
 
 /// Indexes folders the user picks and plays the files in place.
@@ -164,6 +165,15 @@ impl<'a> LocalMusicLibrary<'a> {
                     .map(|d| d.as_millis() as i64)
                     .unwrap_or(0);
 
+                // The hand-rolled tag reader has no stream info; lofty reads the real length so the
+                // library stops showing 0:00 and the player knows the duration before it opens.
+                let duration_seconds = lofty::read_from_path(path)
+                    .map(|f| {
+                        use lofty::prelude::AudioFile;
+                        f.properties().duration().as_secs() as i64
+                    })
+                    .unwrap_or(0);
+
                 tracks.push(ScannedLocalTrack {
                     name: title,
                     artist,
@@ -171,6 +181,7 @@ impl<'a> LocalMusicLibrary<'a> {
                     artwork_url: art,
                     playback_url: path_str,
                     added_at_millis,
+                    duration_seconds,
                 });
                 found += 1;
                 if found.is_multiple_of(40) {
@@ -237,7 +248,7 @@ impl<'a> LocalMusicLibrary<'a> {
                 album: t.album,
                 artwork_url: t.artwork_url,
                 video_id: String::new(),
-                duration_seconds: 0,
+                duration_seconds: t.duration_seconds,
                 playback_url: t.playback_url,
                 added_at_millis: t.added_at_millis,
             })
