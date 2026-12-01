@@ -13,8 +13,10 @@
     "windows": [
       {
         "title": "LastWave",
-        "width": 1280,
-        "height": 800,
+        "width": 1100,
+        "height": 660,
+        "center": true,
+        "maximized": true,
         "minWidth": 600,
         "minHeight": 330,
         "decorations": false,
