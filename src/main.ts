@@ -3,6 +3,7 @@ import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
 import './app.css';
 import App from './App.svelte';
 import { startPixelGrid } from '$src/ui/theme/pixelGrid';
+import { startJumpLogger } from '$src/lib/jumpLogger';
 
 function installFrontendCrashReporting() {
   if (!isTauriRuntime() || typeof window === 'undefined') return;
@@ -55,6 +56,7 @@ function installFrontendCrashReporting() {
 }
 
 installFrontendCrashReporting();
+startJumpLogger();
 startPixelGrid();
 
 mount(App, {
