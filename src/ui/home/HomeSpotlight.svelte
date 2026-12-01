@@ -40,7 +40,7 @@
 </script>
 
 <section
-  class="relative overflow-hidden rounded-[12px] border border-[var(--lw-outline-soft)] bg-[var(--lw-surface)] p-5"
+  class="relative overflow-hidden rounded-[12px] bg-[var(--lw-surface)] p-5"
   aria-labelledby="spotlight-title"
 >
   {#if track}
