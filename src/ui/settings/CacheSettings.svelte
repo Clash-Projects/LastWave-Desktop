@@ -4,6 +4,7 @@
   import { settingsStore } from '$src/state/settings.svelte';
   import Buttons from '$src/ui/components/Buttons.svelte';
   import Select from '$src/ui/components/Select.svelte';
+  import { formatArtworkCacheSummary, formatStorageSize, type ArtworkCacheStats } from './cacheStats';
 
   interface GroupStat {
     entries: number;
@@ -37,13 +38,9 @@
 
   let stats = $state<Record<string, GroupStat>>({});
   let audioStats = $state<AudioCacheStats>({ usedBytes: 0, limitBytes: 1024 * 1024 * 1024 });
+  let artworkStats = $state<ArtworkCacheStats>({ objectCount: 0, totalBytes: 0 });
 
-  function formatSize(bytes: number): string {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-    if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-  }
+  const formatSize = formatStorageSize;
 
   function formatLimit(mb: number): string {
     return mb >= 1024 ? `${mb / 1024} GB` : `${mb} MB`;
@@ -51,13 +48,17 @@
 
   async function refresh() {
     if (!isTauriRuntime()) return;
-    const [raw, rawAudio] = await Promise.all([
+    const [raw, rawAudio, rawArtwork] = await Promise.all([
       ipcInvoke<Record<string, GroupStat>>('library_snapshot_cache_stats').catch(() => null),
       ipcInvoke<AudioCacheStats>('audio_cache_stats').catch(() => null),
+      ipcInvoke<ArtworkCacheStats>('library_artwork_cache_stats').catch(() => null),
     ]);
     stats = raw && typeof raw === 'object' ? raw : {};
     if (rawAudio && typeof rawAudio.usedBytes === 'number') {
       audioStats = rawAudio;
+    }
+    if (rawArtwork && typeof rawArtwork.objectCount === 'number') {
+      artworkStats = rawArtwork;
     }
   }
 
@@ -74,6 +75,12 @@
   async function clearAudioCache() {
     if (!isTauriRuntime()) return;
     await ipcInvoke('audio_cache_clear').catch(() => null);
+    await refresh();
+  }
+
+  async function clearArtworkCache() {
+    if (!isTauriRuntime()) return;
+    await ipcInvoke('library_artwork_cache_clear').catch(() => null);
     await refresh();
   }
 
@@ -150,6 +157,28 @@
 
     <p class="mt-2 text-[12px] leading-relaxed text-[var(--lw-text-secondary)]">
       Temporarily stores streamed lossless tracks on disk for instant replays and faster Automix analysis. Oldest tracks are removed automatically when the limit is reached.
+    </p>
+  </div>
+
+  <div class="mt-4 border-t border-[var(--lw-border-subtle)] pt-3.5">
+    <div class="text-[13.5px] font-semibold">Artwork cache</div>
+    <div class="text-[12px] text-[var(--lw-text-secondary)] tabular-nums">
+      {formatArtworkCacheSummary(artworkStats)}
+    </div>
+
+    <div class="mt-2.5 flex items-center">
+      <Buttons
+        variant="secondary"
+        size="sm"
+        disabled={artworkStats.objectCount === 0 && artworkStats.totalBytes === 0}
+        onclick={() => void clearArtworkCache()}
+      >
+        Clear artwork cache
+      </Buttons>
+    </div>
+
+    <p class="mt-2 text-[12px] leading-relaxed text-[var(--lw-text-secondary)]">
+      Cached album, artist, and playlist artwork on disk for faster browsing. Clearing forces covers to be fetched again next time they appear.
     </p>
   </div>
 </div>
