@@ -14,6 +14,8 @@ class ContextMenuState {
   removeLabel = $state<string | undefined>(undefined);
   onRemove = $state<(() => void) | undefined>(undefined);
   propertiesTrack = $state<Track | null>(null);
+  /** Top edge of the button that opened the menu, so it can flip above it. */
+  private anchorTop: number | null = null;
 
   private getUiScale(): number {
     if (typeof document === 'undefined') return 1;
@@ -28,10 +30,13 @@ class ContextMenuState {
     const scale = this.getUiScale();
     const vw = window.innerWidth / scale;
     const vh = window.innerHeight / scale;
+    // Button clicks anchor to the button, not the pointer, so the menu never shifts with
+    // where on the button you clicked. Right-clicks keep opening at the pointer.
     const anchor =
-      e.clientX === 0 && e.clientY === 0 && e.currentTarget instanceof HTMLElement
+      (e.type === 'click' || (e.clientX === 0 && e.clientY === 0)) && e.currentTarget instanceof HTMLElement
         ? e.currentTarget.getBoundingClientRect()
         : null;
+    this.anchorTop = anchor ? anchor.top / scale : null;
     const rawX = anchor ? anchor.left / scale : e.clientX / scale;
     const rawY = anchor ? anchor.bottom / scale : e.clientY / scale;
 
@@ -52,7 +57,10 @@ class ContextMenuState {
     const maxX = Math.max(8, vw - menuWidth - 8);
     const maxY = Math.max(8, vh - menuHeight - 8);
     if (this.x > maxX) this.x = maxX;
-    if (this.y > maxY) this.y = maxY;
+    if (this.y > maxY) {
+      // No room below the button: open above it instead of sliding over it.
+      this.y = this.anchorTop !== null ? Math.max(8, this.anchorTop - menuHeight - 4) : maxY;
+    }
   }
 
   openProperties(track: Track) {
