@@ -319,7 +319,8 @@
     font-weight: normal;
     font-variant: normal;
     text-transform: none;
-    text-rendering: geometricPrecision;
+    /* No geometricPrecision: on Windows it turns off the icon font's hinting, so strokes land
+       between pixels and read thinner and greyer than the Flutter app's glyphs. */
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     user-select: none;
