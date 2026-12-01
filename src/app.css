@@ -248,7 +248,9 @@
   --lw-dock-translucent: rgba(0, 0, 0, 0.36);
   --lw-rail-translucent: transparent;
   --lw-outline: rgba(255, 255, 255, 0.16);
-  --lw-outline-soft: rgba(255, 255, 255, 0.08);
+  /* Card hairlines snap to a single device pixel at 125-150% scaling and look cheap over
+     glass; cards read by their fill instead. */
+  --lw-outline-soft: transparent;
   --lw-divider: rgba(255, 255, 255, 0.08);
 }
 
