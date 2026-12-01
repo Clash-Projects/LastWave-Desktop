@@ -12,6 +12,8 @@
     album?: string;
     upgrade?: boolean;
     preserveAspect?: boolean;
+    /** Fill and crop instead of squeezing; for large non-square panes. */
+    cover?: boolean;
     highResolution?: boolean;
     size?: number;
     radius?: number;
@@ -50,6 +52,7 @@
     album = '',
     upgrade = true,
     preserveAspect = false,
+    cover = false,
     highResolution = false,
     size,
     radius = 12,
@@ -280,7 +283,7 @@
         onArtworkLoad?.((event.currentTarget as HTMLImageElement).currentSrc);
       }}
       onerror={handleError}
-      class={preserveAspect ? 'block h-full w-auto max-w-none' : 'h-full w-full object-fill'}
+      class={preserveAspect ? 'block h-full w-auto max-w-none' : `h-full w-full ${cover ? 'object-cover' : 'object-fill'}`}
       style:opacity={skipFade || loaded ? 1 : 0}
       style:transition={skipFade ? 'none' : 'opacity var(--lw-motion-fast) var(--ease-native)'}
     />

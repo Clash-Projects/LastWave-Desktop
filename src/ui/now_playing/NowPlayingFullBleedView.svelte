@@ -71,6 +71,7 @@
           {onArtworkLoad}
           {videoUrls}
           radius={0}
+          cover
           class="h-full w-full"
         />
       {/key}

@@ -12,10 +12,11 @@
     size?: number;
     radius?: number;
     class?: string;
+    cover?: boolean;
     onArtworkLoad?: (url: string) => void;
   }
 
-  let { posterUrl, title, artist, album, videoUrls = [], size, radius = 12, class: className = '', onArtworkLoad }: Props = $props();
+  let { posterUrl, title, artist, album, videoUrls = [], size, radius = 12, class: className = '', cover = false, onArtworkLoad }: Props = $props();
   let failedUrls = $state<string[]>([]);
   let playingUrl = $state('');
   let docHidden = $state(typeof document !== 'undefined' ? document.hidden : false);
@@ -58,6 +59,7 @@
       {radius}
       {onArtworkLoad}
       highResolution
+      {cover}
       class="h-full w-full"
     />
   {/if}
