@@ -21,6 +21,7 @@
   import NowPlayingStylePicker from '$src/features/settings/widgets/NowPlayingStylePicker.svelte';
   import { getVersion } from '@tauri-apps/api/app';
   import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
+  import { openUrl } from '@tauri-apps/plugin-opener';
   import { pluginManager } from '$src/lib/plugins/pluginManager.svelte';
   import {
     featuresStore,
@@ -438,7 +439,7 @@
   }
 
   function openExternal(url: string) {
-    window.open(url, '_blank', 'noopener,noreferrer');
+    openUrl(url);
   }
 
   function qualitySubtitle(code: number): string {
