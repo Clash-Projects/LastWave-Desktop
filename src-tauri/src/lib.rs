@@ -1021,6 +1021,8 @@ pub fn run() {
             commands::integrations::stats_compute_listening,
             commands::integrations::stats_play_log,
             commands::integrations::updates_check,
+            commands::integrations::updates_install,
+            commands::integrations::updates_cancel,
             // commands::plugins
             commands::plugins::plugins_is_safe_mode,
             commands::plugins::plugins_state,

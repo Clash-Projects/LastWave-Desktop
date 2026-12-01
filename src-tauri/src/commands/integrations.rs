@@ -1123,3 +1123,57 @@ pub fn stats_play_log(state: State<'_, AppState>) -> crate::storage::app_databas
 pub async fn updates_check(state: State<'_, AppState>) -> Result<Option<AppUpdateInfo>, String> {
     Ok(state.update_service.check_for_update().await)
 }
+
+static UPDATE_CANCEL: std::sync::OnceLock<Arc<std::sync::atomic::AtomicBool>> = std::sync::OnceLock::new();
+
+fn update_cancel_flag() -> &'static Arc<std::sync::atomic::AtomicBool> {
+    UPDATE_CANCEL.get_or_init(|| Arc::new(std::sync::atomic::AtomicBool::new(false)))
+}
+
+/// Download the chosen release package (or the best one for this install type), report progress
+/// as `updates:progress` `{ received, total }`, launch it, then quit so the installer can replace
+/// the app (LastWave Desktop `downloadAndInstall` parity). Packages that are only revealed or
+/// opened (zip, deb, rpm, dmg) leave the app running.
+#[tauri::command]
+pub async fn updates_install(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    asset_name: Option<String>,
+) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
+    use tauri::Emitter;
+    let update = state
+        .update_service
+        .check_for_update()
+        .await
+        .ok_or_else(|| "No newer release is available.".to_string())?;
+    let asset = asset_name
+        .as_deref()
+        .and_then(|n| update.assets.iter().find(|a| a.name == n))
+        .or_else(|| update.find_best_asset(None))
+        .cloned()
+        .ok_or_else(|| "No download for this platform in the release.".to_string())?;
+    let cancel = update_cancel_flag();
+    cancel.store(false, Ordering::Release);
+    let mut last_emit = std::time::Instant::now() - Duration::from_secs(1);
+    let path = state
+        .update_service
+        .download_and_install(&update, Some(&asset), Some(cancel), |received, total| {
+            if last_emit.elapsed() >= Duration::from_millis(120) || received >= total {
+                last_emit = std::time::Instant::now();
+                let _ = app.emit("updates:progress", serde_json::json!({ "received": received, "total": total }));
+            }
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    let name = path.to_string_lossy().to_ascii_lowercase();
+    if name.ends_with(".exe") || name.ends_with(".appimage") {
+        crate::quit_application(&app);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn updates_cancel() {
+    update_cancel_flag().store(true, std::sync::atomic::Ordering::Release);
+}
