@@ -894,19 +894,9 @@
     animation-delay: var(--lw-delay, 0ms);
   }
 
-  @keyframes lw-route-entrance {
-    from { opacity: 0.72; }
-    to { opacity: 1; }
-  }
-
-  .lw-route-enter {
-    animation: lw-route-entrance var(--lw-motion-normal) var(--ease-wave);
-  }
-
-  .lw-player-enter {
-    --lw-rise: 8px;
-    animation: lw-entrance var(--lw-motion-slow) var(--ease-wave) backwards;
-  }
+  /* .lw-route-enter / .lw-player-enter (page and section switches) deliberately don't animate:
+     the fade lifted the whole page into a temporary GPU layer, and at 125%/150% scaling it was
+     sometimes merged back 2px off, leaving the page jumping until the next page switch. */
 
   .lw-player-controls {
     transition: opacity var(--lw-motion-normal) var(--ease-wave);
