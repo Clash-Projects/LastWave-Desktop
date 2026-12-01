@@ -422,6 +422,17 @@ impl Prefs {
         self.set_int("lw_download_quality", Self::clamp_quality(q));
     }
 
+    /// Maximum disk space (in MiB) for the lossless audio stream cache.
+    pub fn audio_cache_limit_mb(&self) -> i64 {
+        self.get_int("lw_audio_cache_limit_mb")
+            .unwrap_or(1024)
+            .clamp(256, 32768)
+    }
+
+    pub fn set_audio_cache_limit_mb(&self, mb: i64) {
+        self.set_int("lw_audio_cache_limit_mb", mb.clamp(256, 32768));
+    }
+
     // -- Window behaviour ----------------------------------------------------
     pub fn close_to_tray(&self) -> bool {
         self.get_bool("lw_close_to_tray").unwrap_or(false)

@@ -12,6 +12,10 @@ use crate::audio::play_diag::PlayDiag;
 use crate::audio::playback_service::LosslessSourceBackend;
 use crate::commands::state::AppState;
 use crate::integrations::addons::addon_api::{AddonApi, AddonManifest, AddonQuota};
+use crate::integrations::addons::dash_assembler::{
+    audio_cache_max_bytes, audio_cache_used_bytes, prune_cache, set_audio_cache_max_bytes,
+};
+use crate::integrations::addons::local_media_server::LocalMediaServer;
 use crate::integrations::scrobblers::extra_scrobblers::ExtraScrobbler;
 use crate::models::app_env::AppEnv;
 use crate::models::app_info::APP_VERSION;
@@ -59,6 +63,13 @@ pub fn prefs_set_int(state: State<'_, AppState>, key: String, value: i64) {
     state.prefs.set_int(&key, value);
     if key == "lw_lossless_quality" {
         state.addons.clear_stream_cache();
+    }
+    if key == "lw_audio_cache_limit_mb" {
+        let clamped_mb = value.clamp(256, 32768) as u64;
+        set_audio_cache_max_bytes(clamped_mb * 1024 * 1024);
+        tauri::async_runtime::spawn(async {
+            prune_cache(std::collections::HashSet::new()).await;
+        });
     }
 }
 
@@ -156,6 +167,7 @@ pub fn prefs_get_all_settings(state: State<'_, AppState>) -> Value {
     m.insert("miniPlayerStyle".into(), Value::String(p.mini_player_style()));
     m.insert("preferLossless".into(), Value::Bool(p.prefer_lossless()));
     m.insert("losslessQuality".into(), Value::from(p.lossless_quality()));
+    m.insert("audioCacheLimitMb".into(), Value::from(p.audio_cache_limit_mb()));
     m.insert("downloadQuality".into(), Value::from(p.download_quality()));
     m.insert("downloadDir".into(), Value::String(p.download_dir()));
     m.insert("downloadLyrics".into(), Value::Bool(p.download_lyrics()));
@@ -711,4 +723,24 @@ pub fn set_window_material(window: WebviewWindow, dark: bool) {
     let _ = window_vibrancy::apply_mica(&window, Some(dark));
     #[cfg(not(windows))]
     let _ = (window, dark);
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioCacheStats {
+    pub used_bytes: u64,
+    pub limit_bytes: u64,
+}
+
+#[tauri::command]
+pub async fn audio_cache_stats() -> AudioCacheStats {
+    AudioCacheStats {
+        used_bytes: audio_cache_used_bytes().await,
+        limit_bytes: audio_cache_max_bytes(),
+    }
+}
+
+#[tauri::command]
+pub async fn audio_cache_clear() {
+    LocalMediaServer::global().clear_all().await;
 }

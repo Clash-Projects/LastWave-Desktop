@@ -363,6 +363,9 @@ pub fn run() {
     let support_dir = AppState::default_app_support_dir();
     crate::audio::app_identity::install(&support_dir);
     let app_state = AppState::new(support_dir.clone());
+    crate::integrations::addons::dash_assembler::set_audio_cache_max_bytes(
+        (app_state.prefs.audio_cache_limit_mb() as u64) * 1024 * 1024,
+    );
     install_panic_hook();
     native_crash::install();
 
@@ -810,6 +813,8 @@ pub fn run() {
             commands::settings::window_set_mini_mode,
             commands::settings::addons_check_manifest,
             commands::settings::addons_status,
+            commands::settings::audio_cache_stats,
+            commands::settings::audio_cache_clear,
             // commands::extractor
             commands::extractor::yt_search_songs,
             commands::extractor::yt_search_mixed,
