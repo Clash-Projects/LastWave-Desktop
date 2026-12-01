@@ -24,6 +24,18 @@
   const isMac = detectHostPlatform() === 'macos';
 
   const appWindow = isTauriRuntime() ? getCurrentWindow() : null;
+
+  // Windows 11 Snap Layouts: resting on maximize opens the flyout (the backend sends Win+Z),
+  // after about the shell's own hover delay.
+  let snapTimer: ReturnType<typeof setTimeout> | undefined;
+  function armSnapLayouts() {
+    clearTimeout(snapTimer);
+    if (!appWindow || detectHostPlatform() !== 'windows') return;
+    snapTimer = setTimeout(() => void ipcInvoke('window_show_snap_layouts').catch(() => {}), 450);
+  }
+  function disarmSnapLayouts() {
+    clearTimeout(snapTimer);
+  }
   const TELEGRAM_URL = 'https://t.me/clashprojects';
   const DISCORD_URL = 'https://discord.com/invite/TMCEPSUNk2';
 
@@ -608,7 +620,12 @@
           </button>
           <button
             type="button"
-            onclick={() => appWindow.toggleMaximize()}
+            onclick={() => {
+              disarmSnapLayouts();
+              void appWindow.toggleMaximize();
+            }}
+            onpointerenter={armSnapLayouts}
+            onpointerleave={disarmSnapLayouts}
             use:waveTooltip={windowState.isMaximized ? 'Restore' : 'Maximize'}
             aria-label={windowState.isMaximized ? 'Restore' : 'Maximize'}
             class="win-btn"

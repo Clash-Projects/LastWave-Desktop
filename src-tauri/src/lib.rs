@@ -759,6 +759,7 @@ pub fn run() {
             // commands::settings
             commands::settings::prefs_get,
             commands::settings::set_window_material,
+            commands::settings::window_show_snap_layouts,
             commands::settings::prefs_set_bool,
             commands::settings::prefs_set_int,
             commands::settings::prefs_set_double,

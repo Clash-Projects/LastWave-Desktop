@@ -666,6 +666,44 @@ pub async fn addons_status(state: State<'_, AppState>) -> Result<AddonsStatusRes
 /// Flutter `applyWindowMaterial`: Mica tinted to the theme's brightness. Only visible where the
 /// page is not painted (resize edges, before first paint); Windows 10 has no Mica, so errors are
 /// ignored and the opaque page is the fallback.
+/// Windows 11 Snap Layouts for the custom maximize button. Native apps get the flyout by answering
+/// HTMAXBUTTON hit tests, but the WebView's windows belong to the Edge process, so the app never
+/// sees them (LastWave Desktop's Flutter view could). Win+Z is the shell's own shortcut for the
+/// same flyout, anchored to the window's caption buttons.
+#[tauri::command]
+pub fn window_show_snap_layouts(window: WebviewWindow) {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP,
+            VIRTUAL_KEY, VK_LWIN, VK_Z,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+
+        let Ok(hwnd) = window.hwnd() else { return };
+        // Win+Z acts on whichever window is in front: never on another app's.
+        if unsafe { GetForegroundWindow() }.0 as isize != hwnd.0 as isize {
+            return;
+        }
+        let key = |vk: VIRTUAL_KEY, up: bool| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    wScan: 0,
+                    dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) },
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        let inputs = [key(VK_LWIN, false), key(VK_Z, false), key(VK_Z, true), key(VK_LWIN, true)];
+        unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+    }
+    #[cfg(not(windows))]
+    let _ = window;
+}
+
 #[tauri::command]
 pub fn set_window_material(window: WebviewWindow, dark: bool) {
     #[cfg(windows)]
