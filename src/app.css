@@ -49,7 +49,7 @@
   --radius-lw-controls: 10px;
   --radius-lw-artwork: 12px;
   /* Windows 11 flyouts: 8px menu, 4px items inset 4px (concentric corners). */
-  --radius-lw-menu: 8px;
+  --radius-lw-menu: 14px; /* WaveRadius.menu */
   --radius-lw-floating: 20px;
   --radius-lw-hero: 24px;
   
@@ -565,11 +565,12 @@
     gap: 10px;
     padding: 6px 10px 6px 12px;
     border: 0;
-    border-radius: 4px;
+    /* WaveMenuRow: panel radius (14) minus its 4px inset, so the highlight stays concentric. */
+    border-radius: 10px;
     background: transparent;
     color: var(--lw-text-primary);
     font-family: inherit;
-    font-size: 13.5px;
+    font-size: 14px;
     letter-spacing: -0.15px;
     line-height: 1.3;
     text-align: left;
