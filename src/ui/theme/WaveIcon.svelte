@@ -136,7 +136,7 @@
     library: { font: 'segoe', code: 0xe8f1 }, // WindowsIcons.library
     heart: { font: 'segoe', code: 0xeb51, filledCode: 0xeb52 }, // WindowsIcons.heart / heart_fill
     album: { font: 'segoe', code: 0xe93c }, // WindowsIcons.music_album
-    artist: { font: 'segoe', code: 0xe720 }, // WindowsIcons.microphone
+    artist: { font: 'fluent', code: 0xe77b }, // FluentIcons.contact (person, not a mic)
     contact: { font: 'fluent', code: 0xe77b }, // FluentIcons.contact
     playlists: { font: 'segoe', code: 0xe90b }, // WindowsIcons.music_info
     download: { font: 'segoe', code: 0xe896 }, // WindowsIcons.download
