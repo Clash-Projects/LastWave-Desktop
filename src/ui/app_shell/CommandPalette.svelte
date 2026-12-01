@@ -4,6 +4,7 @@
   import { windowState } from '$src/app/window.svelte';
   import { playTrackNow } from '$src/app/trackActions';
   import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
+  import { featuresStore } from '$src/state/features.svelte';
   import { libraryStore } from '$src/state/library.svelte';
   import { playerStore } from '$src/state/player.svelte';
   import Artwork from '$src/ui/components/Artwork.svelte';
@@ -96,7 +97,15 @@
     { label: 'Open Equalizer', icon: 'eq', action: () => windowState.toggleRightPanel('eq') },
     { label: 'Open Audio Output', icon: 'speaker', action: () => windowState.toggleRightPanel('output') },
     { label: 'Open Plugins & Themes', icon: 'store', action: () => router.navigate('/store') },
+    { label: 'Open Queue', icon: 'queue', action: () => windowState.toggleRightPanel('queue') },
     { label: 'Toggle Play / Pause', icon: 'play', action: () => playerStore.togglePlay() },
+    { label: 'Next Track', icon: 'next', action: () => playerStore.next() },
+    { label: 'Previous Track', icon: 'prev', action: () => playerStore.previous() },
+    { label: 'Toggle Shuffle', icon: 'shuffle', action: () => playerStore.toggleShuffle() },
+    { label: 'Cycle Repeat Mode', icon: 'repeat', action: () => playerStore.cycleRepeat() },
+    { label: 'Toggle Mute', icon: 'volumeMute', action: () => playerStore.toggleMute() },
+    { label: 'Toggle Equalizer', icon: 'eq', action: () => featuresStore.setEqEnabled(!featuresStore.eqEnabled) },
+    { label: 'Toggle Fullscreen', icon: 'maximize', action: () => void windowState.toggleFullscreen() },
     { label: 'Toggle Mini Player', icon: 'miniPlayer', action: () => windowState.toggleMiniPlayer() },
   ];
 
