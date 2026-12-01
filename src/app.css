@@ -130,7 +130,9 @@
   --lw-blur-l2: 20px;
   --lw-blur-l3: 28px;
   
-  --lw-font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  /* Plain Segoe UI, as the Flutter app renders on Windows. Segoe UI Variable switches to its
+     lighter, narrower small-size optics at 12-14px, so the same sizes read smaller and thinner. */
+  --lw-font-family: "Segoe UI", "Segoe UI Variable", system-ui, -apple-system, sans-serif;
   --lw-font-display: var(--lw-font-family);
   --lw-ui-scale: 1;
   
