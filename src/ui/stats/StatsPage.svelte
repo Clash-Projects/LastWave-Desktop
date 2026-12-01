@@ -119,16 +119,35 @@
   const nf = new Intl.NumberFormat();
   const pct = (v: number) => `${Math.round(v * 100)}%`;
 
+  // Older plays predate stored artwork; borrow covers from tracks the app already knows.
+  let knownArt = $derived.by(() => {
+    const m = new Map<string, string>();
+    for (const t of libraryStore.tracks) {
+      if (!t.artworkUrl) continue;
+      m.set(trackKey(t.title, t.artist), t.artworkUrl);
+      if (t.album) m.set(`album:${trackKey(t.album, t.artist)}`, t.artworkUrl);
+    }
+    return m;
+  });
+
+  function trackArtFor(title: string, artist: string): string {
+    const key = trackKey(title, artist);
+    return trackArt.get(key) ?? knownArt.get(key) ?? '';
+  }
+
   function artFor(item: RankedItem, kind: 'track' | 'artist' | 'album'): string {
     if (kind === 'artist') return artistArt.get(item.name.toLowerCase()) ?? '';
-    if (kind === 'album') return albumArt.get(trackKey(item.name, item.artist)) ?? '';
-    return trackArt.get(trackKey(item.name, item.artist)) ?? '';
+    if (kind === 'album') {
+      const key = trackKey(item.name, item.artist);
+      return albumArt.get(key) ?? knownArt.get(`album:${key}`) ?? '';
+    }
+    return trackArtFor(item.name, item.artist);
   }
 
   function playAt(i: number) {
     if (!log) return;
     const [title, artist, album] = log.tracks[log.track[i]];
-    playTrackNow(asPlayableTrack(title, artist, trackArt.get(trackKey(title, artist)) ?? '', album));
+    playTrackNow(asPlayableTrack(title, artist, trackArtFor(title, artist), album));
   }
 
   function asPlayableTrack(title: string, artist: string, artworkUrl: string, album = ''): Track {
@@ -456,7 +475,7 @@
       onclick={() => playAt(i)}
       class="flex w-full cursor-pointer items-center gap-3 rounded-[10px] px-2 py-1.5 text-left transition-colors hover:bg-[var(--lw-wash-hover)]"
     >
-      <Artwork src={trackArt.get(trackKey(title, artist)) ?? ''} label={title} artist={artist} kind="track" size={36} radius={8} />
+      <Artwork src={trackArtFor(title, artist)} label={title} artist={artist} kind="track" size={36} radius={8} />
       <div class="min-w-0 flex-1">
         <div class="truncate text-[13px] font-semibold">{title}</div>
         <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">{artist}</div>
@@ -642,7 +661,7 @@
             {#each ins.top as [ti, count] (ti)}
               {@const [title, artist] = log.tracks[ti]}
               <div class="flex items-center gap-2.5 px-1 py-1">
-                <Artwork src={trackArt.get(trackKey(title, artist)) ?? ''} label={title} artist={artist} kind="track" size={30} radius={6} />
+                <Artwork src={trackArtFor(title, artist)} label={title} artist={artist} kind="track" size={30} radius={6} />
                 <div class="min-w-0 flex-1">
                   <div class="truncate text-[12.5px] font-semibold">{title}</div>
                   <div class="truncate text-[11px] text-[var(--lw-text-secondary)]">{artist}</div>
