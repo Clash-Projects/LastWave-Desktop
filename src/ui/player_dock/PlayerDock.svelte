@@ -1164,7 +1164,9 @@
     display: flex;
     align-items: center;
     gap: 2px;
-    margin-right: 2px;
+    /* At 100% the thumb (plus its 4px hover ring) overhangs the slider's end; keep it
+       clear of the expand button's hover box. */
+    margin-right: 12px;
   }
   .dock-vol-slider {
     width: 84px;
