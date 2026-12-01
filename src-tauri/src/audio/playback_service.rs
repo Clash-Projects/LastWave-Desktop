@@ -1635,6 +1635,8 @@ impl PlaybackService {
             return;
         };
         let deck_id = deck.id();
+        // Weak: a strong ref here would keep the deck (and this channel) alive forever.
+        let deck_weak = Arc::downgrade(deck);
         let this = Arc::clone(self);
         let handle = tokio::spawn(async move {
             while let Some(ev) = rx.recv().await {
@@ -1692,8 +1694,14 @@ impl PlaybackService {
                             this.maybe_prefetch_from_position(v);
                             this.update_crossfade_schedule(v);
                             this.maybe_queue_gapless(v);
+                            // Re-sync play state each tick: a dropped/raced "pause" event (e.g. across a
+                            // crossfade deck swap) otherwise leaves the UI icon stuck until the next toggle.
+                            let playing = deck_weak.upgrade().map(|d| d.state().playing);
                             this.update_snapshot(|s| {
                                 s.position_ms = v.as_millis() as u64;
+                                if let Some(p) = playing {
+                                    s.is_playing = p;
+                                }
                             });
                         }
                     }
