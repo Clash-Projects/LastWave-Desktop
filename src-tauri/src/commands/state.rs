@@ -49,6 +49,22 @@ use crate::storage::playlists::PlaylistRepository;
 use crate::storage::prefs::Prefs;
 use crate::storage::secure_store::SecureStore;
 
+/// Flutter → Rust migration on Linux/macOS: path_provider kept LastWave Desktop's data under the
+/// app id (`~/.local/share/com.lastwave.lastwave_desktop`, `~/Library/Application Support/
+/// com.lastwave.lastwaveDesktop`), not `Clash-Projects/LastWave`. While the new folder holds no
+/// library yet, keep using the Flutter one in place, so an upgrade keeps library, stats and prefs.
+/// Windows already shares `%APPDATA%\Clash-Projects\LastWave` with Flutter, so this never applies.
+fn legacy_flutter_support_dir(data: &std::path::Path, current: &std::path::Path) -> Option<PathBuf> {
+    let has_data = |d: &std::path::Path| d.join("lastwave.db").exists() || d.join("shared_preferences.json").exists();
+    if has_data(current) {
+        return None;
+    }
+    ["com.lastwave.lastwave_desktop", "lastwave_desktop", "com.lastwave.lastwaveDesktop"]
+        .iter()
+        .map(|id| data.join(id))
+        .find(|d| has_data(d))
+}
+
 /// Central Tauri managed state holding all backend services and stores.
 pub struct AppState {
     pub app_support_dir: PathBuf,
@@ -102,8 +118,11 @@ impl AppState {
             if let Some(exe_dir) = exe.parent() {
                 let portable_data = exe_dir.join("data");
                 let has_flag = std::env::args().any(|a| a == "--portable");
+                // A Flutter build's `data/` holds its engine assets, not user data: never treat it
+                // as portable mode, or a Flutter → Rust upgrade in place would start from nothing.
+                let flutter_assets = portable_data.join("flutter_assets").exists();
                 if has_flag
-                    || portable_data.is_dir()
+                    || (portable_data.is_dir() && !flutter_assets)
                     || exe_dir.join(".portable").exists()
                     || exe_dir.join("lastwave.db").exists()
                 {
@@ -111,10 +130,9 @@ impl AppState {
                 }
             }
         }
-        dirs::data_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("Clash-Projects")
-            .join("LastWave")
+        let data = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
+        let dir = data.join("Clash-Projects").join("LastWave");
+        legacy_flutter_support_dir(&data, &dir).unwrap_or(dir)
     }
 
     /// Initializes all backend stores and services rooted at `app_support_dir`.
@@ -353,5 +371,27 @@ impl AppState {
         if let Some(handle) = self.app_handle() {
             let _ = handle.emit(event, payload);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::legacy_flutter_support_dir;
+
+    #[test]
+    fn flutter_data_dir_is_kept_until_the_new_one_has_data() {
+        let root = std::env::temp_dir().join(format!("lw_legacy_{}", std::process::id()));
+        let current = root.join("Clash-Projects").join("LastWave");
+        let flutter = root.join("com.lastwave.lastwave_desktop");
+        std::fs::create_dir_all(&flutter).unwrap();
+        assert_eq!(legacy_flutter_support_dir(&root, &current), None, "no Flutter data yet");
+
+        std::fs::write(flutter.join("lastwave.db"), b"").unwrap();
+        assert_eq!(legacy_flutter_support_dir(&root, &current), Some(flutter.clone()));
+
+        std::fs::create_dir_all(&current).unwrap();
+        std::fs::write(current.join("shared_preferences.json"), b"{}").unwrap();
+        assert_eq!(legacy_flutter_support_dir(&root, &current), None, "new folder wins once used");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
