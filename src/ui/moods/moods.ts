@@ -22,7 +22,8 @@ let chipsPromise: Promise<MoodChip[]> | null = null;
 
 export function fetchMoodChips(): Promise<MoodChip[]> {
   chipsPromise ??= ipcInvoke<MoodChip[]>('yt_mood_chips').then((chips) => {
-    const list = (chips ?? []).slice(0, MOOD_TILE_COUNT);
+    // YT puts a "Podcasts" chip first; it is not a mood and would push Focus off the grid.
+    const list = (chips ?? []).filter((c) => !/^podcasts?$/i.test(c.title.trim())).slice(0, MOOD_TILE_COUNT);
     if (!list.length) chipsPromise = null; // offline or failed: try again next visit
     return list;
   });
