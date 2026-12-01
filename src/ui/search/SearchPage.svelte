@@ -559,8 +559,7 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
   }
-  @media (min-width: 760px) { .mood-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-  @media (min-width: 1040px) { .mood-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-  @media (min-width: 1320px) { .mood-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+  /* 10 tiles: 5×2 on desktop widths (incl. 150% scaling), 2×5 when narrow; never a ragged row. */
+  @media (min-width: 900px) { .mood-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
   .mood-skeleton { aspect-ratio: 1.72; min-height: 96px; max-height: 128px; border-radius: 12px; }
 </style>
