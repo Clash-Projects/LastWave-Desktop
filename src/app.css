@@ -622,37 +622,27 @@
     pointer-events: none;
   }
 
+  /* Flutter _Group: Fluent card fill (header) over the secondary card fill (body), edged with
+     the dark card stroke instead of a light hairline. */
   .lw-settings-group-head {
     padding: 12px 16px 10px 16px;
-    background: var(--lw-surface);
-    border: 1px solid var(--lw-outline-soft);
+    background: var(--lw-card-fill);
+    border: 1px solid var(--lw-card-stroke);
     border-radius: 20px 20px 0 0;
   }
 
   .lw-settings-group-body {
     padding: 16px;
-    background: color-mix(in srgb, var(--lw-surface) 64%, var(--lw-bg));
-    border-left: 1px solid var(--lw-outline-soft);
-    border-right: 1px solid var(--lw-outline-soft);
-    border-bottom: 1px solid var(--lw-outline-soft);
+    background: var(--lw-card-fill-secondary);
+    border-left: 1px solid var(--lw-card-stroke);
+    border-right: 1px solid var(--lw-card-stroke);
+    border-bottom: 1px solid var(--lw-card-stroke);
     border-radius: 0 0 20px 20px;
   }
 
   .lw-settings-group > .lw-settings-group-body:first-child {
-    border-top: 1px solid var(--lw-outline-soft);
+    border-top: 1px solid var(--lw-card-stroke);
     border-radius: 20px;
-  }
-
-  :root[data-theme="light"] .lw-settings-group-body {
-    background: #f9f9f9;
-  }
-
-  :root[data-glass="true"] .lw-settings-group-body {
-    background: rgba(255, 255, 255, 0.03);
-  }
-
-  :root[data-theme="light"][data-glass="true"] .lw-settings-group-body {
-    background: rgba(0, 0, 0, 0.025);
   }
 
   .lw-popover {
