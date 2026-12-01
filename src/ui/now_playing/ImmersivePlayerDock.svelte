@@ -9,7 +9,7 @@
   import { immersiveState } from './immersive.svelte';
 
   let track = $derived(playerStore.currentTrack);
-  let liked = $derived(track ? libraryStore.isLiked(track.id) : false);
+  let liked = $derived(track ? libraryStore.isLiked(track.id, track) : false);
 
   let seekDragSec = $state<number | null>(null);
   let position = $derived(seekDragSec ?? playerStore.positionSec);

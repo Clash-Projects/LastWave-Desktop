@@ -18,7 +18,7 @@
   import WaveIcon, { type WaveIconName } from '$src/ui/theme/WaveIcon.svelte';
 
   let track = $derived(playerStore.currentTrack);
-  let liked = $derived(track ? libraryStore.isLiked(track.id) : false);
+  let liked = $derived(track ? libraryStore.isLiked(track.id, track) : false);
   let glass = $derived(settingsStore.glassmorphism);
 
   let seekDragging = $state(false);

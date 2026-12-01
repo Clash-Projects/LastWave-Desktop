@@ -27,7 +27,7 @@
   let submenuFlipLeft = $state(false);
   let submenuOpenUp = $state(false);
   let previousFocus: HTMLElement | null = null;
-  let liked = $derived(track ? libraryStore.isLiked(track.id) : false);
+  let liked = $derived(track ? libraryStore.isLiked(track.id, track) : false);
   let customPlaylists = $derived(
     libraryStore.playlists.filter((p) => p.id !== 'pl-liked' && p.source === 'local')
   );

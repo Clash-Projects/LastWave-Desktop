@@ -43,7 +43,7 @@
 
   let isCurrent = $derived(playerStore.currentTrack?.id === track.id);
   let isPlayingCurrent = $derived(isCurrent && playerStore.isPlaying);
-  let liked = $derived(libraryStore.isLiked(track.id));
+  let liked = $derived(libraryStore.isLiked(track.id, track));
   let artistRow = $derived(presentation === 'artist');
 </script>
 
