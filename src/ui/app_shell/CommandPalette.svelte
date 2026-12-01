@@ -18,6 +18,9 @@
     subtitle?: string;
     icon?: WaveIconName;
     art?: string;
+    /** Lets Artwork look up the official cover when the track has no stored artwork URL. */
+    artist?: string;
+    album?: string;
     action: () => void;
   }
 
@@ -153,6 +156,8 @@
       label: t.title,
       subtitle: `${t.artist}${t.codec ? ` · ${t.codec}` : ''}`,
       art: t.artworkUrl,
+      artist: t.artist,
+      album: t.album,
       action: () => playTrackNow(t),
     })),
   ]);
@@ -280,7 +285,7 @@
           {/if}
 
           {#if entry.group === 'Tracks'}
-            <Artwork src={entry.art ?? ''} label={entry.label} size={30} radius={6} />
+            <Artwork src={entry.art ?? ''} label={entry.label} artist={entry.artist} album={entry.album} kind="track" size={30} radius={6} />
             <div class="min-w-0 flex-1">
               <div class="truncate text-[13px] font-medium text-[var(--lw-text-primary)]">{entry.label}</div>
               {#if entry.subtitle}
