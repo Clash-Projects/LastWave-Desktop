@@ -1,6 +1,7 @@
 import { untrack } from 'svelte';
 import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
 import { featuresStore } from '$src/state/features.svelte';
+import { APP_VERSION, isVersionAtLeast } from './version';
 import { installLastWaveApi } from './api';
 import { BUILTIN_PLUGINS } from './builtins';
 import {
@@ -395,6 +396,17 @@ class PluginManager {
         subtitle: msg,
         severity: 'warning',
       });
+      return false;
+    }
+    const minApp = rec.manifest.minAppVersion;
+    if (minApp && !isVersionAtLeast(APP_VERSION, minApp)) {
+      const msg = `${rec.manifest.name} needs LastWave ${minApp} or newer (this is ${APP_VERSION})`;
+      // checkCompatibility runs on every sync: warn once, not on each pass.
+      if (rec.error !== msg) {
+        featuresStore.showToast({ title: 'Update LastWave to use this plugin', subtitle: msg, severity: 'warning' });
+      }
+      rec.error = msg;
+      rec.enabled = false;
       return false;
     }
     rec.error = null;
@@ -853,6 +865,15 @@ class PluginManager {
       featuresStore.showToast({
         title: 'Incompatible plugin',
         subtitle: `${entry.name} requires apiVersion ${entry.apiVersion}`,
+        severity: 'warning',
+      });
+      return;
+    }
+    // Don't install something that would only be switched straight off again.
+    if (entry.minAppVersion && !isVersionAtLeast(APP_VERSION, entry.minAppVersion)) {
+      featuresStore.showToast({
+        title: 'Update LastWave to use this plugin',
+        subtitle: `${entry.name} needs LastWave ${entry.minAppVersion} or newer (this is ${APP_VERSION})`,
         severity: 'warning',
       });
       return;

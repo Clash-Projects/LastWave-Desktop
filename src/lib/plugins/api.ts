@@ -19,6 +19,7 @@ import type {
   TrackContextMenuItemSlot,
 } from './types';
 import { uiSlots } from './uiSlots.svelte';
+import { APP_VERSION } from './version';
 
 let cachedApi: LastWaveAPI | null = null;
 const spectrumListeners = new Set<(frame: SpectrumFrame) => void>();
@@ -88,7 +89,7 @@ export function installLastWaveApi(): LastWaveAPI {
   if (cachedApi) return cachedApi;
 
   const api: LastWaveAPI = Object.freeze({
-    version: '3.0.0',
+    version: APP_VERSION,
     player: Object.freeze({
       play: () => {
         if (!playerStore.currentTrack && playerStore.queue.length > 0) {
