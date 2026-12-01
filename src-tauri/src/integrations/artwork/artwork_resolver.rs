@@ -377,4 +377,19 @@ mod tests {
         assert!(!resolved.is_fallback);
         assert!(resolved.urls[0].contains("mzstatic.com"));
     }
+
+    #[test]
+    fn video_frame_falls_back_to_mqdefault_before_hqdefault() {
+        let req = ArtworkRequest {
+            kind: ArtworkKind::Track,
+            candidates: vec!["https://i.ytimg.com/vi/dQw4w9WgXcQ/hq720.jpg".to_string()],
+            label: "test".to_string(),
+            target_px: 300.0,
+            video_id: "dQw4w9WgXcQ".to_string(),
+        };
+        let urls = ArtworkResolver::resolve(&req).urls;
+        let pos = |n: &str| urls.iter().position(|u| u.ends_with(n)).unwrap();
+        assert!(pos("hq720.jpg") < pos("mqdefault.jpg"));
+        assert!(pos("mqdefault.jpg") < pos("hqdefault.jpg"));
+    }
 }
