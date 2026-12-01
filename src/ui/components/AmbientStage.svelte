@@ -65,6 +65,11 @@
     /* Blur a smaller layer before scaling it into the backdrop. */
     filter: blur(24px) brightness(0.84);
     transform: translate(-50%, -50%) scale(4.8);
+    /* Own permanent layer: otherwise this blurred, masked, scaled cover is repainted with the
+       lyrics on every animation frame in one shared layer, and the layer churn makes the page
+       snap 1-2px at fractional scaling (125%/150%). The transform is static, so the layer
+       never flips. */
+    will-change: transform;
   }
 
   :global(:root[data-theme='light']) .ambient-art {
