@@ -1034,6 +1034,7 @@ struct PlaybackData {
     scrobble_track: Option<PlayableTrack>,
     scrobble_duration_sec: i64,
     scrobbled_this_window: bool,
+    yt_history_pushed: bool,
 
     endless_radio: bool,
     spotify_radio: Option<SpotifyRadioFn>,
@@ -1145,6 +1146,7 @@ impl Default for PlaybackData {
             scrobble_track: None,
             scrobble_duration_sec: 0,
             scrobbled_this_window: false,
+            yt_history_pushed: false,
             endless_radio: false,
             spotify_radio: None,
             radio_seeds: HashSet::new(),
@@ -6491,6 +6493,7 @@ impl PlaybackService {
             d.scrobble_start_epoch = ms_epoch_now();
             d.accumulated_seconds = 0.0;
             d.scrobbled_this_window = false;
+            d.yt_history_pushed = false;
             d.now_playing_sent = false;
             d.last_tick = Some(Instant::now());
         }
@@ -6511,6 +6514,7 @@ impl PlaybackService {
     }
 
     pub fn tick_scrobble(self: &Arc<Self>, _position: Duration) {
+        let mut history_ping = None;
         let scrobble_ping = {
             let mut d = self.data.lock().expect("playback lock poisoned");
             let now = Instant::now();
@@ -6520,6 +6524,25 @@ impl PlaybackService {
                 }
             }
             d.last_tick = Some(now);
+
+            // YouTube Music history is filed once per play after 20s of real listening
+            // (Desktop parity), not at the Last.fm threshold, so short listens still sync.
+            if d.scrobble_start_epoch != 0
+                && !d.yt_history_pushed
+                && d.snapshot.is_playing
+                && d.accumulated_seconds >= 20.0
+            {
+                let vid = d.scrobble_track.as_ref().map(|t| t.video_id.clone()).unwrap_or_default();
+                if !vid.is_empty() {
+                    d.yt_history_pushed = true;
+                    let dur = if d.scrobble_duration_sec > 0 {
+                        d.scrobble_duration_sec as u64
+                    } else {
+                        d.snapshot.duration().as_secs()
+                    };
+                    history_ping = Some((vid, d.accumulated_seconds as u64, dur));
+                }
+            }
 
             let mut scrobble_ping = None;
             if d.scrobble_start_epoch != 0 && !d.scrobbled_this_window && d.snapshot.is_playing {
@@ -6546,6 +6569,17 @@ impl PlaybackService {
             }
             scrobble_ping
         };
+
+        // shortcut: one attempt per play, no retry (Desktop retried once at flush); tracks without a YouTube id are skipped.
+        if let Some((vid, watched, dur)) = history_ping {
+            if self.prefs.raw_prefs().get_bool("lw_sync_yt_history").unwrap_or(true) {
+                let tube = Arc::clone(&self.tube);
+                tokio::spawn(async move {
+                    let ok = tube.record_watch_history(&vid, watched, dur).await;
+                    crate::audio::play_diag::PlayDiag::log(&format!("yt history {vid}: {}", if ok { "filed" } else { "failed" }));
+                });
+            }
+        }
 
         if let Some((t, epoch)) = scrobble_ping {
             let scrobbler = Arc::clone(&self.scrobbler);
