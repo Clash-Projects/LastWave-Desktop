@@ -29,3 +29,10 @@ test('the most vivid hue wins the accent over a dull dominant one', () => {
 test('transparent pixels are ignored', () => {
   assert.equal(paletteFromPixels([255, 0, 0, 0]), null);
 });
+
+test('light is the average of the pale pixels, or the overall average without any', () => {
+  const p = paletteFromPixels(pixels([[240, 230, 210], 40], [[20, 20, 20], 60]));
+  assert.ok(rgbToHsl(...hexToRgb(p.light))[2] > 0.8, `light ${p.light}`);
+  const dark = paletteFromPixels(pixels([[20, 20, 20], 100]));
+  assert.equal(dark.light, dark.primary);
+});

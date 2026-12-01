@@ -8,6 +8,8 @@ export interface ArtworkPalette {
   vibrant: string;
   /** Average of the cover's dark pixels. */
   darkMuted: string;
+  /** Average of the cover's light pixels (Flutter cream / lightVibrant): ambient scrim depth. */
+  light: string;
 }
 
 const BUCKETS = 12;
@@ -24,8 +26,10 @@ export function paletteFromPixels(data: ArrayLike<number>): ArtworkPalette | nul
   const sums = Array.from({ length: BUCKETS }, () => [0, 0, 0] as [number, number, number]);
   const all: [number, number, number] = [0, 0, 0];
   const dark: [number, number, number] = [0, 0, 0];
+  const bright: [number, number, number] = [0, 0, 0];
   let total = 0;
   let darkN = 0;
+  let brightN = 0;
   for (let i = 0; i + 3 < data.length; i += 4) {
     if (data[i + 3] < 128) continue;
     const r = data[i], g = data[i + 1], b = data[i + 2];
@@ -35,6 +39,9 @@ export function paletteFromPixels(data: ArrayLike<number>): ArtworkPalette | nul
     if (l < 0.3) {
       darkN++;
       dark[0] += r; dark[1] += g; dark[2] += b;
+    } else if (l > 0.6) {
+      brightN++;
+      bright[0] += r; bright[1] += g; bright[2] += b;
     }
     if (s < CHROMA_MIN || l < 0.08 || l > 0.92) continue;
     const k = Math.min(BUCKETS - 1, Math.floor(h / (360 / BUCKETS)));
@@ -52,6 +59,7 @@ export function paletteFromPixels(data: ArrayLike<number>): ArtworkPalette | nul
     primary: chromatic ? avgHex(sums[top], count[top]) : average,
     vibrant: chromatic && count[best] ? avgHex(sums[best], count[best]) : average,
     darkMuted: darkN ? avgHex(dark, darkN) : average,
+    light: brightN ? avgHex(bright, brightN) : average,
   };
 }
 
