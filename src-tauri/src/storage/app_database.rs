@@ -1301,6 +1301,25 @@ impl AppDatabase {
         })
     }
 
+    /// Distinct (title, artist) pairs played from an album, most recent first.
+    pub fn album_play_tracks(&self, album: &str, artist: &str) -> Vec<(String, String)> {
+        self.with_conn(|conn| {
+            let Ok(mut stmt) = conn.prepare(
+                "SELECT title, artist FROM local_plays \
+                 WHERE album = ? COLLATE NOCASE AND artist = ? COLLATE NOCASE AND title <> '' \
+                 GROUP BY title COLLATE NOCASE ORDER BY MAX(id) DESC LIMIT 8;",
+            ) else {
+                return Vec::new();
+            };
+            let Ok(rows) = stmt.query_map(params![album.trim(), artist.trim()], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            }) else {
+                return Vec::new();
+            };
+            rows.filter_map(Result::ok).collect()
+        })
+    }
+
     pub fn load_recent_plays(&self, limit: i64, since_millis: Option<i64>) -> Vec<RecentPlayEntry> {
         self.with_conn(|conn| {
             let where_clause = if let Some(s) = since_millis {
