@@ -958,6 +958,7 @@ pub fn run() {
             commands::integrations::lastfm_set_loved,
             commands::integrations::lastfm_queued_count,
             commands::integrations::lastfm_recent_tracks,
+            commands::integrations::scrobbler_swr_recent_tracks,
             commands::integrations::lastfm_stats,
             commands::integrations::lastfm_top_tracks,
             commands::integrations::lastfm_top_artists,

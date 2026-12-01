@@ -34,7 +34,9 @@ use crate::integrations::podcasts::podcast_repository::{
     PodcastApiError, PodcastRepository, PodcastTubeClient,
 };
 use crate::integrations::scrobblers::extra_scrobblers::Listen;
-use crate::integrations::scrobblers::scrobbler_session::ScrobblerSession;
+use crate::integrations::scrobblers::scrobbler_session::{
+    resolve_active_scrobbler_session, ScrobblerBackendsState, ScrobblerSession,
+};
 use crate::integrations::search::search_repository::{
     SearchResultItem, SearchSuggestion, SearchTab,
 };
@@ -53,7 +55,10 @@ use crate::models::player_state::PlayerSnapshot;
 use crate::models::podcast_models::{
     PodcastEpisode, PodcastEpisodePage, PodcastShelf, PodcastShowPage,
 };
-use crate::storage::home_snapshot::{PersonalMixData, SwrState};
+use crate::storage::home_snapshot::{PersonalMixData, SnapshotCodec, SwrState};
+use crate::storage::lastfm_snapshot::{
+    last_fm_cache_key, HomeTracksSnapshotCodec, CACHE_GROUP_LASTFM,
+};
 use crate::storage::playlists::SavedPlaylist;
 
 // Adapters for trait-object repositories
@@ -460,6 +465,85 @@ pub async fn lastfm_recent_tracks(
         .fetch_recent_tracks(username.as_deref(), limit, page)
         .await
         .map_err(|e| e.to_string())
+}
+
+const SCROBBLER_RECENT_TTL_MS: i64 = 5 * 60 * 1000;
+
+#[tauri::command]
+pub async fn scrobbler_swr_recent_tracks(
+    state: State<'_, AppState>,
+    limit: Option<usize>,
+    force_fresh: Option<bool>,
+) -> Result<Vec<HomeTrack>, String> {
+    let auth = state.auth_repo.state().await;
+    let lb_user = state.prefs.listen_brainz_user();
+    let lf_user = state.prefs.libre_fm_user();
+    let backends = ScrobblerBackendsState {
+        lastfm_signed_in: auth.status
+            == crate::integrations::lastfm::auth_repository::AuthStatus::SignedIn
+            && !auth.username.trim().is_empty(),
+        lastfm_username: auth.username.clone(),
+        listenbrainz_connected: !state.prefs.listen_brainz_token().trim().is_empty()
+            && !lb_user.trim().is_empty(),
+        listenbrainz_username: lb_user,
+        listenbrainz_profile_url: None,
+        librefm_connected: !state.prefs.libre_fm_session().trim().is_empty()
+            && !lf_user.trim().is_empty(),
+        librefm_username: lf_user,
+        librefm_profile_url: None,
+    };
+    let session = resolve_active_scrobbler_session(&backends, &state.prefs);
+    let Some(kind) = session.kind else {
+        return Ok(Vec::new());
+    };
+
+    let limit = limit.unwrap_or(100).clamp(1, 200);
+    let force = force_fresh.unwrap_or(false);
+    let scope = session.cache_scope();
+    let cache_key = last_fm_cache_key("recent", &scope, None, &limit.to_string());
+    let codec = HomeTracksSnapshotCodec;
+
+    let cached_entry = cache_key
+        .as_deref()
+        .and_then(|k| state.db.cache_get(k, None));
+    if !force {
+        if let Some(ref entry) = cached_entry {
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0);
+            if now_ms.saturating_sub(entry.saved_at_ms) <= SCROBBLER_RECENT_TTL_MS {
+                if let Some(tracks) = codec.decode(&entry.value) {
+                    return Ok(tracks);
+                }
+            }
+        }
+    }
+
+    match state
+        .lastfm_home
+        .fetch_recent_tracks_for(kind, None, limit, 1)
+        .await
+    {
+        Ok(tracks) => {
+            if let Some(k) = cache_key.as_deref() {
+                if !tracks.is_empty() {
+                    state
+                        .db
+                        .cache_put(k, CACHE_GROUP_LASTFM, &codec.encode(&tracks), None);
+                }
+            }
+            Ok(tracks)
+        }
+        Err(err) => {
+            if let Some(entry) = cached_entry {
+                if let Some(tracks) = codec.decode(&entry.value) {
+                    return Ok(tracks);
+                }
+            }
+            Err(err.to_string())
+        }
+    }
 }
 
 #[tauri::command]

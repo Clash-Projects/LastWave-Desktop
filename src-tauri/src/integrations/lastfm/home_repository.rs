@@ -92,6 +92,35 @@ impl HomeRepository {
         if self.active_kind.is_none() && viewing_as.is_none() {
             return Ok(Vec::new());
         }
+        self.fetch_lastfm_recent_tracks(viewing_as, limit, page).await
+    }
+
+    pub async fn fetch_recent_tracks_for(
+        &self,
+        kind: ScrobblerKind,
+        viewing_as: Option<&str>,
+        limit: usize,
+        page: usize,
+    ) -> Result<Vec<HomeTrack>, LastFmApiError> {
+        match kind {
+            ScrobblerKind::Listenbrainz => Ok(match self.listen_brainz.as_deref() {
+                Some(b) => b.fetch_recent_tracks(viewing_as, limit, page).await,
+                None => Vec::new(),
+            }),
+            ScrobblerKind::Librefm => Ok(match self.libre_fm.as_deref() {
+                Some(b) => b.fetch_recent_tracks(viewing_as, limit, page).await,
+                None => Vec::new(),
+            }),
+            ScrobblerKind::Lastfm => self.fetch_lastfm_recent_tracks(viewing_as, limit, page).await,
+        }
+    }
+
+    async fn fetch_lastfm_recent_tracks(
+        &self,
+        viewing_as: Option<&str>,
+        limit: usize,
+        page: usize,
+    ) -> Result<Vec<HomeTrack>, LastFmApiError> {
         let Some(user) = self.effective_last_fm_user(viewing_as) else {
             return Ok(Vec::new());
         };
