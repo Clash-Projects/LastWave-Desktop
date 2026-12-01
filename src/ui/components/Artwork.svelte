@@ -274,7 +274,7 @@
         onArtworkLoad?.((event.currentTarget as HTMLImageElement).currentSrc);
       }}
       onerror={handleError}
-      class={preserveAspect ? 'block h-full w-auto max-w-none' : 'h-full w-full object-cover'}
+      class={preserveAspect ? 'block h-full w-auto max-w-none' : 'h-full w-full object-fill'}
       style:opacity={skipFade || loaded ? 1 : 0}
       style:transition={skipFade ? 'none' : 'opacity var(--lw-motion-fast) var(--ease-native)'}
     />
