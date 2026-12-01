@@ -19,6 +19,7 @@ pub mod mpv_paths;
 pub mod output_controller;
 pub mod play_diag;
 pub mod playback_service;
+pub mod app_identity;
 pub mod smtc_service;
 pub mod spectrum_stream;
 pub mod taskbar_controls;

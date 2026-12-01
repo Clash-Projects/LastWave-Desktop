@@ -361,6 +361,7 @@ fn quit_application(app: &tauri::AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let support_dir = AppState::default_app_support_dir();
+    crate::audio::app_identity::install(&support_dir);
     let app_state = AppState::new(support_dir.clone());
     install_panic_hook();
     native_crash::install();

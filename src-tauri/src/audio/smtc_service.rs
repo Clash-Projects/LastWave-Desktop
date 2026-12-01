@@ -14,8 +14,8 @@ pub const SMTC_STATUS_CHANGING: i32 = 3;
 /// seek (mirrors the MPRIS Seeked threshold).
 pub const SMTC_SEEK_THRESHOLD: Duration = Duration::from_secs(3);
 
-/// Single process / SMTC AppMediaId matching the Windows shortcut AppUserModelID.
-pub const APP_USER_MODEL_ID: &str = "com.lastwave.lastwave_desktop";
+/// Single process / SMTC AppMediaId matching the process and shortcut AppUserModelID.
+pub use crate::audio::app_identity::APP_USER_MODEL_ID;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SmtcUpdate {
