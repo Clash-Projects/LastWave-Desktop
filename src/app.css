@@ -270,11 +270,13 @@
   --lw-panel-translucent: rgba(0, 0, 0, 0.22);
   --lw-dock-translucent: rgba(0, 0, 0, 0.36);
   --lw-rail-translucent: transparent;
-  --lw-outline: rgba(255, 255, 255, 0.16);
+  /* Apple-style glass edges are barely-there highlights, not drawn lines: 16% white read as
+     a hard rough rim over the blur. */
+  --lw-outline: rgba(255, 255, 255, 0.1);
   /* Card hairlines snap to a single device pixel at 125-150% scaling and look cheap over
      glass; cards read by their fill instead. */
   --lw-outline-soft: transparent;
-  --lw-divider: rgba(255, 255, 255, 0.08);
+  --lw-divider: rgba(255, 255, 255, 0.06);
 }
 
 /* Apple Music ambient is always a dark stage (Desktop: dark FluentTheme over it), so in light
@@ -337,12 +339,6 @@
     overflow-y: auto;
     scrollbar-width: none;
     -ms-overflow-style: none;
-    /* Keep every scroller on its own compositor layer for its whole life. Spacing tokens put
-       scrollers at fractional device pixels (e.g. 152.625px at 150% scaling); when WebView2
-       flips a scroller between composited and painted-with-parent (hover repaints nearby are
-       enough), the two paths round differently and the whole pane jumps 1-2px.
-       scroll-position (not transform) so fixed-position menus inside keep working. */
-    will-change: scroll-position;
   }
 
   .lw-scroll::-webkit-scrollbar {
@@ -836,6 +832,14 @@
 
   .lw-text-field:hover:not(:focus):not(:disabled) {
     background-color: var(--lw-field-fill-hover);
+  }
+
+  textarea.lw-text-field {
+    scrollbar-width: none;
+  }
+
+  textarea.lw-text-field::-webkit-scrollbar {
+    display: none;
   }
 
   input.lw-text-field:focus,

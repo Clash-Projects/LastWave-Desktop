@@ -19,6 +19,7 @@
   } from '$src/features/settings/themeController.svelte';
   import { setUiScale, UI_SCALE_OPTIONS } from '$src/features/settings/uiScale.svelte';
   import NowPlayingStylePicker from '$src/features/settings/widgets/NowPlayingStylePicker.svelte';
+  import { getVersion } from '@tauri-apps/api/app';
   import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
   import { pluginManager } from '$src/lib/plugins/pluginManager.svelte';
   import {
@@ -202,9 +203,10 @@
   });
 
   // About update check state
-  let checkingUpdates = $state(false);
-  let upToDate = $state(false);
-  let availableVersion = $state<string | null>(null);
+  let appVersion = $state('');
+  $effect(() => {
+    if (isTauriRuntime()) void getVersion().then((v) => (appVersion = v)).catch(() => {});
+  });
 
   $effect(() => {
     if (initialSection && SECTIONS.some((s) => s.id === initialSection)) {
@@ -435,24 +437,6 @@
     void refreshAddonStatuses();
   }
 
-  async function checkForUpdates() {
-    if (checkingUpdates) return;
-    checkingUpdates = true;
-    upToDate = false;
-    try {
-      const info = await ipcInvoke<{ version?: string } | null>('updates_check').catch(() => null);
-      if (info?.version) {
-        availableVersion = info.version;
-        windowState.updateDialogOpen = true;
-      } else {
-        availableVersion = null;
-        upToDate = true;
-      }
-    } finally {
-      checkingUpdates = false;
-    }
-  }
-
   function openExternal(url: string) {
     window.open(url, '_blank', 'noopener,noreferrer');
   }
@@ -568,6 +552,80 @@
               />
             </div>
           </div>
+        </div>
+      </div>
+
+      <!-- Performance Mode (matches legacy optimization details card) -->
+      <div id="settings-group-general.performance" class="lw-settings-group" data-spotlight={highlightId === 'general.performance'}>
+        <div class="lw-settings-group-body space-y-3">
+          <div class="flex items-center justify-between gap-3">
+            <div class="flex min-w-0 flex-1 items-center gap-3">
+              <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-[var(--lw-surface-raised)] text-[var(--lw-text-secondary)]">
+                <WaveIcon name="gauge" size={16} />
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="text-[13.5px] font-semibold">Performance Mode</div>
+                <div class="text-[12px] text-[var(--lw-text-secondary)]">
+                  Optimizes graphics, blurs, and background tasks for smooth playback.
+                </div>
+              </div>
+            </div>
+            <Switch
+              label="Performance Mode"
+              checked={settingsStore.performanceMode}
+              onchange={(v) => {
+                settingsStore.performanceMode = v;
+                settingsStore.saveBoolPref('lw_performance_mode', v);
+                syncThemeDocument();
+              }}
+            />
+          </div>
+
+          <button
+            type="button"
+            onclick={() => (perfDetailsOpen = !perfDetailsOpen)}
+            class="flex w-full cursor-pointer items-center gap-2 rounded-[8px] bg-[var(--lw-surface-raised)] px-3 py-1.5 text-left text-[12px] font-medium text-[var(--lw-text-secondary)] transition hover:bg-[var(--lw-wash-hover)] hover:text-[var(--lw-text-primary)]"
+          >
+            <WaveIcon name={perfDetailsOpen ? 'chevronUp' : 'chevronDown'} size={13} />
+            <span>{perfDetailsOpen ? 'Hide optimization details' : 'Show optimization details'}</span>
+          </button>
+
+          {#if perfDetailsOpen}
+            <div class="space-y-3 pt-0.5">
+              <div class="rounded-[10px] border border-[var(--lw-outline-soft)] bg-[var(--lw-surface-raised)]/60 p-3.5 text-[12px] leading-relaxed text-[var(--lw-text-secondary)]">
+                <div class="flex items-center gap-1.5 font-semibold text-[var(--lw-text-primary)]">
+                  <WaveIcon name="info" size={14} class="text-[var(--lw-text-secondary)]" />
+                  <span>Why does LastWave lag on some PCs?</span>
+                </div>
+                <p class="mt-1.5">
+                  Integrated graphics (like Intel HD Graphics 3000) and dual-core processors share system RAM and have limited video decode bandwidth. LastWave normally runs looping video covers, multi-pass window blur shaders, and high-frequency text animations simultaneously.
+                </p>
+                <p class="mt-2">
+                  Performance Mode pauses these visual-heavy tasks without affecting sound quality — ensuring smooth 60fps window scrolling and zero playback stutter.
+                </p>
+              </div>
+
+              <div class="space-y-2">
+                <div class="text-[11px] font-bold tracking-[0.06em] uppercase text-[var(--lw-text-primary)]">
+                  What will be optimized
+                </div>
+                <div class="text-[12px] text-[var(--lw-text-secondary)]">
+                  Turning this ON will pause these 5 heavy tasks to improve smoothness on this PC.
+                </div>
+                <ul class="space-y-2 pt-0.5">
+                  {#each PERFORMANCE_ITEMS as item (item.title)}
+                    <li class="flex items-start gap-2.5 text-[12px]">
+                      <span class="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-[var(--lw-text-tertiary)]"></span>
+                      <div>
+                        <div class="font-semibold text-[var(--lw-text-primary)]">{item.title}</div>
+                        <div class="text-[var(--lw-text-tertiary)]">{item.sub}</div>
+                      </div>
+                    </li>
+                  {/each}
+                </ul>
+              </div>
+            </div>
+          {/if}
         </div>
       </div>
 
@@ -1595,80 +1653,6 @@
         </div>
       </div>
 
-      <!-- Performance Mode (matches legacy optimization details card) -->
-      <div id="settings-group-appearance.performance" class="lw-settings-group" data-spotlight={highlightId === 'appearance.performance'}>
-        <div class="lw-settings-group-body space-y-3">
-          <div class="flex items-center justify-between gap-3">
-            <div class="flex min-w-0 flex-1 items-center gap-3">
-              <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-[var(--lw-surface-raised)] text-[var(--lw-text-secondary)]">
-                <WaveIcon name="gauge" size={16} />
-              </div>
-              <div class="min-w-0 flex-1">
-                <div class="text-[13.5px] font-semibold">Performance Mode</div>
-                <div class="text-[12px] text-[var(--lw-text-secondary)]">
-                  Optimizes graphics, blurs, and background tasks for smooth playback.
-                </div>
-              </div>
-            </div>
-            <Switch
-              label="Performance Mode"
-              checked={settingsStore.performanceMode}
-              onchange={(v) => {
-                settingsStore.performanceMode = v;
-                settingsStore.saveBoolPref('lw_performance_mode', v);
-                syncThemeDocument();
-              }}
-            />
-          </div>
-
-          <button
-            type="button"
-            onclick={() => (perfDetailsOpen = !perfDetailsOpen)}
-            class="flex w-full cursor-pointer items-center gap-2 rounded-[8px] bg-[var(--lw-surface-raised)] px-3 py-1.5 text-left text-[12px] font-medium text-[var(--lw-text-secondary)] transition hover:bg-[var(--lw-wash-hover)] hover:text-[var(--lw-text-primary)]"
-          >
-            <WaveIcon name={perfDetailsOpen ? 'chevronUp' : 'chevronDown'} size={13} />
-            <span>{perfDetailsOpen ? 'Hide optimization details' : 'Show optimization details'}</span>
-          </button>
-
-          {#if perfDetailsOpen}
-            <div class="space-y-3 pt-0.5">
-              <div class="rounded-[10px] border border-[var(--lw-outline-soft)] bg-[var(--lw-surface-raised)]/60 p-3.5 text-[12px] leading-relaxed text-[var(--lw-text-secondary)]">
-                <div class="flex items-center gap-1.5 font-semibold text-[var(--lw-text-primary)]">
-                  <WaveIcon name="info" size={14} class="text-[var(--lw-text-secondary)]" />
-                  <span>Why does LastWave lag on some PCs?</span>
-                </div>
-                <p class="mt-1.5">
-                  Integrated graphics (like Intel HD Graphics 3000) and dual-core processors share system RAM and have limited video decode bandwidth. LastWave normally runs looping video covers, multi-pass window blur shaders, and high-frequency text animations simultaneously.
-                </p>
-                <p class="mt-2">
-                  Performance Mode pauses these visual-heavy tasks without affecting sound quality — ensuring smooth 60fps window scrolling and zero playback stutter.
-                </p>
-              </div>
-
-              <div class="space-y-2">
-                <div class="text-[11px] font-bold tracking-[0.06em] uppercase text-[var(--lw-text-primary)]">
-                  What will be optimized
-                </div>
-                <div class="text-[12px] text-[var(--lw-text-secondary)]">
-                  Turning this ON will pause these 5 heavy tasks to improve smoothness on this PC.
-                </div>
-                <ul class="space-y-2 pt-0.5">
-                  {#each PERFORMANCE_ITEMS as item (item.title)}
-                    <li class="flex items-start gap-2.5 text-[12px]">
-                      <span class="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-[var(--lw-text-tertiary)]"></span>
-                      <div>
-                        <div class="font-semibold text-[var(--lw-text-primary)]">{item.title}</div>
-                        <div class="text-[var(--lw-text-tertiary)]">{item.sub}</div>
-                      </div>
-                    </li>
-                  {/each}
-                </ul>
-              </div>
-            </div>
-          {/if}
-        </div>
-      </div>
-
       <!-- 6. Font -->
       <div id="settings-group-appearance.font" class="lw-settings-group" data-spotlight={highlightId === 'appearance.font'}>
         {@render groupHeader('Font', 'The typeface used across the app')}
@@ -1978,78 +1962,84 @@
     </div>
 
   {:else}
-    <!-- About -->
+    <!-- About: version & updates, then project and community links, then credits -->
     <div id="settings-group-about.main" class="lw-settings-group" data-spotlight={highlightId === 'about.main'}>
-      {@render groupHeader('About LastWave', 'Build and project links')}
-      <div class="lw-settings-group-body space-y-3.5">
+      {@render groupHeader('About LastWave', 'Version, updates and project links')}
+      <div class="lw-settings-group-body space-y-5">
+        <!-- Version & updates -->
         <div class="flex flex-wrap items-center gap-3">
-          <span class="text-[13.5px] font-semibold">LastWave Desktop · v2.6.0</span>
-          {#if checkingUpdates}
+          <div class="min-w-0 flex-1">
+            <div class="text-[14px] font-semibold">LastWave Desktop</div>
+            <div class="text-[12px] text-[var(--lw-text-secondary)] tabular-nums">
+              Version {appVersion || '—'}
+              {#if windowState.availableUpdate}
+                · <span class="font-semibold text-[var(--lw-accent-ink)]">v{windowState.availableUpdate.version} available</span>
+              {:else if windowState.availableUpdate === null}
+                · Up to date
+              {/if}
+            </div>
+          </div>
+          {#if windowState.checkingUpdate}
             <Buttons variant="secondary" size="sm" disabled>
               <WaveIcon name="refresh" size={14} class="animate-spin" />
               Checking…
             </Buttons>
-          {:else if availableVersion}
+          {:else if windowState.availableUpdate}
             <Buttons variant="primary" size="sm" onclick={() => (windowState.updateDialogOpen = true)}>
-              Update available: v{availableVersion}
-            </Buttons>
-          {:else if upToDate}
-            <Buttons variant="secondary" size="sm" onclick={() => void checkForUpdates()}>
-              <WaveIcon name="check" size={14} class="text-[var(--lw-success)]" />
-              Up to date (check again)
+              <WaveIcon name="download" size={14} />
+              Install v{windowState.availableUpdate.version}
             </Buttons>
           {:else}
-            <Buttons variant="secondary" size="sm" onclick={() => void checkForUpdates()}>
+            <Buttons variant="secondary" size="sm" onclick={() => void windowState.checkForUpdate()}>
               <WaveIcon name="refresh" size={14} />
               Check for updates
             </Buttons>
           {/if}
         </div>
+        <p class="-mt-2 text-[11.5px] text-[var(--lw-text-tertiary)]">
+          LastWave checks GitHub for a new release each time it starts and offers to install it.
+        </p>
 
-        <div class="flex flex-wrap gap-2">
-          <Buttons
-            variant="secondary"
-            size="sm"
-            onclick={() => openExternal('https://github.com/Clash-Projects/LastWave-Desktop')}
-          >
-            <WaveIcon name="external" size={14} />
-            GitHub repository
-          </Buttons>
-          <Buttons
-            variant="secondary"
-            size="sm"
-            onclick={() => openExternal('https://github.com/Clash-Projects/LastWave-Desktop/issues')}
-          >
-            <WaveIcon name="error" size={14} />
-            Report an issue
-          </Buttons>
-          <Buttons
-            variant="secondary"
-            size="sm"
-            onclick={() => openExternal('https://github.com/Clash-Projects/LastWave-Desktop')}
-          >
-            <WaveIcon name="star" size={14} />
-            Star / support the project
-          </Buttons>
-          <Buttons
-            variant="secondary"
-            size="sm"
-            onclick={() => openExternal('https://t.me/clashprojects')}
-          >
-            <BrandIcon name="telegram" size={14} />
-            Telegram community
-          </Buttons>
-          <Buttons
-            variant="secondary"
-            size="sm"
-            onclick={() => openExternal('https://discord.com/invite/TMCEPSUNk2')}
-          >
-            <BrandIcon name="discord" size={14} />
-            Discord server
-          </Buttons>
+        <!-- Project -->
+        <div>
+          <div class="mb-2 text-[11px] font-bold tracking-[0.06em] text-[var(--lw-text-tertiary)] uppercase">Project</div>
+          <div class="grid grid-cols-[repeat(auto-fill,minmax(190px,1fr))] gap-2">
+            <Buttons variant="secondary" size="sm" class="!justify-start" onclick={() => openExternal('https://github.com/Clash-Projects/LastWave-Desktop')}>
+              <WaveIcon name="code" size={14} />
+              Source code
+            </Buttons>
+            <Buttons variant="secondary" size="sm" class="!justify-start" onclick={() => openExternal('https://github.com/Clash-Projects/LastWave-Desktop/releases')}>
+              <WaveIcon name="external" size={14} />
+              Release notes
+            </Buttons>
+            <Buttons variant="secondary" size="sm" class="!justify-start" onclick={() => openExternal('https://github.com/Clash-Projects/LastWave-Desktop/issues')}>
+              <WaveIcon name="error" size={14} />
+              Report an issue
+            </Buttons>
+            <Buttons variant="secondary" size="sm" class="!justify-start" onclick={() => openExternal('https://github.com/Clash-Projects/LastWave-Desktop')}>
+              <WaveIcon name="star" size={14} />
+              Star the project
+            </Buttons>
+          </div>
         </div>
 
-        <div class="flex flex-wrap gap-x-3 gap-y-1 pt-1 text-[11.5px] text-[var(--lw-text-tertiary)]">
+        <!-- Community -->
+        <div>
+          <div class="mb-2 text-[11px] font-bold tracking-[0.06em] text-[var(--lw-text-tertiary)] uppercase">Community</div>
+          <div class="grid grid-cols-[repeat(auto-fill,minmax(190px,1fr))] gap-2">
+            <Buttons variant="secondary" size="sm" class="!justify-start" onclick={() => openExternal('https://t.me/clashprojects')}>
+              <BrandIcon name="telegram" size={14} />
+              Telegram
+            </Buttons>
+            <Buttons variant="secondary" size="sm" class="!justify-start" onclick={() => openExternal('https://discord.com/invite/TMCEPSUNk2')}>
+              <BrandIcon name="discord" size={14} />
+              Discord
+            </Buttons>
+          </div>
+        </div>
+
+        <!-- Credits -->
+        <div class="flex flex-wrap gap-x-3 gap-y-1 border-t border-[var(--lw-divider)] pt-3 text-[11.5px] text-[var(--lw-text-tertiary)]">
           <span>Lyrics renderer · am-lyrics 1.9.2 by binimum</span>
           <a class="underline hover:text-[var(--lw-accent-ink)]" href="/licenses/am-lyrics.txt" target="_blank" rel="noopener noreferrer">MPL-2.0 license</a>
         </div>

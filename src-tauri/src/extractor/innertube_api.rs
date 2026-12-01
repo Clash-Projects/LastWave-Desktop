@@ -2390,6 +2390,111 @@ impl InnerTubeMusicApi {
         .is_ok()
     }
 
+    /// File a play in the account's YouTube Music watch history (LastWave Desktop
+    /// `recordWatchHistory` parity). The history-registering URL is the
+    /// `playbackTracking.videostatsPlaybackUrl` minted by an *authenticated* WEB_REMIX
+    /// player call (anonymous bases are accepted but filed nowhere); it is pinged once
+    /// with `ver=2&c=WEB_REMIX&cpn=…`. Falls back to the forged web `watchtime` GET.
+    /// Fail-soft: never disturbs playback. True when YouTube answered 2xx.
+    pub async fn record_watch_history(&self, video_id: &str, watched_secs: u64, duration_secs: u64) -> bool {
+        let conn = self.connection();
+        let video_id = video_id.trim();
+        if !conn.connected || video_id.is_empty() || watched_secs < 15 {
+            return false;
+        }
+        let Some(cookie) = self.cookie_header_value() else {
+            return false;
+        };
+        self.ensure_config().await;
+        let (api_key, client_ver, visitor) = self.current_web_config();
+
+        // shortcut: no poToken retry when the bare player call yields no base (Flutter mints one); forged fallback covers it.
+        let player_url = format!("{MUSIC_API}/player?key={api_key}&prettyPrint=false");
+        let body = json!({
+            "context": self.web_context(&client_ver, visitor.as_deref()),
+            "videoId": video_id,
+            "contentCheckOk": true,
+            "racyCheckOk": true,
+        });
+        let base = self
+            .post_json(&player_url, &body, "WEB_REMIX", &client_ver, WEB_USER_AGENT, true, None, None, visitor.as_deref(), 1, None, None)
+            .await
+            .ok()
+            .and_then(|root| {
+                let raw = root.get("playbackTracking")?.get("videostatsPlaybackUrl")?;
+                let s = raw.get("baseUrl").and_then(Value::as_str).or_else(|| raw.as_str())?;
+                let u = Url::parse(s).ok()?;
+                (u.host_str()?.contains("youtube.com") && u.path().starts_with("/api/stats/")).then_some(u)
+            });
+
+        let cpn: String = {
+            const CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+            let mut r = rand::thread_rng();
+            (0..16).map(|_| CHARS[r.gen_range(0..CHARS.len())] as char).collect()
+        };
+        let watch_page = format!("{MUSIC_ORIGIN}/watch?v={video_id}");
+        let url = match base {
+            Some(mut u) => {
+                // Minted query untouched plus ver/c/cpn (Android YtMusicHistorySyncManager shape).
+                let mut pairs: Vec<(String, String)> = u
+                    .query_pairs()
+                    .filter(|(k, _)| !matches!(k.as_ref(), "ver" | "c" | "cpn"))
+                    .map(|(k, v)| (k.into_owned(), v.into_owned()))
+                    .collect();
+                if !pairs.iter().any(|(k, _)| k == "referrer") {
+                    pairs.push(("referrer".into(), watch_page.clone()));
+                }
+                pairs.extend([("ver".into(), "2".into()), ("c".into(), "WEB_REMIX".into()), ("cpn".into(), cpn)]);
+                u.query_pairs_mut().clear().extend_pairs(pairs);
+                u
+            }
+            None => {
+                let et = watched_secs.to_string();
+                let len = if duration_secs > 0 { duration_secs } else { watched_secs }.to_string();
+                let cl = rand::thread_rng().gen_range(100_000_000u32..1_000_000_000).to_string();
+                let Ok(u) = Url::parse_with_params(
+                    &format!("{MUSIC_ORIGIN}/api/stats/watchtime"),
+                    &[
+                        ("ns", "yt"), ("el", "detailpage"), ("cpn", cpn.as_str()), ("st", "0"),
+                        ("et", et.as_str()), ("cmt", et.as_str()), ("rt", et.as_str()), ("state", "playing"),
+                        ("len", len.as_str()), ("docid", video_id), ("fmt", "0"), ("fs", "0"), ("cl", cl.as_str()),
+                        ("volume", "100"), ("c", "WEB_REMIX"), ("cver", client_ver.as_str()),
+                        ("cplayer", "UNIPLAYER"), ("cos", "Windows"), ("cosver", "10.0"),
+                        ("cplatform", "DESKTOP"), ("hl", "en_US"), ("cr", "US"), ("muted", "0"),
+                        ("referrer", watch_page.as_str()),
+                    ],
+                ) else {
+                    return false;
+                };
+                u
+            }
+        };
+
+        let now_ms = Utc::now().timestamp_millis().to_string();
+        let mut req = self
+            .client
+            .get(url)
+            .header(USER_AGENT, WEB_USER_AGENT)
+            .header(ORIGIN, MUSIC_ORIGIN)
+            .header(REFERER, &watch_page)
+            .header(COOKIE, cookie)
+            .header("X-YouTube-Client-Name", client_id_for_name("WEB_REMIX"))
+            .header("X-YouTube-Client-Version", &client_ver)
+            .header("X-Goog-Event-Time", &now_ms)
+            .header("X-Goog-Request-Time", &now_ms);
+        if let Some(v) = visitor.as_deref().filter(|s| !s.is_empty()) {
+            req = req.header("X-Goog-Visitor-Id", v);
+        }
+        // Brand channels: without the page id the play lands on the main channel's history.
+        if !conn.active_page_id.is_empty() {
+            req = req.header("X-Goog-PageId", &conn.active_page_id).header("X-Goog-AuthUser", "0");
+        }
+        matches!(
+            tokio::time::timeout(Duration::from_secs(10), req.send()).await,
+            Ok(Ok(res)) if res.status().is_success()
+        )
+    }
+
     pub async fn fetch_yt_history(&self, limit: usize) -> Vec<YouTubeMusicTrack> {
         if !self.connection().connected {
             return Vec::new();

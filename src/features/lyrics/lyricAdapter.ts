@@ -8,6 +8,29 @@ export interface KaraokeWordGroup {
   canWrap: boolean;
 }
 
+/**
+ * Paragraphing: drops blank lines and marks the line after one — or after a ≥2.5s sung pause
+ * (Flutter `assembleStanzas`) — as `stanzaStart`, so verses and choruses render as separate blocks.
+ */
+export function withStanzaBreaks(lines: LyricLine[]): LyricLine[] {
+  const out: LyricLine[] = [];
+  let blankBefore = false;
+  for (const line of lines) {
+    if (!line.text.trim() && !line.words?.length) {
+      blankBefore = out.length > 0;
+      continue;
+    }
+    const prev = out[out.length - 1];
+    const pause =
+      prev !== undefined &&
+      line.startMs > 0 &&
+      line.startMs - (prev.startMs + Math.max(prev.endMs - prev.startMs, 1000)) >= 2500;
+    out.push(blankBefore || pause ? { ...line, stanzaStart: true } : line);
+    blankBefore = false;
+  }
+  return out;
+}
+
 /** True when every cue shares the same timestamp (e.g. untimed 0ms transcripts). */
 export function lyricsAreUntimed(lines: LyricLine[]): boolean {
   if (lines.length < 2) return false;

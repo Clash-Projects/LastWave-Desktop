@@ -3,4 +3,4 @@
 ///
 /// Bump it with the release tag. (`pubspec.yaml` / `Cargo.toml` carries the
 /// build number the installers use; this is the human-readable one.)
-pub const APP_VERSION: &str = "2.6.0";
+pub const APP_VERSION: &str = "3.0.0";

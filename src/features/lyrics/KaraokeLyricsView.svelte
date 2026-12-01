@@ -401,39 +401,6 @@
     return 'none';
   }
 
-  // Cohesive word-level float for multi-syllable words so syllables never tear apart vertically
-  function multiSyllableWordTransform(syllables: LyricLine['words']): string {
-    if (reduceMotion || !syllables || syllables.length <= 1) return 'none';
-    const wStart = syllables[0].startMs;
-    const wEnd = syllables[syllables.length - 1].endMs;
-    if (posMs <= wStart || posMs >= wEnd) return 'none';
-    const dur = Math.max(1, wEnd - wStart);
-    const p = Math.max(0, Math.min(1, (posMs - wStart) / dur));
-    const amp = Math.min(1, Math.max(0.25, dur / 280));
-    const bounce = Math.sin(Math.PI * p) * amp;
-    switch (animStyle) {
-      case 'karaoke_bounce':
-        return `translate3d(0, ${(-2.2 * bounce).toFixed(2)}px, 0)`;
-      case 'kinetic_pop': {
-        const sc = (1 + 0.06 * bounce).toFixed(3);
-        return `translate3d(0, ${(-3.4 * bounce).toFixed(2)}px, 0) scale3d(${sc}, ${sc}, 1)`;
-      }
-      case 'neon_cyber':
-        return `translate3d(0, ${(-2.4 * bounce).toFixed(2)}px, 0) skewX(${(-0.06 * bounce).toFixed(4)}rad)`;
-      case 'italic_wave':
-        return `translate3d(0, ${(-2.6 * bounce).toFixed(2)}px, 0)`;
-      case 'elastic_tilt': {
-        const sc = (1 + 0.05 * bounce).toFixed(3);
-        return `translate3d(0, ${(-2.8 * bounce).toFixed(2)}px, 0) scale3d(${sc}, ${sc}, 1)`;
-      }
-      case 'hyper_warp':
-      case 'chaos_vortex':
-        return `translate3d(0, ${(-3.2 * bounce).toFixed(2)}px, 0)`;
-      default:
-        return `translate3d(0, ${(-1.2 * bounce).toFixed(2)}px, 0)`;
-    }
-  }
-
   let lineTransitionDuration = $derived.by(() => {
     switch (animStyle) {
       case 'glitch_snap':
@@ -441,7 +408,7 @@
       case 'hyper_warp':
         return '260ms';
       case 'chaos_vortex':
-        return '320ms';
+        return '420ms';
       case 'kinetic_pop':
       case 'elastic_tilt':
         return '340ms';
@@ -450,15 +417,21 @@
     }
   });
 
+  // Flutter curves: easeOutBack for the punchy styles (hyper_warp included), elasticOut for chaos,
+  // easeOutExpo for glitch, easeOutCubic otherwise.
   let lineTransitionCurve = $derived.by(() => {
     switch (animStyle) {
       case 'kinetic_pop':
       case 'elastic_tilt':
+      case 'hyper_warp':
         return 'cubic-bezier(0.34, 1.56, 0.64, 1)';
+      case 'chaos_vortex':
+        // Flutter Curves.elasticOut (period 0.4), sampled.
+        return 'linear(0, 0.406, 0.855, 1.161, 1.273, 1.234, 1.125, 1.017, 0.95, 0.931, 0.946, 0.975, 1, 1.014, 1.017, 1.012, 1.005, 0.999, 0.996, 0.996, 0.997, 0.999, 1, 1.001, 1)';
       case 'glitch_snap':
         return 'cubic-bezier(0.16, 1, 0.3, 1)';
       default:
-        return 'cubic-bezier(0.22, 1, 0.36, 1)';
+        return 'cubic-bezier(0.33, 1, 0.68, 1)';
     }
   });
 
@@ -684,17 +657,19 @@
     return groupSyllablesIntoWords(interpolated, line.text);
   }
 
+  // Flutter parity: an idle line is dimmed twice — idle ink alpha (0.38 past / 0.44 upcoming) times the
+  // distance opacity (0.45/0.55 next to the active line, 0.35/0.42 two away, 0.35 beyond). The port
+  // only kept one factor, so neighbours sat ~2× too bright and the column never really faded.
   function distanceOpacity(idx: number, active: number): number {
     if (selectMode) return 1;
     if (untimed) return 0.92;
-    if (!following) return idx === active ? 1 : 0.56;
     if (idx === active) return 1;
-    const ref = active >= 0 ? active : 0;
-    const dist = Math.abs(idx - ref);
     const isPast = active >= 0 && idx < active;
-    if (dist === 1) return isPast ? 0.38 : 0.48;
-    if (dist === 2) return isPast ? 0.30 : 0.38;
-    return 0.28;
+    const ink = isPast ? 0.38 : 0.44;
+    if (!following) return ink;
+    const dist = Math.abs(idx - (active >= 0 ? active : 0));
+    const line = dist === 1 ? (isPast ? 0.45 : 0.55) : dist === 2 ? (isPast ? 0.35 : 0.42) : 0.35;
+    return ink * line;
   }
 
   let toolbarStatusTitle = $derived.by(() => {
@@ -1308,6 +1283,8 @@
               data-lw="lyrics-line"
               data-lyric-idx={i}
               data-active={isCurrent}
+              data-stanza-start={line.stanzaStart || undefined}
+              style:margin-top={line.stanzaStart && i > 0 ? `${(effectiveSize * (compact ? 0.55 : 0.8)).toFixed(1)}px` : undefined}
               class="mb-1.5 flex flex-col {isDuetRight
                 ? 'items-end'
                 : isUnison
@@ -1387,18 +1364,15 @@
                       {#if isActive && wordGroups?.length}
                         <span class="text-[var(--lw-lyric-ink)]">
                           {#each wordGroups as wg, wgi (wgi)}
-                            {@const multiSyl = wg.syllables.length > 1}
                             <span
                               class="lyric-word"
                               class:wrap-syllables={wg.canWrap}
-                              style:transform={multiSyl ? multiSyllableWordTransform(wg.syllables) : 'none'}
                             >{#each wg.syllables as syl, si (si)}<KaraokeSyllable
                                 syllable={syl}
                                 {posMs}
                                 isRtl={rtl}
                                 animationStyle={animStyle}
                                 animateMotion={!reduceMotion}
-                                suppressMotion={multiSyl}
                                 {activeShadow}
                               />{/each}</span>{#if wg.hasTrailingSpace}{' '}{/if}
                           {/each}
@@ -1477,20 +1451,23 @@
     overflow-anchor: none;
     overscroll-behavior: contain;
     scrollbar-width: none;
-    -webkit-mask-image: linear-gradient(
+    /* Eased edge fade (ease-in-out stops, not a linear ramp): lines melt away over the top 16%
+       and bottom 22% instead of being cut by a visible band. */
+    --lw-lyric-fade: linear-gradient(
       to bottom,
       transparent 0%,
-      #000 10%,
-      #000 90%,
+      rgb(0 0 0 / 0.08) 3%,
+      rgb(0 0 0 / 0.3) 7%,
+      rgb(0 0 0 / 0.7) 11.5%,
+      #000 16%,
+      #000 78%,
+      rgb(0 0 0 / 0.7) 84%,
+      rgb(0 0 0 / 0.3) 90%,
+      rgb(0 0 0 / 0.08) 96%,
       transparent 100%
     );
-    mask-image: linear-gradient(
-      to bottom,
-      transparent 0%,
-      #000 10%,
-      #000 90%,
-      transparent 100%
-    );
+    -webkit-mask-image: var(--lw-lyric-fade);
+    mask-image: var(--lw-lyric-fade);
   }
   .lw-karaoke-scroll::-webkit-scrollbar {
     display: none;

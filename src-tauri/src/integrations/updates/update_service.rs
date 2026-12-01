@@ -166,8 +166,10 @@ pub fn detect_current_install_type() -> AppInstallType {
     {
         if let Ok(exe_path) = std::env::current_exe() {
             if let Some(exe_dir) = exe_path.parent() {
+                // unins00x.exe: Flutter's Inno Setup; uninstall.exe: the Tauri NSIS installer.
                 let has_uninstaller = exe_dir.join("unins000.exe").exists()
-                    || exe_dir.join("unins001.exe").exists();
+                    || exe_dir.join("unins001.exe").exists()
+                    || exe_dir.join("uninstall.exe").exists();
                 let lower = exe_path.to_string_lossy().to_ascii_lowercase();
                 let in_programs =
                     lower.contains(r"programs\lastwave") || lower.contains("program files");

@@ -89,6 +89,8 @@ class SettingsStore {
   ytAccountEmail = $state('');
   ytAccountAvatar = $state('');
   syncYtHistory = $state(true);
+  /** Release the user chose "Don't show again" for (Flutter `ignoredUpdateVersion`). */
+  ignoredUpdateVersion = $state('');
   syncYtLibrary = $state(true);
   podcastsEnabled = $state(true);
 
@@ -290,6 +292,7 @@ class SettingsStore {
       if (typeof all.podcastsEnabled === 'boolean') this.podcastsEnabled = all.podcastsEnabled;
       if (typeof all.syncYtLibrary === 'boolean') this.syncYtLibrary = all.syncYtLibrary;
       if (typeof all.syncYtHistory === 'boolean') this.syncYtHistory = all.syncYtHistory;
+      if (typeof all.ignoredUpdateVersion === 'string') this.ignoredUpdateVersion = all.ignoredUpdateVersion;
       if (typeof all.spotifyCanvasEnabled === 'boolean') this.spotifyCanvasEnabled = all.spotifyCanvasEnabled;
       if (typeof all.preferSpotifyCanvas === 'boolean') this.preferSpotifyCanvas = all.preferSpotifyCanvas;
       if (all.recommendationSource === 'spotify' || all.recommendationSource === 'youtube') {

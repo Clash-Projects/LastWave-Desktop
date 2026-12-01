@@ -13,17 +13,6 @@ interface ScrollOptions {
   snap?: (projected: number, direction?: -1 | 0 | 1) => number;
 }
 
-/**
- * CSS px to add to `pos` so it lands on a whole device pixel. At 150% scaling a pane at
- * 102.333px sits on 153.5 device px; WebView2's compositor rounds that half pixel up on some
- * frames and down on others, so the whole pane jitters ~2px while nothing in layout moves.
- */
-export function devicePixelNudge(pos: number, dpr: number): number {
-  const device = pos * dpr;
-  const frac = device - Math.floor(device);
-  return frac < 0.01 || frac > 0.99 ? 0 : (1 - frac) / dpr;
-}
-
 export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
   let axis = opts.axis ?? 'y';
   let allowDrag = opts.drag ?? axis === 'x';
@@ -295,32 +284,15 @@ export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
   let thumbDragStartScroll = 0;
   let resizeObs: ResizeObserver | null = null;
   let mutationObs: MutationObserver | null = null;
-  let snapObs: ResizeObserver | null = null;
 
-  // Keep the pane's top-left corner on whole device pixels (see devicePixelNudge).
-  // Nudge is worked out from the position minus the nudge already applied and only written
-  // when it changes, from a frame callback: writing inside the ResizeObserver callback (or
-  // clearing and re-adding the margin) resized the pane again and tripped RO loop errors.
-  let nudgeTop = 0;
-  let nudgeLeft = 0;
-  let snapFrame = 0;
-  const snapToDevicePixels = () => {
-    snapFrame = 0;
-    const rect = node.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
-    const dpr = window.devicePixelRatio || 1;
-    const zoom = node.offsetWidth > 0 ? rect.width / node.offsetWidth : 1;
-    const top = devicePixelNudge(rect.top - nudgeTop * zoom, dpr) / zoom;
-    const left = devicePixelNudge(rect.left - nudgeLeft * zoom, dpr) / zoom;
-    if (Math.abs(top - nudgeTop) < 0.001 && Math.abs(left - nudgeLeft) < 0.001) return;
-    const style = getComputedStyle(node);
-    node.style.marginTop = `${(parseFloat(style.marginTop) || 0) - nudgeTop + top}px`;
-    node.style.marginLeft = `${(parseFloat(style.marginLeft) || 0) - nudgeLeft + left}px`;
-    nudgeTop = top;
-    nudgeLeft = left;
-  };
-  const scheduleSnap = () => {
-    if (!snapFrame) snapFrame = requestAnimationFrame(snapToDevicePixels);
+  // Visible track height: stops above the floating glass dock that overlaps the page.
+  const visibleHeight = (rect: DOMRect) => {
+    const bar = document.querySelector('[data-lw="player-bar"]');
+    const br = bar?.getBoundingClientRect();
+    const bottom = br && br.top < rect.bottom && br.bottom > rect.top && br.left < rect.right && br.right > rect.left
+      ? Math.min(rect.top + node.clientHeight, br.top)
+      : rect.top + node.clientHeight;
+    return Math.max(0, bottom - rect.top);
   };
 
   const updateThumb = () => {
@@ -338,7 +310,7 @@ export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
     }
     thumb.style.display = 'block';
     const pad = 4;
-    const trackH = Math.max(1, ch - pad * 2);
+    const trackH = Math.max(1, visibleHeight(rect) - pad * 2);
     const thumbH = Math.max(40, Math.round((ch / sh) * trackH));
     const maxScroll = Math.max(1, sh - ch);
     const ratio = Math.min(1, Math.max(0, node.scrollTop / maxScroll));
@@ -386,7 +358,7 @@ export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
     if (!thumbDragging || !thumb) return;
     const ch = node.clientHeight;
     const sh = node.scrollHeight;
-    const trackH = Math.max(1, ch - 8);
+    const trackH = Math.max(1, visibleHeight(node.getBoundingClientRect()) - 8);
     const thumbH = Math.max(40, Math.round((ch / sh) * trackH));
     const travel = Math.max(1, trackH - thumbH);
     const maxScroll = Math.max(1, sh - ch);
@@ -417,12 +389,6 @@ export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
     resizeObs.observe(node);
     mutationObs = new MutationObserver(updateThumb);
     mutationObs.observe(node, { attributes: true, attributeFilter: ['class'] });
-
-    // The pane moves when anything above or beside it resizes, so watch the parent too.
-    snapObs = new ResizeObserver(scheduleSnap);
-    snapObs.observe(node);
-    if (node.parentElement) snapObs.observe(node.parentElement);
-    window.addEventListener('resize', scheduleSnap);
   }
 
   return {
@@ -455,9 +421,6 @@ export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
       window.removeEventListener('pointerup', onThumbUp);
       resizeObs?.disconnect();
       mutationObs?.disconnect();
-      snapObs?.disconnect();
-      cancelAnimationFrame(snapFrame);
-      window.removeEventListener('resize', scheduleSnap);
       thumb?.remove();
       thumb = null;
     },

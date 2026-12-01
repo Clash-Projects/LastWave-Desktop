@@ -194,6 +194,7 @@ pub fn prefs_get_all_settings(state: State<'_, AppState>) -> Value {
     m.insert("recommendationSource".into(), Value::String(p.recommendation_source()));
     m.insert("syncYtLibrary".into(), Value::Bool(p.sync_yt_library()));
     m.insert("syncYtHistory".into(), Value::Bool(p.get_bool("lw_sync_yt_history").unwrap_or(true)));
+    m.insert("ignoredUpdateVersion".into(), Value::String(p.ignored_update_version()));
     m.insert("hazeMaterial".into(), Value::String(p.haze_material()));
     m.insert("hazeIntensity".into(), Value::String(p.haze_intensity()));
     m.insert("ambientStyle".into(), Value::String(p.ambient_style()));

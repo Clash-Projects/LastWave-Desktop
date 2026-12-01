@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 
 const source = stripTypeScriptTypes(readFileSync(new URL('./smoothScroll.ts', import.meta.url), 'utf8'))
-  .replace(/export function /g, 'function ');
+  .replace('export function waveSmoothScroll', 'function waveSmoothScroll');
 
 function scroller(options = {}, dpr = 1) {
   const frames = new Map();
@@ -106,14 +106,4 @@ test('destroy cancels pending animation frames', () => {
   scroll.wheel(120);
   scroll.action.destroy();
   assert.equal(scroll.frames.size, 0);
-});
-
-test('devicePixelNudge lands panes on whole device pixels', () => {
-  const nudge = runInNewContext(source + '\ndevicePixelNudge', {});
-  const on = (pos, dpr) => Math.abs((pos + nudge(pos, dpr)) * dpr - Math.round((pos + nudge(pos, dpr)) * dpr)) < 1e-6;
-  assert.equal(nudge(102, 1.5), 0); // 153 device px: already whole
-  assert.ok(on(102.333333, 1.5)); // 153.5 → 154
-  assert.ok(nudge(102.333333, 1.5) < 1 / 1.5); // never more than one device pixel
-  assert.ok(on(281.4, 1.25));
-  assert.equal(nudge(57, 1), 0);
 });

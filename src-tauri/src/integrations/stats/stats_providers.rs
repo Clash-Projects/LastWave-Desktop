@@ -289,7 +289,21 @@ pub async fn compute_listening_stats(
                 .unwrap_or_default(),
             None => String::new(),
         };
-        let art = if art.is_empty() { db.latest_play_artwork(&name, &artist, true) } else { art };
+        let mut art = if art.is_empty() { db.latest_play_artwork(&name, &artist, true) } else { art };
+        // Older plays stored no artwork: borrow the cached cover of any track played from this album.
+        if art.is_empty() {
+            for (title, track_artist) in db.album_play_tracks(&name, &artist) {
+                let found = match official {
+                    Some(off) => off.peek_track(&title, &track_artist).await.map(|r| r.artwork_url).unwrap_or_default(),
+                    None => String::new(),
+                };
+                let found = if found.is_empty() { db.latest_play_artwork(&title, &track_artist, false) } else { found };
+                if !found.is_empty() {
+                    art = found;
+                    break;
+                }
+            }
+        }
         merged_top_albums.push(StatAlbum {
             name,
             artist,
