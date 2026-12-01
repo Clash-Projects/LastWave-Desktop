@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { localArtworkUrl } from '$src/lib/artworkUrl';
   import { dismissDialogOnBackdrop } from '$src/app/accessibility';
   import { featuresStore } from '$src/state/features.svelte';
   import { playerStore } from '$src/state/player.svelte';
@@ -181,7 +182,7 @@
         };
       }
     };
-    img.src = track.artworkUrl;
+    img.src = localArtworkUrl(track.artworkUrl);
     return () => {
       cancelled = true;
     };

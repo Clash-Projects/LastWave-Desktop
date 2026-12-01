@@ -148,7 +148,6 @@ impl<'a> LocalMusicLibrary<'a> {
                 } else {
                     &tags.artist
                 });
-                let art = self.cover_file(&path_str, tags.cover_bytes.as_deref());
                 let clean_album = well_formed_utf16(&tags.album);
                 let album = if clean_album.is_empty() {
                     String::new()
@@ -167,12 +166,22 @@ impl<'a> LocalMusicLibrary<'a> {
 
                 // The hand-rolled tag reader has no stream info; lofty reads the real length so the
                 // library stops showing 0:00 and the player knows the duration before it opens.
-                let duration_seconds = lofty::read_from_path(path)
+                let probed = lofty::read_from_path(path).ok();
+                let duration_seconds = probed
+                    .as_ref()
                     .map(|f| {
                         use lofty::prelude::AudioFile;
                         f.properties().duration().as_secs() as i64
                     })
                     .unwrap_or(0);
+                // Covers the hand-rolled reader misses (FLAC/M4A/Ogg pictures, ID3v2.2) come from lofty.
+                let cover = tags.cover_bytes.clone().or_else(|| {
+                    use lofty::prelude::TaggedFileExt;
+                    probed.as_ref().and_then(|f| {
+                        f.tags().iter().find_map(|t| t.pictures().first().map(|p| p.data().to_vec()))
+                    })
+                });
+                let art = self.cover_file(&path_str, cover.as_deref());
 
                 tracks.push(ScannedLocalTrack {
                     name: title,

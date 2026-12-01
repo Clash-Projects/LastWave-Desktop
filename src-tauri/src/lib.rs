@@ -373,7 +373,26 @@ pub fn run() {
 
     let wake_port_path = instance_port_path(&support_dir);
 
+    let local_art_dir = support_dir.join("local_art");
     let app = tauri::Builder::default()
+        // Covers pulled out of local files live in local_art/; the webview can't load raw paths.
+        .register_uri_scheme_protocol("lwart", move |_ctx, request| {
+            let name = request.uri().path().trim_start_matches('/');
+            let valid = !name.is_empty()
+                && name.len() < 80
+                && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '.')
+                && (name.ends_with(".jpg") || name.ends_with(".png"));
+            let body = if valid { std::fs::read(local_art_dir.join(name)).ok() } else { None };
+            let builder = tauri::http::Response::builder().header("Access-Control-Allow-Origin", "*");
+            match body {
+                Some(bytes) => builder
+                    .header("Content-Type", if name.ends_with(".png") { "image/png" } else { "image/jpeg" })
+                    .header("Cache-Control", "max-age=31536000")
+                    .body(bytes),
+                None => builder.status(404).body(Vec::new()),
+            }
+            .unwrap_or_default()
+        })
         .manage(app_state)
         .setup(move |app| {
             DiagnosticsLog::info("tauri setup start");

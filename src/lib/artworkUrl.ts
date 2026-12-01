@@ -11,7 +11,7 @@ function bucketPx(target: number): number {
  * resolution bucket appropriate for `displaySize` CSS pixels.
  */
 export function sizedArtworkUrl(raw: string, displaySize?: number): string {
-  const url = raw.trim();
+  const url = localArtworkUrl(raw.trim());
   if (!url) return '';
   const px = bucketPx((displaySize ?? 160) * 2);
   if (url.includes('mzstatic.com') || url.includes('apple.com')) {
@@ -35,4 +35,15 @@ export function sizedArtworkUrl(raw: string, displaySize?: number): string {
     return url.replace('hqdefault', 'mqdefault');
   }
   return url;
+}
+
+/**
+ * Covers extracted from local files are stored as `<app data>/local_art/<hash>.jpg` paths, which
+ * the webview can't load; serve them through the app's `lwart` protocol instead.
+ */
+export function localArtworkUrl(url: string): string {
+  const m = /[\\/]local_art[\\/]([0-9a-f]+\.(?:jpg|png))$/i.exec(url);
+  if (!m) return url;
+  const windows = typeof navigator !== 'undefined' && /Windows/.test(navigator.userAgent);
+  return windows ? `http://lwart.localhost/${m[1]}` : `lwart://localhost/${m[1]}`;
 }

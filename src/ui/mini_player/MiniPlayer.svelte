@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { localArtworkUrl } from '$src/lib/artworkUrl';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { windowState } from '$src/app/window.svelte';
   import { isTauriRuntime } from '$src/lib/ipc';
@@ -135,7 +136,7 @@
   {:else if style === 'card'}
     <div class="relative h-full w-full" data-tauri-drag-region>
       {#key track.artworkUrl}
-        <img src={track.artworkUrl} alt={track.title} class="absolute inset-0 h-full w-full object-cover" draggable="false" in:waveSlide={{}} />
+        <img src={localArtworkUrl(track.artworkUrl)} alt={track.title} class="absolute inset-0 h-full w-full object-cover" draggable="false" in:waveSlide={{}} />
       {/key}
       <div
         class="mini-card-shade pointer-events-none absolute inset-0"
@@ -178,7 +179,7 @@
       {#if track.artworkUrl}
         {#key track.artworkUrl}
           <div class="pointer-events-none absolute inset-0" aria-hidden="true" in:waveSlide={{}}>
-            <img src={track.artworkUrl} alt="" class="h-full w-full scale-125 object-cover blur-2xl" draggable="false" />
+            <img src={localArtworkUrl(track.artworkUrl)} alt="" class="h-full w-full scale-125 object-cover blur-2xl" draggable="false" />
           </div>
         {/key}
       {/if}
