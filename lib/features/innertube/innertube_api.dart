@@ -6552,7 +6552,7 @@ class InnerTubeMusicApi {
       title: title,
       artist: artist,
       album: album,
-      artworkUrl: _rendererArtwork(r),
+      artworkUrl: _videoFrameArtwork(r, videoId, _rendererArtwork(r)),
       durationSeconds: _durationFromRenderer(r),
       albumBrowseId: albumBrowseId,
     );
@@ -6917,6 +6917,21 @@ class InnerTubeMusicApi {
         _collectObjects(child, key, out);
       }
     }
+  }
+
+  /// Music videos (OMV/UGC) come with a server-cropped square thumbnail
+  /// that cuts the sides off; use the full 16:9 frame instead, which
+  /// [WaveArtwork] squeezes into the 1:1 tile. Songs (ATV) keep their art.
+  String _videoFrameArtwork(
+    Map<String, dynamic> r,
+    String videoId,
+    String artwork,
+  ) {
+    final type = _findString(r, 'musicVideoType') ?? '';
+    if (type.endsWith('_OMV') || type.endsWith('_UGC')) {
+      return 'https://i.ytimg.com/vi/$videoId/hq720.jpg';
+    }
+    return artwork;
   }
 
   String? _findString(Object? element, String key) {
