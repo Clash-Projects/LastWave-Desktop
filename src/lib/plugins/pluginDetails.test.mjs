@@ -20,7 +20,7 @@ function compile(source, filename, bindings, result) {
 
 const managerSource = stripTypeScriptTypes(
   readFileSync(new URL('./pluginManager.svelte.ts', import.meta.url), 'utf8')
-).replace(/^import[\s\S]*?from ['"][^'"]+['"];?\n/gm, '');
+).replace(/^import[\s\S]*?from ['"][^'"]+['"];?\r?\n/gm, '');
 
 function createManager() {
   return compile(managerSource, 'pluginManager.svelte.js', {
