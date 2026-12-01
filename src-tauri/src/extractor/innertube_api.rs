@@ -1278,7 +1278,7 @@ impl InnerTubeMusicApi {
                     }
                     if stale_cfg {
                         let me = Arc::clone(self);
-                        tokio::spawn(async move {
+                        tauri::async_runtime::spawn(async move {
                             me.fetch_web_config().await;
                         });
                     }
