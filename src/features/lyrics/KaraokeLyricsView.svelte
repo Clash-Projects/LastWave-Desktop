@@ -408,7 +408,7 @@
       case 'hyper_warp':
         return '260ms';
       case 'chaos_vortex':
-        return '320ms';
+        return '420ms';
       case 'kinetic_pop':
       case 'elastic_tilt':
         return '340ms';
@@ -417,15 +417,21 @@
     }
   });
 
+  // Flutter curves: easeOutBack for the punchy styles (hyper_warp included), elasticOut for chaos,
+  // easeOutExpo for glitch, easeOutCubic otherwise.
   let lineTransitionCurve = $derived.by(() => {
     switch (animStyle) {
       case 'kinetic_pop':
       case 'elastic_tilt':
+      case 'hyper_warp':
         return 'cubic-bezier(0.34, 1.56, 0.64, 1)';
+      case 'chaos_vortex':
+        // Flutter Curves.elasticOut (period 0.4), sampled.
+        return 'linear(0, 0.406, 0.855, 1.161, 1.273, 1.234, 1.125, 1.017, 0.95, 0.931, 0.946, 0.975, 1, 1.014, 1.017, 1.012, 1.005, 0.999, 0.996, 0.996, 0.997, 0.999, 1, 1.001, 1)';
       case 'glitch_snap':
         return 'cubic-bezier(0.16, 1, 0.3, 1)';
       default:
-        return 'cubic-bezier(0.22, 1, 0.36, 1)';
+        return 'cubic-bezier(0.33, 1, 0.68, 1)';
     }
   });
 
