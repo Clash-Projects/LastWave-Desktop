@@ -542,6 +542,15 @@ pub async fn yt_like_video(
 }
 
 #[tauri::command]
+pub async fn yt_set_artist_subscribed(
+    state: State<'_, AppState>,
+    channel_id: String,
+    subscribed: bool,
+) -> Result<bool, String> {
+    Ok(state.tube.set_channel_subscribed(&channel_id, subscribed).await)
+}
+
+#[tauri::command]
 pub async fn yt_remove_video_like(
     state: State<'_, AppState>,
     video_id: String,

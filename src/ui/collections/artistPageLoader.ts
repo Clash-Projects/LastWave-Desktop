@@ -13,6 +13,9 @@ export interface ArtistPageResponse {
   bannerUrl?: string;
   songs?: ArtistSong[];
   shelves?: ArtistReleaseShelf[];
+  /** Channel behind Follow (YouTube subscribe), and whether the account already follows it. */
+  channelId?: string;
+  subscribed?: boolean;
 }
 
 type ArtistPageUpdate =

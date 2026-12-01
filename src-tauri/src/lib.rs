@@ -853,6 +853,7 @@ pub fn run() {
             commands::extractor::yt_switch_identity,
             commands::extractor::yt_fetch_liked_songs,
             commands::extractor::yt_like_video,
+            commands::extractor::yt_set_artist_subscribed,
             commands::extractor::yt_remove_video_like,
             commands::extractor::yt_fetch_history,
             commands::extractor::yt_fetch_account_playlists,

@@ -310,6 +310,11 @@ pub struct YtArtistPage {
     pub songs: Vec<YouTubeMusicTrack>,
     #[serde(default)]
     pub shelves: Vec<YtHomeShelf>,
+    /// Channel behind the Subscribe button (Follow), and whether the signed-in account follows it.
+    #[serde(default)]
+    pub channel_id: String,
+    #[serde(default)]
+    pub subscribed: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -2495,6 +2500,26 @@ impl InnerTubeMusicApi {
         )
     }
 
+    /// Follow / unfollow an artist: subscribe the signed-in account to the artist's channel
+    /// (YouTube Music's Subscribe button, `subscription/subscribe|unsubscribe`).
+    pub async fn set_channel_subscribed(&self, channel_id: &str, subscribed: bool) -> bool {
+        let clean = channel_id.trim();
+        if clean.is_empty() || !self.connection().connected {
+            return false;
+        }
+        self.ensure_config().await;
+        let (api_key, client_ver, visitor) = self.current_web_config();
+        let endpoint = if subscribed { "subscription/subscribe" } else { "subscription/unsubscribe" };
+        let url = format!("{MUSIC_API}/{endpoint}?key={api_key}&prettyPrint=false");
+        let body = json!({
+            "context": self.web_context(&client_ver, visitor.as_deref()),
+            "channelIds": [clean],
+        });
+        self.post_json(&url, &body, "WEB_REMIX", &client_ver, WEB_USER_AGENT, true, None, None, None, 2, None, None)
+            .await
+            .is_ok()
+    }
+
     pub async fn fetch_yt_history(&self, limit: usize) -> Vec<YouTubeMusicTrack> {
         if !self.connection().connected {
             return Vec::new();
@@ -3329,11 +3354,23 @@ impl InnerTubeMusicApi {
             .and_then(original_thumbnail_url)
             .map(|url| if url.starts_with("//") { format!("https:{url}") } else { url.to_owned() })
             .unwrap_or_default();
+        let subscribe = header
+            .and_then(|header| header.get("subscriptionButton"))
+            .and_then(|b| b.get("subscribeButtonRenderer"));
         let mut page = YtArtistPage {
             name,
             description,
             monthly_listeners,
             banner_url,
+            channel_id: subscribe
+                .and_then(|s| s.get("channelId"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            subscribed: subscribe
+                .and_then(|s| s.get("subscribed"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
             ..Default::default()
         };
         let mut continuations = Vec::new();
