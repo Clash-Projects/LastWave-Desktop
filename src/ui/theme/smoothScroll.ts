@@ -13,6 +13,17 @@ interface ScrollOptions {
   snap?: (projected: number, direction?: -1 | 0 | 1) => number;
 }
 
+/**
+ * CSS px to add to `pos` so it lands on a whole device pixel. At 150% scaling a pane at
+ * 102.333px sits on 153.5 device px; WebView2's compositor rounds that half pixel up on some
+ * frames and down on others, so the whole pane jitters ~2px while nothing in layout moves.
+ */
+export function devicePixelNudge(pos: number, dpr: number): number {
+  const device = pos * dpr;
+  const frac = device - Math.floor(device);
+  return frac < 0.01 || frac > 0.99 ? 0 : (1 - frac) / dpr;
+}
+
 export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
   let axis = opts.axis ?? 'y';
   let allowDrag = opts.drag ?? axis === 'x';
@@ -284,6 +295,22 @@ export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
   let thumbDragStartScroll = 0;
   let resizeObs: ResizeObserver | null = null;
   let mutationObs: MutationObserver | null = null;
+  let snapObs: ResizeObserver | null = null;
+
+  // Keep the pane's top-left corner on whole device pixels (see devicePixelNudge).
+  const snapToDevicePixels = () => {
+    node.style.marginTop = '';
+    node.style.marginLeft = '';
+    const rect = node.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const dpr = window.devicePixelRatio || 1;
+    const zoom = node.offsetWidth > 0 ? rect.width / node.offsetWidth : 1;
+    const style = getComputedStyle(node);
+    const top = devicePixelNudge(rect.top, dpr);
+    const left = devicePixelNudge(rect.left, dpr);
+    if (top) node.style.marginTop = `${parseFloat(style.marginTop) + top / zoom}px`;
+    if (left) node.style.marginLeft = `${parseFloat(style.marginLeft) + left / zoom}px`;
+  };
 
   const updateThumb = () => {
     if (!thumb) return;
@@ -379,6 +406,12 @@ export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
     resizeObs.observe(node);
     mutationObs = new MutationObserver(updateThumb);
     mutationObs.observe(node, { attributes: true, attributeFilter: ['class'] });
+
+    // The pane moves when anything above or beside it resizes, so watch the parent too.
+    snapObs = new ResizeObserver(snapToDevicePixels);
+    snapObs.observe(node);
+    if (node.parentElement) snapObs.observe(node.parentElement);
+    window.addEventListener('resize', snapToDevicePixels);
   }
 
   return {
@@ -411,6 +444,8 @@ export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
       window.removeEventListener('pointerup', onThumbUp);
       resizeObs?.disconnect();
       mutationObs?.disconnect();
+      snapObs?.disconnect();
+      window.removeEventListener('resize', snapToDevicePixels);
       thumb?.remove();
       thumb = null;
     },
