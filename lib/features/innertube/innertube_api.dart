@@ -4361,7 +4361,11 @@ class InnerTubeMusicApi {
       videoId: videoId,
       title: title,
       artist: artist,
-      artworkUrl: _extractThumbnailsUrl(r) ?? '',
+      artworkUrl: _videoFrameArtwork(
+        r,
+        videoId,
+        _extractThumbnailsUrl(r) ?? '',
+      ),
     );
   }
 
