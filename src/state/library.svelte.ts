@@ -561,6 +561,62 @@ class LibraryStore {
     return true;
   }
 
+  async addTracksToPlaylist(playlistId: string, tracks: Track[]): Promise<number | null> {
+    const playlist = this.playlists.find((item) => item.id === playlistId);
+    if (!playlist) return null;
+    if (tracks.length === 0) return 0;
+
+    const seen = new Set<string>();
+    for (const id of playlist.trackIds) {
+      const existing = this.trackById(id);
+      seen.add(existing ? storedTrackKey(existing) : id);
+    }
+
+    const prepared: Track[] = [];
+    for (const raw of tracks) {
+      const normalized = this.trackWithMetadata(raw);
+      const key = storedTrackKey(normalized);
+      if (seen.has(key) || playlist.trackIds.includes(normalized.id)) continue;
+      seen.add(key);
+      prepared.push(normalized);
+    }
+
+    if (prepared.length === 0) return 0;
+
+    if (isTauriRuntime()) {
+      const id = Number(playlistId.replace(/^pl-/, ''));
+      if (!Number.isSafeInteger(id)) return null;
+      try {
+        await ipcInvoke('library_playlists_apply_batch', {
+          id,
+          add: prepared.map(toBackendStoredTrack),
+          removeKeys: [],
+        });
+      } catch {
+        return null;
+      }
+    }
+
+    const missing = prepared.filter((track) => !this.trackById(track.id));
+    if (missing.length > 0) this.upsertTracks(missing);
+
+    const updated = this.playlists.find((item) => item.id === playlistId);
+    if (!updated) return null;
+    const nextIds = new Set(updated.trackIds);
+    const addedIds: string[] = [];
+    for (const track of prepared) {
+      if (!nextIds.has(track.id)) {
+        nextIds.add(track.id);
+        addedIds.push(track.id);
+      }
+    }
+    if (addedIds.length > 0) {
+      updated.trackIds = [...updated.trackIds, ...addedIds];
+      updated.updatedAt = 'Just now';
+    }
+    return prepared.length;
+  }
+
   removeTrackFromPlaylist(playlistId: string, trackId: string, trackHint?: Track) {
     const pl = this.playlists.find((p) => p.id === playlistId);
     if (!pl) return;

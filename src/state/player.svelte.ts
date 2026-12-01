@@ -472,6 +472,18 @@ class PlayerStore {
     this.emit('queueUpdate', this.queue);
   }
 
+  restoreClearedUpcoming(tracks: Track[], expectedCurrentId?: string): boolean {
+    if (tracks.length === 0) return false;
+    if (expectedCurrentId !== undefined && this.currentTrack?.id !== expectedCurrentId) {
+      return false;
+    }
+    const keepCount = this.queue.length > 0 ? this.currentIndex + 1 : 0;
+    this.queue = [...this.queue.slice(0, keepCount), ...tracks];
+    void ipcInvoke('player_add_to_queue_all', { tracks: tracks.map(toPlayableTrack) });
+    this.emit('queueUpdate', this.queue);
+    return true;
+  }
+
   cycleSpeed() {
     const steps = [0.75, 1.0, 1.25, 1.5, 2.0];
     const idx = steps.findIndex((s) => Math.abs(s - this.speed) < 0.05);
