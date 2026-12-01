@@ -32,7 +32,8 @@ export interface AuraTextures {
 export type AuraMode = 'apple' | 'tonal' | 'light';
 
 const SIZE = 512;
-const PAD = 128; // 2σ of margin, cropped away, so the blur never fades to transparent at the edges
+const BLUR = 96; // heavier than Flutter's 64 so no cover detail survives the upscale
+const PAD = BLUR * 2; // 2σ of margin, cropped away, so the blur never fades to transparent at the edges
 
 function makeCanvas(w: number, h = w): HTMLCanvasElement {
   const c = document.createElement('canvas');
@@ -53,7 +54,7 @@ function withSaturation(src: HTMLCanvasElement, saturation: number): HTMLCanvasE
 export function bakeAuraTextures(img: CanvasImageSource): AuraTextures {
   const big = makeCanvas(SIZE + PAD * 2);
   const bctx = big.getContext('2d')!;
-  bctx.filter = 'saturate(1.5) blur(64px)';
+  bctx.filter = `saturate(1.5) blur(${BLUR}px)`;
   bctx.drawImage(img, 0, 0, big.width, big.height);
 
   const base = makeCanvas(SIZE);
@@ -169,6 +170,9 @@ export function paintAura(
 ) {
   const maxDim = Math.max(w, h);
   ctx.clearRect(0, 0, w, h);
+  // The 512px textures are drawn ~6× up; default (low) smoothing leaves faint grid edges.
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
 
   if (mode === 'light') {
     // _AmbientMeshPainter: fixed orbs, then a scrim toward the theme background.
