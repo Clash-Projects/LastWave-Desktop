@@ -147,6 +147,11 @@
           });
         }
         void libraryStore.loadLocalStorage();
+        if (conn?.connected) {
+          void libraryStore.loadYtLikedSongs();
+        } else {
+          libraryStore.clearYtLikedSongs();
+        }
         void libraryStore.loadHomeFeed(Boolean(conn?.connected));
       });
       void ipcInvoke<boolean>('spotify_connected').then((ok) => {
@@ -157,11 +162,19 @@
         applyYtConnection(conn);
         void libraryStore.loadHomeFeed(Boolean(conn?.connected));
         void libraryStore.loadLocalStorage();
+        if (conn?.connected) {
+          void libraryStore.loadYtLikedSongs(true);
+        } else {
+          libraryStore.clearYtLikedSongs();
+        }
       }).then((fn) => {
         unlistenYt = fn ?? undefined;
       });
       void ipcListen<boolean>('yt-library-synced', () => {
         void libraryStore.loadLocalStorage();
+        if (settingsStore.ytConnected) {
+          void libraryStore.loadYtLikedSongs();
+        }
       }).then((fn) => {
         unlistenSync = fn ?? undefined;
       });

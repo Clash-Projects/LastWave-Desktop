@@ -497,18 +497,9 @@ impl YtLibrarySync {
         }
 
         let mut account = state.accounts.remove(&key).unwrap_or_default();
-        let more_likes = self
-            .sync_liked(&mut account, force_flag || local_dirty)
-            .await;
-        if Self::account_key(&self.tube.connection()) != key {
-            if let Ok(mut g) = self.rt.lock() {
-                g.running = false;
-                g.force_full = true;
-                g.rerun = true;
-            }
-            self.publish(false, "");
-            return true;
-        }
+        // Local Liked Songs stays independent of YouTube Music sync; YT Liked Songs
+        // is synced separately when YT is connected.
+        let more_likes = false;
         let playlists_changed = self
             .sync_playlists(&state, &mut account, &key, force_flag || local_dirty)
             .await;
@@ -560,6 +551,7 @@ impl YtLibrarySync {
         rerun
     }
 
+    #[allow(dead_code)]
     async fn sync_liked(&self, account: &mut AccountSyncState, force: bool) -> bool {
         let now = (self.now_ms)();
         let (due, last_head) = self
@@ -1200,27 +1192,6 @@ impl YtLibrarySync {
         if last == key {
             return false;
         }
-        let prev_liked_base = state
-            .accounts
-            .get(&last)
-            .map(|p| p.liked_base.clone())
-            .unwrap_or_default();
-        let liked = self.repo.ensure_liked_songs();
-        let strip: HashSet<String> = liked
-            .tracks
-            .iter()
-            .filter(|t| {
-                base_entries(t).iter().any(|e| prev_liked_base.contains(e))
-                    || (!t.video_id.is_empty() && t.playback_url.is_empty())
-            })
-            .map(StoredTrack::key)
-            .collect();
-        let stripped = !strip.is_empty();
-        if stripped {
-            self.set_applying_local(true);
-            self.repo.apply_batch(liked.id, &[], &strip);
-            self.set_applying_local(false);
-        }
         if let Some(previous) = state.accounts.get_mut(&last) {
             previous.liked_base.clear();
             previous.liked_seeded = false;
@@ -1233,7 +1204,7 @@ impl YtLibrarySync {
             g.liked_head.clear();
             g.last_liked_full_ms = None;
         }
-        stripped
+        false
     }
 
     fn load_state(&self) -> SyncState {
@@ -1347,7 +1318,7 @@ mod tests {
     }
 
     #[test]
-    fn account_switch_strips_previous_youtube_likes_and_keeps_local_files() {
+    fn account_switch_preserves_independent_local_liked_songs() {
         let dir = std::env::temp_dir().join(format!(
             "firebird_sync_switch_test_{}",
             Utc::now().timestamp_nanos_opt().unwrap_or(0)
@@ -1381,10 +1352,9 @@ mod tests {
         };
 
         let stripped = sync.handle_account_switch(&mut state, "user@example.com|108456789012345678901");
-        assert!(stripped);
+        assert!(!stripped);
         let updated = repo.ensure_liked_songs();
-        assert_eq!(updated.tracks.len(), 1);
-        assert_eq!(updated.tracks[0].name, "Local File");
+        assert_eq!(updated.tracks.len(), 2);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -17,14 +17,16 @@ const compiledLibrary = compileModule(librarySource, {
   .replace(/^import .* from ['"]svelte\/internal\/client['"];?$/m, '')
   .replace(/\bexport /g, '');
 
-function createHarness({ desktop = true, onInvoke } = {}) {
+function createHarness({ desktop = true, ytConnected = true, onInvoke } = {}) {
   const calls = [];
+  const settingsStore = { ytConnected };
   const bindings = {
     isTauriRuntime: () => desktop,
     ipcInvoke: async (command, args) => {
       calls.push({ command, args });
       return onInvoke ? onInvoke(command, args) : null;
     },
+    settingsStore,
     mergeTrackMetadata: (track, known) => (known ? { ...known, ...track } : track),
     prefetchTrackMetadata: () => {},
     trackMetadataCache: new Map(),
@@ -34,7 +36,7 @@ function createHarness({ desktop = true, onInvoke } = {}) {
     ...Object.keys(bindings),
     `${compiledLibrary}\nreturn { libraryStore, storedTrackKey, toBackendStoredTrack };`,
   )(runtime, ...Object.values(bindings));
-  return { ...exports, calls };
+  return { ...exports, calls, settingsStore };
 }
 
 function makeTrack(overrides = {}) {
@@ -299,4 +301,39 @@ test('isLiked matches tracks with a different videoId via storedTrackKey and tog
     calls.filter((c) => c.command === 'yt_remove_video_like').map((c) => c.args.videoId).sort(),
     ['vid-album', 'vid-history'],
   );
+});
+
+test('local liked songs works independently when YouTube Music is disconnected', async () => {
+  const ytTrack = makeTrack({
+    id: 'vid-independent',
+    videoId: 'vid-independent',
+    title: 'Offline Track',
+    artist: 'Local Artist',
+  });
+  const { libraryStore, calls } = createHarness({
+    ytConnected: false,
+    onInvoke: async (cmd) => (cmd === 'library_playlists_toggle_liked' ? true : null),
+  });
+  libraryStore.playlists = [
+    {
+      id: 'pl-liked',
+      name: 'Liked Songs',
+      description: '',
+      artworkUrl: '',
+      accentColor: '#7ca7db',
+      trackIds: [],
+      source: 'local',
+      owner: 'You',
+      updatedAt: '',
+      pinned: true,
+    },
+  ];
+
+  libraryStore.toggleLike(ytTrack.id, ytTrack);
+  await new Promise((r) => setTimeout(r, 10));
+
+  assert.equal(libraryStore.isLiked(ytTrack.id), true);
+  assert.deepEqual(libraryStore.likedIds, [ytTrack.id]);
+  assert.deepEqual(libraryStore.ytLikedIds, []);
+  assert.equal(calls.some((c) => c.command.startsWith('yt_')), false);
 });

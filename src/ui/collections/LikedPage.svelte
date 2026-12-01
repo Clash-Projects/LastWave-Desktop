@@ -1,6 +1,7 @@
 <script lang="ts">
   import { playTrackNow } from '$src/app/trackActions';
   import { libraryStore } from '$src/state/library.svelte';
+  import { settingsStore } from '$src/state/settings.svelte';
   import Buttons from '$src/ui/components/Buttons.svelte';
   import DesktopTable from '$src/ui/components/DesktopTable.svelte';
   import HeroHeader from '$src/ui/components/HeroHeader.svelte';
@@ -8,8 +9,15 @@
   import States from '$src/ui/components/States.svelte';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
 
+  interface Props {
+    source?: 'local' | 'youtube';
+  }
+
+  let { source = 'local' }: Props = $props();
   let filter = $state('');
-  let allTracks = $derived(libraryStore.tracksByIds(libraryStore.likedIds));
+  let isYoutube = $derived(source === 'youtube');
+  let targetIds = $derived(isYoutube ? libraryStore.ytLikedIds : libraryStore.likedIds);
+  let allTracks = $derived(libraryStore.tracksByIds(targetIds));
   let tracks = $derived.by(() => {
     const q = filter.trim().toLowerCase();
     if (!q) return allTracks;
@@ -20,7 +28,17 @@
         t.album.toLowerCase().includes(q)
     );
   });
-  let likedArt = $derived(libraryStore.playlists.find((p) => p.id === 'pl-liked')?.artworkUrl ?? '');
+  let localLikedPlaylist = $derived(libraryStore.playlists.find((p) => p.id === 'pl-liked'));
+  let fallbackTrack = $derived(
+    allTracks.find((t) => Boolean(libraryStore.trackWithMetadata(t).artworkUrl)) ?? allTracks[0] ?? null,
+  );
+  let likedArt = $derived.by(() => {
+    if (!isYoutube && localLikedPlaylist) {
+      const url = libraryStore.playlistCoverUrl(localLikedPlaylist);
+      if (url) return url;
+    }
+    return fallbackTrack ? libraryStore.trackWithMetadata(fallbackTrack).artworkUrl : '';
+  });
 
   function shuffleLiked() {
     if (tracks.length === 0) return;
@@ -31,11 +49,19 @@
 
 <div class="space-y-5 px-8 py-8 pb-10">
   <HeroHeader
-    overline="Collection"
+    overline={isYoutube ? 'YouTube Music' : 'Local Collection'}
     title="Liked Songs"
-    subtitle="Deduplicated across local library and YouTube Music"
-    meta="{allTracks.length} tracks"
+    subtitle={isYoutube
+      ? (settingsStore.ytConnected
+          ? 'Synced with your YouTube Music account'
+          : 'Connect YouTube Music in Settings to sync')
+      : 'Saved locally on this device'}
+    meta="{allTracks.length} {allTracks.length === 1 ? 'track' : 'tracks'}"
     artworkUrl={likedArt}
+    fallbackKind={likedArt ? 'album' : 'track'}
+    fallbackLabel={likedArt ? 'Liked Songs' : fallbackTrack?.title}
+    fallbackArtist={likedArt ? '' : fallbackTrack?.artist}
+    fallbackAlbum={likedArt ? '' : fallbackTrack?.album}
   >
     {#snippet actions()}
       <Buttons variant="primary" disabled={tracks.length === 0} onclick={() => tracks[0] && playTrackNow(tracks[0], tracks)}>
@@ -44,6 +70,16 @@
       <Buttons variant="secondary" disabled={tracks.length === 0} onclick={shuffleLiked}>
         <WaveIcon name="shuffle" size={14} /> Shuffle
       </Buttons>
+      {#if isYoutube && settingsStore.ytConnected}
+        <Buttons
+          variant="secondary"
+          disabled={libraryStore.ytLikedLoading}
+          onclick={() => void libraryStore.loadYtLikedSongs(true)}
+        >
+          <WaveIcon name="refresh" size={14} class={libraryStore.ytLikedLoading ? 'animate-spin' : ''} />
+          {libraryStore.ytLikedLoading ? 'Syncing…' : 'Sync'}
+        </Buttons>
+      {/if}
     {/snippet}
   </HeroHeader>
 
@@ -53,10 +89,23 @@
     </div>
     <DesktopTable
       {tracks}
-      removeLabel="Unlike"
-      onRemove={(track) => libraryStore.toggleLike(track.id, track)}
+      removeLabel={isYoutube ? 'Unlike on YouTube Music' : 'Remove from local Liked Songs'}
+      onRemove={(track) =>
+        isYoutube
+          ? libraryStore.unlikeYtOnly(track.id, track)
+          : libraryStore.unlikeLocalOnly(track.id, track)}
     />
+  {:else if isYoutube && libraryStore.ytLikedLoading}
+    <States icon="heart" title="Syncing YouTube Music likes…" description="Fetching your liked songs from YouTube Music." />
   {:else}
-    <States icon="heart" title="No liked songs yet" description="Tap the heart icon on any track to save it here." />
+    <States
+      icon="heart"
+      title={isYoutube ? 'No YouTube Music liked songs' : 'No local liked songs yet'}
+      description={isYoutube
+        ? (settingsStore.ytConnected
+            ? 'Songs you like on YouTube Music or in LastWave while connected will appear here.'
+            : 'Connect your YouTube Music account in Settings to view and sync YT liked songs.')
+        : 'Tap the heart icon on any track to save it here.'}
+    />
   {/if}
 </div>

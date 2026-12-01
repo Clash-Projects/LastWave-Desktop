@@ -512,6 +512,16 @@ impl PlaylistRepository {
         Ok(dest_str)
     }
 
+    pub fn set_custom_cover_uri(&self, id: i64, uri: &str) {
+        self.db.with_conn(|conn| {
+            let _ = conn.execute(
+                "UPDATE saved_playlists SET custom_cover_uri = ? WHERE id = ?;",
+                params![uri.trim(), id],
+            );
+        });
+        self.refresh();
+    }
+
     /// Idempotent like toggle; returns new liked state.
     pub fn toggle_liked(&self, track: StoredTrack) -> bool {
         let liked = self.ensure_liked_songs();

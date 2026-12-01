@@ -626,6 +626,13 @@
     max-height: 9.5em;
     overflow-y: auto;
     scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  .artist-identity .artist-description.expanded::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
   }
 
   .artist-more {

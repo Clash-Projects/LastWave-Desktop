@@ -123,6 +123,7 @@
     isStale = false;
     void libraryStore.loadHomeFeed(true);
     void libraryStore.loadLocalStorage();
+    void libraryStore.loadYtLikedSongs(true);
     void refreshProfiles();
     void refreshChannels();
     featuresStore.showToast({ title: 'YouTube Music connected', severity: 'success' });
@@ -196,6 +197,7 @@
         isStale = false;
         void libraryStore.loadHomeFeed(true);
         void libraryStore.loadLocalStorage();
+        void libraryStore.loadYtLikedSongs(true);
         void refreshProfiles();
         void refreshChannels();
         featuresStore.showToast({
@@ -225,6 +227,7 @@
       settingsStore.ytAccountName = '';
       settingsStore.ytAccountEmail = '';
       settingsStore.ytAccountAvatar = '';
+      libraryStore.clearYtLikedSongs();
       activePageId = '';
       activePhotoUrl = '';
       channels = [];

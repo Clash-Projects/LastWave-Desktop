@@ -1018,4 +1018,40 @@
   button, input, select {
     transition: background-color var(--lw-motion-fast), border-color var(--lw-motion-fast), color var(--lw-motion-fast);
   }
+
+  *::-webkit-scrollbar {
+    width: 4px;
+    height: 4px;
+  }
+
+  *::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+
+  *::-webkit-scrollbar-track,
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    border-radius: 999px;
+    background: transparent;
+  }
+
+  *:hover::-webkit-scrollbar-thumb {
+    background: var(--lw-scrollbar-thumb);
+  }
+
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: transparent transparent;
+    }
+
+    *:hover {
+      scrollbar-color: var(--lw-scrollbar-thumb) transparent;
+    }
+  }
 }

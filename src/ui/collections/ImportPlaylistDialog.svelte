@@ -458,6 +458,30 @@
     background: var(--lw-surface);
   }
 
+  .preview-list::-webkit-scrollbar {
+    width: 4px;
+    height: 4px;
+  }
+
+  .preview-list::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+
+  .preview-list::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .preview-list::-webkit-scrollbar-thumb {
+    border-radius: 999px;
+    background: transparent;
+  }
+
+  .preview-list:hover::-webkit-scrollbar-thumb {
+    background: var(--lw-scrollbar-thumb);
+  }
+
   .preview-row {
     display: grid;
     grid-template-columns: 24px minmax(0, 1fr) auto;

@@ -41,6 +41,9 @@
     try {
       await ipcInvoke('yt_library_sync_kick');
       await libraryStore.loadLocalStorage();
+      if (settingsStore.ytConnected) {
+        await libraryStore.loadYtLikedSongs(true);
+      }
       featuresStore.showToast({ title: 'YouTube Music sync started', severity: 'info' });
     } finally {
       setTimeout(() => {

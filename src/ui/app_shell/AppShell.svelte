@@ -180,7 +180,9 @@
             {:else if router.path === '/yt-shelf'}
               <YtShelfPage />
             {:else if router.path === '/liked'}
-              <LikedPage />
+              <LikedPage source="local" />
+            {:else if router.path === '/yt-liked'}
+              <LikedPage source="youtube" />
             {:else if router.path === '/albums'}
               <AlbumsPage />
             {:else if router.matches('/album')}

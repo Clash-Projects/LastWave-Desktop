@@ -242,6 +242,15 @@ pub fn library_playlists_set_custom_cover(
 }
 
 #[tauri::command]
+pub fn library_playlists_set_custom_cover_data(
+    state: State<'_, AppState>,
+    id: i64,
+    data_url: String,
+) {
+    state.playlists.set_custom_cover_uri(id, &data_url);
+}
+
+#[tauri::command]
 pub fn library_playlists_delete(state: State<'_, AppState>, id: i64) {
     state.playlists.delete(id);
 }

@@ -61,9 +61,11 @@ export type SearchHistoryEntry = { key: string } & (SearchResult | { kind: 'quer
 
 export interface Playlist {
   id: string;
+  dbId?: number;
   name: string;
   description: string;
   artworkUrl: string;
+  customCoverUrl?: string;
   accentColor: string;
   trackIds: string[];
   source: 'local' | 'youtube' | 'spotify' | 'generated';

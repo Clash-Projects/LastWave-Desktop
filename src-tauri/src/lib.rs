@@ -914,6 +914,7 @@ pub fn run() {
             commands::library::library_playlists_rename,
             commands::library::library_playlists_set_pinned,
             commands::library::library_playlists_set_custom_cover,
+            commands::library::library_playlists_set_custom_cover_data,
             commands::library::library_playlists_delete,
             commands::library::library_playlists_add_track,
             commands::library::library_playlists_remove_track,

@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
   import Artwork from './Artwork.svelte';
 
   interface Props {
@@ -8,7 +9,13 @@
     subtitle?: string;
     meta?: string;
     artworkUrl?: string;
+    fallbackKind?: 'track' | 'album' | 'artist';
+    fallbackLabel?: string;
+    fallbackArtist?: string;
+    fallbackAlbum?: string;
     circleArt?: boolean;
+    onArtworkClick?: () => void;
+    artworkActionLabel?: string;
     actions?: Snippet;
   }
 
@@ -18,26 +25,70 @@
     subtitle,
     meta,
     artworkUrl,
+    fallbackKind,
+    fallbackLabel,
+    fallbackArtist,
+    fallbackAlbum,
     circleArt = false,
+    onArtworkClick,
+    artworkActionLabel = 'Edit cover art',
     actions,
   }: Props = $props();
+
+  let hasDirectArt = $derived(Boolean(artworkUrl));
+  let artKind = $derived(hasDirectArt ? (circleArt ? 'artist' : 'album') : (fallbackKind ?? (circleArt ? 'artist' : 'album')));
+  let artLabel = $derived(hasDirectArt ? title : (fallbackLabel || title));
+  let artArtist = $derived(hasDirectArt ? (circleArt ? title : subtitle ?? '') : (fallbackArtist ?? (circleArt ? title : subtitle ?? '')));
+  let artAlbum = $derived(hasDirectArt ? '' : (fallbackAlbum ?? ''));
 </script>
 
 <header data-lw="hero-header" class="flex flex-col items-start gap-3 pb-5 sm:flex-row sm:items-end sm:gap-5">
   {#if artworkUrl !== undefined}
-    <Artwork
-      src={artworkUrl}
-      label={title}
-      kind={circleArt ? 'artist' : 'album'}
-      artist={circleArt ? title : subtitle ?? ''}
-      preserveAspect={!circleArt}
-      alt={title}
-      size={168}
-      radius={12}
-      circle={circleArt}
-      shadow="artwork"
-      class={!circleArt ? 'max-w-[260px]' : ''}
-    />
+    {#if onArtworkClick}
+      <button
+        type="button"
+        onclick={onArtworkClick}
+        aria-label={artworkActionLabel}
+        class="group relative shrink-0 cursor-pointer rounded-[12px] text-left focus-visible:outline-2"
+      >
+        <Artwork
+          src={artworkUrl}
+          label={artLabel}
+          kind={artKind}
+          artist={artArtist}
+          album={artAlbum}
+          preserveAspect={!circleArt}
+          alt={title}
+          size={168}
+          radius={12}
+          circle={circleArt}
+          shadow="artwork"
+          class={!circleArt ? 'max-w-[260px]' : ''}
+        />
+        <span
+          class="pointer-events-none absolute inset-0 flex items-center justify-center rounded-[12px] bg-black/45 opacity-0 transition-opacity duration-[150ms] group-hover:opacity-100 group-focus-visible:opacity-100"
+        >
+          <span class="inline-flex items-center gap-1.5 rounded-full bg-black/70 px-3 py-1.5 text-[12px] font-semibold text-white">
+            <WaveIcon name="edit" size={13} /> Edit
+          </span>
+        </span>
+      </button>
+    {:else}
+      <Artwork
+        src={artworkUrl}
+        label={artLabel}
+        kind={artKind}
+        artist={artArtist}
+        album={artAlbum}
+        preserveAspect={!circleArt}
+        alt={title}
+        size={168}
+        radius={12}
+        circle={circleArt}
+        shadow="artwork"
+        class={!circleArt ? 'max-w-[260px]' : ''}
+      />
+    {/if}
   {/if}
   <div class="min-w-0 flex-1">
     {#if overline}

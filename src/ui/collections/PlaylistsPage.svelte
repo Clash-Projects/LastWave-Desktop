@@ -1,6 +1,7 @@
 <script lang="ts">
   import { router } from '$src/app/router.svelte';
   import { libraryStore } from '$src/state/library.svelte';
+  import { settingsStore } from '$src/state/settings.svelte';
   import type { Playlist } from '$src/state/types';
   import Artwork from '$src/ui/components/Artwork.svelte';
   import Buttons from '$src/ui/components/Buttons.svelte';
@@ -25,10 +26,47 @@
   let sourceFilter = $state<Filter>('all');
 
   function playlistSource(playlist: Playlist) {
-    return playlist.id === 'pl-liked' ? 'youtube' : playlist.source;
+    if (playlist.id === 'pl-liked') return 'local';
+    if (playlist.id === 'pl-yt-liked') return 'youtube';
+    return playlist.source;
   }
 
-  let playlists = $derived(libraryStore.playlists.filter((playlist) => playlistSource(playlist) !== 'generated'));
+  let playlists = $derived.by(() => {
+    const base = libraryStore.playlists.filter((playlist) => playlistSource(playlist) !== 'generated');
+    if (!settingsStore.ytConnected) return base;
+
+    const result = [...base];
+    if (!result.some((p) => p.id === 'pl-liked')) {
+      result.unshift({
+        id: 'pl-liked',
+        name: 'Liked Songs',
+        description: 'Saved locally on this device',
+        artworkUrl: '',
+        accentColor: '#7ca7db',
+        trackIds: libraryStore.likedIds,
+        source: 'local',
+        owner: 'You',
+        updatedAt: '',
+        pinned: true,
+      });
+    }
+
+    const ytLikedEntry: Playlist = {
+      id: 'pl-yt-liked',
+      name: 'Liked Songs',
+      description: 'Synced from YouTube Music',
+      artworkUrl: '',
+      accentColor: '#7ca7db',
+      trackIds: libraryStore.ytLikedIds,
+      source: 'youtube',
+      owner: settingsStore.ytAccountName || 'YouTube Music',
+      updatedAt: '',
+      pinned: true,
+    };
+    const localLikedIdx = result.findIndex((p) => p.id === 'pl-liked');
+    result.splice(localLikedIdx >= 0 ? localLikedIdx + 1 : 0, 0, ytLikedEntry);
+    return result;
+  });
   let availableSources = $derived(sources.filter((source) => playlists.some((playlist) => playlistSource(playlist) === source.id)));
   let selectedSource = $derived(availableSources.some((source) => source.id === sourceFilter) ? sourceFilter : 'all');
   let query = $derived(filter.trim().toLowerCase());
@@ -47,6 +85,7 @@
 
   function openPlaylist(playlist: Playlist) {
     if (playlist.id === 'pl-liked') router.navigate('/liked');
+    else if (playlist.id === 'pl-yt-liked') router.navigate('/yt-liked');
     else goPlaylist(playlist.id, playlist.source);
   }
 
@@ -66,17 +105,12 @@
     </div>
     {#if playlists.length}
       <div class="playlists-actions">
+        <Buttons variant="primary" onclick={() => (createOpen = true)}>
+          <WaveIcon name="plus" size={16} /> New playlist
+        </Buttons>
         <Buttons variant="secondary" onclick={() => (importOpen = true)}>
           <WaveIcon name="download" size={15} /> Import
         </Buttons>
-        <div class="playlists-actions">
-          <Buttons variant="primary" onclick={() => (createOpen = true)}>
-            <WaveIcon name="plus" size={16} /> New playlist
-          </Buttons>
-          <Buttons variant="secondary" onclick={() => (importOpen = true)}>
-            <WaveIcon name="download" size={15} /> Import
-          </Buttons>
-        </div>
       </div>
     {/if}
   </header>
@@ -128,8 +162,11 @@
             <h2 class="playlist-section-title" id={"playlists-" + section.id}>{section.title}</h2>
             <ul class="playlist-grid" class:pinned-grid={section.id === 'pinned'}>
               {#each section.playlists as playlist (playlist.id)}
-                {@const cover = playlist.artworkUrl || libraryStore.trackById(playlist.trackIds[0] ?? '')?.artworkUrl}
+                {@const cover = libraryStore.playlistCoverUrl(playlist)}
+                {@const firstTrack = playlist.trackIds.length ? libraryStore.trackById(playlist.trackIds[0]) : undefined}
                 {@const source = playlistSource(playlist)}
+                {@const isLiked = playlist.id === 'pl-liked' || playlist.id === 'pl-yt-liked'}
+                {@const countLabel = `${playlist.trackIds.length} ${playlist.trackIds.length === 1 ? 'track' : 'tracks'}`}
                 <li>
                   <button
                     class="playlist-card"
@@ -138,16 +175,33 @@
                     onclick={() => openPlaylist(playlist)}
                   >
                     <div class="playlist-cover" aria-hidden="true">
-                      {#if cover}
-                        <Artwork src={cover} kind="album" upgrade={false} radius={0} class="h-full w-full" />
+                      {#if cover || firstTrack}
+                        <Artwork
+                          src={cover}
+                          kind={cover ? 'album' : 'track'}
+                          label={cover ? playlist.name : firstTrack?.title ?? playlist.name}
+                          artist={cover ? '' : firstTrack?.artist ?? ''}
+                          album={cover ? '' : firstTrack?.album ?? ''}
+                          upgrade={!cover && Boolean(firstTrack)}
+                          radius={0}
+                          class="h-full w-full"
+                        />
                       {:else}
-                        <WaveIcon name={playlist.id === 'pl-liked' ? 'heart' : 'playlists'} size={section.id === 'pinned' ? 23 : 36} />
+                        <WaveIcon name={isLiked ? 'heart' : 'playlists'} size={section.id === 'pinned' ? 23 : 36} />
                       {/if}
                     </div>
                     <span class="playlist-label">
                       <span class="playlist-name" title={playlist.name}>{playlist.name}</span>
-                      {#if source === 'local' || playlist.trackIds.length}
-                        <span class="playlist-meta">{playlist.trackIds.length} {playlist.trackIds.length === 1 ? 'track' : 'tracks'}</span>
+                      {#if playlist.id === 'pl-yt-liked'}
+                        <span class="playlist-meta">
+                          {libraryStore.ytLikedLoading && playlist.trackIds.length === 0
+                            ? 'Syncing · YouTube Music'
+                            : `${countLabel} · YouTube Music`}
+                        </span>
+                      {:else if playlist.id === 'pl-liked' && settingsStore.ytConnected}
+                        <span class="playlist-meta">{countLabel} · Local</span>
+                      {:else if source === 'local' || playlist.trackIds.length}
+                        <span class="playlist-meta">{countLabel}</span>
                       {:else if section.id === 'pinned'}
                         <span class="playlist-meta">{sources.find((entry) => entry.id === source)?.title}</span>
                       {/if}

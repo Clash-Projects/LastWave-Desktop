@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
 import type { PlaylistImportPreview } from '$src/ui/collections/playlistTransfer';
+import { settingsStore } from './settings.svelte';
 import { mergeTrackMetadata, prefetchTrackMetadata, trackMetadataCache } from './trackMetadata';
 import type {
   Album,
@@ -204,6 +205,18 @@ class LibraryStore {
     }
     return keys;
   });
+  ytLikedIds = $state<string[]>([]);
+  ytLikedLoading = $state(false);
+  private ytLikedLoadSeq = 0;
+  private ytLikedIdSet = $derived(new Set(this.ytLikedIds));
+  private ytLikedKeySet = $derived.by(() => {
+    const keys = new Set<string>();
+    for (const id of this.ytLikedIds) {
+      const track = this.tracksById.get(id);
+      if (track) keys.add(storedTrackKey(track));
+    }
+    return keys;
+  });
   historyIds = $state<string[]>([]);
   searchHistory = $state<SearchHistoryEntry[]>([]);
   private searchHistoryLoad?: Promise<void>;
@@ -271,11 +284,14 @@ class LibraryStore {
         if (pl.mode === 'liked') {
           liked.push(...trackIds);
         }
+        const firstArt = plTracks.find((t) => Boolean(t.artworkUrl))?.artworkUrl ?? '';
         mappedPlaylists.push({
           id: pl.mode === 'liked' ? 'pl-liked' : `pl-${pl.id}`,
+          dbId: pl.id,
           name: pl.title,
           description: pl.subtitle || '',
-          artworkUrl: pl.customCoverUri || plTracks[0]?.artworkUrl || '',
+          artworkUrl: pl.customCoverUri || firstArt,
+          customCoverUrl: pl.customCoverUri || '',
           accentColor: '#7ca7db',
           trackIds,
           source: pl.mode === 'youtube' ? 'youtube' : 'local',
@@ -397,10 +413,124 @@ class LibraryStore {
     return ids.map((id) => this.trackById(id)).filter((t): t is Track => Boolean(t));
   }
 
+  clearYtLikedSongs() {
+    this.ytLikedLoadSeq += 1;
+    this.ytLikedIds = [];
+    this.ytLikedLoading = false;
+  }
+
+  async loadYtLikedSongs(forceFresh = false) {
+    if (!isTauriRuntime() || !settingsStore.ytConnected) {
+      this.clearYtLikedSongs();
+      return;
+    }
+    const seq = ++this.ytLikedLoadSeq;
+    this.ytLikedLoading = true;
+    try {
+      let raw = await ipcInvoke<BackendYtTrack[]>('yt_swr_liked_songs', { forceFresh });
+      if ((!Array.isArray(raw) || raw.length === 0) && !forceFresh) {
+        raw = await ipcInvoke<BackendYtTrack[]>('yt_fetch_liked_songs', { limit: 200 });
+      }
+      if (seq !== this.ytLikedLoadSeq || !settingsStore.ytConnected) return;
+      if (Array.isArray(raw)) {
+        const mapped = raw.map(mapYtTrack);
+        this.upsertTracks(mapped);
+        this.ytLikedIds = mapped.map((t) => t.id);
+      }
+    } finally {
+      if (seq === this.ytLikedLoadSeq) {
+        this.ytLikedLoading = false;
+      }
+    }
+  }
+
   isLiked(trackId: string, trackHint?: Track): boolean {
     if (this.likedIdSet.has(trackId)) return true;
+    if (settingsStore.ytConnected && this.ytLikedIdSet.has(trackId)) return true;
     const track = trackHint ?? this.trackById(trackId);
-    return track ? this.likedKeySet.has(storedTrackKey(track)) : false;
+    if (!track) return false;
+    const key = storedTrackKey(track);
+    return this.likedKeySet.has(key) || (settingsStore.ytConnected && this.ytLikedKeySet.has(key));
+  }
+
+  private removeLocalLikeEntry(trackId: string, key: string | null): { removed: boolean; videoIds: Set<string> } {
+    let removed = false;
+    const videoIds = new Set<string>();
+    const nextLiked: string[] = [];
+    for (const id of this.likedIds) {
+      if (id === trackId) {
+        const existing = this.trackById(id);
+        if (existing?.videoId) videoIds.add(existing.videoId);
+        removed = true;
+        continue;
+      }
+      if (key) {
+        const existing = this.trackById(id);
+        if (existing && storedTrackKey(existing) === key) {
+          if (existing.videoId) videoIds.add(existing.videoId);
+          removed = true;
+          continue;
+        }
+      }
+      nextLiked.push(id);
+    }
+    if (removed) {
+      this.likedIds = nextLiked;
+      const likedPl = this.playlists.find((p) => p.id === 'pl-liked');
+      if (likedPl) {
+        likedPl.trackIds = [...this.likedIds];
+        likedPl.updatedAt = 'Just now';
+      }
+    }
+    return { removed, videoIds };
+  }
+
+  private removeYtLikeEntry(trackId: string, key: string | null): Set<string> {
+    const removedVideoIds = new Set<string>();
+    let changed = false;
+    const nextYt: string[] = [];
+    for (const id of this.ytLikedIds) {
+      if (id === trackId) {
+        const existing = this.trackById(id);
+        if (existing?.videoId) removedVideoIds.add(existing.videoId);
+        changed = true;
+        continue;
+      }
+      if (key) {
+        const existing = this.trackById(id);
+        if (existing && storedTrackKey(existing) === key) {
+          if (existing.videoId) removedVideoIds.add(existing.videoId);
+          changed = true;
+          continue;
+        }
+      }
+      nextYt.push(id);
+    }
+    if (changed) {
+      this.ytLikedIds = nextYt;
+    }
+    return removedVideoIds;
+  }
+
+  unlikeLocalOnly(trackId: string, trackHint?: Track) {
+    const candidate = trackHint ?? this.trackById(trackId);
+    const track = candidate ? this.trackWithMetadata(candidate) : undefined;
+    const key = track ? storedTrackKey(track) : null;
+    if (this.removeLocalLikeEntry(trackId, key).removed && track) {
+      this.enqueueLikeSync(track, false);
+    }
+  }
+
+  unlikeYtOnly(trackId: string, trackHint?: Track) {
+    if (!settingsStore.ytConnected) return;
+    const candidate = trackHint ?? this.trackById(trackId);
+    const track = candidate ? this.trackWithMetadata(candidate) : undefined;
+    const key = track ? storedTrackKey(track) : null;
+    const removedVideoIds = this.removeYtLikeEntry(trackId, key);
+    if (track?.videoId) removedVideoIds.add(track.videoId);
+    for (const videoId of removedVideoIds) {
+      void ipcInvoke('yt_remove_video_like', { videoId });
+    }
   }
 
   private enqueueLikeSync(track: Track, wantLiked: boolean) {
@@ -434,44 +564,45 @@ class LibraryStore {
     const track = candidate ? this.trackWithMetadata(candidate) : undefined;
     const key = track ? storedTrackKey(track) : null;
     const wantLiked = !this.isLiked(trackId, track);
-    const removedVideoIds = new Set<string>();
 
     if (wantLiked) {
-      this.likedIds = [trackId, ...this.likedIds];
-      if (track && !this.trackById(track.id)) {
-        this.upsertTracks([track]);
-      }
-    } else {
-      const nextLiked: string[] = [];
-      for (const id of this.likedIds) {
-        if (id === trackId) continue;
-        if (key) {
-          const existing = this.trackById(id);
-          if (existing && storedTrackKey(existing) === key) {
-            if (existing.videoId) removedVideoIds.add(existing.videoId);
-            continue;
-          }
+      const alreadyLocal =
+        this.likedIdSet.has(trackId) || Boolean(key && this.likedKeySet.has(key));
+      if (!alreadyLocal) {
+        this.likedIds = [trackId, ...this.likedIds];
+        if (track && !this.trackById(track.id)) {
+          this.upsertTracks([track]);
         }
-        nextLiked.push(id);
+        const likedPl = this.playlists.find((p) => p.id === 'pl-liked');
+        if (likedPl) {
+          likedPl.trackIds = [...this.likedIds];
+          likedPl.updatedAt = 'Just now';
+        }
+        if (track) this.enqueueLikeSync(track, true);
       }
-      this.likedIds = nextLiked;
-    }
-    const likedPl = this.playlists.find((p) => p.id === 'pl-liked');
-    if (likedPl) {
-      likedPl.trackIds = [...this.likedIds];
-      likedPl.updatedAt = 'Just now';
-    }
 
-    if (!track) return;
-    this.enqueueLikeSync(track, wantLiked);
-    if (wantLiked) {
-      if (track.videoId) {
+      if (settingsStore.ytConnected && track?.videoId) {
+        const alreadyYt =
+          this.ytLikedIdSet.has(trackId) || Boolean(key && this.ytLikedKeySet.has(key));
+        if (!alreadyYt) {
+          this.ytLikedIds = [trackId, ...this.ytLikedIds];
+        }
         void ipcInvoke('yt_like_video', {
           videoId: track.videoId,
         });
       }
-    } else {
-      if (track.videoId) removedVideoIds.add(track.videoId);
+      return;
+    }
+
+    const localRemoval = this.removeLocalLikeEntry(trackId, key);
+    if (localRemoval.removed && track) {
+      this.enqueueLikeSync(track, false);
+    }
+
+    if (settingsStore.ytConnected) {
+      const removedVideoIds = this.removeYtLikeEntry(trackId, key);
+      for (const vid of localRemoval.videoIds) removedVideoIds.add(vid);
+      if (track?.videoId) removedVideoIds.add(track.videoId);
       for (const videoId of removedVideoIds) {
         void ipcInvoke('yt_remove_video_like', {
           videoId,
@@ -494,9 +625,11 @@ class LibraryStore {
     this.upsertTracks(tracks);
     const pl: Playlist = {
       id,
+      dbId: saved?.id,
       name: saved?.title ?? cleanName,
       description: saved?.subtitle || description,
-      artworkUrl: saved?.customCoverUri || tracks[0]?.artworkUrl || '',
+      artworkUrl: saved?.customCoverUri || tracks.find((t) => Boolean(t.artworkUrl))?.artworkUrl || '',
+      customCoverUrl: saved?.customCoverUri || '',
       accentColor: '#7ca7db',
       trackIds: tracks.map((track) => track.id),
       pinned: Boolean(saved?.isPinned),
@@ -539,15 +672,46 @@ class LibraryStore {
     return pl;
   }
 
+  playlistCoverUrl(playlist: Playlist): string {
+    if (playlist.customCoverUrl) return playlist.customCoverUrl;
+    for (const id of playlist.trackIds) {
+      const track = this.trackById(id);
+      if (!track) continue;
+      const art = this.trackWithMetadata(track).artworkUrl;
+      if (art) return art;
+    }
+    return playlist.artworkUrl || '';
+  }
+
   renamePlaylist(id: string, name: string) {
     const pl = this.playlists.find((p) => p.id === id);
     if (pl && name.trim()) {
       pl.name = name.trim();
       pl.updatedAt = 'Just now';
-      const numericId = Number(id.replace(/^pl-/, ''));
+      const numericId = pl.dbId ?? Number(id.replace(/^pl-/, ''));
       if (Number.isFinite(numericId)) {
         void ipcInvoke('library_playlists_rename', { id: numericId, title: pl.name });
       }
+    }
+  }
+
+  setPlaylistCustomCover(id: string, dataUrl: string) {
+    const pl = this.playlists.find((p) => p.id === id);
+    if (!pl) return;
+    const clean = dataUrl.trim();
+    pl.customCoverUrl = clean;
+    const fallbackArt =
+      this.tracksByIds(pl.trackIds)
+        .map((t) => this.trackWithMetadata(t).artworkUrl)
+        .find(Boolean) ?? '';
+    pl.artworkUrl = clean || fallbackArt;
+    pl.updatedAt = 'Just now';
+    const numericId = pl.dbId ?? Number(id.replace(/^pl-/, ''));
+    if (Number.isFinite(numericId)) {
+      void ipcInvoke('library_playlists_set_custom_cover_data', {
+        id: numericId,
+        dataUrl: clean,
+      });
     }
   }
 
