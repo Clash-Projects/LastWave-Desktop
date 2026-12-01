@@ -337,12 +337,6 @@
     overflow-y: auto;
     scrollbar-width: none;
     -ms-overflow-style: none;
-    /* Keep every scroller on its own compositor layer for its whole life. Spacing tokens put
-       scrollers at fractional device pixels (e.g. 152.625px at 150% scaling); when WebView2
-       flips a scroller between composited and painted-with-parent (hover repaints nearby are
-       enough), the two paths round differently and the whole pane jumps 1-2px.
-       scroll-position (not transform) so fixed-position menus inside keep working. */
-    will-change: scroll-position;
   }
 
   .lw-scroll::-webkit-scrollbar {

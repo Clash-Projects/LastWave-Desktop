@@ -63,5 +63,6 @@
 <style>
   .stage-scroll {
     overscroll-behavior: contain;
+    will-change: scroll-position;
   }
 </style>
