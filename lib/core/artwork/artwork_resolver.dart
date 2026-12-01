@@ -130,6 +130,9 @@ class ArtworkResolver {
         if (uri.pathSegments.length == 3) {
           final id = uri.pathSegments[1];
           if (RegExp(r'^[\w-]{11}$').hasMatch(id)) {
+            // 16:9 with no letterbox bars (hqdefault is 4:3 with bars),
+            // so a missing hq720 still squeezes cleanly into 1:1.
+            fallback.add('https://i.ytimg.com/vi/$id/mqdefault.jpg');
             fallback.add('https://i.ytimg.com/vi/$id/hqdefault.jpg');
           }
         }
