@@ -193,6 +193,15 @@ class LibraryStore {
   playlists = $state<Playlist[]>([]);
   genres = $state<GenreItem[]>([]);
   likedIds = $state<string[]>([]);
+  private likedIdSet = $derived(new Set(this.likedIds));
+  private likedKeySet = $derived.by(() => {
+    const keys = new Set<string>();
+    for (const id of this.likedIds) {
+      const track = this.tracksById.get(id);
+      if (track) keys.add(storedTrackKey(track));
+    }
+    return keys;
+  });
   historyIds = $state<string[]>([]);
   searchHistory = $state<SearchHistoryEntry[]>([]);
   private searchHistoryLoad?: Promise<void>;
@@ -386,8 +395,10 @@ class LibraryStore {
     return ids.map((id) => this.trackById(id)).filter((t): t is Track => Boolean(t));
   }
 
-  isLiked(trackId: string): boolean {
-    return this.likedIds.includes(trackId);
+  isLiked(trackId: string, trackHint?: Track): boolean {
+    if (this.likedIdSet.has(trackId)) return true;
+    const track = trackHint ?? this.trackById(trackId);
+    return track ? this.likedKeySet.has(storedTrackKey(track)) : false;
   }
 
   private enqueueLikeSync(track: Track, wantLiked: boolean) {
@@ -419,14 +430,29 @@ class LibraryStore {
   toggleLike(trackId: string, trackHint?: Track) {
     const candidate = trackHint ?? this.trackById(trackId);
     const track = candidate ? this.trackWithMetadata(candidate) : undefined;
-    const wantLiked = !this.likedIds.includes(trackId);
+    const key = track ? storedTrackKey(track) : null;
+    const wantLiked = !this.isLiked(trackId, track);
+    const removedVideoIds = new Set<string>();
+
     if (wantLiked) {
       this.likedIds = [trackId, ...this.likedIds];
       if (track && !this.trackById(track.id)) {
         this.upsertTracks([track]);
       }
     } else {
-      this.likedIds = this.likedIds.filter((id) => id !== trackId);
+      const nextLiked: string[] = [];
+      for (const id of this.likedIds) {
+        if (id === trackId) continue;
+        if (key) {
+          const existing = this.trackById(id);
+          if (existing && storedTrackKey(existing) === key) {
+            if (existing.videoId) removedVideoIds.add(existing.videoId);
+            continue;
+          }
+        }
+        nextLiked.push(id);
+      }
+      this.likedIds = nextLiked;
     }
     const likedPl = this.playlists.find((p) => p.id === 'pl-liked');
     if (likedPl) {
@@ -436,10 +462,19 @@ class LibraryStore {
 
     if (!track) return;
     this.enqueueLikeSync(track, wantLiked);
-    if (track.videoId) {
-      void ipcInvoke(wantLiked ? 'yt_like_video' : 'yt_remove_video_like', {
-        videoId: track.videoId,
-      });
+    if (wantLiked) {
+      if (track.videoId) {
+        void ipcInvoke('yt_like_video', {
+          videoId: track.videoId,
+        });
+      }
+    } else {
+      if (track.videoId) removedVideoIds.add(track.videoId);
+      for (const videoId of removedVideoIds) {
+        void ipcInvoke('yt_remove_video_like', {
+          videoId,
+        });
+      }
     }
   }
 
