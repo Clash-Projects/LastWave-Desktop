@@ -2135,31 +2135,31 @@
       </div>
     </div>
   {:else}
-    <!-- Wide two-pane layout (>= 900px: 220px rail + 1px divider + 640px content, matches settings_page.dart lines 297-355) -->
+    <!-- Wide layout (settings_page.dart build + _layout): search row across the top (24/14/24,
+         max 640), then a 220px rail, a 1px divider and the 640px content column. -->
+    <div class="relative z-20 px-[24px] pt-[14px]">
+      {@render searchBox()}
+    </div>
     <div class="flex min-h-0 flex-1 items-stretch">
       <aside
         use:waveSmoothScroll
-        class="lw-scroll w-[220px] shrink-0 pt-5 pr-3 pb-8 pl-6"
+        class="lw-scroll w-[220px] shrink-0 pt-[20px] pr-[12px] pb-[20px] pl-[24px]"
       >
         <div class="text-[10.5px] font-bold tracking-[1px] text-[var(--lw-accent-ink)] uppercase">SYSTEM</div>
-        <h1 class="mb-3 text-[22px] font-bold tracking-[-0.4px]">Settings</h1>
+        <h1 class="mb-[12px] text-[22px] font-bold tracking-[-0.4px]">Settings</h1>
 
-        <nav class="space-y-0.5">
+        <!-- Fluent ListTile.selectable: 40px rows, 16px title, 15px icon + 14px gap, 3px accent
+             pill at 70% of the row, subtle fill when selected or hovered. -->
+        <nav>
           {#each SECTIONS as sec (sec.id)}
             {@const active = activeSection === sec.id}
             <button
               type="button"
               onclick={() => (activeSection = sec.id)}
-              class="relative flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-3 text-[13px] transition-colors duration-[120ms] ease-[var(--ease-native)] {active
-                ? 'bg-[var(--lw-wash-pressed)] font-semibold text-[var(--lw-text-primary)]'
-                : 'text-[var(--lw-text-secondary)] hover:bg-[var(--lw-wash-hover)] hover:text-[var(--lw-text-primary)]'}"
+              aria-current={active ? 'page' : undefined}
+              class="settings-tile {active ? 'active' : ''}"
             >
-              {#if active}
-                <span
-                  aria-hidden="true"
-                  class="absolute left-1 h-4 w-[3px] rounded-full bg-[var(--lw-accent)]"
-                ></span>
-              {/if}
+              <span class="settings-tile-bar" aria-hidden="true"></span>
               <WaveIcon name={sec.icon} size={15} />
               <span class="truncate">{sec.label}</span>
             </button>
@@ -2171,12 +2171,7 @@
       <div class="w-px shrink-0 bg-[var(--lw-divider)]"></div>
 
       <div class="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div class="relative z-20 px-6 pt-4 pb-3">
-          {@render searchBox()}
-        </div>
-        <div class="h-px shrink-0 bg-[var(--lw-divider)]"></div>
-
-        <div use:waveSmoothScroll class="lw-scroll min-h-0 flex-1 px-6 pt-4 pb-12">
+        <div use:waveSmoothScroll class="lw-scroll min-h-0 flex-1 px-[24px] pt-[20px] pb-[24px]">
           <div class="max-w-[640px]">
             {#key activeSection}
               <div class="lw-route-enter">
@@ -2242,6 +2237,51 @@
 <LastfmKeyGuide open={keyGuideOpen} onClose={() => (keyGuideOpen = false)} />
 
 <style>
+  .settings-tile {
+    display: flex;
+    width: calc(100% - 8px);
+    min-height: 40px;
+    margin: 2px 4px;
+    align-items: center;
+    gap: 14px;
+    padding: 6px 12px 6px 0;
+    border-radius: 10px;
+    color: var(--lw-text-primary);
+    font-size: 16px;
+    line-height: 1.25;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 120ms var(--ease-native);
+  }
+
+  .settings-tile:hover,
+  .settings-tile.active {
+    background: var(--lw-wash-hover);
+  }
+
+  .settings-tile:active {
+    background: color-mix(in srgb, var(--lw-wash-hover) 60%, transparent);
+  }
+
+  /* Accent pill slot: 3px + 8px, so icons line up whether or not the row is selected. */
+  .settings-tile-bar {
+    width: 3px;
+    height: 0;
+    margin-right: -6px;
+    flex: none;
+    border-radius: 999px;
+    background: var(--lw-accent);
+    transition: height var(--lw-motion-normal) var(--ease-wave);
+  }
+
+  .settings-tile.active .settings-tile-bar {
+    height: 20px;
+  }
+
+  .settings-tile.active:active .settings-tile-bar {
+    height: 9px;
+  }
+
   .settings-behaviour-row {
     display: flex;
     align-items: center;
