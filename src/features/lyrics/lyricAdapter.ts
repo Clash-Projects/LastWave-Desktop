@@ -266,12 +266,10 @@ export function groupSyllablesIntoWords(
 
 /** Viewport alignment for follow-scroll (18% desktop golden-ratio upper-third anchor). */
 export function lyricFollowAlignment(
-  activeIdx: number,
+  _activeIdx: number,
   compact: boolean,
   targetAnchor = 0.18
 ): number {
-  if (activeIdx <= 0) return 0;
-  if (activeIdx === 1) return compact ? 0.12 : 0.14;
   return compact ? 0.24 : targetAnchor;
 }
 

@@ -455,10 +455,7 @@
     const maxScroll = Math.max(0, scrollEl.scrollHeight - viewH);
     if (maxScroll <= 0) return 0;
 
-    const anchor =
-      clampedIdx === 0 && breakIdx === 0
-        ? 0.10
-        : lyricFollowAlignment(clampedIdx, compact, 0.18);
+    const anchor = lyricFollowAlignment(clampedIdx, compact, 0.18);
     let nodeTop = 0;
     let cursor: HTMLElement | null = targetNode;
     while (cursor && cursor !== scrollEl) {
@@ -1253,7 +1250,7 @@
         onwheel={handleUserWheel}
         ontouchmove={handleTouchMove}
         class="lw-karaoke-scroll relative h-full w-full overflow-y-auto"
-        style:padding={compact ? '36px 12px 84px 12px' : '64px 28px 120px 28px'}
+        style:padding={compact ? '24vh 12px 84px 12px' : '18vh 28px 120px 28px'}
       >
         <div class="mx-auto flex w-full max-w-[740px] flex-col">
           {#each doc.lines as line, i (`${doc.trackId}-${i}-${line.startMs}`)}
