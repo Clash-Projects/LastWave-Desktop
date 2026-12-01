@@ -1,4 +1,6 @@
+import { invoke } from '@tauri-apps/api/core';
 import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
+import type { PlaylistImportPreview } from '$src/ui/collections/playlistTransfer';
 import { mergeTrackMetadata, prefetchTrackMetadata, trackMetadataCache } from './trackMetadata';
 import type {
   Album,
@@ -498,6 +500,37 @@ class LibraryStore {
       accentColor: '#7ca7db',
       trackIds: tracks.map((track) => track.id),
       pinned: Boolean(saved?.isPinned),
+      source: 'local',
+      owner: 'You',
+      updatedAt: 'Just now',
+    };
+    this.playlists = [pl, ...this.playlists];
+    return pl;
+  }
+
+  async importPlaylistPreview(preview: PlaylistImportPreview): Promise<Playlist | null> {
+    const cleanTitle = preview.title.trim() || 'Imported Playlist';
+    const payload: PlaylistImportPreview = { ...preview, title: cleanTitle };
+    if (payload.matchedTracks.length === 0) return null;
+
+    if (isTauriRuntime()) {
+      const saved = await invoke<BackendSavedPlaylist>('playlist_import_preview', {
+        preview: payload,
+      });
+      await this.loadLocalStorage();
+      return this.playlists.find((playlist) => playlist.id === `pl-${saved.id}`) ?? null;
+    }
+
+    const tracks = payload.matchedTracks.map((t, idx) => mapStoredTrack(t, idx));
+    this.upsertTracks(tracks);
+    const pl: Playlist = {
+      id: `pl-${Date.now()}`,
+      name: cleanTitle,
+      description: '',
+      artworkUrl: tracks[0]?.artworkUrl || '',
+      accentColor: '#7ca7db',
+      trackIds: tracks.map((t) => t.id),
+      pinned: false,
       source: 'local',
       owner: 'You',
       updatedAt: 'Just now',
