@@ -51,7 +51,7 @@ pub struct ResolvedArtwork {
 
 /// Shared size-ladder from `ArtworkCache` so every layout width snaps to a
 /// canonical pixel edge.
-pub const ARTWORK_LADDER: &[u32] = &[64, 128, 256, 384, 512, 640, 768, 1024];
+pub const ARTWORK_LADDER: &[u32] = &[64, 128, 256, 384, 512, 640, 768, 1024, 1400, 2000];
 
 pub fn artwork_bucket(needed: f64) -> Option<u32> {
     if needed <= 0.0 || needed.is_nan() {
@@ -95,6 +95,41 @@ static GUSER_PARAM_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"=w\d+(-h\d+)?(-c)?(-p)?(-l\d+)?(-rj)?").unwrap());
 static GUSER_PATH_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"/w\d+(-h\d+)?/").unwrap());
+static DEEZER_SIZE_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(/images/(?:cover|artist)/[0-9a-f]+/)\d+x\d+-").unwrap());
+static SPOTIFY_SIZE_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"ab67616d0000(?:b273|1e02|4851)|ab67616d000082c1").unwrap());
+
+/// Largest rendition each catalog CDN serves (measured 2026-12): Apple 3000×3000 (asking more
+/// still returns 3000), Spotify `ab67616d000082c1` 2000×2000, Deezer 1900×1900 (3000 → 403).
+/// Tidal (1280) and Qobuz are left as resolved. Display code shrinks these per size via `sized`.
+pub fn max_res_cover(url: &str) -> String {
+    if url.contains("mzstatic.com") {
+        return MZSTATIC_SIZE_RE.replace_all(url, "3000x3000bb").into_owned();
+    }
+    if url.contains("dzcdn.net") || url.contains("deezer.com") {
+        return DEEZER_SIZE_RE.replace(url, "${1}1900x1900-").into_owned();
+    }
+    if url.contains("scdn.co") || url.contains("spotifycdn.com") {
+        return SPOTIFY_SIZE_RE.replace(url, "ab67616d000082c1").into_owned();
+    }
+    url.to_string()
+}
+
+/// Preference among equally good matches: the catalog with the sharpest masters wins.
+pub fn cover_quality_rank(url: &str) -> u8 {
+    const RANKED: &[&[&str]] = &[
+        &["mzstatic.com"],
+        &["scdn.co", "spotifycdn.com"],
+        &["dzcdn.net", "deezer.com"],
+        &["qobuz.com"],
+        &["tidal.com"],
+    ];
+    RANKED
+        .iter()
+        .position(|hosts| hosts.iter().any(|h| url.contains(h)))
+        .unwrap_or(RANKED.len()) as u8
+}
 
 pub struct ArtworkResolver;
 
@@ -285,7 +320,7 @@ impl ArtworkResolver {
 
     /// Pick an appropriate rendition for recognized patterns only.
     pub fn sized(url: &str, target_px: f64) -> String {
-        let px = artwork_bucket(target_px.clamp(64.0, 1024.0)).unwrap_or(64);
+        let px = artwork_bucket(target_px.clamp(64.0, 2000.0)).unwrap_or(64);
         if url.contains("mzstatic.com") || url.contains("apple.com") {
             let mut next = MZSTATIC_SIZE_RE
                 .replace_all(url, &format!("{px}x{px}bb"))
@@ -295,6 +330,19 @@ impl ArtworkResolver {
                 .replace("{h}", &px.to_string())
                 .replace("{f}", "jpg");
             return next;
+        }
+        if url.contains("dzcdn.net") || url.contains("deezer.com") {
+            let px = px.min(1900); // Deezer refuses 2000+ with 403
+            return DEEZER_SIZE_RE.replace(url, format!("${{1}}{px}x{px}-")).into_owned();
+        }
+        if url.contains("scdn.co") || url.contains("spotifycdn.com") {
+            let id = match px {
+                ..=64 => "ab67616d00004851",
+                ..=300 => "ab67616d00001e02",
+                ..=640 => "ab67616d0000b273",
+                _ => "ab67616d000082c1",
+            };
+            return SPOTIFY_SIZE_RE.replace(url, id).into_owned();
         }
         if url.contains("qobuz.com") && px >= 400 {
             // Qobuz renditions: _50/_150/_230/_300/_600, then _max (the full master cover).
@@ -378,6 +426,46 @@ mod tests {
         let resolved = ArtworkResolver::resolve(&req);
         assert!(!resolved.is_fallback);
         assert!(resolved.urls[0].contains("mzstatic.com"));
+    }
+
+    #[test]
+    fn catalog_covers_upgrade_to_their_largest_rendition() {
+        use super::max_res_cover;
+        assert_eq!(
+            max_res_cover("https://is1-ssl.mzstatic.com/image/thumb/Music/x/100x100bb.jpg"),
+            "https://is1-ssl.mzstatic.com/image/thumb/Music/x/3000x3000bb.jpg"
+        );
+        assert_eq!(
+            max_res_cover("https://cdn-images.dzcdn.net/images/cover/5718f7c8/1000x1000-000000-80-0-0.jpg"),
+            "https://cdn-images.dzcdn.net/images/cover/5718f7c8/1900x1900-000000-80-0-0.jpg"
+        );
+        assert_eq!(
+            max_res_cover("https://i.scdn.co/image/ab67616d0000b2738863bc11d2aa12b54f5aeb36"),
+            "https://i.scdn.co/image/ab67616d000082c18863bc11d2aa12b54f5aeb36"
+        );
+        let yt = "https://lh3.googleusercontent.com/abc=w544-h544-l90-rj";
+        assert_eq!(max_res_cover(yt), yt);
+    }
+
+    #[test]
+    fn large_covers_shrink_to_the_display_size() {
+        let dz = "https://cdn-images.dzcdn.net/images/cover/5718f7c8/1900x1900-000000-80-0-0.jpg";
+        assert!(ArtworkResolver::sized(dz, 100.0).contains("/128x128-"));
+        assert!(ArtworkResolver::sized(dz, 2000.0).contains("/1900x1900-"));
+        let sp = "https://i.scdn.co/image/ab67616d000082c18863bc11d2aa12b54f5aeb36";
+        assert!(ArtworkResolver::sized(sp, 60.0).contains("ab67616d00004851"));
+        assert!(ArtworkResolver::sized(sp, 500.0).contains("ab67616d0000b273"));
+        assert!(ArtworkResolver::sized(sp, 1500.0).contains("ab67616d000082c1"));
+        let ap = "https://is1-ssl.mzstatic.com/image/thumb/Music/x/3000x3000bb.jpg";
+        assert!(ArtworkResolver::sized(ap, 1300.0).contains("1400x1400bb"));
+    }
+
+    #[test]
+    fn sharper_catalogs_rank_first() {
+        use super::cover_quality_rank as r;
+        assert!(r("https://is1-ssl.mzstatic.com/a.jpg") < r("https://i.scdn.co/image/x"));
+        assert!(r("https://i.scdn.co/image/x") < r("https://cdn-images.dzcdn.net/images/cover/a/1x1-.jpg"));
+        assert!(r("https://resources.tidal.com/images/a.jpg") < r("https://i.ytimg.com/vi/a/hq.jpg"));
     }
 
     #[test]

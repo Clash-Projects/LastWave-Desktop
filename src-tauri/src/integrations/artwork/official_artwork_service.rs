@@ -34,7 +34,8 @@ impl OfficialArtworkResult {
         title: impl Into<String>,
     ) -> Self {
         Self {
-            artwork_url: artwork_url.into(),
+            // Every result (fresh or loaded from the cache DB) carries the catalog's largest cover.
+            artwork_url: super::artwork_resolver::max_res_cover(&artwork_url.into()),
             album_title: album_title.into(),
             artist: artist.into(),
             title: title.into(),
@@ -1638,18 +1639,27 @@ impl OfficialArtworkService {
             }
         }
 
+        // Best match, then the original release (by day: catalogs format times differently),
+        // then the catalog with the sharpest cover (Apple 3000 > Spotify 2000 > Deezer 1900 > …).
+        let rank = |v: &Value| {
+            super::artwork_resolver::cover_quality_rank(
+                v.get("artworkUrl100").and_then(Value::as_str).unwrap_or(""),
+            )
+        };
         let sort_candidates = |list: &mut Vec<(i32, Option<String>, Value)>| {
             list.sort_by(|a, b| {
                 let s = b.0.cmp(&a.0);
                 if s != std::cmp::Ordering::Equal {
                     return s;
                 }
-                match (&a.1, &b.1) {
-                    (Some(ad), Some(bd)) => ad.cmp(bd),
+                let day = |d: &Option<String>| d.as_deref().map(|s| s.get(..10).unwrap_or(s).to_string());
+                let by_date = match (day(&a.1), day(&b.1)) {
+                    (Some(ad), Some(bd)) => ad.cmp(&bd),
                     (Some(_), None) => std::cmp::Ordering::Less,
                     (None, Some(_)) => std::cmp::Ordering::Greater,
                     (None, None) => std::cmp::Ordering::Equal,
-                }
+                };
+                by_date.then_with(|| rank(&a.2).cmp(&rank(&b.2)))
             });
         };
 
