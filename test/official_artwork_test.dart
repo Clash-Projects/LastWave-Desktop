@@ -30,6 +30,24 @@ void main() {
       expect(appleIndex, lessThan(ytIndex));
     });
 
+    test('video frame falls back to bar-free 16:9 before hqdefault', () {
+      final urls = ArtworkResolver.resolve(
+        const ArtworkRequest(
+          kind: ArtworkKind.track,
+          candidates: ['https://i.ytimg.com/vi/abcdefghijk/hq720.jpg'],
+          label: '',
+          targetPx: 512,
+        ),
+      ).urls;
+      expect(urls.first, endsWith('/hq720.jpg'));
+      expect(
+        urls.indexOf('https://i.ytimg.com/vi/abcdefghijk/mqdefault.jpg'),
+        lessThan(
+          urls.indexOf('https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg'),
+        ),
+      );
+    });
+
     test('sizes Apple Music / mzstatic URLs to target dimension', () {
       const original =
           'https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/b1/e3/27/cover.jpg/100x100bb.jpg';
