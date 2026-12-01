@@ -586,3 +586,61 @@ export function percentDelta(cur: number, prev: number | null | undefined): numb
   if (prev == null || prev <= 0) return null;
   return Math.round(((cur - prev) / prev) * 100);
 }
+
+export interface Persona {
+  id: 'night-owl' | 'early-bird' | 'explorer' | 'loyalist' | 'marathoner' | 'on-repeat' | 'weekender' | 'daily-ritual' | 'variety' | 'replayer';
+  title: string;
+  detail: string;
+  /** How strongly the trait shows, 0..1; badges are sorted by it. */
+  strength: number;
+}
+
+const share = (part: number, total: number) => (total > 0 ? part / total : 0);
+const pctText = (v: number) => `${Math.round(v * 100)}%`;
+
+/**
+ * Listening traits read off a period's stats ("Night owl", "Explorer"...), strongest first.
+ * Each rule needs enough plays to mean something; a quiet period gets no badges.
+ */
+export function listeningPersona(s: StatsResult): Persona[] {
+  const plays = s.totals.plays;
+  if (plays < 10) return [];
+  const out: Persona[] = [];
+  const hours = s.hourly;
+  const sumHours = (from: number, to: number) => {
+    let n = 0;
+    for (let h = from; h !== to; h = (h + 1) % 24) n += hours[h] ?? 0;
+    return n;
+  };
+
+  const night = share(sumHours(22, 5), plays);
+  if (night >= 0.3) out.push({ id: 'night-owl', title: 'Night owl', detail: `${pctText(night)} of plays between 10 PM and 5 AM`, strength: night });
+  const morning = share(sumHours(5, 10), plays);
+  if (morning >= 0.25) out.push({ id: 'early-bird', title: 'Early bird', detail: `${pctText(morning)} of plays before 10 AM`, strength: morning });
+
+  if (s.prev && s.totals.artists >= 5) {
+    const fresh = share(s.newArtists.length, s.totals.artists);
+    if (fresh >= 0.35) out.push({ id: 'explorer', title: 'Explorer', detail: `${s.newArtists.length} of ${s.totals.artists} artists are new to you`, strength: fresh });
+  }
+  const top = s.topArtists[0];
+  if (top && s.topArtistShare >= 0.2) {
+    out.push({ id: 'loyalist', title: 'Loyalist', detail: `${pctText(s.topArtistShare)} of artist plays go to ${top.name}`, strength: Math.min(1, s.topArtistShare * 2) });
+  }
+  const avgSession = s.sessions.avgSeconds;
+  if (s.sessions.count >= 3 && avgSession >= 45 * 60) {
+    out.push({ id: 'marathoner', title: 'Marathoner', detail: `sessions average ${Math.round(avgSession / 60)} minutes`, strength: Math.min(1, avgSession / (2 * 3600)) });
+  }
+  if (s.onRepeat && s.onRepeat.run >= 4) {
+    out.push({ id: 'on-repeat', title: 'On repeat', detail: `${s.onRepeat.name} ${s.onRepeat.run}× in a row`, strength: Math.min(1, s.onRepeat.run / 10) });
+  }
+  const weekend = share((s.weekdayTotals[5] ?? 0) + (s.weekdayTotals[6] ?? 0), plays);
+  if (weekend >= 0.4) out.push({ id: 'weekender', title: 'Weekend warrior', detail: `${pctText(weekend)} of plays on Saturday and Sunday`, strength: weekend });
+  if (s.currentStreak >= 7) {
+    out.push({ id: 'daily-ritual', title: 'Daily ritual', detail: `${s.currentStreak} days in a row`, strength: Math.min(1, s.currentStreak / 30) });
+  }
+  const variety = share(s.totals.tracks, plays);
+  if (plays >= 30 && variety >= 0.7) out.push({ id: 'variety', title: 'Variety seeker', detail: `${s.totals.tracks} different tracks in ${plays} plays`, strength: variety });
+  else if (plays >= 30 && variety <= 0.25) out.push({ id: 'replayer', title: 'Replay king', detail: `${plays} plays of just ${s.totals.tracks} tracks`, strength: 1 - variety });
+
+  return out.sort((a, b) => b.strength - a.strength);
+}

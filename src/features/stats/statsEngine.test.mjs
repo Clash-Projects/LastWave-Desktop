@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { calendar, computeStats, indexLog, localDay, sessionsOf, splitArtists, streaks } from './statsEngine.ts';
+import { calendar, computeStats, indexLog, listeningPersona, localDay, sessionsOf, splitArtists, streaks } from './statsEngine.ts';
 
 const H = 3600;
 const DAY = 86400;
@@ -121,4 +121,25 @@ test('empty log does not throw', () => {
   assert.equal(s.totals.plays, 0);
   assert.equal(s.peakHour, -1);
   assert.equal(s.firstDayEver, null);
+});
+
+test('listening persona reads traits off the stats, strongest first', () => {
+  const hourly = Array(24).fill(0);
+  hourly[23] = 30; // late night
+  hourly[14] = 10;
+  const base = {
+    totals: { plays: 40, seconds: 0, estimated: false, tracks: 8, artists: 6, albums: 4, activeDays: 5 },
+    hourly,
+    weekdayTotals: [8, 8, 8, 8, 8, 0, 0],
+    prev: { from: 0, to: 1 },
+    newArtists: [],
+    topArtists: [{ name: 'KR$NA' }],
+    topArtistShare: 0.5,
+    sessions: { count: 2, avgSeconds: 600, longest: null },
+    onRepeat: null,
+    currentStreak: 2,
+  };
+  const ids = listeningPersona(base).map((p) => p.id);
+  assert.deepEqual(ids, ['loyalist', 'replayer', 'night-owl']);
+  assert.equal(listeningPersona({ ...base, totals: { ...base.totals, plays: 5 } }).length, 0);
 });

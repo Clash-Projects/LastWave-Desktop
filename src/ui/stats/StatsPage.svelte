@@ -12,8 +12,10 @@
     formatHour,
     formatHourShort,
     indexLog,
+    listeningPersona,
     percentDelta,
     type PeriodId,
+    type Persona,
     type PlayLog,
     type RankedItem,
     type TimelineBucket,
@@ -112,6 +114,20 @@
   let idx = $derived(log ? indexLog(log) : null);
   let stats = $derived(idx ? computeStats(idx, period) : null);
   let cal = $derived(idx ? calendar(idx) : []);
+  let persona = $derived(stats ? listeningPersona(stats) : []);
+  const PERSONA_ICONS: Record<Persona['id'], WaveIconName> = {
+    'night-owl': 'moon',
+    'early-bird': 'sun',
+    explorer: 'compass',
+    loyalist: 'heart',
+    marathoner: 'headphones',
+    'on-repeat': 'repeat',
+    weekender: 'sparkles',
+    'daily-ritual': 'activity',
+    variety: 'shuffle',
+    replayer: 'repeat',
+  };
+  const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   let hasPlays = $derived((log?.at.length ?? 0) > 0);
 
   // ---- helpers ----------------------------------------------------------------------------
@@ -404,7 +420,7 @@
 </script>
 
 {#snippet card(title: string, icon: WaveIconName, note: string, body: Snippet, action?: Snippet)}
-  <section class="stats-card rounded-[14px] border border-[var(--lw-outline-soft)] bg-[var(--lw-surface)] p-4">
+  <section data-lw="stats-card" data-card={slug(title)} class="stats-card rounded-[14px] border border-[var(--lw-outline-soft)] bg-[var(--lw-surface)] p-4">
     <div class="mb-3 flex flex-wrap items-center gap-x-2.5 gap-y-1">
       <span class="grid h-[26px] w-[26px] place-items-center rounded-[8px] bg-[var(--lw-accent-subtle)] text-[var(--lw-accent-ink)]">
         <WaveIcon name={icon} size={14} />
@@ -431,6 +447,9 @@
 {#snippet rankedRow(item: RankedItem, kind: 'track' | 'artist' | 'album', compact: boolean)}
   <button
     type="button"
+    data-lw="stats-rank"
+    data-rank={item.rank}
+    data-kind={kind}
     onclick={() => openItem(item, kind)}
     class="group flex w-full cursor-pointer items-center gap-3 rounded-[10px] px-2 py-1.5 text-left transition-colors hover:bg-[var(--lw-wash-hover)]"
   >
@@ -452,7 +471,7 @@
       {/if}
       {#if !compact}
         <div class="mt-1 h-[3px] w-full max-w-[420px] overflow-hidden rounded-full bg-[var(--lw-outline-soft)]">
-          <div class="h-full rounded-full bg-[var(--lw-accent)]" style:width="{Math.max(2, (item.plays / listMax) * 100)}%"></div>
+          <div data-lw="stats-rank-bar" class="h-full rounded-full bg-[var(--lw-accent)]" style:width="{Math.max(2, (item.plays / listMax) * 100)}%"></div>
         </div>
       {/if}
     </div>
@@ -487,7 +506,7 @@
   {/if}
 {/snippet}
 
-<div class="stats-root w-full space-y-5 px-6 pt-[22px] pb-12">
+<div data-lw="stats-page" class="stats-root w-full space-y-5 px-6 pt-[22px] pb-12">
   <header class="flex flex-wrap items-end justify-between gap-3">
     <div class="min-w-0">
       <h1 class="text-[22px] font-bold tracking-[-0.4px] leading-[1.15]">Statistics</h1>
@@ -569,6 +588,29 @@
       {@render tile('star', 'Loyalty', top ? pct(stats.topArtistShare) : '—', top ? `of artist plays go to ${top.name} · top 10: ${pct(stats.top10ArtistShare)}` : 'no artists yet', null)}
     </div>
 
+    <!-- Listening personality: the traits behind the numbers -->
+    {#if persona.length}
+      {#snippet personaBody()}
+        <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
+          {#each persona.slice(0, 4) as p, i (p.id)}
+            <div data-lw="stats-persona" data-persona={p.id} data-lead={i === 0} class="persona rounded-[12px] px-3.5 py-3">
+              <div class="flex items-center gap-2">
+                <span class="grid h-[28px] w-[28px] place-items-center rounded-full bg-[var(--lw-accent-subtle)] text-[var(--lw-accent-ink)]">
+                  <WaveIcon name={PERSONA_ICONS[p.id]} size={14} />
+                </span>
+                <span class="truncate text-[14px] font-bold">{p.title}</span>
+              </div>
+              <div class="mt-1.5 text-[11.5px] leading-[1.4] text-[var(--lw-text-secondary)]">{p.detail}</div>
+              <div class="mt-2 h-[3px] overflow-hidden rounded-full bg-[var(--lw-wash-hover)]">
+                <div data-lw="stats-persona-meter" class="h-full rounded-full bg-[var(--lw-accent)]" style:width="{Math.round(p.strength * 100)}%"></div>
+              </div>
+            </div>
+          {/each}
+        </div>
+      {/snippet}
+      {@render card('Your listening personality', 'sparkles', `${persona[0].title.toLowerCase()} at heart · ${SCOPE[period]}`, personaBody)}
+    {/if}
+
     <!-- Activity timeline -->
     {#snippet timelineBody()}
       {#if stats}
@@ -596,6 +638,7 @@
                 disabled={b.plays === 0}
               >
                 <span
+                  data-lw="stats-bar"
                   class="bar w-full rounded-t-[4px]"
                   class:empty={b.plays === 0}
                   class:selected
@@ -692,6 +735,7 @@
                   {#each row as plays, h (h)}
                     <button
                       type="button"
+                      data-lw="stats-heat-cell"
                       class="heat-cell aspect-square cursor-pointer rounded-[3px]"
                       class:selected={selection?.weekday === w && selection?.hour === h}
                       style:--heat={plays ? 0.14 + 0.86 * Math.sqrt(plays / heatMax) : 0}
@@ -763,6 +807,7 @@
                   {:else}
                     <button
                       type="button"
+                      data-lw="stats-cal-cell"
                       class="cal-cell aspect-square cursor-pointer rounded-[2.5px]"
                       data-level={calLevel(cell.plays)}
                       class:today={cell.day === idx?.todayDay}
@@ -982,7 +1027,7 @@
 </div>
 
 {#snippet tile(icon: WaveIconName, title: string, value: string, sub: string, delta: { text: string; up: boolean; title: string } | null)}
-  <div class="metric-tile rounded-[14px] border border-[var(--lw-outline-soft)] px-[18px] py-4">
+  <div data-lw="stats-tile" data-tile={slug(title)} class="metric-tile rounded-[14px] border border-[var(--lw-outline-soft)] px-[18px] py-4">
     <div class="flex items-center gap-2.5">
       <span class="grid h-[26px] w-[26px] place-items-center rounded-[8px] bg-[var(--lw-accent-subtle)] text-[var(--lw-accent-ink)]"><WaveIcon name={icon} size={13} /></span>
       <span class="flex-1 text-[10px] font-semibold tracking-[0.08em] text-[var(--lw-text-tertiary)] uppercase">{title}</span>
@@ -990,12 +1035,19 @@
         <span class="delta tabular-nums" data-up={delta.up} use:waveTooltip={delta.title}>{delta.text}</span>
       {/if}
     </div>
-    <div class="mt-3 truncate text-[28px] leading-[1.1] font-bold tracking-[-0.5px] tabular-nums">{value}</div>
+    <div data-lw="stats-tile-value" class="mt-3 truncate text-[28px] leading-[1.1] font-bold tracking-[-0.5px] tabular-nums">{value}</div>
     <div class="mt-1 truncate text-[11.5px] text-[var(--lw-text-secondary)]" title={sub}>{sub}</div>
   </div>
 {/snippet}
 
 <style>
+  .persona {
+    background: color-mix(in srgb, var(--lw-accent) 6%, var(--lw-wash-hover));
+  }
+  .persona[data-lead='true'] {
+    background: linear-gradient(135deg, color-mix(in srgb, var(--lw-accent) 18%, transparent), color-mix(in srgb, var(--lw-accent) 5%, transparent));
+  }
+
   .metric-tile {
     background: linear-gradient(135deg, color-mix(in srgb, var(--lw-accent) 7%, var(--lw-surface)), var(--lw-surface));
   }
