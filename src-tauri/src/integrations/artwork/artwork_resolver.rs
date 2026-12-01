@@ -191,6 +191,13 @@ impl ArtworkResolver {
                     if parts.len() == 3 {
                         let id = parts[1];
                         if YT_VIDEO_ID_RE.is_match(id) {
+                            // 16:9 with no letterbox bars (hqdefault is 4:3 with bars),
+                            // so a missing hq720 still squeezes cleanly into 1:1.
+                            push_unique(
+                                &mut fallback,
+                                &mut fallback_seen,
+                                format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg"),
+                            );
                             push_unique(
                                 &mut fallback,
                                 &mut fallback_seen,
