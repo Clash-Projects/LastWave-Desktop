@@ -2,6 +2,7 @@
   import { prefersReducedMotion } from 'svelte/motion';
   import { artworkPalette } from '$src/features/settings/artworkPalette.svelte';
   import { sizedArtworkUrl } from '$src/lib/artworkUrl';
+  import { pluginManager } from '$src/lib/plugins/pluginManager.svelte';
   import { playerStore } from '$src/state/player.svelte';
   import { settingsStore } from '$src/state/settings.svelte';
   import { isLightBase, relativeLuminance } from '$src/ui/theme/tokens';
@@ -28,6 +29,20 @@
   let canvasEl = $state<HTMLCanvasElement | undefined>();
   let textures = $state.raw<AuraTextures | null>(null);
   let phase = 0;
+
+  // With glassmorphism the rail and title bar are clear, so the aura spans the whole window behind
+  // them (Flutter paints the stage under the shell); otherwise it stays inside the page.
+  let windowWide = $derived(
+    settingsStore.glassmorphism &&
+      !settingsStore.performanceMode &&
+      (pluginManager.safeMode || pluginManager.allDisabled || !pluginManager.activeThemeId)
+  );
+
+  /** Moves the stage to <body> so it sits behind the whole shell like the glass stage. */
+  function toBody(node: HTMLElement) {
+    document.body.appendChild(node);
+    return { destroy: () => node.remove() };
+  }
 
   let disabled = $derived(settingsStore.ambientStyle === 'off' || settingsStore.performanceMode);
   let apple = $derived(settingsStore.ambientStyle !== 'soft' && settingsStore.ambientStyle !== 'wash');
@@ -112,19 +127,35 @@
   });
 </script>
 
+{#snippet layers()}
+  <canvas bind:this={canvasEl} class="absolute inset-0 h-full w-full"></canvas>
+  {#if scrim !== 'none'}
+    <div class="absolute inset-0" style:background={scrim}></div>
+  {/if}
+  <div class="dither absolute inset-0"></div>
+{/snippet}
+
 {#if artworkUrl && !disabled}
-  <div
-    data-lw="ambient-stage"
-    class="pointer-events-none absolute inset-0 overflow-hidden {className}"
-    class:apple={mode === 'apple'}
-    aria-hidden="true"
-  >
-    <canvas bind:this={canvasEl} class="absolute inset-0 h-full w-full"></canvas>
-    {#if scrim !== 'none'}
-      <div class="absolute inset-0" style:background={scrim}></div>
-    {/if}
-    <div class="dither absolute inset-0"></div>
-  </div>
+  {#if windowWide}
+    <div
+      use:toBody
+      data-lw="ambient-stage"
+      class="pointer-events-none fixed inset-0 -z-10 overflow-hidden {className}"
+      class:apple={mode === 'apple'}
+      aria-hidden="true"
+    >
+      {@render layers()}
+    </div>
+  {:else}
+    <div
+      data-lw="ambient-stage"
+      class="pointer-events-none absolute inset-0 overflow-hidden {className}"
+      class:apple={mode === 'apple'}
+      aria-hidden="true"
+    >
+      {@render layers()}
+    </div>
+  {/if}
 {/if}
 
 <style>

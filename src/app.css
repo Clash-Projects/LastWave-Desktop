@@ -292,6 +292,8 @@
   --lw-outline-soft: rgba(255, 255, 255, 0.08);
   --lw-divider: rgba(255, 255, 255, 0.08);
   --lw-scrollbar-thumb: rgba(255, 255, 255, 0.22);
+  --lw-dock-translucent: rgba(0, 0, 0, 0.36);
+  --lw-panel-translucent: rgba(0, 0, 0, 0.22);
   color: var(--lw-text-primary);
 }
 

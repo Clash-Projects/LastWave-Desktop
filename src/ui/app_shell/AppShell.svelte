@@ -6,6 +6,7 @@
   import { pluginManager } from '$src/lib/plugins/pluginManager.svelte';
   import { uiSlots } from '$src/lib/plugins/uiSlots.svelte';
   import WidgetSandboxHost from '$src/lib/plugins/WidgetSandboxHost.svelte';
+  import { playerStore } from '$src/state/player.svelte';
   import { settingsStore } from '$src/state/settings.svelte';
   import AlbumDetailPage from '$src/ui/collections/AlbumDetailPage.svelte';
   import AlbumsPage from '$src/ui/collections/AlbumsPage.svelte';
@@ -57,6 +58,15 @@
   let pluginThemeActive = $derived(
     !pluginManager.safeMode && !pluginManager.allDisabled && Boolean(pluginManager.activeThemeId)
   );
+  // Apple-style ambient is a dark stage; in glass mode it spans the window, so the clear rail,
+  // title bar and dock take the dark ink too (light themes would put dark text on it).
+  let darkStage = $derived(
+    isNowPlaying &&
+      settingsStore.glassmorphism &&
+      !settingsStore.performanceMode &&
+      Boolean(playerStore.currentTrack) &&
+      ['apple', 'aurora', 'mesh'].includes(settingsStore.ambientStyle)
+  );
   let floatDock = $derived(!pluginThemeActive && settingsStore.glassmorphism && !isImmersive);
   let hasOpenedMiniPlayer = $state(false);
   let openPanels = $derived(
@@ -93,6 +103,7 @@
       data-lw="app-shell"
       class="flex h-full w-full flex-col bg-[var(--lw-bg)] text-[var(--lw-text-primary)]"
       class:lw-route-enter={hasOpenedMiniPlayer}
+      class:lw-dark-stage={darkStage}
       style:--lw-shell-rail-width="{windowState.railExpanded ? WaveDensity.railExpanded : WaveDensity.railCollapsed}px"
     >
       {#if !isImmersive}
