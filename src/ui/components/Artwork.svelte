@@ -25,6 +25,10 @@
 
   // Session cache of studio-upgraded URLs & seen URLs so tiles swap instantaneously.
   const upgradedCache = new Map<string, string>();
+  // A failed lookup (often a network blip) is retried after this, instead of leaving the
+  // cover on initials for the rest of the session.
+  const MISS_RETRY_MS = 120_000;
+  const missedAt = new Map<string, number>();
   const shownUrls = new Set<string>();
   const UPGRADED_CAP = 500;
 
@@ -167,6 +171,8 @@
       resolvedUrl = cached;
       return;
     }
+    const missed = missedAt.get(cacheKey);
+    if (missed !== undefined && Date.now() - missed < MISS_RETRY_MS) return;
 
     const req =
       currentKind === 'artist'
@@ -187,6 +193,12 @@
       .then((res) => {
         if (seq !== resolveSeq) return;
         const url = res?.artworkUrl?.trim() ?? '';
+        if (!url) {
+          if (missedAt.size >= UPGRADED_CAP) missedAt.clear();
+          missedAt.set(cacheKey, Date.now());
+          return;
+        }
+        missedAt.delete(cacheKey);
         if (upgradedCache.size >= UPGRADED_CAP) {
           const oldest = upgradedCache.keys().next().value;
           if (oldest !== undefined) upgradedCache.delete(oldest);
