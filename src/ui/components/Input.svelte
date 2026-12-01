@@ -61,7 +61,7 @@
     bind:value
     oninput={(e) => oninput?.((e.currentTarget as HTMLInputElement).value)}
     onkeydown={keydown}
-    class="lw-text-field h-[34px] w-full rounded-[10px] text-[13px] {prefixIcon ? 'pl-[34px]' : 'pl-[11px]'} {clearable ? 'pr-8' : 'pr-[11px]'} {className}"
+    class="lw-text-field h-[34px] w-full rounded-[10px] text-[14px] {prefixIcon ? 'pl-[34px]' : 'pl-[11px]'} {clearable ? 'pr-8' : 'pr-[11px]'} {className}"
   />
   {#if clearable}
     <button type="button" class="field-clear" aria-label="Clear" tabindex="-1" onclick={clear}>
