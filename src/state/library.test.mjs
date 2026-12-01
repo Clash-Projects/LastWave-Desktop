@@ -246,3 +246,57 @@ test('storedTrackKey matches Rust StoredTrack::key casing', () => {
     'strobe (radio edit)|deadmau5',
   );
 });
+
+test('isLiked matches tracks with a different videoId via storedTrackKey and toggleLike unlikes both', async () => {
+  const historyTrack = makeTrack({
+    id: 'vid-history',
+    videoId: 'vid-history',
+    title: 'Midnight City',
+    artist: 'M83',
+  });
+  const albumTrack = makeTrack({
+    id: 'vid-album',
+    videoId: 'vid-album',
+    title: 'Midnight City',
+    artist: 'M83',
+  });
+  const { libraryStore, calls } = createHarness({
+    onInvoke: async (cmd) => (cmd === 'library_playlists_toggle_liked' ? false : true),
+  });
+  libraryStore.upsertTracks([historyTrack]);
+  libraryStore.likedIds = [historyTrack.id];
+  libraryStore.playlists = [
+    {
+      id: 'pl-liked',
+      name: 'Liked Songs',
+      description: '',
+      artworkUrl: '',
+      accentColor: '#7ca7db',
+      trackIds: [historyTrack.id],
+      source: 'local',
+      owner: 'You',
+      updatedAt: '',
+      pinned: true,
+    },
+  ];
+
+  // Even before albumTrack is upserted, passing trackHint resolves liked state.
+  assert.equal(libraryStore.isLiked(albumTrack.id, albumTrack), true);
+
+  // Once upserted (as AlbumDetailPage does), id-only lookup also resolves liked state.
+  libraryStore.upsertTracks([albumTrack]);
+  assert.equal(libraryStore.isLiked(albumTrack.id), true);
+
+  // Unliking from the album removes the original liked ID and unlikes both videoIds on YouTube.
+  libraryStore.toggleLike(albumTrack.id, albumTrack);
+  await new Promise((r) => setTimeout(r, 10));
+
+  assert.equal(libraryStore.isLiked(albumTrack.id, albumTrack), false);
+  assert.equal(libraryStore.isLiked(historyTrack.id, historyTrack), false);
+  assert.deepEqual(libraryStore.likedIds, []);
+  assert.deepEqual(libraryStore.playlists[0].trackIds, []);
+  assert.deepEqual(
+    calls.filter((c) => c.command === 'yt_remove_video_like').map((c) => c.args.videoId).sort(),
+    ['vid-album', 'vid-history'],
+  );
+});
