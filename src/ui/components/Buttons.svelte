@@ -30,9 +30,9 @@
     primary:
       'bg-[var(--lw-accent)] text-[var(--lw-on-accent)] font-semibold border border-transparent hover:opacity-92',
     secondary:
-      'bg-[var(--lw-surface-raised)] text-[var(--lw-text-primary)] border border-[var(--lw-outline)] hover:bg-[var(--lw-surface-overlay)]',
+      'lw-fluent-control text-[var(--lw-text-primary)]',
     toggle:
-      'bg-[var(--lw-surface-raised)] text-[var(--lw-text-primary)] border border-[var(--lw-outline)] hover:bg-[var(--lw-surface-overlay)]',
+      'lw-fluent-control text-[var(--lw-text-primary)]',
     ghost:
       'bg-transparent text-[var(--lw-text-secondary)] border border-transparent hover:bg-[var(--lw-wash-hover)] hover:text-[var(--lw-text-primary)]',
     danger:

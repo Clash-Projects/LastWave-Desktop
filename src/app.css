@@ -98,6 +98,16 @@
   
   --lw-wash-hover: rgba(255, 255, 255, 0.07);
   --lw-wash-pressed: rgba(255, 255, 255, 0.12);
+
+  /* Fluent control/card resources (what the Flutter app's fluent_ui controls draw): faint fills,
+     a barely-there stroke with a slightly stronger bottom edge, and a dark card edge. */
+  --lw-control-fill: rgba(255, 255, 255, 0.06);
+  --lw-control-fill-hover: rgba(255, 255, 255, 0.084);
+  --lw-control-stroke: rgba(255, 255, 255, 0.07);
+  --lw-control-stroke-bottom: rgba(255, 255, 255, 0.094);
+  --lw-card-fill: rgba(255, 255, 255, 0.05);
+  --lw-card-fill-secondary: rgba(255, 255, 255, 0.03);
+  --lw-card-stroke: rgba(0, 0, 0, 0.1);
   
   --lw-success: #7be3a8;
   --lw-warn: #e0a030;
@@ -195,6 +205,13 @@
 
 :root[data-theme="light"] {
   color-scheme: light;
+  --lw-control-fill: rgba(255, 255, 255, 0.7);
+  --lw-control-fill-hover: rgba(249, 249, 249, 0.5);
+  --lw-control-stroke: rgba(0, 0, 0, 0.06);
+  --lw-control-stroke-bottom: rgba(0, 0, 0, 0.16);
+  --lw-card-fill: rgba(255, 255, 255, 0.7);
+  --lw-card-fill-secondary: rgba(246, 246, 246, 0.5);
+  --lw-card-stroke: rgba(0, 0, 0, 0.06);
   --lw-accent-ink: color-mix(in oklab, var(--lw-accent) 56%, #000);
   --lw-accent: #1b1a19;
   --lw-on-accent: #ffffff;
@@ -773,6 +790,17 @@
   :focus-visible:where(:not(.lw-text-field)) {
     outline: 2px solid var(--lw-focus-ring);
     outline-offset: 2px;
+  }
+
+  /* Fluent button (Flutter fluent_ui Button): faint fill, hairline stroke, stronger bottom edge. */
+  .lw-fluent-control {
+    border: 1px solid var(--lw-control-stroke);
+    border-bottom-color: var(--lw-control-stroke-bottom);
+    background: var(--lw-control-fill);
+  }
+
+  .lw-fluent-control:not(:disabled):hover {
+    background: var(--lw-control-fill-hover);
   }
 
   /* Fluent / WinUI 3 text box (what the Flutter app's TextBox draws): a faint fill, hairline
