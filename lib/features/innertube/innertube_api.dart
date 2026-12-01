@@ -6486,7 +6486,7 @@ class InnerTubeMusicApi {
       title: title,
       artist: artist,
       album: album,
-      artworkUrl: _rendererArtwork(r),
+      artworkUrl: _videoFrameArtwork(r, videoId, _rendererArtwork(r)),
       durationSeconds: duration,
       albumBrowseId: albumBrowseId,
     );
