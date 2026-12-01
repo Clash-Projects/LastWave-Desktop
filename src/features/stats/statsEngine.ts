@@ -644,3 +644,88 @@ export function listeningPersona(s: StatsResult): Persona[] {
 
   return out.sort((a, b) => b.strength - a.strength);
 }
+
+// ---- Genres (Apple Music) -----------------------------------------------------------------
+
+/** Bucket for songs Apple Music has no genre for (or that haven't been looked up yet). */
+export const OTHER_GENRE = 'Other';
+
+export interface GenreStat {
+  genre: string;
+  plays: number;
+  seconds: number;
+  /** Share of the period's plays, 0..1. */
+  share: number;
+  rank: number;
+  /** Rank in the previous period of the same length, null when new or no previous period. */
+  prevRank: number | null;
+  /** Distinct songs heard in this genre this period. */
+  tracks: number;
+  /** Most-played artists in this genre, best first (up to 3). */
+  topArtists: string[];
+  /** Index into log.tracks of the genre's most-played song (its "face"). */
+  topTrack: number;
+}
+
+/** Unique song indices ordered by all-time plays, so genre lookups start with what matters most. */
+export function tracksByPlays(log: PlayLog): number[] {
+  const counts = new Array<number>(log.tracks.length).fill(0);
+  for (const t of log.track) counts[t]++;
+  return counts.map((_, i) => i).filter((i) => counts[i] > 0).sort((a, b) => counts[b] - counts[a] || a - b);
+}
+
+function genreTotals(idx: IndexedLog, lo: number, hi: number, genres: ReadonlyArray<string | null | undefined>) {
+  const map = new Map<string, { plays: number; seconds: number; tracks: Map<number, number>; artists: Map<string, number> }>();
+  for (let i = lo; i < hi; i++) {
+    const t = idx.log.track[i];
+    const g = genres[t] || OTHER_GENRE;
+    let agg = map.get(g);
+    if (!agg) map.set(g, (agg = { plays: 0, seconds: 0, tracks: new Map(), artists: new Map() }));
+    agg.plays++;
+    agg.seconds += secondsOf(idx.log.dur[i]);
+    agg.tracks.set(t, (agg.tracks.get(t) ?? 0) + 1);
+    for (const a of idx.trackArtists[t] ?? []) agg.artists.set(a, (agg.artists.get(a) ?? 0) + 1);
+  }
+  return map;
+}
+
+/** Real genres by plays, "Other" always last so it never reads as a favourite. */
+const genreOrder = ([ga, a]: [string, { plays: number; seconds: number }], [gb, b]: [string, { plays: number; seconds: number }]) =>
+  Number(ga === OTHER_GENRE) - Number(gb === OTHER_GENRE) || b.plays - a.plays || b.seconds - a.seconds || ga.localeCompare(gb);
+
+/**
+ * Listening by Apple Music genre for a period. `genres[i]` is the genre of `log.tracks[i]`
+ * ('' or missing = Other). `covered` is the share of plays that have a real genre.
+ */
+export function genreStats(
+  idx: IndexedLog,
+  period: PeriodId,
+  genres: ReadonlyArray<string | null | undefined>,
+): { items: GenreStat[]; totalPlays: number; covered: number } {
+  const { range, prev } = periodRange(idx, period);
+  const [lo, hi] = indicesIn(idx, range);
+  const cur = genreTotals(idx, lo, hi, genres);
+  let prevRanks: Map<string, number> | null = null;
+  if (prev) {
+    const [plo, phi] = indicesIn(idx, prev);
+    prevRanks = new Map();
+    [...genreTotals(idx, plo, phi, genres).entries()].sort(genreOrder).forEach(([g], i) => prevRanks!.set(g, i + 1));
+  }
+  const totalPlays = hi - lo;
+  const items = [...cur.entries()].sort(genreOrder).map(([genre, a], i) => {
+    const tracks = [...a.tracks.entries()].sort((x, y) => y[1] - x[1]);
+    return {
+      genre,
+      plays: a.plays,
+      seconds: a.seconds,
+      share: totalPlays ? a.plays / totalPlays : 0,
+      rank: i + 1,
+      prevRank: prevRanks?.get(genre) ?? null,
+      tracks: a.tracks.size,
+      topArtists: [...a.artists.entries()].sort((x, y) => y[1] - x[1]).slice(0, 3).map(([name]) => name),
+      topTrack: tracks[0]?.[0] ?? -1,
+    };
+  });
+  const other = cur.get(OTHER_GENRE)?.plays ?? 0;
+  return { items, totalPlays, covered: totalPlays ? (totalPlays - other) / totalPlays : 0 };
+}

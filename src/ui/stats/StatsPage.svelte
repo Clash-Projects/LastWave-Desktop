@@ -11,16 +11,20 @@
     formatDuration,
     formatHour,
     formatHourShort,
+    genreStats,
     indexLog,
     listeningPersona,
     percentDelta,
+    OTHER_GENRE,
+    tracksByPlays,
+    type GenreStat,
     type PeriodId,
     type Persona,
     type PlayLog,
     type RankedItem,
     type TimelineBucket,
   } from '$src/features/stats/statsEngine';
-  import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
+  import { ipcInvoke, ipcListen, isTauriRuntime } from '$src/lib/ipc';
   import { libraryStore } from '$src/state/library.svelte';
   import { playerStore } from '$src/state/player.svelte';
   import type { Track } from '$src/state/types';
@@ -33,7 +37,7 @@
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
   import type { WaveIconName } from '$src/ui/theme/WaveIcon.svelte';
 
-  type StatsTab = 'overview' | 'tracks' | 'artists' | 'albums' | 'history';
+  type StatsTab = 'overview' | 'tracks' | 'artists' | 'albums' | 'genres' | 'history';
   type SortKey = 'plays' | 'time' | 'recent' | 'name';
 
   const TABS: ReadonlyArray<{ id: StatsTab; label: string; icon: WaveIconName }> = [
@@ -41,6 +45,7 @@
     { id: 'tracks', label: 'Top Tracks', icon: 'music' },
     { id: 'artists', label: 'Top Artists', icon: 'artist' },
     { id: 'albums', label: 'Top Albums', icon: 'album' },
+    { id: 'genres', label: 'Genres', icon: 'genres' },
     { id: 'history', label: 'History', icon: 'history' },
   ];
 
@@ -115,6 +120,72 @@
   let stats = $derived(idx ? computeStats(idx, period) : null);
   let cal = $derived(idx ? calendar(idx) : []);
   let persona = $derived(stats ? listeningPersona(stats) : []);
+
+  // ---- genres (Apple Music) ---------------------------------------------------------------
+  // Apple Music genre of every song in the log, aligned with log.tracks: '' = Apple has none
+  // (Other), null = not looked up yet. Cached ones arrive at once; the backend looks up the rest
+  // in the background, most-played first, and pings `stats:genres` as they land.
+  let genres = $state.raw<(string | null)[]>([]);
+  let genreNonce = $state(0);
+  $effect(() => {
+    const current = log;
+    void genreNonce;
+    if (!current || !isTauriRuntime()) return;
+    let cancelled = false;
+    const order = tracksByPlays(current);
+    void ipcInvoke<(string | null)[]>('stats_track_genres', {
+      tracks: order.map((i) => [current.tracks[i][0], current.tracks[i][1]]),
+    })
+      .then((res) => {
+        if (cancelled || !res) return;
+        const next = new Array<string | null>(current.tracks.length).fill(null);
+        order.forEach((ti, k) => (next[ti] = res[k] ?? null));
+        genres = next;
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  });
+  $effect(() => {
+    if (!isTauriRuntime()) return;
+    let off: (() => void) | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    void ipcListen('stats:genres', () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => (genreNonce += 1), 600);
+    }).then((u) => (off = u ?? undefined));
+    return () => {
+      off?.();
+      clearTimeout(timer);
+    };
+  });
+  let genresReady = $derived(genres.length > 0);
+  let genreData = $derived(idx && genresReady ? genreStats(idx, period, genres) : null);
+  let genresPending = $derived(genres.reduce((n, g) => n + (g == null ? 1 : 0), 0));
+  let trackIndex = $derived.by(() => {
+    const m = new Map<string, number>();
+    log?.tracks.forEach(([title, artist], i) => m.set(trackKey(title, artist), i));
+    return m;
+  });
+  const genreOf = (item: RankedItem) => genres[trackIndex.get(trackKey(item.name, item.artist)) ?? -1] || OTHER_GENRE;
+  /** The period's songs in a genre, most played first. */
+  function genreSongs(g: GenreStat): RankedItem[] {
+    return (stats?.topTracks ?? []).filter((item) => genreOf(item) === g.genre);
+  }
+  function genreCovers(g: GenreStat, n: number): string[] {
+    const out: string[] = [];
+    for (const item of genreSongs(g)) {
+      const art = artFor(item, 'track');
+      if (art && !out.includes(art)) out.push(art);
+      if (out.length === n) break;
+    }
+    return out;
+  }
+  function playGenre(g: GenreStat) {
+    const songs = genreSongs(g).slice(0, 100).map((item) => asPlayableTrack(item.name, item.artist, artFor(item, 'track'), item.album));
+    if (songs.length) playTrackNow(songs[0], songs);
+  }
   const PERSONA_ICONS: Record<Persona['id'], WaveIconName> = {
     'night-owl': 'moon',
     'early-bird': 'sun',
@@ -246,7 +317,7 @@
     return { text: `${d > 0 ? '+' : ''}${d}%`, up: d >= 0, title: `vs previous ${SCOPE[period].replace('last ', '')}` };
   }
 
-  function rankChange(item: RankedItem): { text: string; tone: 'up' | 'down' | 'new' | 'same' } | null {
+  function rankChange(item: { rank: number; prevRank: number | null }): { text: string; tone: 'up' | 'down' | 'new' | 'same' } | null {
     if (!stats?.prev) return null;
     if (item.prevRank == null) return { text: 'NEW', tone: 'new' };
     const d = item.prevRank - item.rank;
@@ -446,7 +517,54 @@
   </section>
 {/snippet}
 
-{#snippet change(item: RankedItem)}
+{#snippet genreMosaic(g: GenreStat, size: number)}
+  {@const covers = genreCovers(g, 4)}
+  <span class="genre-mosaic" style:width="{size}px" style:height="{size}px" aria-hidden="true">
+    {#if covers.length >= 4}
+      {#each covers as src (src)}<img {src} alt="" loading="lazy" />{/each}
+    {:else if covers.length}
+      <img class="single" src={covers[0]} alt="" loading="lazy" />
+    {:else}
+      <span class="genre-glyph"><WaveIcon name={g.genre === OTHER_GENRE ? 'music' : 'genres'} size={Math.round(size * 0.4)} /></span>
+    {/if}
+  </span>
+{/snippet}
+
+{#snippet genreRow(g: GenreStat, compact: boolean, max: number)}
+  <button
+    type="button"
+    data-lw="stats-genre"
+    data-rank={g.rank}
+    data-genre={g.genre}
+    data-other={g.genre === OTHER_GENRE || undefined}
+    onclick={() => playGenre(g)}
+    use:waveTooltip={`Play ${g.genre} · ${nf.format(g.plays)} ${g.plays === 1 ? 'play' : 'plays'} · ${formatDuration(g.seconds)} · ${pct(g.share)} of plays`}
+    class="genre-row group"
+    class:compact
+  >
+    <span class="genre-rank tabular-nums">{g.genre === OTHER_GENRE ? '·' : g.rank}</span>
+    {@render genreMosaic(g, compact ? 36 : 44)}
+    <span class="min-w-0 flex-1">
+      <span class="flex min-w-0 items-center gap-2">
+        <span class="truncate text-[13.5px] font-semibold">{g.genre}</span>
+        {#if g.genre !== OTHER_GENRE}{@render change(g)}{/if}
+      </span>
+      <span class="block truncate text-[11.5px] text-[var(--lw-text-secondary)]">
+        {g.topArtists.length ? g.topArtists.join(', ') : `${nf.format(g.tracks)} ${g.tracks === 1 ? 'song' : 'songs'}`}
+      </span>
+      <span class="genre-track mt-1.5" aria-hidden="true">
+        <span data-lw="stats-genre-bar" class="genre-fill" class:other={g.genre === OTHER_GENRE} style:width="{Math.max(2, (g.plays / Math.max(1, max)) * 100)}%"></span>
+      </span>
+    </span>
+    {#if !compact}
+      <span class="hidden w-[64px] shrink-0 text-right text-[11.5px] text-[var(--lw-text-tertiary)] tabular-nums sm:block">{nf.format(g.tracks)} {g.tracks === 1 ? 'song' : 'songs'}</span>
+      <span class="hidden w-[70px] shrink-0 text-right text-[11.5px] text-[var(--lw-text-tertiary)] tabular-nums sm:block">{formatDuration(g.seconds)}</span>
+    {/if}
+    <span class="w-[46px] shrink-0 text-right text-[13px] font-semibold tabular-nums">{pct(g.share)}</span>
+  </button>
+{/snippet}
+
+{#snippet change(item: { rank: number; prevRank: number | null })}
   {@const c = rankChange(item)}
   {#if c}
     <span
@@ -910,6 +1028,19 @@
       {@render card('Top artists', 'artist', SCOPE[period], artistsPreview, seeArtists)}
     </div>
 
+    {#if genreData && genreData.totalPlays > 0}
+      {#snippet genresPreview()}
+        {#if genreData}
+          {@const max = Math.max(1, ...genreData.items.map((g) => g.plays))}
+          <div class="grid gap-x-6 gap-y-0.5 lg:grid-cols-2">
+            {#each genreData.items.slice(0, 6) as g (g.genre)}{@render genreRow(g, true, max)}{/each}
+          </div>
+        {/if}
+      {/snippet}
+      {#snippet seeGenres()}<button type="button" onclick={() => (tab = 'genres')} class="cursor-pointer text-[12px] font-medium text-[var(--lw-accent-ink)] hover:underline">See all {nf.format(genreData?.items.length ?? 0)}</button>{/snippet}
+      {@render card('Top genres', 'genres', `${SCOPE[period]} · from Apple Music`, genresPreview, seeGenres)}
+    {/if}
+
     {#if stats.topAlbums.length}
       {#snippet albumsPreview()}
         {#if stats}
@@ -961,6 +1092,55 @@
       {#snippet seeHistory()}<button type="button" onclick={() => (tab = 'history')} class="cursor-pointer text-[12px] font-medium text-[var(--lw-accent-ink)] hover:underline">Full history</button>{/snippet}
       {@render card('Recently played', 'history', '', recentBody, seeHistory)}
     </div>
+  {:else if stats && tab === 'genres'}
+    {#if !genreData}
+      <div class="lw-skeleton h-[188px] rounded-[16px]"></div>
+      <div class="space-y-2">{#each Array(6) as _, i (i)}<div class="lw-skeleton h-[60px] rounded-[12px]"></div>{/each}</div>
+    {:else if genreData.totalPlays === 0}
+      <div class="rounded-[14px] bg-[var(--lw-surface)] px-6 py-12 text-center text-[13px] text-[var(--lw-text-secondary)]">
+        No plays {SCOPE[period]}. Pick a longer period to see your genres.
+      </div>
+    {:else}
+      {@const real = genreData.items.filter((g) => g.genre !== OTHER_GENRE)}
+      {@const lead = real[0]}
+      {@const max = Math.max(1, ...genreData.items.map((g) => g.plays))}
+      {#if lead}
+        <section data-lw="stats-genre-hero" class="genre-hero">
+          {@render genreMosaic(lead, 148)}
+          <div class="min-w-0 flex-1">
+            <div class="hl-label">Your top genre · {SCOPE[period]}</div>
+            <h2 class="genre-hero-name">{lead.genre}</h2>
+            <p class="mt-1 text-[13px] text-[var(--lw-text-secondary)] tabular-nums">
+              {pct(lead.share)} of your plays · {nf.format(lead.plays)} plays · {formatDuration(lead.seconds)} · {nf.format(lead.tracks)} {lead.tracks === 1 ? 'song' : 'songs'}
+            </p>
+            {#if lead.topArtists.length}
+              <p class="mt-0.5 truncate text-[12.5px] text-[var(--lw-text-tertiary)]">Mostly {lead.topArtists.join(', ')}</p>
+            {/if}
+            <div class="mt-3.5">
+              <Buttons variant="primary" size="sm" onclick={() => playGenre(lead)}>
+                <WaveIcon name="play" size={14} filled /> Play {lead.genre}
+              </Buttons>
+            </div>
+          </div>
+          <div class="genre-hero-facts">
+            <div><span class="genre-fact-value tabular-nums">{nf.format(real.length)}</span><span class="genre-fact-label">{real.length === 1 ? 'genre' : 'genres'} heard</span></div>
+            <div><span class="genre-fact-value tabular-nums">{pct(genreData.covered)}</span><span class="genre-fact-label">of plays matched</span></div>
+            {#if real[1]}<div><span class="genre-fact-value truncate">{real[1].genre}</span><span class="genre-fact-label">runner-up · {pct(real[1].share)}</span></div>{/if}
+          </div>
+        </section>
+      {/if}
+
+      {#snippet allGenres()}
+        <div class="space-y-0.5">{#each genreData?.items ?? [] as g (g.genre)}{@render genreRow(g, false, max)}{/each}</div>
+      {/snippet}
+      {@render card('All genres', 'genres', `${SCOPE[period]} · ${nf.format(real.length)} ${real.length === 1 ? 'genre' : 'genres'}`, allGenres)}
+
+      <p class="flex flex-wrap items-center gap-x-1.5 text-[11.5px] text-[var(--lw-text-tertiary)]">
+        <WaveIcon name="info" size={12} />
+        Genres come from Apple Music. Songs Apple has no genre for are grouped under Other.
+        {#if genresPending > 0}<span class="text-[var(--lw-text-secondary)]">Looking up {nf.format(genresPending)} more {genresPending === 1 ? 'song' : 'songs'} in the background…</span>{/if}
+      </p>
+    {/if}
   {:else if stats && (tab === 'tracks' || tab === 'artists' || tab === 'albums')}
     {@const kind = tab === 'tracks' ? 'track' : tab === 'artists' ? 'artist' : 'album'}
     {@const total = tab === 'tracks' ? stats.topTracks.length : tab === 'artists' ? stats.topArtists.length : stats.topAlbums.length}
@@ -1227,8 +1407,133 @@
     color: var(--lw-accent-ink);
   }
 
+  /* ── Genres ── */
+  .genre-row {
+    display: flex;
+    width: 100%;
+    min-width: 0;
+    align-items: center;
+    gap: 12px;
+    padding: 8px;
+    border-radius: 12px;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 120ms ease;
+  }
+  .genre-row.compact {
+    gap: 10px;
+    padding: 6px 8px;
+  }
+  .genre-row:hover {
+    background: var(--lw-wash-hover);
+  }
+  .genre-rank {
+    width: 18px;
+    flex: none;
+    text-align: center;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--lw-text-tertiary);
+  }
+  .genre-row[data-rank='1'] .genre-rank {
+    color: var(--lw-accent-ink);
+  }
+  .genre-mosaic {
+    display: grid;
+    flex: none;
+    grid-template-columns: 1fr 1fr;
+    overflow: hidden;
+    border-radius: 9px;
+    background: var(--stats-empty);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+  }
+  .genre-mosaic img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .genre-mosaic img.single {
+    grid-column: 1 / -1;
+    grid-row: 1 / -1;
+  }
+  .genre-glyph {
+    display: grid;
+    grid-column: 1 / -1;
+    place-items: center;
+    color: var(--lw-text-tertiary);
+  }
+  /* Single-hue magnitude bars: 4px rail with rounded data ends. Other is neutral so it never
+     reads as a favourite. */
+  .genre-track {
+    display: block;
+    height: 4px;
+    max-width: 420px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: var(--stats-empty);
+  }
+  .genre-fill {
+    display: block;
+    height: 100%;
+    border-radius: 999px;
+    background: var(--lw-accent);
+    transition: width 260ms var(--ease-wave, ease);
+  }
+  .genre-fill.other {
+    background: color-mix(in srgb, var(--lw-text-tertiary) 55%, transparent);
+  }
+  .genre-hero {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 22px;
+    padding: 22px;
+    border-radius: 16px;
+    border: 1px solid var(--lw-outline-soft);
+    background:
+      radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--lw-accent) 16%, transparent), transparent 60%),
+      var(--lw-surface);
+    box-shadow:
+      inset 0 1px 0 color-mix(in srgb, var(--lw-text-primary) 6%, transparent),
+      0 10px 28px -16px rgba(0, 0, 0, 0.55);
+  }
+  .genre-hero :global(.genre-mosaic) {
+    border-radius: 14px;
+    box-shadow: var(--lw-shadow-artwork, 0 12px 28px -12px rgba(0, 0, 0, 0.6));
+  }
+  .genre-hero-name {
+    margin-top: 2px;
+    font-size: clamp(26px, 3.4cqw, 36px);
+    font-weight: 800;
+    letter-spacing: -0.8px;
+    line-height: 1.08;
+  }
+  .genre-hero-facts {
+    display: grid;
+    min-width: 180px;
+    gap: 12px;
+    padding-left: 22px;
+    border-left: 1px solid var(--lw-divider);
+  }
+  .genre-hero-facts > div {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .genre-fact-value {
+    font-size: 20px;
+    font-weight: 750;
+    letter-spacing: -0.4px;
+    line-height: 1.15;
+  }
+  .genre-fact-label {
+    font-size: 11px;
+    color: var(--lw-text-tertiary);
+  }
+
   @media (prefers-reduced-motion: reduce) {
-    .bar {
+    .bar,
+    .genre-fill {
       transition: none;
     }
   }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { calendar, computeStats, indexLog, listeningPersona, localDay, sessionsOf, splitArtists, streaks } from './statsEngine.ts';
+import { calendar, computeStats, genreStats, indexLog, listeningPersona, localDay, OTHER_GENRE, sessionsOf, splitArtists, streaks, tracksByPlays } from './statsEngine.ts';
 
 const H = 3600;
 const DAY = 86400;
@@ -142,4 +142,21 @@ test('listening persona reads traits off the stats, strongest first', () => {
   const ids = listeningPersona(base).map((p) => p.id);
   assert.deepEqual(ids, ['loyalist', 'replayer', 'night-owl']);
   assert.equal(listeningPersona({ ...base, totals: { ...base.totals, plays: 5 } }).length, 0);
+});
+
+test('genres: Apple genre per song, unknown and missing fold into Other, Other ranks last', () => {
+  // log.tracks order: Old Song, Song A, Duet, Song B, Song C
+  const genres = ['Pop', 'Hip-Hop/Rap', '', 'Pop', null];
+  const g = genreStats(idx, '7d', genres);
+  assert.equal(g.totalPlays, 7);
+  assert.deepEqual(g.items.map((i) => [i.genre, i.plays]), [['Hip-Hop/Rap', 4], ['Pop', 1], [OTHER_GENRE, 2]]);
+  assert.equal(g.items[0].rank, 1);
+  assert.deepEqual(g.items[0].topArtists, ['Artist One']);
+  assert.equal(log.tracks[g.items[0].topTrack][0], 'Song A');
+  assert.equal(Math.round(g.covered * 7), 5);
+  assert.equal(g.items[0].prevRank, null); // nothing played in the 7 days before
+});
+
+test('genre lookups start with the most-played songs', () => {
+  assert.deepEqual(tracksByPlays(log).map((i) => log.tracks[i][0]), ['Song A', 'Old Song', 'Duet', 'Song B', 'Song C']);
 });
