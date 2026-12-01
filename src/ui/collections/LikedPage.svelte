@@ -54,7 +54,7 @@
     <DesktopTable
       {tracks}
       removeLabel="Unlike"
-      onRemove={(track) => libraryStore.toggleLike(track.id)}
+      onRemove={(track) => libraryStore.toggleLike(track.id, track)}
     />
   {:else}
     <States icon="heart" title="No liked songs yet" description="Tap the heart icon on any track to save it here." />
