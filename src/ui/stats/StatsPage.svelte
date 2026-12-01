@@ -491,14 +491,11 @@
   <header class="flex flex-wrap items-end justify-between gap-3">
     <div class="min-w-0">
       <h1 class="text-[22px] font-bold tracking-[-0.4px] leading-[1.15]">Statistics</h1>
-      <p class="mt-1 flex items-center gap-1.5 text-[12px] text-[var(--lw-text-tertiary)]">
-        <WaveIcon name="lock" size={12} />
-        {#if hasPlays && stats?.firstDayEver != null}
-          100% on this device · {nf.format(log?.at.length ?? 0)} plays since {formatDay(stats.firstDayEver)}
-        {:else}
-          100% on this device · nothing leaves your computer
-        {/if}
-      </p>
+      {#if hasPlays && stats?.firstDayEver != null}
+        <p class="mt-1 text-[12px] text-[var(--lw-text-tertiary)]">
+          {nf.format(log?.at.length ?? 0)} plays since {formatDay(stats.firstDayEver)}
+        </p>
+      {/if}
     </div>
 
     <div class="flex flex-wrap items-center gap-2">
