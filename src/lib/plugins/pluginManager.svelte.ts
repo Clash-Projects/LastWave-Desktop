@@ -696,13 +696,16 @@ class PluginManager {
     return await resp.text();
   }
 
-  private async fetchAssetText(ref: AssetSourceRef, relativePath: string): Promise<string> {
-    const primary = resolvePluginAssetUrl(ref, relativePath, false);
+  /** `version` busts the CDN cache: right after a release, raw.githubusercontent's ~5 min cache
+      served the old manifest.json with the new CSS, so an update installed as the old version. */
+  private async fetchAssetText(ref: AssetSourceRef, relativePath: string, version?: string): Promise<string> {
+    const bust = (url: string | null) => (url && version ? `${url}?v=${encodeURIComponent(version)}` : url);
+    const primary = bust(resolvePluginAssetUrl(ref, relativePath, false));
     if (!primary) throw new Error(`Invalid asset path: ${relativePath}`);
     try {
       return await this.fetchRemoteText(primary);
     } catch {
-      const fallback = resolvePluginAssetUrl(ref, relativePath, true);
+      const fallback = bust(resolvePluginAssetUrl(ref, relativePath, true));
       if (!fallback || fallback === primary) throw new Error(`Failed to fetch ${primary}`);
       return await this.fetchRemoteText(fallback);
     }
@@ -863,7 +866,8 @@ class PluginManager {
       subpath: entry.subpath,
     };
 
-    const manifestText = await this.fetchAssetText(ref, 'manifest.json');
+    const v = entry.commit || entry.version;
+    const manifestText = await this.fetchAssetText(ref, 'manifest.json', v);
     const rawManifest = JSON.parse(manifestText) as Partial<PluginManifest>;
     const manifestUrl = resolvePluginAssetUrl(ref, 'manifest.json') ?? undefined;
     const normalizedPreviews = normalizePreviews({
@@ -887,8 +891,8 @@ class PluginManager {
     });
     if (!manifest) throw new Error('Invalid plugin manifest in registry');
 
-    const entryText = await this.fetchAssetText(ref, manifest.entry || entry.entry || defaultEntryFor(manifest.type));
-    const scriptText = manifest.script ? await this.fetchAssetText(ref, manifest.script) : undefined;
+    const entryText = await this.fetchAssetText(ref, manifest.entry || entry.entry || defaultEntryFor(manifest.type), v);
+    const scriptText = manifest.script ? await this.fetchAssetText(ref, manifest.script, v) : undefined;
     await this.installPlugin(
       manifest,
       manifest.type === 'widget'
