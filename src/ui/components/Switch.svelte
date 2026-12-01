@@ -109,6 +109,11 @@
   }
 
   @media (hover: hover) and (pointer: fine) {
+    /* Fluent ToggleSwitch: the 12px knob grows to 14px under the pointer. */
+    input:not(:disabled):not(:active):hover + .lw-switch-track .lw-switch-knob {
+      scale: calc(1 + 0.17 * var(--lw-motion-factor));
+    }
+
     input:not(:disabled):not(:checked):hover + .lw-switch-track {
       border-color: var(--lw-text-secondary);
       background: var(--lw-wash-hover);

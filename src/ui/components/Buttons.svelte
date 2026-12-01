@@ -42,8 +42,9 @@
   };
 
   const sizeClasses: Record<string, string> = {
-    sm: 'h-[34px] px-3.5 text-[12.5px]',
-    md: 'h-9 px-4 text-[13px]',
+    // Fluent Button text is the 14px body style; small buttons step down one size.
+    sm: 'h-[34px] px-3.5 text-[13px]',
+    md: 'h-9 px-4 text-[14px]',
     icon: 'h-9 w-9 p-0',
   };
 </script>
