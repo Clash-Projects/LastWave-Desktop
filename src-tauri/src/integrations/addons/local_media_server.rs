@@ -17,7 +17,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
 use base64::Engine;
-use futures_util::stream;
+use futures_util::{stream, StreamExt};
 use rand::RngCore;
 use regex::Regex;
 use reqwest::header::{CONTENT_LENGTH, CONTENT_RANGE, RANGE};
@@ -64,8 +64,12 @@ fn sanitize_name(raw: &str) -> String {
         .collect()
 }
 
+pub fn assembled_path_with_ext(safe_name: &str, ext: &str) -> PathBuf {
+    assembled_dir().join(format!("{safe_name}.{ext}"))
+}
+
 pub fn assembled_path_for(safe_name: &str, part: bool) -> PathBuf {
-    assembled_dir().join(format!("{safe_name}.{}", if part { "part" } else { "m4a" }))
+    assembled_path_with_ext(safe_name, if part { "part" } else { "m4a" })
 }
 
 pub fn size_cache_path_for(safe_name: &str) -> PathBuf {
@@ -82,11 +86,14 @@ struct SizeMemo {
 enum SessionSource {
     Dash(String),
     Hybrid(HybridPlan),
+    Direct(String),
 }
 
 struct Session {
     client: reqwest::Client,
     name: String,
+    ext: &'static str,
+    content_type: &'static str,
     source: Mutex<Option<SessionSource>>,
     started: AtomicBool,
     done: AtomicBool,
@@ -100,11 +107,19 @@ struct Session {
 }
 
 impl Session {
-    fn new_dash(client: reqwest::Client, name: String, manifest_xml: String) -> Arc<Self> {
+    fn new(
+        client: reqwest::Client,
+        name: String,
+        ext: &'static str,
+        content_type: &'static str,
+        source: SessionSource,
+    ) -> Arc<Self> {
         Arc::new(Self {
             client,
             name,
-            source: Mutex::new(Some(SessionSource::Dash(manifest_xml))),
+            ext,
+            content_type,
+            source: Mutex::new(Some(source)),
             started: AtomicBool::new(false),
             done: AtomicBool::new(false),
             failed: AtomicBool::new(false),
@@ -117,17 +132,42 @@ impl Session {
         })
     }
 
+    fn new_dash(client: reqwest::Client, name: String, manifest_xml: String) -> Arc<Self> {
+        Self::new(client, name, "m4a", "audio/mp4", SessionSource::Dash(manifest_xml))
+    }
+
     fn new_hybrid(client: reqwest::Client, name: String, plan: HybridPlan) -> Arc<Self> {
+        Self::new(client, name, "m4a", "audio/mp4", SessionSource::Hybrid(plan))
+    }
+
+    fn new_direct(
+        client: reqwest::Client,
+        name: String,
+        url: String,
+        ext: &'static str,
+        content_type: &'static str,
+    ) -> Arc<Self> {
+        Self::new(client, name, ext, content_type, SessionSource::Direct(url))
+    }
+
+    fn new_cached(
+        name: String,
+        ext: &'static str,
+        content_type: &'static str,
+        total_bytes: u64,
+    ) -> Arc<Self> {
         Arc::new(Self {
-            client,
+            client: reqwest::Client::new(),
             name,
-            source: Mutex::new(Some(SessionSource::Hybrid(plan))),
-            started: AtomicBool::new(false),
-            done: AtomicBool::new(false),
+            ext,
+            content_type,
+            source: Mutex::new(None),
+            started: AtomicBool::new(true),
+            done: AtomicBool::new(true),
             failed: AtomicBool::new(false),
-            first_byte_logged: AtomicBool::new(false),
-            total_bytes: AtomicU64::new(0),
-            total_known: AtomicBool::new(false),
+            first_byte_logged: AtomicBool::new(true),
+            total_bytes: AtomicU64::new(total_bytes),
+            total_known: AtomicBool::new(true),
             total_ready: Notify::new(),
             completion: Notify::new(),
             open_readers: AtomicUsize::new(0),
@@ -135,11 +175,11 @@ impl Session {
     }
 
     fn final_path(&self) -> PathBuf {
-        assembled_path_for(&self.name, false)
+        assembled_path_with_ext(&self.name, self.ext)
     }
 
     fn part_path(&self) -> PathBuf {
-        assembled_path_for(&self.name, true)
+        assembled_path_with_ext(&self.name, "part")
     }
 
     fn file_gone(&self) -> bool {
@@ -199,6 +239,7 @@ impl Session {
         match src {
             Some(SessionSource::Hybrid(plan)) => self.run_hybrid(plan, active_snapshot_dummy()).await,
             Some(SessionSource::Dash(xml)) => self.run_dash(xml).await,
+            Some(SessionSource::Direct(url)) => self.run_direct(url).await,
             None => Err("missing session source".to_string()),
         }?;
 
@@ -224,6 +265,72 @@ impl Session {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         false
+    }
+
+    async fn run_direct(self: &Arc<Self>, url: String) -> Result<(), String> {
+        let part_path = self.part_path();
+        if let Some(parent) = part_path.parent() {
+            tokio::fs::create_dir_all(parent)
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+
+        let resp = self
+            .client
+            .get(&url)
+            .timeout(Duration::from_secs(180))
+            .send()
+            .await
+            .map_err(|e| format!("direct fetch failed: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("direct fetch HTTP {}", resp.status()));
+        }
+
+        if let Some(len) = resp.content_length().filter(|&n| n > 0) {
+            self.total_bytes.store(len, Ordering::Release);
+            self.total_known.store(true, Ordering::Release);
+            self.total_ready.notify_waiters();
+        }
+
+        let mut file = tokio::fs::File::create(&part_path)
+            .await
+            .map_err(|e| e.to_string())?;
+        let mut stream = resp.bytes_stream();
+        let mut written: u64 = 0;
+        let mut since_flush: usize = 0;
+        while let Some(chunk_res) = stream.next().await {
+            let chunk = chunk_res.map_err(|e| format!("direct stream read failed: {e}"))?;
+            if chunk.is_empty() {
+                continue;
+            }
+            file.write_all(&chunk).await.map_err(|e| e.to_string())?;
+            written = written.saturating_add(chunk.len() as u64);
+            since_flush = since_flush.saturating_add(chunk.len());
+            if since_flush >= 64 * 1024 {
+                file.flush().await.map_err(|e| e.to_string())?;
+                since_flush = 0;
+            }
+        }
+        file.flush().await.map_err(|e| e.to_string())?;
+        drop(file);
+
+        if written == 0 {
+            let _ = tokio::fs::remove_file(&part_path).await;
+            return Err("direct stream returned 0 bytes".to_string());
+        }
+        if !self.total_known.load(Ordering::Acquire) {
+            self.total_bytes.store(written, Ordering::Release);
+            self.total_known.store(true, Ordering::Release);
+            self.total_ready.notify_waiters();
+        }
+        if self.publish_part().await {
+            self.done.store(true, Ordering::Release);
+            self.completion.notify_waiters();
+            slog(&format!("direct complete {} {}b", self.name, written));
+            Ok(())
+        } else {
+            Err("direct publish_part failed".to_string())
+        }
     }
 
     async fn run_dash(self: &Arc<Self>, manifest_xml: String) -> Result<(), String> {
@@ -967,7 +1074,10 @@ async fn serve_audio(
     if query.token.as_deref() != Some(state.auth_token.as_str()) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let Some(name) = filename.strip_suffix(".m4a") else {
+    let Some(name) = filename
+        .strip_suffix(".m4a")
+        .or_else(|| filename.strip_suffix(".flac"))
+    else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let session = {
@@ -1009,7 +1119,7 @@ async fn serve_audio(
             let len = meta.len();
             return Response::builder()
                 .status(StatusCode::OK)
-                .header(header::CONTENT_TYPE, "audio/mp4")
+                .header(header::CONTENT_TYPE, session.content_type)
                 .header(header::CONTENT_LENGTH, len.to_string())
                 .body(stream_file_range(fin, 0, len))
                 .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
@@ -1040,7 +1150,7 @@ async fn serve_range_from_complete_file(
     let chunk_len = last - start + 1;
     Response::builder()
         .status(StatusCode::PARTIAL_CONTENT)
-        .header(header::CONTENT_TYPE, "audio/mp4")
+        .header(header::CONTENT_TYPE, session.content_type)
         .header(header::CONTENT_RANGE, format!("bytes {start}-{last}/{length}"))
         .header(header::CONTENT_LENGTH, chunk_len.to_string())
         .body(stream_file_range(file, start, chunk_len))
@@ -1070,7 +1180,7 @@ async fn serve_range_progressive(session: &Session, start: u64, end: u64) -> Res
     }
     Response::builder()
         .status(StatusCode::PARTIAL_CONTENT)
-        .header(header::CONTENT_TYPE, "audio/mp4")
+        .header(header::CONTENT_TYPE, session.content_type)
         .header(header::CONTENT_RANGE, format!("bytes {start}-{last}/{total}"))
         .header(header::CONTENT_LENGTH, need.to_string())
         .body(stream_file_range(file, start, need))
@@ -1090,7 +1200,7 @@ async fn serve_live(session: Arc<Session>, start_offset: u64, partial: bool) -> 
         }
         return Response::builder()
             .status(StatusCode::PARTIAL_CONTENT)
-            .header(header::CONTENT_TYPE, "audio/mp4")
+            .header(header::CONTENT_TYPE, session.content_type)
             .header(
                 header::CONTENT_RANGE,
                 format!("bytes {start_offset}-{}/{total}", total - 1),
@@ -1100,7 +1210,7 @@ async fn serve_live(session: Arc<Session>, start_offset: u64, partial: bool) -> 
     }
     Response::builder()
         .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, "audio/mp4")
+        .header(header::CONTENT_TYPE, session.content_type)
         .body(stream_live_session(session, start_offset, None))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
@@ -1234,12 +1344,97 @@ impl LocalMediaServer {
         ))
     }
 
+    pub async fn url_for_direct(
+        &self,
+        client: reqwest::Client,
+        url: &str,
+        cache_name: &str,
+        ext: &'static str,
+        content_type: &'static str,
+    ) -> Option<String> {
+        let port = self.ensure_started().await.ok()?;
+        let safe = sanitize_name(cache_name);
+        let session = {
+            let mut guard = self.sessions.lock().await;
+            if guard.len() > 256 {
+                Self::evict_old_locked(&mut guard);
+            }
+            if let Some(existing) = guard.get(&safe) {
+                if existing.failed.load(Ordering::Acquire) {
+                    guard.remove(&safe);
+                    slog(&format!("evict failed direct session {safe} (retry will be fresh)"));
+                } else if existing.file_gone() {
+                    guard.remove(&safe);
+                    slog(&format!("evict stale direct session {safe}"));
+                }
+            }
+            let entry = guard.entry(safe.clone()).or_insert_with(|| {
+                Session::new_direct(client, safe.clone(), url.to_string(), ext, content_type)
+            });
+            Arc::clone(entry)
+        };
+        session.kickoff(Arc::clone(&self.active_partials));
+        Some(format!(
+            "http://127.0.0.1:{port}/a/{safe}.{ext}?token={}",
+            self.token()
+        ))
+    }
+
+    /// Serve an already-cached `.m4a` or `.flac` file on disk without any remote request.
+    pub async fn url_for_cached_file(&self, cache_name: &str, ext: &str) -> Option<String> {
+        let (ext_static, content_type) = match ext {
+            "flac" => ("flac", "audio/flac"),
+            "m4a" => ("m4a", "audio/mp4"),
+            _ => return None,
+        };
+        let safe = sanitize_name(cache_name);
+        let final_path = assembled_path_with_ext(&safe, ext_static);
+        let meta = tokio::fs::metadata(&final_path).await.ok()?;
+        if !meta.is_file() || meta.len() <= 1024 {
+            return None;
+        }
+        let port = self.ensure_started().await.ok()?;
+        let mut guard = self.sessions.lock().await;
+        if guard.len() > 256 {
+            Self::evict_old_locked(&mut guard);
+        }
+        if let Some(existing) = guard.get(&safe) {
+            if existing.failed.load(Ordering::Acquire) {
+                guard.remove(&safe);
+            }
+        }
+        guard
+            .entry(safe.clone())
+            .or_insert_with(|| Session::new_cached(safe.clone(), ext_static, content_type, meta.len()));
+        Some(format!(
+            "http://127.0.0.1:{port}/a/{safe}.{ext_static}?token={}",
+            self.token()
+        ))
+    }
+
     pub async fn evict(&self, cache_name: &str) {
         let safe = sanitize_name(cache_name);
         self.sessions.lock().await.remove(&safe);
-        let _ = tokio::fs::remove_file(assembled_path_for(&safe, false)).await;
-        let _ = tokio::fs::remove_file(assembled_path_for(&safe, true)).await;
+        let _ = tokio::fs::remove_file(assembled_path_with_ext(&safe, "m4a")).await;
+        let _ = tokio::fs::remove_file(assembled_path_with_ext(&safe, "flac")).await;
+        let _ = tokio::fs::remove_file(assembled_path_with_ext(&safe, "part")).await;
         slog(&format!("evicted session and disk cache for {safe}"));
+    }
+
+    pub async fn clear_all(&self) {
+        self.sessions.lock().await.clear();
+        for dir in [assembled_dir(), layout_dir()] {
+            let Ok(mut entries) = tokio::fs::read_dir(&dir).await else {
+                continue;
+            };
+            while let Ok(Some(entry)) = entries.next_entry().await {
+                let path = entry.path();
+                if path.is_file() {
+                    let _ = tokio::fs::remove_file(&path).await;
+                }
+            }
+        }
+        slog("cleared all lossless audio disk cache");
     }
 
     fn evict_old_locked(guard: &mut HashMap<String, Arc<Session>>) {

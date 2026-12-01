@@ -6,7 +6,7 @@
 use std::collections::HashSet;
 use std::future::Future;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -23,6 +23,19 @@ pub const MAX_SEGMENTS: usize = 512;
 pub const PARALLEL_DOWNLOADS: usize = 6;
 pub const MAX_CACHED_FILES: usize = 16;
 pub const MAX_CACHED_BYTES: u64 = 1024 * 1024 * 1024;
+pub const MIN_CACHE_LIMIT_BYTES: u64 = 256 * 1024 * 1024;
+pub const MAX_CACHE_LIMIT_BYTES: u64 = 32 * 1024 * 1024 * 1024;
+
+static AUDIO_CACHE_MAX_BYTES: AtomicU64 = AtomicU64::new(MAX_CACHED_BYTES);
+
+pub fn set_audio_cache_max_bytes(bytes: u64) {
+    let clamped = bytes.clamp(MIN_CACHE_LIMIT_BYTES, MAX_CACHE_LIMIT_BYTES);
+    AUDIO_CACHE_MAX_BYTES.store(clamped, Ordering::Release);
+}
+
+pub fn audio_cache_max_bytes() -> u64 {
+    AUDIO_CACHE_MAX_BYTES.load(Ordering::Acquire)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DashPlan {
@@ -527,7 +540,7 @@ pub fn layout_dir() -> PathBuf {
     std::env::temp_dir().join("lastwave_addon").join("layout")
 }
 
-/// Enforce the assembled-file cache caps (`MAX_CACHED_FILES` / `MAX_CACHED_BYTES`).
+/// Enforce the assembled-file cache cap (`audio_cache_max_bytes()`).
 pub async fn prune_cache(active_names: HashSet<String>) {
     let dir = assembled_dir();
     if !dir.exists() {
@@ -560,24 +573,48 @@ pub async fn prune_cache(active_names: HashSet<String>) {
             }
             continue;
         }
-        if name_str.ends_with(".m4a") {
+        if name_str.ends_with(".m4a") || name_str.ends_with(".flac") {
             let mod_time = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
             finished.push((path, mod_time, meta.len()));
         }
     }
 
+    let max_bytes = audio_cache_max_bytes();
     finished.sort_by_key(|(_, mod_time, _)| *mod_time);
     let mut total: u64 = finished.iter().map(|(_, _, sz)| *sz).sum();
-    let mut remaining = finished.len();
     for (path, _, sz) in finished {
-        if remaining <= MAX_CACHED_FILES && total <= MAX_CACHED_BYTES {
+        if total <= max_bytes {
             break;
         }
         if tokio::fs::remove_file(&path).await.is_ok() {
             total = total.saturating_sub(sz);
-            remaining = remaining.saturating_sub(1);
         }
     }
+}
+
+/// Total bytes currently used by finalized lossless audio cache files on disk.
+pub async fn audio_cache_used_bytes() -> u64 {
+    let dir = assembled_dir();
+    let Ok(mut entries) = tokio::fs::read_dir(&dir).await else {
+        return 0;
+    };
+    let mut total = 0u64;
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let Ok(meta) = entry.metadata().await else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if name_str.ends_with(".m4a") || name_str.ends_with(".flac") {
+            total = total.saturating_add(meta.len());
+        }
+    }
+    total
 }
 
 pub fn _assert_byte_range_used(_r: ByteRange) {}

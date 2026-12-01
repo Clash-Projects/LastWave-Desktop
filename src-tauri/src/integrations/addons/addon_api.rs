@@ -25,6 +25,7 @@ use crate::models::stream_models::{AudioQualityTiers, ResolvedStream, ResolvedSt
 use crate::storage::prefs::Prefs;
 use crate::storage::trace_crumb::TraceCrumb;
 
+use super::dash_assembler::layout_dir;
 use super::hybrid_cenc::HybridPlan;
 use super::local_media_server::LocalMediaServer;
 
@@ -393,6 +394,46 @@ const CREDIT_STOP: &[&str] = &["the", "and", "feat", "ft", "featuring", "with", 
 
 // -- State & Backend ----------------------------------------------------------
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PersistedStreamEntry {
+    media_cache_name: String,
+    ext: String,
+    mime_type: String,
+    bitrate_kbps: i32,
+    audio_codec: String,
+    stream_cache_key: String,
+    is_lossless: bool,
+    bit_depth: i32,
+    sampling_rate_khz: f64,
+}
+
+fn stream_index_path() -> std::path::PathBuf {
+    layout_dir().join("stream_index.json")
+}
+
+fn load_disk_index() -> HashMap<String, PersistedStreamEntry> {
+    let path = stream_index_path();
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return HashMap::new();
+    };
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
+fn spawn_save_disk_index(snapshot: HashMap<String, PersistedStreamEntry>) {
+    tokio::spawn(async move {
+        let path = stream_index_path();
+        if let Some(parent) = path.parent() {
+            let _ = tokio::fs::create_dir_all(parent).await;
+        }
+        if let Ok(json) = serde_json::to_string(&snapshot) {
+            let tmp = path.with_extension("json.tmp");
+            if tokio::fs::write(&tmp, json).await.is_ok() {
+                let _ = tokio::fs::rename(&tmp, &path).await;
+            }
+        }
+    });
+}
+
 struct AddonState {
     stream_cache: ResolvedStreamCache,
     misses: HashMap<String, Instant>,
@@ -403,6 +444,8 @@ struct AddonState {
     /// Tracks `cache_name` entries minted per `addon:v3:{title}|{artist}|` prefix
     /// so `invalidate_stream` can also evict loopback/disk assemblies.
     media_keys_by_prefix: HashMap<String, Vec<String>>,
+    disk_index: HashMap<String, PersistedStreamEntry>,
+    disk_index_loaded: bool,
 }
 
 impl Default for AddonState {
@@ -415,6 +458,17 @@ impl Default for AddonState {
             manifests: HashMap::new(),
             quota_by_base: HashMap::new(),
             media_keys_by_prefix: HashMap::new(),
+            disk_index: HashMap::new(),
+            disk_index_loaded: false,
+        }
+    }
+}
+
+impl AddonState {
+    fn ensure_disk_index_loaded(&mut self) {
+        if !self.disk_index_loaded {
+            self.disk_index = load_disk_index();
+            self.disk_index_loaded = true;
         }
     }
 }
@@ -1675,9 +1729,26 @@ impl AddonApi {
                 }
                 let base_part = u.split('?').next().unwrap_or("");
                 if base_part.to_lowercase().ends_with(".flac") {
+                    let local_url = LocalMediaServer::global()
+                        .url_for_direct(
+                            self.http.clone(),
+                            u,
+                            &media_cache_name,
+                            "flac",
+                            "audio/flac",
+                        )
+                        .await;
+                    let (resolved_url, mcn, exp) = match local_url {
+                        Some(lu) => (
+                            lu,
+                            Some(media_cache_name),
+                            Utc::now() + ChronoDuration::hours(24),
+                        ),
+                        None => (u.clone(), None, expires_at),
+                    };
                     return Some((
                         ResolvedStream {
-                            url: u.clone(),
+                            url: resolved_url,
                             mime_type: "audio/flac".to_string(),
                             bitrate_kbps,
                             audio_codec: codec.to_string(),
@@ -1685,10 +1756,10 @@ impl AddonApi {
                             is_lossless: true,
                             bit_depth,
                             sampling_rate_khz: sample_rate,
-                            expires_at: Some(expires_at),
+                            expires_at: Some(exp),
                             ..Default::default()
                         },
-                        None,
+                        mcn,
                     ));
                 }
             }
@@ -1886,7 +1957,7 @@ impl AddonApi {
         expected_duration_seconds: i64,
         preferred_quality: i64,
         prefix_key: &str,
-    ) -> Result<Option<ResolvedStream>, LosslessResolveError> {
+    ) -> Result<Option<(ResolvedStream, Option<String>)>, LosslessResolveError> {
         let label = format!("key={}|{} q={preferred_quality}", Self::clean(title), Self::clean(artist));
         let total_sw = Instant::now();
         let queries = Self::search_queries(title, artist, album);
@@ -2087,16 +2158,16 @@ impl AddonApi {
                                 "resolve stage=stream {label} tier={server_quality} attempt={fetch_attempts} ms={} result=hit",
                                 one_sw.elapsed().as_millis()
                             ));
-                            if let Some(mcn) = media_cache_name {
+                            if let Some(ref mcn) = media_cache_name {
                                 if let Ok(mut guard) = self.state.lock() {
                                     guard
                                         .media_keys_by_prefix
                                         .entry(prefix_key.to_string())
                                         .or_default()
-                                        .push(mcn);
+                                        .push(mcn.clone());
                                 }
                             }
-                            return Ok(Some(stream));
+                            return Ok(Some((stream, media_cache_name)));
                         }
                         Ok(None) => {
                             TraceCrumb::write(&format!(
@@ -2227,9 +2298,56 @@ impl LosslessSourceBackend for AddonApi {
                     }
                 }
                 Action::Run(tx) => {
-                    TraceCrumb::write(&format!("resolve {label} cache=miss"));
                     let sw = Instant::now();
-                    let res = self
+                    let disk_entry = {
+                        let mut guard = self.state.lock().expect("addon state poisoned");
+                        guard.ensure_disk_index_loaded();
+                        guard.disk_index.get(&cache_key).cloned()
+                    };
+                    if let Some(entry) = disk_entry {
+                        if let Some(local_url) = LocalMediaServer::global()
+                            .url_for_cached_file(&entry.media_cache_name, &entry.ext)
+                            .await
+                        {
+                            let stream = ResolvedStream {
+                                url: local_url,
+                                mime_type: entry.mime_type,
+                                bitrate_kbps: entry.bitrate_kbps,
+                                audio_codec: entry.audio_codec,
+                                cache_key: entry.stream_cache_key,
+                                is_lossless: entry.is_lossless,
+                                bit_depth: entry.bit_depth,
+                                sampling_rate_khz: entry.sampling_rate_khz,
+                                expires_at: Some(Utc::now() + ChronoDuration::hours(24)),
+                                ..Default::default()
+                            };
+                            {
+                                let mut guard = self.state.lock().expect("addon state poisoned");
+                                guard.inflight.remove(&cache_key);
+                                guard.stream_cache.put(cache_key.clone(), stream.clone());
+                                guard.misses.remove(&cache_key);
+                                guard
+                                    .media_keys_by_prefix
+                                    .entry(prefix_key.clone())
+                                    .or_default()
+                                    .push(entry.media_cache_name);
+                            }
+                            TraceCrumb::write(&format!(
+                                "resolve {label} cache=disk-hit total_ms={}",
+                                sw.elapsed().as_millis()
+                            ));
+                            let res = Ok(Some(stream));
+                            let _ = tx.send(Some(res.clone()));
+                            return res;
+                        } else {
+                            let mut guard = self.state.lock().expect("addon state poisoned");
+                            guard.disk_index.remove(&cache_key);
+                            spawn_save_disk_index(guard.disk_index.clone());
+                        }
+                    }
+
+                    TraceCrumb::write(&format!("resolve {label} cache=miss"));
+                    let res_with_mcn = self
                         .resolve_stream_uncached(
                             &bases,
                             title,
@@ -2240,21 +2358,51 @@ impl LosslessSourceBackend for AddonApi {
                             &prefix_key,
                         )
                         .await;
-                    {
+                    let res = res_with_mcn.map(|opt| {
+                        opt.map(|(stream, mcn)| {
+                            (stream, mcn)
+                        })
+                    });
+                    let public_res: Result<Option<ResolvedStream>, LosslessResolveError> = {
                         let mut guard = self.state.lock().expect("addon state poisoned");
                         guard.inflight.remove(&cache_key);
-                        match &res {
-                            Ok(Some(s)) => {
+                        match res {
+                            Ok(Some((s, mcn))) => {
                                 guard.stream_cache.put(cache_key.clone(), s.clone());
                                 guard.misses.remove(&cache_key);
+                                if let Some(media_cache_name) = mcn {
+                                    guard.ensure_disk_index_loaded();
+                                    let ext = if s.mime_type == "audio/flac" {
+                                        "flac"
+                                    } else {
+                                        "m4a"
+                                    };
+                                    guard.disk_index.insert(
+                                        cache_key.clone(),
+                                        PersistedStreamEntry {
+                                            media_cache_name,
+                                            ext: ext.to_string(),
+                                            mime_type: s.mime_type.clone(),
+                                            bitrate_kbps: s.bitrate_kbps,
+                                            audio_codec: s.audio_codec.clone(),
+                                            stream_cache_key: s.cache_key.clone(),
+                                            is_lossless: s.is_lossless,
+                                            bit_depth: s.bit_depth,
+                                            sampling_rate_khz: s.sampling_rate_khz,
+                                        },
+                                    );
+                                    spawn_save_disk_index(guard.disk_index.clone());
+                                }
+                                Ok(Some(s))
                             }
                             Ok(None) => {
                                 Self::remember_miss_locked(&mut guard, cache_key.clone());
+                                Ok(None)
                             }
-                            Err(_) => {}
+                            Err(e) => Err(e),
                         }
-                    }
-                    let outcome = match &res {
+                    };
+                    let outcome = match &public_res {
                         Ok(Some(_)) => "hit",
                         Ok(None) => "miss",
                         Err(_) => "quota",
@@ -2263,8 +2411,8 @@ impl LosslessSourceBackend for AddonApi {
                         "resolve {label} result={outcome} total_ms={}",
                         sw.elapsed().as_millis()
                     ));
-                    let _ = tx.send(Some(res.clone()));
-                    res
+                    let _ = tx.send(Some(public_res.clone()));
+                    public_res
                 }
             }
         })
@@ -2278,6 +2426,7 @@ impl LosslessSourceBackend for AddonApi {
         );
         let media_names = {
             let mut guard = self.state.lock().expect("addon state poisoned");
+            guard.ensure_disk_index_loaded();
             guard.stream_cache.invalidate_where(|k| k.starts_with(&prefix));
             let drop_keys: Vec<String> = guard
                 .misses
@@ -2289,7 +2438,22 @@ impl LosslessSourceBackend for AddonApi {
                 guard.misses.remove(k);
             }
             guard.miss_order.retain(|k| !k.starts_with(&prefix));
-            guard.media_keys_by_prefix.remove(&prefix).unwrap_or_default()
+            let mut names = guard.media_keys_by_prefix.remove(&prefix).unwrap_or_default();
+            let disk_drop: Vec<String> = guard
+                .disk_index
+                .keys()
+                .filter(|k| k.starts_with(&prefix))
+                .cloned()
+                .collect();
+            if !disk_drop.is_empty() {
+                for k in &disk_drop {
+                    if let Some(entry) = guard.disk_index.remove(k) {
+                        names.push(entry.media_cache_name);
+                    }
+                }
+                spawn_save_disk_index(guard.disk_index.clone());
+            }
+            names
         };
         if !media_names.is_empty() {
             tokio::spawn(async move {
