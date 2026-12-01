@@ -20,6 +20,7 @@ pub const DISCORD_LOGO_ASSET: &str =
 
 const REPO_URL: &str = "https://github.com/Clash-Projects/LastWave-Desktop";
 const MAX_FIELD: usize = 120;
+const MAX_STATE: usize = 125;
 const PUSH_INTERVAL: Duration = Duration::from_secs(15);
 const CLEAR_DELAY: Duration = Duration::from_secs(5);
 const RETRY_INTERVAL: Duration = Duration::from_secs(15);
@@ -303,22 +304,28 @@ pub fn build_activity_payload(
     now_ms: i64,
 ) -> Value {
     let title = clip_field(&track.title);
-    let artist = if track.artist.trim().is_empty() {
+    let head = if track.artist.trim().is_empty() {
         if track.album.trim().is_empty() {
             "LastWave".to_string()
         } else {
-            clip_field(&track.album)
+            track.album.trim().to_string()
         }
     } else {
-        clip_field(&track.artist)
+        track.artist.trim().to_string()
     };
+    let quality = quality_line(snap);
 
+    // As LastWave-Native: the name carries the song, so the member list reads
+    // "Listening to LastWave · <song>" on one line (status_display_type left unset so Discord
+    // shows the name), and the card subtitle is "artist · quality" on one line, which mobile
+    // clients also render in full.
     let mut obj = Map::new();
     obj.insert("type".to_string(), json!(2));
-    obj.insert("name".to_string(), json!("LastWave"));
+    obj.insert("name".to_string(), json!(activity_name(&title)));
     obj.insert("details".to_string(), json!(title));
-    obj.insert("state".to_string(), json!(artist));
-    obj.insert("status_display_type".to_string(), json!(2));
+    let state = if quality.is_empty() { head } else { format!("{head} · {quality}") };
+    obj.insert("state".to_string(), json!(clip_to(&state, MAX_STATE)));
+    obj.insert("instance".to_string(), json!(true));
 
     if snap.duration_ms > 0 {
         let pos_ms = snap.position_ms.min(snap.duration_ms) as i64;
@@ -334,7 +341,6 @@ pub fn build_activity_payload(
         );
     }
 
-    let quality = quality_line(snap);
     let art = track.artwork_url.trim();
     let art_is_url = art.starts_with("http://") || art.starts_with("https://");
     let large_image = if art_is_url { art } else { DISCORD_LOGO_ASSET };
@@ -434,10 +440,22 @@ fn rate_label(khz: f64) -> String {
     }
 }
 
+fn activity_name(title: &str) -> String {
+    if title.trim().is_empty() {
+        "LastWave".to_string()
+    } else {
+        format!("LastWave · {}", title.trim())
+    }
+}
+
 fn clip_field(s: &str) -> String {
+    clip_to(s, MAX_FIELD)
+}
+
+fn clip_to(s: &str, limit: usize) -> String {
     let t = s.trim();
-    if t.chars().count() > MAX_FIELD {
-        let head: String = t.chars().take(MAX_FIELD - 1).collect();
+    if t.chars().count() > limit {
+        let head: String = t.chars().take(limit - 1).collect();
         format!("{head}...")
     } else {
         t.to_string()
@@ -478,8 +496,13 @@ mod tests {
         );
         let payload = build_activity_payload(&track, &snap, 1_700_000_000_000);
         assert_eq!(payload["type"], 2);
+        assert_eq!(payload["name"], "LastWave · Everything In Its Right Place");
         assert_eq!(payload["details"], "Everything In Its Right Place");
-        assert_eq!(payload["state"], "Radiohead");
+        assert_eq!(
+            payload["state"],
+            "Radiohead · Hi-Res Lossless · 24-bit · 96 kHz · Stereo"
+        );
+        assert!(payload.get("status_display_type").is_none());
         assert_eq!(payload["assets"]["large_image"], "https://example.com/cover.jpg");
         assert_eq!(
             payload["buttons"][0]["url"],
