@@ -41,7 +41,8 @@
 
   let joined = $derived(isJoinedScript(text));
 
-  // Per-syllable live motion (damped on short syllables so rapid cues never twitch)
+  // Per-syllable live motion: Flutter `_KaraokeSyllablePainter` values 1:1. It moves only the lit
+  // (sung) layer and the ghosts; the unsung base text stays put, so neighbouring words never shift.
   let motion = $derived.by(() => {
     if (
       !animateMotion ||
@@ -53,8 +54,7 @@
       return { transform: 'none', trailA: '', trailB: '' };
     }
     const p = progress;
-    const amp = Math.min(1, Math.max(0.25, durMs / 260));
-    const bounce = Math.sin(Math.PI * p) * amp;
+    const bounce = Math.sin(Math.PI * p);
     let liftY = 0;
     let shiftX = 0;
     let scaleX = 1;
@@ -64,55 +64,55 @@
 
     switch (animationStyle) {
       case 'karaoke_bounce':
-        liftY = -2.4 * bounce;
+        liftY = -2.8 * bounce;
         break;
       case 'apple_fluid':
         liftY = -1.2 * bounce;
         break;
       case 'kinetic_pop':
-        liftY = -4.2 * bounce;
-        scaleX = scaleY = 1 + 0.09 * bounce;
+        liftY = -5.2 * bounce;
+        scaleX = scaleY = 1 + 0.13 * bounce;
         break;
       case 'neon_cyber':
-        liftY = -2.8 * bounce;
-        skewXRad = -0.09 * bounce;
-        scaleX = scaleY = 1 + 0.04 * bounce;
+        liftY = -3.4 * bounce;
+        skewXRad = -0.11 * bounce;
+        scaleX = scaleY = 1 + 0.05 * bounce;
         break;
       case 'italic_wave':
-        liftY = -3.0 * bounce;
-        angleRad = -0.035 * Math.sin(2 * Math.PI * p) * amp;
+        liftY = -3.8 * bounce;
+        angleRad = -0.045 * Math.sin(2 * Math.PI * p);
         break;
       case 'glitch_snap':
         if (p < 0.65) {
-          const step = Math.floor(p * 8) % 2 === 0 ? 1 : -1;
-          const decay = (1 - p / 0.65) * amp;
-          shiftX = step * 1.4 * decay;
-          liftY = -2.2 * decay;
+          const step = Math.floor(p * 10) % 2 === 0 ? 1 : -1;
+          const decay = 1 - p / 0.65;
+          shiftX = step * 1.8 * decay;
+          liftY = -2.8 * decay;
         }
         break;
       case 'elastic_tilt':
-        liftY = -3.4 * bounce;
-        scaleX = scaleY = 1 + 0.08 * bounce;
-        angleRad = 0.028 * Math.sin(2 * Math.PI * p) * amp;
+        liftY = -4.2 * bounce;
+        scaleX = scaleY = 1 + 0.1 * bounce;
+        angleRad = 0.032 * Math.sin(2 * Math.PI * p);
         break;
       case 'hyper_warp': {
         const surge = bounce * Math.exp(-1.1 * p);
-        liftY = -4.5 * bounce;
-        shiftX = 2.0 * Math.sin(2 * Math.PI * p) * (1 - p) * amp;
-        scaleX = 1 + 0.09 * surge;
-        scaleY = 1 + 0.07 * surge;
-        skewXRad = -0.13 * Math.sin(2 * Math.PI * p) * amp;
-        angleRad = 0.036 * Math.sin(3 * Math.PI * p) * amp;
+        liftY = -5.5 * bounce;
+        shiftX = 2.5 * Math.sin(2 * Math.PI * p) * (1 - p);
+        scaleX = 1 + 0.11 * surge;
+        scaleY = 1 + 0.09 * surge;
+        skewXRad = -0.17 * Math.sin(2 * Math.PI * p);
+        angleRad = 0.045 * Math.sin(3 * Math.PI * p);
         break;
       }
       case 'chaos_vortex': {
-        const decay = (1 - p * 0.25) * amp;
-        liftY = -5.0 * bounce - 1.5 * Math.sin(3 * Math.PI * p) * (1 - p) * amp;
-        shiftX = 2.2 * Math.cos(3 * Math.PI * p) * (1 - p) * amp;
-        scaleX = 1 + 0.09 * bounce;
-        scaleY = 1 + 0.1 * Math.abs(Math.sin(2 * Math.PI * p)) * amp;
-        angleRad = 0.065 * Math.sin(2.5 * Math.PI * p) * decay;
-        skewXRad = 0.11 * Math.cos(2 * Math.PI * p) * amp;
+        const decay = 1 - p * 0.25;
+        liftY = -6.5 * bounce - 2.0 * Math.sin(3 * Math.PI * p) * (1 - p);
+        shiftX = 3.0 * Math.cos(3 * Math.PI * p) * (1 - p);
+        scaleX = 1 + 0.12 * bounce;
+        scaleY = 1 + 0.14 * Math.abs(Math.sin(2 * Math.PI * p));
+        angleRad = 0.085 * Math.sin(2.5 * Math.PI * p) * decay;
+        skewXRad = 0.14 * Math.cos(2 * Math.PI * p);
         break;
       }
     }
@@ -142,25 +142,15 @@
     let trailA = '';
     let trailB = '';
     if (animationStyle === 'hyper_warp') {
-      const trail = (1 - p) * amp;
-      trailB = buildTransform(-3.6 * trail, 1.4 * trail, 0, 1.015);
-      trailA = buildTransform(2.8 * trail, -1.0 * trail, 0, 1.0);
+      const trail = 1 - p;
+      trailB = buildTransform(-4.5 * trail, 1.8 * trail, 0, 1.02);
+      trailA = buildTransform(3.5 * trail, -1.2 * trail, 0, 1.0);
     } else if (animationStyle === 'chaos_vortex') {
-      const orbitR = 4.0 * Math.sin(Math.PI * p) * amp;
+      const orbitR = 5.0 * Math.sin(Math.PI * p);
       const spin = p * 4.0 * Math.PI;
-      trailA = buildTransform(
-        Math.cos(spin) * orbitR,
-        Math.sin(spin) * orbitR,
-        0.03 * Math.sin(spin),
-        0.99
-      );
+      trailA = buildTransform(Math.cos(spin) * orbitR, Math.sin(spin) * orbitR, 0.04 * Math.sin(spin), 0.99);
       const spinB = spin + Math.PI;
-      trailB = buildTransform(
-        Math.cos(spinB) * orbitR,
-        Math.sin(spinB) * orbitR,
-        0.03 * Math.sin(spinB),
-        0.99
-      );
+      trailB = buildTransform(Math.cos(spinB) * orbitR, Math.sin(spinB) * orbitR, 0.04 * Math.sin(spinB), 0.99);
     }
 
     return { transform: buildTransform(), trailA, trailB };
@@ -263,8 +253,6 @@
   <span
     data-singing={sylState === 'singing' ? '' : undefined}
     class="lw-syl relative inline-block select-none"
-    style:transform={motion.transform}
-    style:transform-origin="center center"
   ><span
       class="inline-block text-[var(--lw-lyric-ink)]"
       style:opacity={sylState === 'sung' ? 1 : 0.38}
@@ -304,6 +292,8 @@
       >{text}</span>{/if}{#if sylState === 'singing' && masks}<span
       aria-hidden="true"
       class="pointer-events-none absolute inset-0 z-2 inline-block whitespace-pre text-[var(--lw-lyric-ink)]"
+      style:transform={motion.transform}
+      style:transform-origin="center center"
       style:text-shadow={joined ? 'none' : activeShadow}
       style:-webkit-mask-image={masks.wipe}
       style:mask-image={masks.wipe}

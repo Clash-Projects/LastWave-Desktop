@@ -401,39 +401,6 @@
     return 'none';
   }
 
-  // Cohesive word-level float for multi-syllable words so syllables never tear apart vertically
-  function multiSyllableWordTransform(syllables: LyricLine['words']): string {
-    if (reduceMotion || !syllables || syllables.length <= 1) return 'none';
-    const wStart = syllables[0].startMs;
-    const wEnd = syllables[syllables.length - 1].endMs;
-    if (posMs <= wStart || posMs >= wEnd) return 'none';
-    const dur = Math.max(1, wEnd - wStart);
-    const p = Math.max(0, Math.min(1, (posMs - wStart) / dur));
-    const amp = Math.min(1, Math.max(0.25, dur / 280));
-    const bounce = Math.sin(Math.PI * p) * amp;
-    switch (animStyle) {
-      case 'karaoke_bounce':
-        return `translate3d(0, ${(-2.2 * bounce).toFixed(2)}px, 0)`;
-      case 'kinetic_pop': {
-        const sc = (1 + 0.06 * bounce).toFixed(3);
-        return `translate3d(0, ${(-3.4 * bounce).toFixed(2)}px, 0) scale3d(${sc}, ${sc}, 1)`;
-      }
-      case 'neon_cyber':
-        return `translate3d(0, ${(-2.4 * bounce).toFixed(2)}px, 0) skewX(${(-0.06 * bounce).toFixed(4)}rad)`;
-      case 'italic_wave':
-        return `translate3d(0, ${(-2.6 * bounce).toFixed(2)}px, 0)`;
-      case 'elastic_tilt': {
-        const sc = (1 + 0.05 * bounce).toFixed(3);
-        return `translate3d(0, ${(-2.8 * bounce).toFixed(2)}px, 0) scale3d(${sc}, ${sc}, 1)`;
-      }
-      case 'hyper_warp':
-      case 'chaos_vortex':
-        return `translate3d(0, ${(-3.2 * bounce).toFixed(2)}px, 0)`;
-      default:
-        return `translate3d(0, ${(-1.2 * bounce).toFixed(2)}px, 0)`;
-    }
-  }
-
   let lineTransitionDuration = $derived.by(() => {
     switch (animStyle) {
       case 'glitch_snap':
@@ -1391,18 +1358,15 @@
                       {#if isActive && wordGroups?.length}
                         <span class="text-[var(--lw-lyric-ink)]">
                           {#each wordGroups as wg, wgi (wgi)}
-                            {@const multiSyl = wg.syllables.length > 1}
                             <span
                               class="lyric-word"
                               class:wrap-syllables={wg.canWrap}
-                              style:transform={multiSyl ? multiSyllableWordTransform(wg.syllables) : 'none'}
                             >{#each wg.syllables as syl, si (si)}<KaraokeSyllable
                                 syllable={syl}
                                 {posMs}
                                 isRtl={rtl}
                                 animationStyle={animStyle}
                                 animateMotion={!reduceMotion}
-                                suppressMotion={multiSyl}
                                 {activeShadow}
                               />{/each}</span>{#if wg.hasTrailingSpace}{' '}{/if}
                           {/each}
