@@ -285,6 +285,15 @@ export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
   let resizeObs: ResizeObserver | null = null;
   let mutationObs: MutationObserver | null = null;
 
+  // Visible track height: stops above the floating glass dock that overlaps the page.
+  const visibleHeight = (rect: DOMRect) => {
+    const bar = document.querySelector('[data-lw="player-bar"]');
+    const br = bar?.getBoundingClientRect();
+    const bottom = br && br.top < rect.bottom && br.bottom > rect.top && br.left < rect.right && br.right > rect.left
+      ? Math.min(rect.top + node.clientHeight, br.top)
+      : rect.top + node.clientHeight;
+    return Math.max(0, bottom - rect.top);
+  };
 
   const updateThumb = () => {
     if (!thumb) return;
@@ -301,7 +310,7 @@ export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
     }
     thumb.style.display = 'block';
     const pad = 4;
-    const trackH = Math.max(1, ch - pad * 2);
+    const trackH = Math.max(1, visibleHeight(rect) - pad * 2);
     const thumbH = Math.max(40, Math.round((ch / sh) * trackH));
     const maxScroll = Math.max(1, sh - ch);
     const ratio = Math.min(1, Math.max(0, node.scrollTop / maxScroll));
@@ -349,7 +358,7 @@ export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
     if (!thumbDragging || !thumb) return;
     const ch = node.clientHeight;
     const sh = node.scrollHeight;
-    const trackH = Math.max(1, ch - 8);
+    const trackH = Math.max(1, visibleHeight(node.getBoundingClientRect()) - 8);
     const thumbH = Math.max(40, Math.round((ch / sh) * trackH));
     const travel = Math.max(1, trackH - thumbH);
     const maxScroll = Math.max(1, sh - ch);
