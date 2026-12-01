@@ -7701,12 +7701,13 @@ impl InnerTubeMusicApi {
             }
         }
 
+        let artwork_url = video_frame_artwork(r, &video_id, renderer_artwork(r));
         Some(YouTubeMusicTrack {
             video_id,
             title,
             artist,
             album,
-            artwork_url: renderer_artwork(r),
+            artwork_url,
             duration_seconds: duration_from_renderer(r),
             album_browse_id,
         })
@@ -8608,6 +8609,17 @@ fn parse_top_result(root: &Value) -> Option<YouTubeTopResult> {
         video_id,
         artwork_url: renderer_artwork(&card),
     })
+}
+
+/// Music videos (OMV/UGC) come with a server-cropped square thumbnail that
+/// cuts the sides off; use the full 16:9 frame instead, which the UI squeezes
+/// into the 1:1 tile. Songs (ATV) keep their art.
+fn video_frame_artwork(r: &Map<String, Value>, video_id: &str, artwork: String) -> String {
+    let kind = find_string(&Value::Object(r.clone()), "musicVideoType").unwrap_or_default();
+    if kind.ends_with("_OMV") || kind.ends_with("_UGC") {
+        return format!("https://i.ytimg.com/vi/{video_id}/hq720.jpg");
+    }
+    artwork
 }
 
 fn renderer_artwork(r: &Map<String, Value>) -> String {
