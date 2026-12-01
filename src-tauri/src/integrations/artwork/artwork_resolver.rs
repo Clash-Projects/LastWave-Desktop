@@ -297,7 +297,9 @@ impl ArtworkResolver {
             return next;
         }
         if url.contains("qobuz.com") && px >= 400 {
-            return QOBUZ_SIZE_RE.replace(url, "_600.jpg").to_string();
+            // Qobuz renditions: _50/_150/_230/_300/_600, then _max (the full master cover).
+            let rendition = if px > 600 { "_max.jpg" } else { "_600.jpg" };
+            return QOBUZ_SIZE_RE.replace(url, rendition).to_string();
         }
         if url.contains("googleusercontent.com") || url.contains("ggpht.com") {
             let next = GUSER_PARAM_RE
@@ -376,6 +378,14 @@ mod tests {
         let resolved = ArtworkResolver::resolve(&req);
         assert!(!resolved.is_fallback);
         assert!(resolved.urls[0].contains("mzstatic.com"));
+    }
+
+    #[test]
+    fn qobuz_large_covers_use_the_master_rendition() {
+        let u = "https://static.qobuz.com/images/covers/ab/cd/abcd_230.jpg";
+        assert!(ArtworkResolver::sized(u, 500.0).ends_with("_600.jpg"));
+        assert!(ArtworkResolver::sized(u, 1000.0).ends_with("_max.jpg"));
+        assert!(ArtworkResolver::sized(u, 100.0).ends_with("_230.jpg"));
     }
 
     #[test]
