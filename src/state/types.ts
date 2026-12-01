@@ -87,6 +87,8 @@ export interface LyricLine {
   romanized?: string;
   words?: LyricWord[];
   agent?: string;
+  /** First line of a new verse/chorus (blank line in the source, or a ≥2.5s pause). */
+  stanzaStart?: boolean;
 }
 
 export interface LyricsDocument {

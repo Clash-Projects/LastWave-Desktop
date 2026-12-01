@@ -1,7 +1,7 @@
 import { untrack } from 'svelte';
 import { invoke } from '@tauri-apps/api/core';
 import { ipcInvoke, ipcListen, isTauriRuntime } from '$src/lib/ipc';
-import { needsRomanization } from '$src/features/lyrics/lyricAdapter';
+import { needsRomanization, withStanzaBreaks } from '$src/features/lyrics/lyricAdapter';
 import { playerStore } from './player.svelte';
 import { settingsStore } from './settings.svelte';
 import type {
@@ -603,18 +603,15 @@ class FeaturesStore {
     });
 
     if (mappedLines.length === 0 && res.plainLyrics?.trim()) {
-      mappedLines = res.plainLyrics
-        .split(/\r?\n/)
-        .map((t) => t.trim())
-        .filter(Boolean)
-        .map((text) => ({
-          startMs: 0,
-          endMs: 0,
-          text,
-          romanized: undefined,
-          words: undefined,
-        }));
+      mappedLines = res.plainLyrics.split(/\r?\n/).map((t) => ({
+        startMs: 0,
+        endMs: 0,
+        text: t.trim(),
+        romanized: undefined,
+        words: undefined,
+      }));
     }
+    mappedLines = withStanzaBreaks(mappedLines);
 
     // Preserve previously resolved translations/romanisations if line texts match
     const prevDoc = this.lyricsByTrack[trackId];

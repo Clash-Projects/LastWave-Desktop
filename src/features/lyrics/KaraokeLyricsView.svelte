@@ -1308,6 +1308,8 @@
               data-lw="lyrics-line"
               data-lyric-idx={i}
               data-active={isCurrent}
+              data-stanza-start={line.stanzaStart || undefined}
+              style:margin-top={line.stanzaStart && i > 0 ? `${(effectiveSize * (compact ? 0.55 : 0.8)).toFixed(1)}px` : undefined}
               class="mb-1.5 flex flex-col {isDuetRight
                 ? 'items-end'
                 : isUnison
