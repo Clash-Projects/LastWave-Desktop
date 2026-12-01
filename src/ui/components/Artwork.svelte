@@ -263,6 +263,12 @@
       loading={highResolution ? 'eager' : undefined}
       decoding="async"
       onload={(event) => {
+        const img = event.currentTarget as HTMLImageElement;
+        // ytimg answers a missing hq720/maxres with a 120x90 grey placeholder, not an error.
+        if (img.naturalWidth === 120 && img.naturalHeight === 90 && activeUrl?.includes('ytimg.com')) {
+          handleError();
+          return;
+        }
         loaded = true;
         if (activeUrl) {
           if (shownUrls.size >= UPGRADED_CAP) {
