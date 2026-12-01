@@ -605,7 +605,8 @@ class _WaveArtworkState extends State<WaveArtwork> {
             ),
       width: widget.size,
       height: widget.size,
-      fit: BoxFit.cover,
+      // Squeeze non-square art into the 1:1 tile; never crop it.
+      fit: BoxFit.fill,
       errorBuilder: (context, _, _) => _fallback(context, dark),
     );
     if (widget.isCircle) {
@@ -666,7 +667,8 @@ class _WaveArtworkState extends State<WaveArtwork> {
         cacheManager: ArtworkCache.instance,
         memCacheWidth: targetCacheWidth,
         memCacheHeight: targetCacheWidth,
-        fit: BoxFit.cover,
+        // Squeeze, never crop: 16:9 video frames keep their full picture.
+        fit: BoxFit.fill,
         useOldImageOnUrlChange: true,
         fadeInDuration: noFade ? Duration.zero : WaveMotion.fast,
         fadeOutDuration: noFade ? Duration.zero : WaveMotion.fast,
