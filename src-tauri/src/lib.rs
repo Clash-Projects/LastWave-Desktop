@@ -292,7 +292,6 @@ fn show_or_recreate_main_window(app: &tauri::AppHandle) {
         match WebviewWindowBuilder::from_config(app, cfg).and_then(|b| b.build()) {
             Ok(win) => {
                 let _ = win.set_always_on_top(false);
-                let _ = win.set_min_size(Some(tauri::Size::Logical(tauri::LogicalSize::new(900.0, 600.0))));
                 let snap = app.state::<AppState>().playback.snapshot();
                 let _ = win.set_title(&crate::audio::taskbar_controls::format_window_title(&snap));
                 #[cfg(windows)]

@@ -557,20 +557,22 @@ pub fn window_set_mini_mode(
             state.prefs.set_double("lw_mini_pos_y", pos.y as f64 / scale);
         }
         let _ = window.set_always_on_top(false);
-        let _ = window.set_min_size(Some(Size::Logical(LogicalSize::new(900.0, 600.0))));
+        // Same floor as tauri.conf.json: 900x600 kept Windows from snapping the window into
+        // half/quarter layouts at 125-150% scaling (a 150% half screen is 640 logical wide).
+        let _ = window.set_min_size(Some(Size::Logical(LogicalSize::new(600.0, 330.0))));
 
         let prev = store.lock().map_err(|e| e.to_string())?.take();
         if let Some(prev) = prev {
             let _ = window.set_size(Size::Physical(PhysicalSize::new(
-                prev.width.max(900),
-                prev.height.max(600),
+                prev.width.max(600),
+                prev.height.max(330),
             )));
             let _ = window.set_position(Position::Physical(PhysicalPosition::new(prev.x, prev.y)));
             if prev.was_maximized {
                 let _ = window.maximize();
             }
         } else {
-            let _ = window.set_size(Size::Logical(LogicalSize::new(1280.0, 800.0)));
+            let _ = window.maximize();
         }
         let _ = window.set_focus();
     }
