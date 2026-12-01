@@ -169,6 +169,22 @@ function mapStoredTrack(t: BackendStoredTrack, idx: number): Track {
   };
 }
 
+export function storedTrackKey(track: Pick<Track, 'title' | 'artist'>): string {
+  return `${track.title.toLowerCase()}|${track.artist.toLowerCase()}`;
+}
+
+export function toBackendStoredTrack(track: Track): BackendStoredTrack {
+  return {
+    name: track.title,
+    artist: track.artist,
+    album: track.album,
+    videoId: track.videoId,
+    artworkUrl: track.artworkUrl,
+    durationSeconds: Math.round(track.durationSec),
+    playbackUrl: track.localPath ?? '',
+  };
+}
+
 class LibraryStore {
   tracks = $state<Track[]>([]);
   private tracksById = $derived(new Map(this.tracks.map((track) => [track.id, track])));
@@ -180,6 +196,7 @@ class LibraryStore {
   historyIds = $state<string[]>([]);
   searchHistory = $state<SearchHistoryEntry[]>([]);
   private searchHistoryLoad?: Promise<void>;
+  private likeSyncQueue = new Map<string, Promise<void>>();
   localFolders = $state<string[]>([]);
   downloads = $state<DownloadItem[]>([]);
   homeShelves = $state<HomeShelfItem[]>([]);
@@ -373,19 +390,54 @@ class LibraryStore {
     return this.likedIds.includes(trackId);
   }
 
-  toggleLike(trackId: string) {
-    const removing = this.likedIds.includes(trackId);
-    if (removing) {
-      this.likedIds = this.likedIds.filter((id) => id !== trackId);
-    } else {
+  private enqueueLikeSync(track: Track, wantLiked: boolean) {
+    if (!isTauriRuntime()) return;
+    const stored = toBackendStoredTrack(track);
+    const key = storedTrackKey(track);
+    const prev = this.likeSyncQueue.get(key) ?? Promise.resolve();
+    const next = prev
+      .catch(() => {})
+      .then(async () => {
+        const persisted = await ipcInvoke<boolean>('library_playlists_toggle_liked', {
+          track: stored,
+        });
+        // Backend toggles SQLite membership; flip once more if DB and UI diverged.
+        if (persisted !== null && persisted !== wantLiked) {
+          await ipcInvoke<boolean>('library_playlists_toggle_liked', {
+            track: stored,
+          });
+        }
+      });
+    this.likeSyncQueue.set(key, next);
+    void next.finally(() => {
+      if (this.likeSyncQueue.get(key) === next) {
+        this.likeSyncQueue.delete(key);
+      }
+    });
+  }
+
+  toggleLike(trackId: string, trackHint?: Track) {
+    const candidate = trackHint ?? this.trackById(trackId);
+    const track = candidate ? this.trackWithMetadata(candidate) : undefined;
+    const wantLiked = !this.likedIds.includes(trackId);
+    if (wantLiked) {
       this.likedIds = [trackId, ...this.likedIds];
+      if (track && !this.trackById(track.id)) {
+        this.upsertTracks([track]);
+      }
+    } else {
+      this.likedIds = this.likedIds.filter((id) => id !== trackId);
     }
     const likedPl = this.playlists.find((p) => p.id === 'pl-liked');
-    if (likedPl) likedPl.trackIds = [...this.likedIds];
+    if (likedPl) {
+      likedPl.trackIds = [...this.likedIds];
+      likedPl.updatedAt = 'Just now';
+    }
 
-    const track = this.trackById(trackId);
-    if (track?.videoId) {
-      void ipcInvoke(removing ? 'yt_remove_video_like' : 'yt_like_video', {
+    if (!track) return;
+    this.enqueueLikeSync(track, wantLiked);
+    if (track.videoId) {
+      void ipcInvoke(wantLiked ? 'yt_like_video' : 'yt_remove_video_like', {
         videoId: track.videoId,
       });
     }
@@ -461,15 +513,7 @@ class LibraryStore {
       if (!Number.isSafeInteger(id)) return false;
       const saved = await ipcInvoke<boolean>('library_playlists_add_track', {
         id,
-        track: {
-          name: track.title,
-          artist: track.artist,
-          album: track.album,
-          videoId: track.videoId,
-          artworkUrl: track.artworkUrl,
-          durationSeconds: Math.round(track.durationSec),
-          playbackUrl: track.localPath ?? '',
-        } satisfies BackendStoredTrack,
+        track: toBackendStoredTrack(track),
       });
       if (!saved) return this.playlists.find((item) => item.id === playlistId)?.trackIds.includes(track.id) ?? false;
     }
@@ -482,10 +526,18 @@ class LibraryStore {
     return true;
   }
 
-  removeTrackFromPlaylist(playlistId: string, trackId: string) {
+  removeTrackFromPlaylist(playlistId: string, trackId: string, trackHint?: Track) {
     const pl = this.playlists.find((p) => p.id === playlistId);
-    if (pl) {
-      pl.trackIds = pl.trackIds.filter((id) => id !== trackId);
+    if (!pl) return;
+    const track = this.trackById(trackId) ?? trackHint;
+    pl.trackIds = pl.trackIds.filter((id) => id !== trackId);
+    pl.updatedAt = 'Just now';
+    const match = /^pl-(\d+)$/.exec(playlistId);
+    if (match && track) {
+      void ipcInvoke('library_playlists_remove_track', {
+        id: Number(match[1]),
+        trackKey: storedTrackKey(track),
+      });
     }
   }
 

@@ -23,7 +23,7 @@ export function enqueueTrack(track: Track) {
 
 export function toggleTrackLike(track: Track) {
   const wasLiked = libraryStore.isLiked(track.id);
-  libraryStore.toggleLike(track.id);
+  libraryStore.toggleLike(track.id, track);
   featuresStore.showToast({
     title: wasLiked ? 'Removed from Liked Songs' : 'Added to Liked Songs',
     subtitle: track.title,

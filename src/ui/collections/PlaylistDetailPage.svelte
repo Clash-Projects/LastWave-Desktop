@@ -61,7 +61,7 @@
         {tracks}
         removeLabel={playlist.source === 'local' ? 'Remove from playlist' : undefined}
         onRemove={playlist.source === 'local'
-          ? (track) => libraryStore.removeTrackFromPlaylist(playlist.id, track.id)
+          ? (track) => libraryStore.removeTrackFromPlaylist(playlist.id, track.id, track)
           : undefined}
       />
     {:else}
