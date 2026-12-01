@@ -245,7 +245,11 @@
         class="dock-glyph dock-track-menu dock-press"
         aria-label="More track options"
         use:waveTooltip={'More'}
-        onclick={(event) => track && contextMenu.showForTrack(event, track)}
+        onclick={(event) => {
+          // Second click closes, instead of reopening the menu.
+          if (contextMenu.open) contextMenu.close();
+          else if (track) contextMenu.showForTrack(event, track);
+        }}
       >
         <WaveIcon name="more" size={15} />
       </button>
