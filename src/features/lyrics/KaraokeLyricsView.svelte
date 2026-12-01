@@ -76,6 +76,12 @@
   let hideTimer: ReturnType<typeof setTimeout> | null = null;
   let lastPokeAt = 0;
 
+  // Every lyric line is its own GPU layer; at 125%/150% scaling a fractional height put every
+  // following line on a half device pixel, and the compositor rounded them differently from
+  // frame to frame (lyrics and the frosted buttons over them jumped 1-2px). Lengths that stack
+  // lines vertically are rounded to --lw-px-step, a whole number of device pixels.
+  const devPx = (v: number) => `round(nearest, ${v.toFixed(2)}px, var(--lw-px-step, 1px))`;
+
   function pokeControls() {
     const secs = featuresStore.lyricsAutoHideSeconds;
     lastPokeAt = Date.now();
@@ -1250,7 +1256,7 @@
         onwheel={handleUserWheel}
         ontouchmove={handleTouchMove}
         class="lw-karaoke-scroll relative h-full w-full overflow-y-auto"
-        style:padding={compact ? '24vh 12px 84px 12px' : '18vh 28px 120px 28px'}
+        style:padding={compact ? `round(nearest, 24vh, var(--lw-px-step, 1px)) 12px 84px 12px` : `round(nearest, 18vh, var(--lw-px-step, 1px)) 28px 120px 28px`}
       >
         <div class="mx-auto flex w-full max-w-[740px] flex-col">
           {#each doc.lines as line, i (`${doc.trackId}-${i}-${line.startMs}`)}
@@ -1281,8 +1287,9 @@
               data-lyric-idx={i}
               data-active={isCurrent}
               data-stanza-start={line.stanzaStart || undefined}
-              style:margin-top={line.stanzaStart && i > 0 ? `${(effectiveSize * (compact ? 0.55 : 0.8)).toFixed(1)}px` : undefined}
-              class="mb-1.5 flex flex-col {isDuetRight
+              style:margin-top={line.stanzaStart && i > 0 ? devPx(effectiveSize * (compact ? 0.55 : 0.8)) : undefined}
+              style:margin-bottom={devPx(6)}
+              class="flex flex-col {isDuetRight
                 ? 'items-end'
                 : isUnison
                   ? 'items-center'
@@ -1299,6 +1306,7 @@
                       class:break-active={breakActive}
                       class:break-playing={breakActive && playbackAdvancing}
                       style:font-size={`${effectiveSize.toFixed(1)}px`}
+                      style:line-height={devPx(effectiveSize * 1.1)}
                     >
                       <span class="break-note" aria-hidden="true">♪︎</span>
                       {#each [0.25, 0.5, 0.75] as threshold (threshold)}
@@ -1314,7 +1322,7 @@
                 class="max-w-full rounded-[12px] transition-colors duration-150 {selected
                   ? 'bg-[var(--lw-accent)]/16'
                   : ''}"
-                style:max-width={isUnison || compact ? '100%' : '76%'}
+                style:max-width={isUnison || compact ? '100%' : 'round(down, 76%, var(--lw-px-step, 1px))'}
               >
                 <button
                   type="button"
@@ -1328,7 +1336,7 @@
                     : isUnison
                       ? 'text-center'
                       : 'text-left'}"
-                  style:padding={compact ? '6px 8px' : isWordKaraoke ? '6px 12px' : '8px 12px'}
+                  style:padding={compact ? `${devPx(6)} 8px` : isWordKaraoke ? `${devPx(6)} 12px` : `${devPx(8)} 12px`}
                   style:padding-right={!rtl ? (compact ? '16px' : '26px') : undefined}
                   style:padding-left={rtl ? (compact ? '16px' : '26px') : undefined}
                   style:opacity={lineAlpha}
@@ -1355,7 +1363,7 @@
                       style:font-size={`${effectiveSize.toFixed(1)}px`}
                       style:font-weight={lineFontWeight}
                       style:font-style={lineFontStyle}
-                      style:line-height="1.42"
+                      style:line-height={devPx(effectiveSize * 1.42)}
                       style:letter-spacing={`${tracking}px`}
                     >
                       {#if isActive && wordGroups?.length}
@@ -1388,7 +1396,7 @@
                         dir="ltr"
                         class="mt-1 font-normal text-[var(--lw-lyric-ink)] transition-opacity duration-200"
                         style:font-size={`${subFontSize.toFixed(1)}px`}
-                        style:line-height="1.32"
+                        style:line-height={devPx(subFontSize * 1.32)}
                         style:opacity={isActive ? 0.78 : 0.64}
                       >
                         {line.translation}
@@ -1401,7 +1409,7 @@
                         dir="ltr"
                         class="mt-1 font-normal italic text-[var(--lw-lyric-ink)] transition-opacity duration-200"
                         style:font-size={`${subFontSize.toFixed(1)}px`}
-                        style:line-height="1.32"
+                        style:line-height={devPx(subFontSize * 1.32)}
                         style:opacity={isActive ? 0.72 : 0.58}
                       >
                         {line.romanized}
