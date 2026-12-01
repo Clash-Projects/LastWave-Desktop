@@ -7344,7 +7344,11 @@ impl InnerTubeMusicApi {
             video_id: video_id.to_string(),
             title,
             artist,
-            artwork_url: extract_thumbnails_url(&Value::Object(r.clone())).unwrap_or_default(),
+            artwork_url: video_frame_artwork(
+                r,
+                video_id,
+                extract_thumbnails_url(&Value::Object(r.clone())).unwrap_or_default(),
+            ),
             ..Default::default()
         })
     }
