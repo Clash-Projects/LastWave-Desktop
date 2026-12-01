@@ -165,6 +165,7 @@ function mapStoredTrack(t: BackendStoredTrack, idx: number): Track {
     codec: 'OPUS',
     bitrateKbps: 256,
     isLocal: Boolean(t.playbackUrl),
+    localPath: t.playbackUrl || undefined,
   };
 }
 

@@ -86,7 +86,9 @@ function toPlayableTrack(track: Track): BackendPlayableTrack {
     album: track.album,
     artworkUrl: track.artworkUrl,
     videoId: track.videoId,
-    playbackUrl: '',
+    // A local or downloaded file plays from disk (backend local_stream); without the path the
+    // backend only had title/artist and streamed a matching song from the internet instead.
+    playbackUrl: track.localPath ?? '',
     playbackMimeType: '',
     durationMs: Math.round(track.durationSec * 1000)
   };
@@ -111,7 +113,8 @@ function fromPlayableTrack(item: BackendPlayableTrack, fallbackIdx: number): Tra
     bitDepth: 0,
     codec: '',
     bitrateKbps: 0,
-    isLocal: Boolean(item.playbackUrl)
+    isLocal: Boolean(item.playbackUrl),
+    localPath: item.playbackUrl || undefined
   };
 }
 
