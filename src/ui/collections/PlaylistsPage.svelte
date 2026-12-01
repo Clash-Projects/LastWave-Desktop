@@ -7,6 +7,7 @@
   import Input from '$src/ui/components/Input.svelte';
   import { goPlaylist } from '$src/ui/navigation/waveNav';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
+  import ImportPlaylistDialog from './ImportPlaylistDialog.svelte';
   import PlaylistDialogs from './PlaylistDialogs.svelte';
 
   const sources = [
@@ -19,6 +20,7 @@
   type Filter = Source | 'all';
 
   let createOpen = $state(false);
+  let importOpen = $state(false);
   let filter = $state('');
   let sourceFilter = $state<Filter>('all');
 
@@ -63,9 +65,19 @@
       {/if}
     </div>
     {#if playlists.length}
-      <Buttons variant="primary" onclick={() => (createOpen = true)}>
-        <WaveIcon name="plus" size={16} /> New playlist
-      </Buttons>
+      <div class="playlists-actions">
+        <Buttons variant="secondary" onclick={() => (importOpen = true)}>
+          <WaveIcon name="download" size={15} /> Import
+        </Buttons>
+        <div class="playlists-actions">
+          <Buttons variant="primary" onclick={() => (createOpen = true)}>
+            <WaveIcon name="plus" size={16} /> New playlist
+          </Buttons>
+          <Buttons variant="secondary" onclick={() => (importOpen = true)}>
+            <WaveIcon name="download" size={15} /> Import
+          </Buttons>
+        </div>
+      </div>
     {/if}
   </header>
 
@@ -157,6 +169,12 @@
   onCreated={(id) => goPlaylist(id)}
 />
 
+<ImportPlaylistDialog
+  open={importOpen}
+  onClose={() => (importOpen = false)}
+  onImported={(id) => goPlaylist(id)}
+/>
+
 <style>
   .playlists-page {
     box-sizing: border-box;
@@ -165,6 +183,12 @@
     margin-inline: auto;
     padding: clamp(24px, 3.5vw, 54px) clamp(20px, 3.6vw, 56px) 56px;
     container: playlists / inline-size;
+  }
+
+  .playlists-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
   }
 
   .playlists-heading {
