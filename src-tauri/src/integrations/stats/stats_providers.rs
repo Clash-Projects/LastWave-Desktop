@@ -167,6 +167,7 @@ pub async fn compute_listening_stats(
                 .unwrap_or_default(),
             None => String::new(),
         };
+        let art = if art.is_empty() { db.latest_play_artwork(&p.title, &p.artist, false) } else { art };
         local_recent.push(RecentStatPlay {
             title: p.title,
             artist: p.artist,
@@ -216,6 +217,7 @@ pub async fn compute_listening_stats(
                 .unwrap_or_default(),
             None => String::new(),
         };
+        let art = if art.is_empty() { db.latest_play_artwork(&t.title, &t.artist, false) } else { art };
         merged_top_tracks.push(StatTrack {
             name: t.title.clone(),
             artist: t.artist.clone(),
@@ -287,6 +289,7 @@ pub async fn compute_listening_stats(
                 .unwrap_or_default(),
             None => String::new(),
         };
+        let art = if art.is_empty() { db.latest_play_artwork(&name, &artist, true) } else { art };
         merged_top_albums.push(StatAlbum {
             name,
             artist,

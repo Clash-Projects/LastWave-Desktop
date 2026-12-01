@@ -1283,6 +1283,24 @@ impl AppDatabase {
         })
     }
 
+    /// Newest artwork stored with a play of this track (or, with `by_album`, of any
+    /// track on this album), for stats rows no official artwork service knows.
+    pub fn latest_play_artwork(&self, name: &str, artist: &str, by_album: bool) -> String {
+        let column = if by_album { "album" } else { "title" };
+        self.with_conn(|conn| {
+            conn.query_row(
+                &format!(
+                    "SELECT artwork_url FROM local_plays \
+                     WHERE {column} = ? COLLATE NOCASE AND artist = ? COLLATE NOCASE \
+                     AND artwork_url <> '' ORDER BY id DESC LIMIT 1;"
+                ),
+                params![name.trim(), artist.trim()],
+                |r| r.get::<_, String>(0),
+            )
+            .unwrap_or_default()
+        })
+    }
+
     pub fn load_recent_plays(&self, limit: i64, since_millis: Option<i64>) -> Vec<RecentPlayEntry> {
         self.with_conn(|conn| {
             let where_clause = if let Some(s) = since_millis {
@@ -1758,7 +1776,10 @@ mod tests {
         db.record_local_play("Song One", "Drake, Future", "Album A", 0, "");
         db.record_local_play("Song One", "Drake, Future", "Album A", 180_000, "");
         db.update_latest_local_play_duration("Song One", "Drake, Future", 200_000);
-        db.record_local_play("Song Two", "Tyler, The Creator", "IGOR", 190_000, "");
+        db.record_local_play("Song Two", "Tyler, The Creator", "IGOR", 190_000, "https://x/igor.jpg");
+        assert_eq!(db.latest_play_artwork("song two", "Tyler, The Creator", false), "https://x/igor.jpg");
+        assert_eq!(db.latest_play_artwork("IGOR", "Tyler, The Creator", true), "https://x/igor.jpg");
+        assert_eq!(db.latest_play_artwork("Song One", "Drake, Future", false), "");
 
         let summary = db.get_local_stats_summary(None, None).unwrap();
         assert_eq!(summary.total_plays, 2);
