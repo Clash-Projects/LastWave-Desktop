@@ -103,7 +103,7 @@
     { id: 'audio', label: 'Audio', icon: 'speaker' },
     { id: 'downloads', label: 'Downloads', icon: 'download' },
     { id: 'library', label: 'Library', icon: 'library' },
-    { id: 'lyrics', label: 'Lyrics', icon: 'artist' },
+    { id: 'lyrics', label: 'Lyrics', icon: 'lyrics' },
     { id: 'appearance', label: 'Appearance', icon: 'brush' },
     { id: 'lastfm', label: 'Scrobbler', icon: 'heart' },
     { id: 'sources', label: 'Sources', icon: 'cloud' },

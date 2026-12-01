@@ -1246,7 +1246,7 @@
       </div>
     {:else if !doc || doc.lines.length === 0}
       <div class="flex h-full min-h-[200px] flex-col items-center justify-center gap-1.5 px-6 text-center">
-        <WaveIcon name="artist" size={24} class="mb-1 text-[var(--lw-text-tertiary)]" />
+        <WaveIcon name="lyrics" size={24} class="mb-1 text-[var(--lw-text-tertiary)]" />
         <div class="text-[15px] font-semibold text-[var(--lw-text-primary)]">No lyrics found</div>
         <div class="text-[12.5px] text-[var(--lw-text-secondary)]">
           Pick another source, or check back later.
