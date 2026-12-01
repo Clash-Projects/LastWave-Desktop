@@ -1,6 +1,17 @@
 import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
 import { settingsStore, type MiniPlayerStyle } from '$src/state/settings.svelte';
 
+/** A newer GitHub release (Rust `AppUpdateInfo`, camelCase). */
+export interface AppUpdateInfo {
+  tagName: string;
+  version: string;
+  title: string;
+  changelog: string;
+  htmlUrl: string;
+  publishedAt: string | null;
+  assets: { name: string; downloadUrl: string; size: number }[];
+}
+
 export function miniPlayerBounds(style: MiniPlayerStyle): {
   width: number; height: number; minWidth: number; minHeight: number;
 } {
@@ -28,8 +39,28 @@ class WindowState {
   activeRightPanel = $state<'none' | 'queue' | 'eq' | 'output'>('none');
   commandPaletteOpen = $state(false);
   updateDialogOpen = $state(false);
+  /** Result of the last update check: a release, `null` when up to date, `undefined` before any check. */
+  availableUpdate = $state<AppUpdateInfo | null | undefined>(undefined);
+  checkingUpdate = $state(false);
   welcomeOpen = $state(false);
   private miniWindowStyle: MiniPlayerStyle | null = null;
+
+  /** Ask GitHub for a newer release. `auto` (the launch check, Flutter `_checkUpdatesOnLaunch`) only
+      opens the dialog when the release isn't one the user chose "Don't show again" for. */
+  async checkForUpdate(auto = false): Promise<void> {
+    if (!isTauriRuntime() || this.checkingUpdate) return;
+    this.checkingUpdate = true;
+    try {
+      const info = await ipcInvoke<AppUpdateInfo | null>('updates_check').catch(() => undefined);
+      if (info === undefined) return; // offline: keep the previous result
+      this.availableUpdate = info;
+      if (info && (!auto || info.version !== settingsStore.ignoredUpdateVersion)) {
+        this.updateDialogOpen = true;
+      }
+    } finally {
+      this.checkingUpdate = false;
+    }
+  }
 
   toggleRail() {
     this.railExpanded = !this.railExpanded;

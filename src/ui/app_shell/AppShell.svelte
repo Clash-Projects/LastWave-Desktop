@@ -77,6 +77,13 @@
     if (windowState.isMiniPlayer) hasOpenedMiniPlayer = true;
   });
 
+  // Auto-update (Flutter `_checkUpdatesOnLaunch`): a quiet check 3s after launch, once the first
+  // screen has rendered; the dialog opens only for a release not marked "Don't show again".
+  $effect(() => {
+    const t = setTimeout(() => void windowState.checkForUpdate(true), 3000);
+    return () => clearTimeout(t);
+  });
+
   function onShellContextMenu(e: MouseEvent) {
     if (e.defaultPrevented) return;
     const target = e.target as HTMLElement | null;
