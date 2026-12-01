@@ -2,68 +2,105 @@ import { router } from '$src/app/router.svelte';
 import { windowState } from '$src/app/window.svelte';
 import { setUiScale, stepUiScale } from '$src/features/settings/uiScale.svelte';
 import { playerStore } from '$src/state/player.svelte';
+import { resolveHotkeyCommand } from './hotkeyActions';
 
 export function attachWaveHotkeys(): () => void {
+  const handleEscape = (): boolean => {
+    if (windowState.activeRightPanel !== 'none') {
+      windowState.closeRightPanel();
+      return true;
+    }
+    if (windowState.isFullscreen) {
+      void windowState.toggleFullscreen();
+      return true;
+    }
+    if (router.path === '/now-playing') {
+      router.back();
+      return true;
+    }
+    return false;
+  };
+
   const onKeyDown = (e: KeyboardEvent) => {
-    if (e.defaultPrevented) return;
     const target = e.target instanceof HTMLElement ? e.target : null;
-    const isInput =
-      target &&
-      (target.matches('input, textarea, select') || target.isContentEditable);
+    const isTyping = Boolean(
+      target && (target.matches('input, textarea, select') || target.isContentEditable),
+    );
+    const hasModalOpen = Boolean(
+      typeof document !== 'undefined'
+      && document.querySelector('dialog[open], [popover]:popover-open'),
+    );
 
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-      e.preventDefault();
-      windowState.commandPaletteOpen = !windowState.commandPaletteOpen;
-      return;
-    }
+    const cmd = resolveHotkeyCommand(e, {
+      isTyping,
+      hasTrack: Boolean(playerStore.currentTrack),
+      hasModalOpen,
+    });
+    if (!cmd) return;
 
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
-      e.preventDefault();
-      const input = document.querySelector<HTMLInputElement>('[data-lw="title-search"]');
-      if (input) {
-        input.focus();
-        input.select();
-      } else {
-        router.navigate('/search');
+    switch (cmd.type) {
+      case 'toggleCommandPalette':
+        e.preventDefault();
+        windowState.commandPaletteOpen = !windowState.commandPaletteOpen;
+        break;
+      case 'focusSearch': {
+        e.preventDefault();
+        const input = document.querySelector<HTMLInputElement>('[data-lw="title-search"]');
+        if (input) {
+          input.focus();
+          input.select();
+        } else {
+          router.navigate('/search');
+        }
+        break;
       }
-      return;
-    }
-
-    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
-      if (e.key === '+' || e.key === '=' || e.code === 'Equal' || e.code === 'NumpadAdd') {
+      case 'zoomIn':
         e.preventDefault();
         stepUiScale(1);
-        return;
-      }
-      if (e.key === '-' || e.key === '_' || e.code === 'Minus' || e.code === 'NumpadSubtract') {
+        break;
+      case 'zoomOut':
         e.preventDefault();
         stepUiScale(-1);
-        return;
-      }
-      if (e.key === '0' || e.code === 'Digit0' || e.code === 'Numpad0') {
+        break;
+      case 'resetZoom':
         e.preventDefault();
         setUiScale(1.0);
-        return;
-      }
-    }
-
-    if (isInput) return;
-
-    if (e.code === 'Space') {
-      e.preventDefault();
-      if (playerStore.currentTrack) playerStore.togglePlay();
-    } else if (e.key === 'ArrowRight' && e.altKey) {
-      router.forward();
-    } else if (e.key === 'ArrowLeft' && e.altKey) {
-      router.back();
-    } else if (e.key === 'ArrowRight') {
-      playerStore.seek(playerStore.positionSec + 5);
-    } else if (e.key === 'ArrowLeft') {
-      playerStore.seek(playerStore.positionSec - 5);
-    } else if (e.key.toLowerCase() === 'm') {
-      playerStore.toggleMute();
-    } else if (e.key.toLowerCase() === 'q') {
-      windowState.toggleRightPanel('queue');
+        break;
+      case 'togglePlay':
+        e.preventDefault();
+        playerStore.togglePlay();
+        break;
+      case 'next':
+        e.preventDefault();
+        playerStore.next();
+        break;
+      case 'previous':
+        e.preventDefault();
+        playerStore.previous();
+        break;
+      case 'toggleFullscreen':
+        e.preventDefault();
+        if (router.path !== '/now-playing') router.navigate('/now-playing');
+        void windowState.toggleFullscreen();
+        break;
+      case 'escape':
+        if (handleEscape()) e.preventDefault();
+        break;
+      case 'historyForward':
+        router.forward();
+        break;
+      case 'historyBack':
+        router.back();
+        break;
+      case 'seekBy':
+        playerStore.seek(playerStore.positionSec + cmd.seconds);
+        break;
+      case 'toggleMute':
+        playerStore.toggleMute();
+        break;
+      case 'toggleQueue':
+        windowState.toggleRightPanel('queue');
+        break;
     }
   };
 
