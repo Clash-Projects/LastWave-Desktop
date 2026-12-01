@@ -254,6 +254,24 @@
   --lw-divider: rgba(255, 255, 255, 0.08);
 }
 
+/* Apple Music ambient is always a dark stage (Desktop: dark FluentTheme over it), so in light
+   themes Now Playing switches to the dark theme's ink. */
+:root[data-theme="light"] .lw-dark-stage {
+  color-scheme: dark;
+  --lw-text-primary: #f5f4f0;
+  --lw-text-secondary: #a8a6a0;
+  --lw-text-tertiary: #8a8880;
+  --lw-wash-hover: rgba(255, 255, 255, 0.07);
+  --lw-wash-pressed: rgba(255, 255, 255, 0.12);
+  --lw-surface: rgba(255, 255, 255, 0.06);
+  --lw-surface-overlay: rgba(255, 255, 255, 0.09);
+  --lw-outline: rgba(255, 255, 255, 0.16);
+  --lw-outline-soft: rgba(255, 255, 255, 0.08);
+  --lw-divider: rgba(255, 255, 255, 0.08);
+  --lw-scrollbar-thumb: rgba(255, 255, 255, 0.22);
+  color: var(--lw-text-primary);
+}
+
 :root[data-theme="light"][data-glass="true"] {
   --lw-surface: rgba(0, 0, 0, 0.04);
   --lw-surface-overlay: rgba(0, 0, 0, 0.06);

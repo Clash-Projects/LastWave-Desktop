@@ -129,6 +129,7 @@
 <div
   data-lw="now-playing"
   class="now-playing"
+  class:lw-dark-stage={track && !settingsStore.performanceMode && ['apple', 'aurora', 'mesh'].includes(settingsStore.ambientStyle)}
   use:waveModeTransition={`${settingsStore.nowPlayingStyle}:${immersiveState.isImmersive}`}
   style:cursor={immersiveState.controlsIdle ? 'none' : 'default'}
   onpointermove={() => immersiveState.ping()}
