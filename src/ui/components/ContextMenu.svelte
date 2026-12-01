@@ -310,7 +310,7 @@
       onclick={() => run(() => playTrackNow(track))}
       class="lw-menu-row"
     >
-      <WaveIcon name="play" size={15} />
+      <WaveIcon name="play" size={16} />
       <span class="min-w-0 flex-1 truncate">Play</span>
       <span class="lw-menu-hint">Enter</span>
     </button>
@@ -323,7 +323,7 @@
       onclick={() => run(() => playTrackNext(track))}
       class="lw-menu-row"
     >
-      <WaveIcon name="plus" size={15} />
+      <WaveIcon name="plus" size={16} />
       <span class="min-w-0 flex-1 truncate">Play next</span>
     </button>
 
@@ -335,7 +335,7 @@
       onclick={() => run(() => enqueueTrack(track))}
       class="lw-menu-row"
     >
-      <WaveIcon name="list" size={15} />
+      <WaveIcon name="list" size={16} />
       <span class="min-w-0 flex-1 truncate">Add to queue</span>
     </button>
 
@@ -349,7 +349,7 @@
       onclick={() => run(() => toggleTrackLike(track))}
       class="lw-menu-row"
     >
-      <WaveIcon name="heart" size={15} filled={liked} />
+      <WaveIcon name="heart" size={16} filled={liked} />
       <span class="min-w-0 flex-1 truncate">{liked ? 'Unlike' : 'Like'}</span>
     </button>
 
@@ -361,7 +361,7 @@
       onclick={() => run(() => downloadTrack(track))}
       class="lw-menu-row"
     >
-      <WaveIcon name="download" size={15} />
+      <WaveIcon name="download" size={16} />
       <span class="min-w-0 flex-1 truncate">Download</span>
       <span class="lw-menu-hint">Ctrl+D</span>
     </button>
@@ -387,7 +387,7 @@
         }}
         class="lw-menu-row"
       >
-        <WaveIcon name="playlists" size={15} />
+        <WaveIcon name="playlists" size={16} />
         <span class="min-w-0 flex-1 truncate">Add to playlist</span>
         <WaveIcon name="chevronRight" size={12} class="text-[var(--lw-text-tertiary)]" />
       </button>
@@ -412,7 +412,7 @@
                 onclick={() => run(() => void addToPlaylist(pl, track))}
                 class="lw-menu-row"
               >
-                <WaveIcon name="playlists" size={15} />
+                <WaveIcon name="playlists" size={16} />
                 <span class="min-w-0 flex-1 truncate">{pl.name}</span>
               </button>
             {/each}
@@ -428,7 +428,7 @@
               onclick={() => startNewPlaylistForTrack(track)}
               class="lw-menu-row"
             >
-              <WaveIcon name="plus" size={15} />
+              <WaveIcon name="plus" size={16} />
               <span class="min-w-0 flex-1 truncate">New playlist…</span>
             </button>
           </div>
@@ -447,7 +447,7 @@
       onclick={() => albumTarget && run(() => goAlbum(albumTarget))}
       class="lw-menu-row"
     >
-      <WaveIcon name="album" size={15} />
+      <WaveIcon name="album" size={16} />
       <span class="min-w-0 flex-1 truncate">Go to album</span>
     </button>
 
@@ -460,7 +460,7 @@
         onclick={() => run(() => openArtistTrack(artistName))}
         class="lw-menu-row"
       >
-        <WaveIcon name="artist" size={15} />
+        <WaveIcon name="artist" size={16} />
         <span class="min-w-0 flex-1 truncate">Go to {artistName}</span>
       </button>
     {/each}
@@ -476,7 +476,7 @@
       onclick={() => run(() => void copyLink(track))}
       class="lw-menu-row"
     >
-      <WaveIcon name="link" size={15} />
+      <WaveIcon name="link" size={16} />
       <span class="min-w-0 flex-1 truncate">Copy link</span>
     </button>
 
@@ -488,7 +488,7 @@
       onclick={() => run(() => void copyTitleArtist(track))}
       class="lw-menu-row"
     >
-      <WaveIcon name="copy" size={15} />
+      <WaveIcon name="copy" size={16} />
       <span class="min-w-0 flex-1 truncate">Copy title and artist</span>
     </button>
 
@@ -500,7 +500,7 @@
       onclick={() => contextMenu.openProperties(track)}
       class="lw-menu-row"
     >
-      <WaveIcon name="info" size={15} />
+      <WaveIcon name="info" size={16} />
       <span class="min-w-0 flex-1 truncate">Properties</span>
     </button>
 
@@ -514,7 +514,7 @@
         onclick={() => run(() => contextMenu.onRemove?.())}
         class="lw-menu-row"
       >
-        <WaveIcon name="trash" size={15} />
+        <WaveIcon name="trash" size={16} />
         <span class="min-w-0 flex-1 truncate">{contextMenu.removeLabel}</span>
         <span class="lw-menu-hint">Del</span>
       </button>
@@ -530,7 +530,7 @@
       onclick={() => run(() => void excludeTrack(track))}
       class="lw-menu-row"
     >
-      <WaveIcon name="blocked" size={15} />
+      <WaveIcon name="blocked" size={16} />
       <span class="min-w-0 flex-1 truncate">Don't recommend</span>
     </button>
 
@@ -545,7 +545,7 @@
           onclick={() => run(() => item.onClick(track))}
           class="lw-menu-row"
         >
-          <WaveIcon name="plugin" size={15} />
+          <WaveIcon name="plugin" size={16} />
           <span class="min-w-0 flex-1 truncate">{item.label}</span>
         </button>
       {/each}
