@@ -475,7 +475,7 @@
       case 'chaos_vortex':
         return '3D stage sway with rubber squash-and-stretch spin and prism echoes';
       default:
-        return 'Smooth fluid syllable wipe with gentle micro-float';
+        return 'Smooth fluid syllable wipe with soft active glow';
     }
   }
 
