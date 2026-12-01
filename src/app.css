@@ -240,9 +240,11 @@
   /* WaveSurfaces.glass (Flutter): page and rail clear over the cover wash, every layer
      above a thin white film; the floating layer (--lw-surface-raised) stays opaque. */
   --lw-bg: transparent;
-  --lw-surface: rgba(255, 255, 255, 0.06);
-  --lw-surface-overlay: rgba(255, 255, 255, 0.09);
-  --lw-panel-translucent: rgba(255, 255, 255, 0.06);
+  /* Light white film only: heavier films wash the cover into a milky haze. Side panels
+     darken instead of whitening so they stay clear over the blur. */
+  --lw-surface: rgba(255, 255, 255, 0.045);
+  --lw-surface-overlay: rgba(255, 255, 255, 0.07);
+  --lw-panel-translucent: rgba(0, 0, 0, 0.22);
   --lw-dock-translucent: rgba(0, 0, 0, 0.36);
   --lw-rail-translucent: transparent;
   --lw-outline: rgba(255, 255, 255, 0.16);

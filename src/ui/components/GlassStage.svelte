@@ -37,7 +37,7 @@
   let saturation = $derived(light ? 1.2 : flavor[0]);
   let dim = $derived(light ? 1 : glassDim(artworkPalette.primary) * flavor[2]);
   let tint = $derived(light ? 0.74 : flavor[1]);
-  let sheen = $derived(light ? 0.35 : 0.07);
+  let sheen = $derived(light ? 0.35 : 0.03);
   let glow = $derived(glassTone(resolveAccent().color, light));
 </script>
 
