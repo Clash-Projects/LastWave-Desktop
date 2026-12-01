@@ -169,6 +169,12 @@ class PlayerStore {
     if (!isTauriRuntime()) return () => {};
     const applySnap = (snap: BackendPlayerSnapshot | null) => {
       if (!snap) return;
+      // Plugin events must also fire for changes the backend makes on its own (a song ending,
+      // media keys, the OS media flyout), not only for actions taken in the UI. Compare before/after
+      // so UI actions that already emitted optimistically don't fire twice.
+      const prevTrackId = this.currentTrack?.id ?? null;
+      const prevPlaying = this.isPlaying;
+      let queueChanged = false;
       if (Array.isArray(snap.queue)) {
         const incoming = snap.queue.map(fromPlayableTrack);
         const sameQueue =
@@ -176,6 +182,7 @@ class PlayerStore {
           incoming.every((t, i) => t.id === this.queue[i]?.id);
         if (!sameQueue) {
           this.queue = incoming;
+          queueChanged = true;
         }
       }
       const incomingCurrent =
@@ -242,6 +249,13 @@ class PlayerStore {
       if (quality && this.currentTrack) applyStreamQuality(this.currentTrack, quality);
       if (snap.error !== undefined) {
         this.lastError = snap.error || null;
+      }
+
+      if (queueChanged) this.emit('queueUpdate', this.queue);
+      if ((this.currentTrack?.id ?? null) !== prevTrackId) this.emit('trackChange', this.currentTrack);
+      if (this.isPlaying !== prevPlaying) this.emit('playState', { isPlaying: this.isPlaying });
+      if (typeof snap.positionMs === 'number') {
+        this.emit('progress', { positionSec: this.positionSec, durationSec: this.durationSec });
       }
     };
 
