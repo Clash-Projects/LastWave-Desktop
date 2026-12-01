@@ -316,14 +316,14 @@ class PlayerStore {
       });
     } else {
       const idx = this.queue.findIndex((t) => t.id === track.id);
-      if (idx >= 0) {
-        this.currentIndex = idx;
-      } else {
-        this.queue = [track, ...this.queue];
-        this.currentIndex = 0;
-        this.emit('queueUpdate', this.queue);
+      if (idx < 0) {
+        // A lone song gets a radio queue so Next/Up next work (player_play alone wipes the queue to 1 track).
+        this.playRadio(track);
+        return;
       }
-      void ipcInvoke('player_play', { track: toPlayableTrack(track) });
+      // Already queued: jump to it and keep the queue intact.
+      this.currentIndex = idx;
+      void ipcInvoke('player_seek_to_queue_item', { index: idx });
     }
     this.resetPlaybackState(track);
   }
