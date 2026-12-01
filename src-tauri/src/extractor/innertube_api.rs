@@ -7624,12 +7624,13 @@ impl InnerTubeMusicApi {
             }
         }
 
+        let artwork_url = video_frame_artwork(r, &video_id, renderer_artwork(r));
         Some(YouTubeMusicTrack {
             video_id,
             title,
             artist,
             album,
-            artwork_url: renderer_artwork(r),
+            artwork_url,
             duration_seconds: duration,
             album_browse_id,
         })
