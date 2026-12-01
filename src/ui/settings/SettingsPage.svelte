@@ -2093,10 +2093,9 @@
 <div bind:clientWidth={pageWidth} data-lw="settings-page" class="flex h-full flex-col">
   {#if narrow}
     <!-- Top search box for narrow layout -->
-    <div class="relative z-20 px-4 pt-3.5 pb-3">
+    <div class="relative z-20 border-b border-[var(--lw-divider)] px-4 pt-3.5 pb-3">
       {@render searchBox()}
     </div>
-    <div class="h-px shrink-0 bg-[var(--lw-divider)]"></div>
 
     <!-- Narrow single-column layout (< 900px, matches settings_page.dart lines 263-296) -->
     <div use:waveSmoothScroll class="lw-scroll min-h-0 flex-1 px-4 pt-4 pb-10">
@@ -2133,7 +2132,7 @@
     <div class="flex min-h-0 flex-1 items-stretch">
       <aside
         use:waveSmoothScroll
-        class="lw-scroll w-[220px] shrink-0 pt-[20px] pr-[12px] pb-[20px] pl-[24px]"
+        class="lw-scroll w-[220px] shrink-0 border-r border-[var(--lw-divider)] pt-[20px] pr-[12px] pb-[20px] pl-[24px]"
       >
         <div class="text-[10.5px] font-bold tracking-[1px] text-[var(--lw-accent-ink)] uppercase">SYSTEM</div>
         <h1 class="mb-[12px] text-[22px] font-bold tracking-[-0.4px]">Settings</h1>
@@ -2157,8 +2156,6 @@
         </nav>
       </aside>
 
-      <!-- 1px vertical divider matching Container(width: 1, color: waveDivider(context)) -->
-      <div class="w-px shrink-0 bg-[var(--lw-divider)]"></div>
 
       <div class="flex min-h-0 min-w-0 flex-1 flex-col">
         <div use:waveSmoothScroll class="lw-scroll min-h-0 flex-1 px-[24px] pt-[20px] pb-[24px]">
