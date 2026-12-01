@@ -17,6 +17,7 @@
   import BrandIcon from '$src/ui/theme/BrandIcon.svelte';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
+  import { openUrl } from '@tauri-apps/plugin-opener';
   import { detectHostPlatform } from '$src/features/audio_output/platformAudio';
 
   // macOS keeps native traffic lights (titleBarStyle Overlay, tauri.macos.conf.json):
@@ -222,7 +223,7 @@
     router.navigate(trimmed ? `/search/${encodeURIComponent(trimmed)}` : '/search');
   }
   function openExternal(url: string) {
-    window.open(url, '_blank', 'noopener,noreferrer');
+    openUrl(url);
   }
 
   function openNameEditor() {
