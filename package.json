@@ -13,6 +13,7 @@
   "dependencies": {
     "@tanstack/svelte-virtual": "^3.13.6",
     "@tauri-apps/api": "^2.12.5",
+    "@tauri-apps/plugin-opener": "~2",
     "@uimaxbai/am-lyrics": "1.9.2",
     "lucide-svelte": "^0.511.0",
     "markdown-it": "^15.0.3"
