@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { snapSpacingStep } from './pixelGrid.ts';
+import { snapSpacingStep, wholePixelStep } from './pixelGrid.ts';
 
 test('whole-number scaling keeps the stock step', () => {
   assert.equal(snapSpacingStep(3.25, 1), null);
@@ -16,4 +16,12 @@ test('fractional scaling lands every whole step on device pixels', () => {
     }
     assert.ok(Math.abs(step - 3.25) <= 0.5 / s + 1e-9, `scale ${s} step ${step} stays close to 3.25`);
   }
+});
+
+test('wholePixelStep is the smallest CSS px step on whole device pixels', () => {
+  assert.equal(wholePixelStep(1), 1);
+  assert.equal(wholePixelStep(1.5), 2);
+  assert.equal(wholePixelStep(1.25), 4);
+  assert.equal(wholePixelStep(1.75), 4);
+  assert.equal(wholePixelStep(2), 1);
 });

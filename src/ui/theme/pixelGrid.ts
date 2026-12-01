@@ -12,11 +12,25 @@ export function snapSpacingStep(baseStepPx: number, deviceScale: number): number
   return devicePx / deviceScale;
 }
 
+/**
+ * Smallest whole number of CSS px that is also a whole number of device px (2 at 150%, 4 at 125%).
+ * Percentage sizes rounded to it with CSS round() stop landing on half device pixels.
+ */
+export function wholePixelStep(deviceScale: number): number {
+  for (let n = 1; n <= 8; n++) {
+    if (Math.abs(n * deviceScale - Math.round(n * deviceScale)) < 0.01) return n;
+  }
+  return 1;
+}
+
 export function startPixelGrid(root: HTMLElement = document.documentElement) {
   const apply = () => {
     const zoom = parseFloat(root.style.getPropertyValue('--lw-ui-scale')) || 1;
     const base = (parseFloat(getComputedStyle(root).fontSize) || 13) / 4;
-    const step = snapSpacingStep(base, Math.round(window.devicePixelRatio * zoom * 1000) / 1000);
+    const scale = Math.round(window.devicePixelRatio * zoom * 1000) / 1000;
+    const step = snapSpacingStep(base, scale);
+    const pxStep = `${wholePixelStep(scale)}px`;
+    if (root.style.getPropertyValue('--lw-px-step') !== pxStep) root.style.setProperty('--lw-px-step', pxStep);
     const next = step === null ? '' : `${step}px`;
     // Only write on change: the style attribute is also what we observe.
     if (root.style.getPropertyValue('--spacing') !== next) {

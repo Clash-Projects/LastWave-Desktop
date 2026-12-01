@@ -31,11 +31,13 @@
     <!-- 0. Full-Stage Color-Adaptive Ambient Backdrop -->
     <AmbientStage artworkUrl={ambientArtworkUrl} />
 
-    <!-- 1. Left Full-Bleed Canvas / Hi-Res Cover with Wide Smoothstep Feather -->
+    <!-- 1. Left Full-Bleed Canvas / Hi-Res Cover with Wide Smoothstep Feather.
+         Sizes are rounded to whole device pixels: a half-pixel edge made the cover stretch and the
+         lyrics shake 1-2px whenever a new frame was drawn (lyrics, cursor movement). -->
     <div
       class="pointer-events-none absolute top-0 bottom-0 left-0 overflow-hidden"
       style="
-        width: clamp(240px, max(44%, 96vh), 52%);
+        width: round(nearest, clamp(240px, max(44%, 96vh), 52%), var(--lw-px-step, 1px));
         -webkit-mask-image: linear-gradient(
           to right,
           #fff 0%,
@@ -80,7 +82,7 @@
     <!-- 2. Right Pane: Lyrics (or clean auto-hiding "Lyrics not found" notice) -->
     <div
       class="absolute top-0 right-0 bottom-0 flex flex-col pt-[56px] pr-[36px] pb-[24px] pl-[20px]"
-      style="left: min(44%, clamp(240px, max(44%, 96vh), 52%) * 0.90);"
+      style="left: round(nearest, min(44%, clamp(240px, max(44%, 96vh), 52%) * 0.90), var(--lw-px-step, 1px));"
     >
       {#if lyricsMissing}
         <div

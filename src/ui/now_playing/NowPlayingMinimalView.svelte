@@ -78,7 +78,7 @@
         <!-- Right Column: Synced Lyrics (collapses smoothly when hidden or not found) -->
         <div
           class="h-full min-h-0 overflow-hidden transition-all duration-[420ms] ease-[cubic-bezier(0.4,0,0.2,1)]"
-          style:width={showLyrics ? '54%' : '0px'}
+          style:width={showLyrics ? 'round(nearest, 54%, var(--lw-px-step, 1px))' : '0px'}
           style:opacity={showLyrics ? 1 : 0}
           class:pointer-events-none={!showLyrics}
         >
