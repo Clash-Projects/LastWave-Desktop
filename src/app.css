@@ -832,6 +832,14 @@
     background-color: var(--lw-field-fill-hover);
   }
 
+  textarea.lw-text-field {
+    scrollbar-width: none;
+  }
+
+  textarea.lw-text-field::-webkit-scrollbar {
+    display: none;
+  }
+
   input.lw-text-field:focus,
   textarea.lw-text-field:focus {
     border-color: var(--lw-field-stroke);
