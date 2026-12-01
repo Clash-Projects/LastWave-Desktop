@@ -12,6 +12,7 @@
   import { waveModeTransition } from '$src/ui/theme/motion';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
   import { immersiveState } from './immersive.svelte';
+  import ImmersivePlayerDock from './ImmersivePlayerDock.svelte';
   import NowPlayingFullBleedView from './NowPlayingFullBleedView.svelte';
   import NowPlayingMinimalView from './NowPlayingMinimalView.svelte';
   import NowPlayingOverflowMenu from './NowPlayingOverflowMenu.svelte';
@@ -228,6 +229,10 @@
         {/if}
       </div>
     </div>
+  {/if}
+
+  {#if track && immersiveState.isImmersive}
+    <ImmersivePlayerDock />
   {/if}
 </div>
 
