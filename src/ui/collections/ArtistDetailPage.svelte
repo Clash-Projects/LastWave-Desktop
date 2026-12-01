@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { playTrackNow } from '$src/app/trackActions';
-  import { isTauriRuntime } from '$src/lib/ipc';
-  import { libraryStore, mapYtArtist, mapYtTrack } from '$src/state/library.svelte';
+  import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
+  import { featuresStore } from '$src/state/features.svelte';
+  import { libraryStore, mapYtArtist, mapYtShelf, mapYtTrack } from '$src/state/library.svelte';
   import { settingsStore } from '$src/state/settings.svelte';
   import type { Album, Track } from '$src/state/types';
   import AnimatedArtworkVideo from '$src/ui/components/AnimatedArtworkVideo.svelte';
@@ -12,6 +13,7 @@
   import Skeletons from '$src/ui/components/Skeletons.svelte';
   import States from '$src/ui/components/States.svelte';
   import TrackRow from '$src/ui/components/TrackRow.svelte';
+  import YtShelfCards from '$src/ui/components/YtShelfCards.svelte';
   import { goAlbum, goArtistPopularTracks } from '$src/ui/navigation/waveNav';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
   import ArtistPopularTracksPage from './ArtistPopularTracksPage.svelte';
@@ -34,6 +36,11 @@
   let artistMotion = $state<{ artistId: string; url: string | null } | null>(null);
   let preferStaticArtwork = $state(false);
   let resolvedBrowseId = $state('');
+  let remoteShelves = $state<NonNullable<ArtistPageResponse['shelves']>>([]);
+  let channelId = $state('');
+  let subscribed = $state(false);
+  let followBusy = $state(false);
+  let descriptionExpanded = $state(false);
 
   let effectiveArtistId = $derived(artistId.startsWith('name:') ? resolvedBrowseId : artistId);
   let artist = $derived(effectiveArtistId ? libraryStore.artists.find((entry) => entry.id === effectiveArtistId) : undefined);
@@ -68,6 +75,19 @@
   );
   let latestRelease = $derived(latestAlbum ?? featuredTrack);
   let releasesLoading = $derived(loading && !remoteCatalog && !latestRelease);
+  // Everything else YouTube Music shows on an artist (Videos, Featured on, Fans might also like,
+  // Playlists, …): album-only shelves are already the Albums / Singles rails above.
+  let extraShelves = $derived(
+    remoteShelves
+      .map((shelf) => mapYtShelf(shelf as Parameters<typeof mapYtShelf>[0]))
+      .filter(
+        (shelf) =>
+          shelf.trackCards.length > 0 ||
+          shelf.entities.some((entity) => entity.kind !== 'album') ||
+          /^(featured on|appears on)$/i.test(shelf.title.trim())
+      )
+  );
+  let following = $derived(channelId && settingsStore.ytConnected ? subscribed : Boolean(artist?.isFollowing));
 
   onMount(() => {
     const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -150,6 +170,10 @@
     remoteListeners = '';
     preferStaticArtwork = false;
     resolvedBrowseId = '';
+    remoteShelves = [];
+    channelId = '';
+    subscribed = false;
+    descriptionExpanded = false;
 
     if (!rawId || !isTauriRuntime()) {
       loading = false;
@@ -179,6 +203,11 @@
           remoteListeners = page.monthlyListeners;
           if (entry && !entry.monthlyListeners) entry.monthlyListeners = page.monthlyListeners;
         }
+        if (page.channelId && page.channelId !== channelId) {
+          // Only on first sight: the 5-minute page cache must not undo a Follow made since.
+          channelId = page.channelId;
+          subscribed = Boolean(page.subscribed);
+        }
         if (page.songs !== previousSongs) {
           previousSongs = page.songs;
           const songs = (page.songs ?? []).map(mapYtTrack);
@@ -194,6 +223,7 @@
             const catalog = readArtistReleases(page.shelves ?? [], page.name || entry?.name || '');
             libraryStore.upsertAlbums(catalog.albums);
             remoteCatalog = catalog;
+            remoteShelves = page.shelves ?? [];
           }
           bannerUrl = page.bannerUrl ?? '';
         }
@@ -232,6 +262,23 @@
       }
     }
     playTrackNow(tracks[0], tracks);
+  }
+
+  async function toggleFollow() {
+    if (!channelId || !settingsStore.ytConnected) {
+      libraryStore.toggleFollowArtist(effectiveArtistId);
+      return;
+    }
+    if (followBusy) return;
+    const next = !subscribed;
+    followBusy = true;
+    subscribed = next;
+    const ok = await ipcInvoke<boolean>('yt_set_artist_subscribed', { channelId, subscribed: next }).catch(() => false);
+    followBusy = false;
+    if (!ok) {
+      subscribed = !next;
+      featuresStore.showToast({ title: next ? "Couldn't follow artist" : "Couldn't unfollow artist", subtitle: 'YouTube Music did not accept the change.', severity: 'warning' });
+    }
   }
 
   function openLatestRelease() {
@@ -285,7 +332,12 @@
           <p class="artist-listeners">{artistListeners}</p>
         {/if}
         {#if artistDescription}
-          <p class="artist-description" title={artistDescription}>{artistDescription}</p>
+          <p class="artist-description" class:expanded={descriptionExpanded}>{artistDescription}</p>
+          {#if artistDescription.length > 160}
+            <button type="button" class="artist-more" aria-expanded={descriptionExpanded} onclick={() => (descriptionExpanded = !descriptionExpanded)}>
+              {descriptionExpanded ? 'Less' : 'More'}
+            </button>
+          {/if}
         {/if}
         <div class="artist-actions">
           <Buttons variant="primary" class="artist-play" disabled={topTracks.length === 0} onclick={() => playPopular()}>
@@ -294,8 +346,9 @@
           <Buttons class="artist-action" disabled={topTracks.length === 0} onclick={() => playPopular(true)}>
             <WaveIcon name="shuffle" size={14} /> Shuffle
           </Buttons>
-          <Buttons variant="toggle" active={Boolean(artist.isFollowing)} class="artist-action" onclick={() => libraryStore.toggleFollowArtist(effectiveArtistId)}>
-            {artist.isFollowing ? 'Following' : 'Follow'}
+          <Buttons variant="toggle" active={following} disabled={followBusy} class="artist-action" onclick={() => void toggleFollow()}>
+            {#if following}<WaveIcon name="check" size={14} />{/if}
+            {following ? 'Following' : 'Follow'}
           </Buttons>
         </div>
       </div>
@@ -404,6 +457,14 @@
           </ShelfRail>
         </div>
       {/if}
+
+      {#each extraShelves as shelf, i (`${shelf.title}-${i}`)}
+        <div class="release-shelf">
+          <ShelfRail title={shelf.title} eyebrow={shelf.subtitle}>
+            <YtShelfCards {shelf} />
+          </ShelfRail>
+        </div>
+      {/each}
 
       {#if !loading && topTracks.length === 0 && !latestRelease}
         <States title="No tracks or releases available" />
@@ -555,6 +616,31 @@
     color: rgb(225 232 233 / 82%);
     font-size: clamp(13px, 1.05cqw, 15px);
     line-height: 1.45;
+  }
+
+  /* Full bio: unclamped, scrolling inside the hero so a long one never pushes the buttons out. */
+  .artist-identity .artist-description.expanded {
+    display: block;
+    -webkit-line-clamp: unset;
+    line-clamp: unset;
+    max-height: 9.5em;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+
+  .artist-more {
+    margin-top: 4px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: #fff;
+    font-size: 13px;
+    font-weight: 650;
+    cursor: pointer;
+  }
+
+  .artist-more:hover {
+    text-decoration: underline;
   }
 
   .artist-actions {
