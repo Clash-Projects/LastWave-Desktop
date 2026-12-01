@@ -146,6 +146,19 @@
     return m;
   });
 
+  // Albums missing from the artwork cache borrow the cover of any played track on them.
+  let albumTrackArt = $derived.by(() => {
+    const m = new Map<string, string>();
+    for (const [title, artist, album] of log?.tracks ?? []) {
+      if (!album) continue;
+      const key = trackKey(album, artist);
+      if (m.has(key)) continue;
+      const art = trackArtFor(title, artist);
+      if (art) m.set(key, art);
+    }
+    return m;
+  });
+
   function trackArtFor(title: string, artist: string): string {
     const key = trackKey(title, artist);
     return trackArt.get(key) ?? knownArt.get(key) ?? '';
@@ -155,7 +168,7 @@
     if (kind === 'artist') return artistArt.get(item.name.toLowerCase()) ?? '';
     if (kind === 'album') {
       const key = trackKey(item.name, item.artist);
-      return albumArt.get(key) ?? knownArt.get(`album:${key}`) ?? '';
+      return albumArt.get(key) ?? knownArt.get(`album:${key}`) ?? albumTrackArt.get(key) ?? '';
     }
     return trackArtFor(item.name, item.artist);
   }
@@ -470,7 +483,7 @@
         <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">{formatDuration(item.seconds, true)} listened</div>
       {/if}
       {#if !compact}
-        <div class="mt-1 h-[3px] w-full max-w-[420px] overflow-hidden rounded-full bg-[var(--lw-outline-soft)]">
+        <div class="mt-1 h-[4px] w-full max-w-[420px] overflow-hidden rounded-full bg-[var(--stats-empty)]">
           <div data-lw="stats-rank-bar" class="h-full rounded-full bg-[var(--lw-accent)]" style:width="{Math.max(2, (item.plays / listMax) * 100)}%"></div>
         </div>
       {/if}
@@ -776,7 +789,7 @@
             {#each stats.weekdayTotals as c, w (w)}
               <div class="flex items-center gap-2 text-[11px]">
                 <span class="w-8 text-[var(--lw-text-tertiary)]">{WEEKDAY_NAMES[w].slice(0, 3)}</span>
-                <div class="h-[7px] flex-1 overflow-hidden rounded-full bg-[var(--lw-outline-soft)]">
+                <div class="h-[7px] flex-1 overflow-hidden rounded-full bg-[var(--stats-empty)]">
                   <div class="h-full rounded-full bg-[var(--lw-accent)]" style:width="{(c / weekdayMax) * 100}%" style:opacity={w === stats.busiestWeekday ? 1 : 0.55}></div>
                 </div>
                 <span class="w-10 text-right text-[var(--lw-text-secondary)] tabular-nums">{nf.format(c)}</span>
@@ -904,7 +917,7 @@
             {#each stats.topAlbums.slice(0, 8) as album, ai (album.key)}
               <button type="button" onclick={() => openItem(album, 'album')} class="min-w-0 cursor-pointer rounded-[12px] p-1.5 text-left transition-colors hover:bg-[var(--lw-wash-hover)] {ai >= 6 ? 'hidden 2xl:block' : ''}">
                 <div class="relative">
-                  <Artwork src={artFor(album, 'album')} label={album.name} artist={album.artist} kind="album" radius={10} class="aspect-square w-full" />
+                  <Artwork src={artFor(album, 'album')} label={album.name} artist={album.artist} kind="album" radius={10} shadow="lift" class="aspect-square w-full" />
                   <span class="absolute top-1.5 left-1.5 rounded-full bg-black/65 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">#{album.rank}</span>
                 </div>
                 <div class="mt-1.5 truncate text-[12.5px] font-semibold">{album.name}</div>
@@ -923,12 +936,12 @@
       {#if stats.prev}
         {#snippet discoveriesBody()}
           {#if stats && stats.newArtists.length}
-            <div class="flex flex-wrap gap-2">
+            <div class="discover-grid">
               {#each stats.newArtists.slice(0, 18) as a (a.key)}
-                <button type="button" onclick={() => goArtistByName(a.name)} class="flex cursor-pointer items-center gap-2 rounded-full border border-[var(--lw-outline-soft)] py-1 pr-3 pl-1 transition-colors hover:bg-[var(--lw-wash-hover)]">
-                  <Artwork src={artFor(a, 'artist')} label={a.name} kind="artist" size={26} circle />
-                  <span class="max-w-[160px] truncate text-[12px] font-semibold">{a.name}</span>
-                  <span class="text-[10.5px] text-[var(--lw-text-tertiary)] tabular-nums">{a.plays}</span>
+                <button type="button" onclick={() => goArtistByName(a.name)} class="discover-item group cursor-pointer" use:waveTooltip={a.name}>
+                  <Artwork src={artFor(a, 'artist')} label={a.name} kind="artist" size={64} circle />
+                  <span class="mt-2 w-full truncate text-center text-[12.5px] font-semibold">{a.name}</span>
+                  <span class="text-[11px] text-[var(--lw-text-tertiary)] tabular-nums">{nf.format(a.plays)} {a.plays === 1 ? 'play' : 'plays'}</span>
                 </button>
               {/each}
             </div>
@@ -1091,7 +1104,7 @@
     transition: background-color 120ms ease, height 240ms var(--ease-wave);
   }
   .bar.empty {
-    background: var(--lw-outline-soft);
+    background: var(--stats-empty);
   }
   .bar.today,
   .bar-slot:hover .bar:not(.empty),
@@ -1105,9 +1118,43 @@
     cursor: default;
   }
 
+  /* Empty days, hours and bar tracks stay visible as faint dots. */
+  .stats-root {
+    --stats-empty: color-mix(in srgb, var(--lw-text-primary) 9%, transparent);
+  }
+
   /* Light accents wash out on white: give bars and heat cells more weight there. */
   :global(:root[data-theme='light']) .stats-root {
     --bar-mix: 72%;
+    --stats-empty: color-mix(in srgb, var(--lw-text-primary) 8%, transparent);
+  }
+
+  /* Outlines are gone app-wide, so cards separate from the page with depth instead. */
+  .stats-root :global([data-lw='stats-card']),
+  .metric-tile,
+  .highlight {
+    border-radius: 16px;
+    box-shadow:
+      inset 0 1px 0 color-mix(in srgb, var(--lw-text-primary) 6%, transparent),
+      0 10px 28px -16px rgba(0, 0, 0, 0.55);
+  }
+
+  .discover-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+    gap: 6px;
+  }
+  .discover-item {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    align-items: center;
+    border-radius: 12px;
+    padding: 12px 6px 10px;
+    transition: background-color 120ms ease;
+  }
+  .discover-item:hover {
+    background: var(--lw-wash-hover);
   }
 
   .hour-bar {
@@ -1119,7 +1166,7 @@
   }
 
   .heat-cell {
-    background: color-mix(in srgb, var(--lw-accent) calc(var(--heat) * 100%), var(--lw-outline-soft));
+    background: color-mix(in srgb, var(--lw-accent) calc(var(--heat) * 100%), var(--stats-empty));
   }
   .heat-cell:disabled {
     cursor: default;
@@ -1131,16 +1178,16 @@
   }
 
   .cal-cell {
-    background: var(--lw-outline-soft);
+    background: var(--stats-empty);
   }
   .cal-cell[data-level='1'] {
-    background: color-mix(in srgb, var(--lw-accent) 30%, var(--lw-outline-soft));
+    background: color-mix(in srgb, var(--lw-accent) 30%, var(--stats-empty));
   }
   .cal-cell[data-level='2'] {
-    background: color-mix(in srgb, var(--lw-accent) 52%, var(--lw-outline-soft));
+    background: color-mix(in srgb, var(--lw-accent) 52%, var(--stats-empty));
   }
   .cal-cell[data-level='3'] {
-    background: color-mix(in srgb, var(--lw-accent) 76%, var(--lw-outline-soft));
+    background: color-mix(in srgb, var(--lw-accent) 76%, var(--stats-empty));
   }
   .cal-cell[data-level='4'] {
     background: var(--lw-accent);
