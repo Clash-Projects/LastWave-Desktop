@@ -1029,6 +1029,8 @@ pub fn run() {
             commands::integrations::stats_compute_listening,
             commands::integrations::stats_play_log,
             commands::integrations::updates_check,
+            commands::integrations::track_genre,
+            commands::integrations::stats_track_genres,
             commands::integrations::updates_install,
             commands::integrations::updates_cancel,
             // commands::plugins

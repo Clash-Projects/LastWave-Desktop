@@ -1203,6 +1203,59 @@ pub fn stats_play_log(state: State<'_, AppState>) -> crate::storage::app_databas
     log
 }
 
+/// Apple Music genre of one song for its Properties: `""` when Apple has none (Other),
+/// `None` when Apple couldn't be reached.
+#[tauri::command]
+pub async fn track_genre(state: State<'_, AppState>, title: String, artist: String) -> Result<Option<String>, String> {
+    Ok(state.official_artwork.resolve_genre(&title, &artist).await)
+}
+
+static GENRE_BACKFILL_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Genres for Statistics, aligned with `tracks` ([title, artist]): cached ones now (`""` = Other,
+/// `None` = not looked up yet). Unknown ones are looked up in the background, in the order given
+/// (send most-played first), one Apple request every 3s to stay under its rate limit; the page is
+/// told with `stats:genres` as results land.
+#[tauri::command]
+pub async fn stats_track_genres(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tracks: Vec<(String, String)>,
+) -> Result<Vec<Option<String>>, String> {
+    use std::sync::atomic::Ordering;
+    let mut out = Vec::with_capacity(tracks.len());
+    let mut missing = Vec::new();
+    for (title, artist) in &tracks {
+        let hit = state.official_artwork.peek_genre(title, artist).await;
+        if hit.is_none() {
+            missing.push((title.clone(), artist.clone()));
+        }
+        out.push(hit);
+    }
+    if !missing.is_empty() && !GENRE_BACKFILL_RUNNING.swap(true, Ordering::AcqRel) {
+        let service = Arc::clone(&state.official_artwork);
+        tauri::async_runtime::spawn(async move {
+            use tauri::Emitter;
+            let mut since_emit = 0;
+            for (title, artist) in missing {
+                // Apple unreachable or throttling: stop here, the next visit picks up again.
+                if service.resolve_genre(&title, &artist).await.is_none() {
+                    break;
+                }
+                since_emit += 1;
+                if since_emit >= 5 {
+                    since_emit = 0;
+                    let _ = app.emit("stats:genres", ());
+                }
+                tokio::time::sleep(Duration::from_secs(3)).await;
+            }
+            let _ = app.emit("stats:genres", ());
+            GENRE_BACKFILL_RUNNING.store(false, Ordering::Release);
+        });
+    }
+    Ok(out)
+}
+
 #[tauri::command]
 pub async fn updates_check(state: State<'_, AppState>) -> Result<Option<AppUpdateInfo>, String> {
     Ok(state.update_service.check_for_update().await)

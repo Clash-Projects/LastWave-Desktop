@@ -568,10 +568,16 @@ impl OfficialArtworkService {
     }
 
     async fn itunes_search(&self, term: &str, entity: &str, limit: &str) -> Vec<Value> {
+        self.itunes_search_checked(term, entity, limit).await.unwrap_or_default()
+    }
+
+    /// `None` when Apple couldn't be asked (offline, throttled, error) so callers never cache a
+    /// failure as "no match"; `Some(results)` for a real answer, empty or not.
+    async fn itunes_search_checked(&self, term: &str, entity: &str, limit: &str) -> Option<Vec<Value>> {
         {
             let st = self.state.lock().await;
             if now_ms() < st.itunes_skip_until_ms {
-                return Vec::new();
+                return None;
             }
         }
         let Ok(res) = self
@@ -587,7 +593,7 @@ impl OfficialArtworkService {
             .send()
             .await
         else {
-            return Vec::new();
+            return None;
         };
 
         let code = res.status().as_u16();
@@ -597,23 +603,73 @@ impl OfficialArtworkService {
             if st.itunes_403_streak >= 2 {
                 st.itunes_skip_until_ms = now_ms() + 15 * 60 * 1000;
             }
-            return Vec::new();
+            return None;
         }
         if code != 200 {
-            return Vec::new();
+            return None;
         }
         self.state.lock().await.itunes_403_streak = 0;
 
-        let Ok(text) = res.text().await else {
-            return Vec::new();
-        };
+        let text = res.text().await.ok()?;
         let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&text) else {
-            return Vec::new();
+            return None;
         };
-        map.get("results")
-            .and_then(Value::as_array)
+        Some(map.get("results").and_then(Value::as_array).cloned().unwrap_or_default())
+    }
+
+    // ---- Genres (Apple Music only) ---------------------------------------------------------
+
+    /// Genre cache lives in the artwork cache table (a key-value store) under its own key prefix;
+    /// the "url" column holds the genre, "" meaning Apple has no confident match (shown as Other).
+    fn genre_cache_key(artist: &str, title: &str) -> String {
+        format!("genre1|{}|{}", Self::normalize_for_search(artist), Self::normalize_for_search(title))
+    }
+
+    /// Apple's `primaryGenreName` of the strictly matching song (same title/artist rules as
+    /// covers, so a different song never lends its genre); "Music" is Apple's catch-all, not a genre.
+    fn itunes_genre(items: &[Value], clean_title: &str, clean_artist: &str) -> Option<String> {
+        let only_apple: Vec<Value> = items
+            .iter()
+            .filter(|v| v.get("primaryGenreName").and_then(Value::as_str).is_some())
             .cloned()
-            .unwrap_or_default()
+            .collect();
+        let found = Self::find_best_match(&only_apple, clean_title, clean_artist)?;
+        let genre = found.get("primaryGenreName").and_then(Value::as_str)?.trim();
+        (!genre.is_empty() && !genre.eq_ignore_ascii_case("music")).then(|| genre.to_string())
+    }
+
+    async fn save_genre(&self, artist: &str, title: &str, genre: &str) {
+        if let Some(ref db) = *self.db.lock().await {
+            db.save_artwork_entry(&Self::genre_cache_key(artist, title), genre, "apple-genre");
+        }
+    }
+
+    /// Cached genre only: `Some("")` = Apple has none (Other), `None` = never looked up.
+    pub async fn peek_genre(&self, title: &str, artist: &str) -> Option<String> {
+        let db = self.db.lock().await;
+        db.as_ref()?.load_artwork_entry(&Self::genre_cache_key(artist, title)).map(|row| row.url)
+    }
+
+    /// Apple Music genre of a song, looked up once and cached forever. `None` only when Apple
+    /// couldn't be reached (try again later); `Some("")` when Apple has no confident match.
+    pub async fn resolve_genre(&self, title: &str, artist: &str) -> Option<String> {
+        if let Some(hit) = self.peek_genre(title, artist).await {
+            return Some(hit);
+        }
+        let clean_title = Self::normalize_for_search(title);
+        let clean_artist = Self::normalize_for_search(artist);
+        if clean_title.is_empty() || clean_artist.is_empty() {
+            return Some(String::new());
+        }
+        let items = self
+            .itunes_search_checked(&format!("{clean_artist} {clean_title}"), "song", "25")
+            .await?;
+        let primary = Self::normalize_for_search(&primary_artist_name(artist));
+        let genre = Self::itunes_genre(&items, &clean_title, &clean_artist)
+            .or_else(|| Self::itunes_genre(&items, &clean_title, &primary))
+            .unwrap_or_default();
+        self.save_genre(artist, title, &genre).await;
+        Some(genre)
     }
 
     async fn deezer_get(&self, path: &str, query: &[(&str, &str)]) -> Option<Value> {
@@ -1397,6 +1453,16 @@ impl OfficialArtworkService {
             self.qobuz_track_hits(&track_q),
         );
 
+        // The cover lookup already asked Apple about this song: keep its genre too (no extra request).
+        if self.peek_genre(raw_title, raw_artist).await.is_none() {
+            let apple: Vec<Value> = c1.iter().chain(&c2).chain(&c3).cloned().collect();
+            let genre = Self::itunes_genre(&apple, clean_title, clean_artist)
+                .or_else(|| Self::itunes_genre(&apple, clean_title, &clean_primary));
+            if let Some(genre) = genre {
+                self.save_genre(raw_artist, raw_title, &genre).await;
+            }
+        }
+
         let mut all_items = Vec::new();
         all_items.extend(c1);
         all_items.extend(c2);
@@ -1693,6 +1759,46 @@ mod tests {
             OfficialArtworkService::artwork_artist_score("MF DOOM", "Madvillain"),
             100
         );
+    }
+
+    /// Live check against Apple's real API: `cargo test --lib apple_genre_live -- --ignored`.
+    #[tokio::test]
+    #[ignore = "hits the network"]
+    async fn apple_genre_live() {
+        let svc = OfficialArtworkService::new(None, None);
+        for (title, artist, want) in [
+            ("Tum Hi Ho", "Arijit Singh", "Bollywood"),
+            ("A Thousand Years", "Christina Perri", "Soundtrack"),
+            ("Get Lucky", "Daft Punk", "Pop"),
+        ] {
+            let got = svc.resolve_genre(title, artist).await;
+            println!("{title} / {artist} => {got:?}");
+            assert_eq!(got.as_deref(), Some(want), "{title}");
+        }
+        let unknown = svc.resolve_genre("zzqx nonexistent song", "nobody at all").await;
+        println!("unknown => {unknown:?}");
+        assert_eq!(unknown.as_deref(), Some(""), "no confident match is Other, not an error");
+    }
+
+    #[test]
+    fn apple_genre_needs_a_strict_match_and_skips_the_music_bucket() {
+        let song = |title: &str, artist: &str, genre: &str| {
+            json!({ "trackName": title, "artistName": artist, "collectionName": title, "primaryGenreName": genre })
+        };
+        let n = OfficialArtworkService::normalize_for_search;
+        let items = vec![
+            song("Boom Shakalaka", "Pusho", "Urbano latino"),
+            song("Tum Hi Ho", "Mithoon & Arijit Singh", "Bollywood"),
+        ];
+        assert_eq!(
+            OfficialArtworkService::itunes_genre(&items, &n("Tum Hi Ho"), &n("Arijit Singh")).as_deref(),
+            Some("Bollywood")
+        );
+        // A different song by a different artist never lends its genre.
+        assert_eq!(OfficialArtworkService::itunes_genre(&items, &n("Boom Shaka"), &n("KR$NA")), None);
+        // Apple's catch-all "Music" is not a genre.
+        let bucket = vec![song("Alfaaz", "Hamza Malik", "Music")];
+        assert_eq!(OfficialArtworkService::itunes_genre(&bucket, &n("Alfaaz"), &n("Hamza Malik")), None);
     }
 
     #[test]
