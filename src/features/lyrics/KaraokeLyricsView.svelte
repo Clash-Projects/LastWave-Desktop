@@ -684,17 +684,19 @@
     return groupSyllablesIntoWords(interpolated, line.text);
   }
 
+  // Flutter parity: an idle line is dimmed twice — idle ink alpha (0.38 past / 0.44 upcoming) times the
+  // distance opacity (0.45/0.55 next to the active line, 0.35/0.42 two away, 0.35 beyond). The port
+  // only kept one factor, so neighbours sat ~2× too bright and the column never really faded.
   function distanceOpacity(idx: number, active: number): number {
     if (selectMode) return 1;
     if (untimed) return 0.92;
-    if (!following) return idx === active ? 1 : 0.56;
     if (idx === active) return 1;
-    const ref = active >= 0 ? active : 0;
-    const dist = Math.abs(idx - ref);
     const isPast = active >= 0 && idx < active;
-    if (dist === 1) return isPast ? 0.38 : 0.48;
-    if (dist === 2) return isPast ? 0.30 : 0.38;
-    return 0.28;
+    const ink = isPast ? 0.38 : 0.44;
+    if (!following) return ink;
+    const dist = Math.abs(idx - (active >= 0 ? active : 0));
+    const line = dist === 1 ? (isPast ? 0.45 : 0.55) : dist === 2 ? (isPast ? 0.35 : 0.42) : 0.35;
+    return ink * line;
   }
 
   let toolbarStatusTitle = $derived.by(() => {
@@ -1479,20 +1481,23 @@
     overflow-anchor: none;
     overscroll-behavior: contain;
     scrollbar-width: none;
-    -webkit-mask-image: linear-gradient(
+    /* Eased edge fade (ease-in-out stops, not a linear ramp): lines melt away over the top 16%
+       and bottom 22% instead of being cut by a visible band. */
+    --lw-lyric-fade: linear-gradient(
       to bottom,
       transparent 0%,
-      #000 10%,
-      #000 90%,
+      rgb(0 0 0 / 0.08) 3%,
+      rgb(0 0 0 / 0.3) 7%,
+      rgb(0 0 0 / 0.7) 11.5%,
+      #000 16%,
+      #000 78%,
+      rgb(0 0 0 / 0.7) 84%,
+      rgb(0 0 0 / 0.3) 90%,
+      rgb(0 0 0 / 0.08) 96%,
       transparent 100%
     );
-    mask-image: linear-gradient(
-      to bottom,
-      transparent 0%,
-      #000 10%,
-      #000 90%,
-      transparent 100%
-    );
+    -webkit-mask-image: var(--lw-lyric-fade);
+    mask-image: var(--lw-lyric-fade);
   }
   .lw-karaoke-scroll::-webkit-scrollbar {
     display: none;
