@@ -60,7 +60,7 @@
                 artist={track.artist}
                 album={track.album}
                 {onArtworkLoad}
-                videoUrls={ambientEnabled ? videoUrls : []}
+                {videoUrls}
                 radius={2}
                 class="h-full w-full"
               />

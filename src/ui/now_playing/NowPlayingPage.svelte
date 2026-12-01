@@ -204,7 +204,7 @@
                   artist={track.artist}
                   album={track.album}
                   onArtworkLoad={rememberCover}
-                  videoUrls={ambientEnabled ? albumVideoUrls : []}
+                  videoUrls={albumVideoUrls}
                   radius={18}
                   class="aspect-square w-full"
                 />
