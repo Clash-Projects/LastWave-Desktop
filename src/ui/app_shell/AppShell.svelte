@@ -25,7 +25,6 @@
   import GlassStage from '$src/ui/components/GlassStage.svelte';
   import InfobarHost from '$src/ui/components/InfobarHost.svelte';
   import GenresPage from '$src/ui/genres/GenresPage.svelte';
-  import HomeLayoutPage from '$src/ui/home/HomeLayoutPage.svelte';
   import HomePage from '$src/ui/home/HomePage.svelte';
   import JamPage from '$src/ui/jam/JamPage.svelte';
   import LibraryPage from '$src/ui/library/LibraryPage.svelte';
@@ -153,8 +152,6 @@
               {:else}
                 <NowPlayingPage />
               {/if}
-            {:else if router.path === '/home/layout'}
-              <HomeLayoutPage />
             {:else if router.matches('/search')}
               <SearchPage initialQuery={decodeURIComponent(router.segment(1))} />
             {:else if router.matches('/mood')}
