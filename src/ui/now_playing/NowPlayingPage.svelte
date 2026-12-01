@@ -156,7 +156,7 @@
     />
   {:else}
     {#if ambientEnabled}
-      <AmbientStage artworkUrl={ambientArtworkUrl} intensity={0.32} />
+      <AmbientStage artworkUrl={ambientArtworkUrl} />
     {/if}
 
     <header

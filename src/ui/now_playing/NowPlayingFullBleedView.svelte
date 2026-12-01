@@ -29,7 +29,7 @@
 {#if track}
   <div class="relative h-full w-full overflow-hidden">
     <!-- 0. Full-Stage Color-Adaptive Ambient Backdrop -->
-    <AmbientStage artworkUrl={ambientArtworkUrl} intensity={0.42} />
+    <AmbientStage artworkUrl={ambientArtworkUrl} />
 
     <!-- 1. Left Full-Bleed Canvas / Hi-Res Cover with Wide Smoothstep Feather -->
     <div

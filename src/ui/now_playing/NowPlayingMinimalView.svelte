@@ -35,7 +35,7 @@
   <div class="relative h-full w-full overflow-hidden">
     <!-- 1. Backdrop -->
     {#if ambientEnabled}
-      <AmbientStage artworkUrl={ambientArtworkUrl} intensity={0.38} />
+      <AmbientStage artworkUrl={ambientArtworkUrl} />
     {/if}
 
     <!-- 2. Main Layout: Centers cover smoothly when lyrics are hidden or unavailable -->
