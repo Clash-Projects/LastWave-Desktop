@@ -19,7 +19,7 @@
   const clockCorrectionMs = 500;
   let { trackId, seekPreview }: { trackId: string; seekPreview: number | null } = $props();
   let previous: PlaybackSample | null = null;
-  let lyric = $state({ text: '♪', animate: false });
+  let lyric = $state({ text: '♪︎', animate: false });
 
   $effect(() => {
     const doc = featuresStore.getLyrics(trackId);
@@ -44,7 +44,7 @@
     const index = doc?.synced && !doc.isInstrumental
       ? activeLineIndex(doc.lines, sample.positionMs - sample.offsetMs)
       : -1;
-    const text = doc?.lines[index]?.text.trim() || '♪';
+    const text = doc?.lines[index]?.text.trim() || '♪︎';
     if (text !== untrack(() => lyric.text)) lyric = { text, animate: Boolean(continuous) };
   });
 </script>
