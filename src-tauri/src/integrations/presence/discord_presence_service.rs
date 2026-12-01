@@ -21,6 +21,7 @@ pub const DISCORD_LOGO_ASSET: &str =
 const REPO_URL: &str = "https://github.com/Clash-Projects/LastWave-Desktop";
 const MAX_FIELD: usize = 120;
 const MAX_STATE: usize = 125;
+const SEEK_TOLERANCE_MS: i64 = 2_000;
 const PUSH_INTERVAL: Duration = Duration::from_secs(15);
 const CLEAR_DELAY: Duration = Duration::from_secs(5);
 const RETRY_INTERVAL: Duration = Duration::from_secs(15);
@@ -33,6 +34,8 @@ struct InnerState {
     last_attempt: Option<Instant>,
     last_key: String,
     last_push: Option<Instant>,
+    /// When the pushed track would end (epoch ms); a jump means a seek.
+    last_end_ms: i64,
     last_snap: Option<PlayerSnapshot>,
     clear_task: Option<JoinHandle<()>>,
     heartbeat_task: Option<JoinHandle<()>>,
@@ -151,13 +154,22 @@ impl DiscordPresenceService {
             snap.bitrate_kbps
         );
         let now = Instant::now();
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        // Constant while playing; it only moves on a seek, which must repush at once or Discord's
+        // progress bar stays wrong until the next periodic push (as LastWave-Native).
+        let end_ms = now_ms + snap.duration_ms as i64 - snap.position_ms.min(snap.duration_ms) as i64;
 
         {
             let mut st = self.state.lock().await;
             if let Some(task) = st.clear_task.take() {
                 task.abort();
             }
+            let seeked = (end_ms - st.last_end_ms).abs() > SEEK_TOLERANCE_MS;
             if key == st.last_key
+                && !seeked
                 && st
                     .last_push
                     .is_some_and(|last| now.duration_since(last) < PUSH_INTERVAL)
@@ -170,10 +182,6 @@ impl DiscordPresenceService {
             return;
         }
 
-        let now_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis() as i64)
-            .unwrap_or(0);
         let activity = build_activity_payload(track, &snap, now_ms);
 
         let mut st = self.state.lock().await;
@@ -191,6 +199,7 @@ impl DiscordPresenceService {
         }
         st.last_key = key;
         st.last_push = Some(now);
+        st.last_end_ms = end_ms;
     }
 
     async fn ensure_connected(&self) -> bool {

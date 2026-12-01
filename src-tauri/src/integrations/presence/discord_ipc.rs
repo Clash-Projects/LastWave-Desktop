@@ -271,8 +271,16 @@ async fn drain_replies<S: AsyncRead + Unpin>(stream: &mut S, budget: Duration) {
             break;
         }
         let step = (deadline - now).min(Duration::from_millis(50));
-        if read_frame(stream, step).await.is_none() {
+        let Some(reply) = read_frame(stream, step).await else {
             break;
+        };
+        // Discord answers a rejected SET_ACTIVITY with evt ERROR and keeps the old card, so a bad
+        // field used to fail silently.
+        if reply.get("evt").and_then(Value::as_str) == Some("ERROR") {
+            crate::storage::diagnostics_log::DiagnosticsLog::info(&format!(
+                "discord presence rejected: {}",
+                reply.get("data").map(Value::to_string).unwrap_or_default()
+            ));
         }
     }
 }
