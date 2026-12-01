@@ -24,6 +24,10 @@
 }
 
 @theme {
+  /* Spacing in px, not rem: the root font is 13px, so Tailwind's 0.25rem unit made every p-/m-/
+     gap-/h-/w- utility 81% of the Flutter px value it was written for (h-9 = 29px, p-5 = 16px),
+     shrinking paddings, rows and hit areas across the app. */
+  --spacing: 4px;
   --color-lw-bg: var(--lw-bg);
   --color-lw-bg-deep: var(--lw-bg-deep);
   --color-lw-surface: var(--lw-surface);
