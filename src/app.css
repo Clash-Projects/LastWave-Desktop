@@ -270,11 +270,13 @@
   --lw-panel-translucent: rgba(0, 0, 0, 0.22);
   --lw-dock-translucent: rgba(0, 0, 0, 0.36);
   --lw-rail-translucent: transparent;
-  --lw-outline: rgba(255, 255, 255, 0.16);
+  /* Apple-style glass edges are barely-there highlights, not drawn lines: 16% white read as
+     a hard rough rim over the blur. */
+  --lw-outline: rgba(255, 255, 255, 0.1);
   /* Card hairlines snap to a single device pixel at 125-150% scaling and look cheap over
      glass; cards read by their fill instead. */
   --lw-outline-soft: transparent;
-  --lw-divider: rgba(255, 255, 255, 0.08);
+  --lw-divider: rgba(255, 255, 255, 0.06);
 }
 
 /* Apple Music ambient is always a dark stage (Desktop: dark FluentTheme over it), so in light

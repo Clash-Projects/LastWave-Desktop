@@ -870,12 +870,13 @@
     border-top: 1px solid var(--lw-divider);
   }
 
+  /* Glass dock: no drawn line — a soft top highlight (from the backdrop sheen) marks the edge. */
   :global([data-lw="player-bar"].player-dock.glass-sheen) {
-    border-top-color: rgba(255, 255, 255, 0.16);
+    border-top-color: rgba(255, 255, 255, 0.07);
   }
 
   :global(:root[data-theme="light"] [data-lw="player-bar"].player-dock.glass-sheen) {
-    border-top-color: rgba(0, 0, 0, 0.1);
+    border-top-color: rgba(0, 0, 0, 0.06);
   }
 
   /* Paint dock background & backdrop-filter on a sibling layer so the dock doesn't create a backdrop root that blocks its flyout menus. */

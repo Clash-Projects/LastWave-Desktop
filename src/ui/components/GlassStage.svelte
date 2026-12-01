@@ -20,7 +20,8 @@
   } as const;
 
   let artwork = $derived(playerStore.currentTrack?.artworkUrl ?? '');
-  let cover = $derived(artwork ? sizedArtworkUrl(artwork, 64) : '');
+  // 128px source + heavy blur: a 64px cover upscaled showed its block structure through the glass.
+  let cover = $derived(artwork ? sizedArtworkUrl(artwork, 128) : '');
   let pluginThemeActive = $derived(
     !pluginManager.safeMode && !pluginManager.allDisabled && Boolean(pluginManager.activeThemeId)
   );
@@ -57,7 +58,7 @@
             alt=""
             decoding="async"
             class="cover"
-            style:filter="blur(14px) saturate({saturation}) brightness({dim})"
+            style:filter="blur(26px) saturate({saturation}) brightness({dim})"
           />
           <div class="layer tint" style:opacity={tint}></div>
         </div>
@@ -87,8 +88,9 @@
     inset: 0;
   }
 
-  /* Cover-fit, zoomed 1.2× past the soft edges. Blurred at 25% scale then scaled up, so the
-     filter never runs over a full-window surface (stands in for the pre-blurred aura). */
+  /* Cover-fit, zoomed 1.6× so the blur's transparent fringe (≈2σ·scale) lands well off-screen;
+     at 1.2× it showed as dark bands along the window edges. Blurred at 25% scale then scaled up,
+     so the filter never runs over a full-window surface. */
   .cover {
     position: absolute;
     top: 50%;
@@ -97,7 +99,7 @@
     height: 25%;
     max-width: none;
     object-fit: cover;
-    transform: translate(-50%, -50%) scale(4.8);
+    transform: translate(-50%, -50%) scale(6.4);
   }
 
   .tint {
@@ -123,9 +125,10 @@
     );
   }
 
-  /* ±1.5 levels of noise to break 8-bit gradient banding. */
+  /* Fine grain to break 8-bit gradient banding (0.012 was too faint to hide the steps). */
   .dither {
-    opacity: 0.012;
+    opacity: 0.035;
+    mix-blend-mode: overlay;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='1' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   }
 </style>

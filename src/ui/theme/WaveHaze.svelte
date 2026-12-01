@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import { settingsStore } from '$src/state/settings.svelte';
   import { resolveHazeBlur, type LwHazeLevel } from './haze.svelte';
 
   interface Props {
@@ -21,7 +22,12 @@
     children,
   }: Props = $props();
 
-  let blurPx = $derived(resolveHazeBlur(level, enableBlur));
+  let baseBlur = $derived(resolveHazeBlur(level, enableBlur));
+  // Glass mode: Apple-style material — a deeper blur with rich saturation reads as smooth frosted
+  // glass; the light 1.15 saturation looked grey and gritty over the cover.
+  let glass = $derived(settingsStore.glassmorphism && baseBlur > 0);
+  let blurPx = $derived(glass ? Math.round(baseBlur * 1.5) : baseBlur);
+  let filter = $derived(blurPx > 0 ? `blur(${blurPx}px) saturate(${glass ? 1.8 : 1.15})` : undefined);
   // A translucent panel only reads as glass when the page behind it is blurred. With blur
   // off (plugin themes, performance mode, solid material) an opaque backing goes under the
   // panel's own colour, so text behind can't ghost through.
@@ -33,8 +39,8 @@
   data-haze-level={level}
   data-haze-solid={solid || undefined}
   class={className}
-  style:backdrop-filter={blurPx > 0 ? `blur(${blurPx}px) saturate(1.15)` : undefined}
-  style:-webkit-backdrop-filter={blurPx > 0 ? `blur(${blurPx}px) saturate(1.15)` : undefined}
+  style:backdrop-filter={filter}
+  style:-webkit-backdrop-filter={filter}
 >
   {#if solid}<span class="haze-backing" aria-hidden="true"></span>{/if}
   {@render children?.()}
