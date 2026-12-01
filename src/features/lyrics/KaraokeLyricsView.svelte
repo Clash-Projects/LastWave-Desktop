@@ -548,7 +548,10 @@
           scrollAnimId = 0;
           return;
         }
-        scrollEl.scrollTop = springPos;
+        // Every frame, not just the resting one, lands on a whole device pixel: each line is its
+        // own layer, so fractional offsets round differently per line and the column wobbles.
+        const dpr = window.devicePixelRatio || 1;
+        scrollEl.scrollTop = Math.round(springPos * dpr) / dpr;
         scrollAnimId = requestAnimationFrame(step);
       };
       scrollAnimId = requestAnimationFrame(step);
