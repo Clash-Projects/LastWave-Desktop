@@ -327,16 +327,6 @@
         Live
       </span>
     {/if}
-    <div class="flex-1"></div>
-    <button
-      type="button"
-      use:waveTooltip={'Close'}
-      aria-label="Close Jam"
-      onclick={() => router.navigate('/home')}
-      class="flex h-8 w-8 items-center justify-center rounded-[8px] text-[var(--lw-text-secondary)] transition hover:bg-[var(--lw-surface-hover)] hover:text-[var(--lw-text-primary)]"
-    >
-      <WaveIcon name="close" size={14} />
-    </button>
   </div>
 
   <p class="mt-1.5 text-[13px] text-[var(--lw-text-secondary)]">
