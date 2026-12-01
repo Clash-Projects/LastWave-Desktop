@@ -33,6 +33,20 @@
   );
 
   let propsDialog = $state<HTMLDialogElement | null>(null);
+  // Apple Music genre for Properties: undefined = looking up, '' = Apple has none, null = unreachable.
+  let propGenre = $state<string | null | undefined>(undefined);
+  $effect(() => {
+    const t = contextMenu.propertiesTrack;
+    propGenre = undefined;
+    if (!t || !isTauriRuntime()) return;
+    let current = true;
+    void ipcInvoke<string | null>('track_genre', { title: t.title, artist: t.artist })
+      .then((g) => current && (propGenre = g ?? null))
+      .catch(() => current && (propGenre = null));
+    return () => {
+      current = false;
+    };
+  });
   let pendingTrackForPlaylist = $state<Track | null>(null);
   let hoverTimer: ReturnType<typeof setTimeout> | null = null;
   let closeSubmenuTimer: ReturnType<typeof setTimeout> | null = null;
@@ -595,6 +609,22 @@
       <div>
         <div class="text-[12px] text-[var(--lw-text-secondary)]">Source</div>
         <div class="mt-0.5 text-[15px] font-semibold leading-snug">{propOrigin.kind}</div>
+      </div>
+
+      <div>
+        <div class="text-[12px] text-[var(--lw-text-secondary)]">Genre</div>
+        <div class="mt-0.5 text-[15px] font-semibold leading-snug">
+          {#if propGenre === undefined}
+            <span class="text-[var(--lw-text-tertiary)]">Looking up…</span>
+          {:else if propGenre}
+            {propGenre}
+          {:else if propGenre === ''}
+            Other <span class="text-[12.5px] font-normal text-[var(--lw-text-tertiary)]">· not listed on Apple Music</span>
+          {:else}
+            <span class="text-[var(--lw-text-tertiary)]">Unavailable right now</span>
+          {/if}
+        </div>
+        <div class="text-[11px] text-[var(--lw-text-tertiary)]">From Apple Music</div>
       </div>
 
       {#if pt.codec}
