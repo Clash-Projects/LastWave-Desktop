@@ -67,7 +67,6 @@
         liftY = -2.8 * bounce;
         break;
       case 'apple_fluid':
-        liftY = -1.2 * bounce;
         break;
       case 'kinetic_pop':
         liftY = -5.2 * bounce;
@@ -156,20 +155,23 @@
     return { transform: buildTransform(), trailA, trailB };
   });
 
-  // Complementary 3-band feathered masks so sung & unsung portions never double-composite or ghost
+  // Complementary 3-band feathered masks so sung & unsung portions never double-composite or ghost.
+  // The wipe overlay uses 20px padding (-inset-5 p-5) so text-shadow glow isn't
+  // clipped at the starting edge; its stops map [0..1] into [20px .. calc(100% - 20px)].
   let masks = $derived.by(() => {
     if (sylState !== 'singing') {
       return null;
     }
-    const frontPct = Math.round(Math.max(0, Math.min(100, progress * 100)));
-    const featherPct = Math.min(12, frontPct * 0.85, (100 - frontPct) * 0.85);
-    const innerPct = Math.max(0, frontPct - featherPct);
-    const mid1 = innerPct + featherPct * 0.33;
-    const mid2 = innerPct + featherPct * 0.66;
+    const p = Math.max(0, Math.min(1, progress));
+    const featherPx = 14;
     const dir = isRtl ? 'to left' : 'to right';
+    const wipePos = (t: number) =>
+      `calc(${p.toFixed(4)} * (100% - 40px) + ${(20 + featherPx * (t - 1 + p)).toFixed(2)}px)`;
+    const idlePos = (t: number) =>
+      `calc(${p.toFixed(4)} * 100% + ${(featherPx * (t - 1 + p)).toFixed(2)}px)`;
     return {
-      wipe: `linear-gradient(${dir}, #000 0%, #000 ${innerPct.toFixed(1)}%, rgba(0,0,0,0.68) ${mid1.toFixed(1)}%, rgba(0,0,0,0.32) ${mid2.toFixed(1)}%, transparent ${frontPct}%, transparent 100%)`,
-      idle: `linear-gradient(${dir}, transparent 0%, transparent ${innerPct.toFixed(1)}%, rgba(0,0,0,0.32) ${mid1.toFixed(1)}%, rgba(0,0,0,0.68) ${mid2.toFixed(1)}%, #000 ${frontPct}%, #000 100%)`,
+      wipe: `linear-gradient(${dir}, #000 ${wipePos(0)}, rgba(0,0,0,0.68) ${wipePos(0.33)}, rgba(0,0,0,0.32) ${wipePos(0.66)}, transparent ${wipePos(1)})`,
+      idle: `linear-gradient(${dir}, transparent ${idlePos(0)}, rgba(0,0,0,0.32) ${idlePos(0.33)}, rgba(0,0,0,0.68) ${idlePos(0.66)}, #000 ${idlePos(1)})`,
     };
   });
 
@@ -289,13 +291,14 @@
         style:color="rgba(255, 208, 0, 0.75)"
         style:transform={motion.trailB}
         style:transform-origin="center center"
-      >{text}</span>{/if}{#if sylState === 'singing' && masks}<span
+      >{text}</span>{/if}<span
       aria-hidden="true"
-      class="pointer-events-none absolute inset-0 z-2 inline-block whitespace-pre text-[var(--lw-lyric-ink)]"
+      class="pointer-events-none absolute -inset-5 z-2 inline-block p-5 whitespace-pre text-[var(--lw-lyric-ink)]"
+      style:opacity={sylState === 'singing' && masks ? 1 : 0}
       style:transform={motion.transform}
       style:transform-origin="center center"
-      style:text-shadow={joined ? 'none' : activeShadow}
-      style:-webkit-mask-image={masks.wipe}
-      style:mask-image={masks.wipe}
-    >{text}</span>{/if}</span>
+      style:text-shadow={sylState === 'singing' && !joined ? activeShadow : 'none'}
+      style:-webkit-mask-image={masks?.wipe}
+      style:mask-image={masks?.wipe}
+    >{text}</span></span>
 {/if}
