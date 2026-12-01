@@ -571,6 +571,80 @@
         </div>
       </div>
 
+      <!-- Performance Mode (matches legacy optimization details card) -->
+      <div id="settings-group-general.performance" class="lw-settings-group" data-spotlight={highlightId === 'general.performance'}>
+        <div class="lw-settings-group-body space-y-3">
+          <div class="flex items-center justify-between gap-3">
+            <div class="flex min-w-0 flex-1 items-center gap-3">
+              <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-[var(--lw-surface-raised)] text-[var(--lw-text-secondary)]">
+                <WaveIcon name="gauge" size={16} />
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="text-[13.5px] font-semibold">Performance Mode</div>
+                <div class="text-[12px] text-[var(--lw-text-secondary)]">
+                  Optimizes graphics, blurs, and background tasks for smooth playback.
+                </div>
+              </div>
+            </div>
+            <Switch
+              label="Performance Mode"
+              checked={settingsStore.performanceMode}
+              onchange={(v) => {
+                settingsStore.performanceMode = v;
+                settingsStore.saveBoolPref('lw_performance_mode', v);
+                syncThemeDocument();
+              }}
+            />
+          </div>
+
+          <button
+            type="button"
+            onclick={() => (perfDetailsOpen = !perfDetailsOpen)}
+            class="flex w-full cursor-pointer items-center gap-2 rounded-[8px] bg-[var(--lw-surface-raised)] px-3 py-1.5 text-left text-[12px] font-medium text-[var(--lw-text-secondary)] transition hover:bg-[var(--lw-wash-hover)] hover:text-[var(--lw-text-primary)]"
+          >
+            <WaveIcon name={perfDetailsOpen ? 'chevronUp' : 'chevronDown'} size={13} />
+            <span>{perfDetailsOpen ? 'Hide optimization details' : 'Show optimization details'}</span>
+          </button>
+
+          {#if perfDetailsOpen}
+            <div class="space-y-3 pt-0.5">
+              <div class="rounded-[10px] border border-[var(--lw-outline-soft)] bg-[var(--lw-surface-raised)]/60 p-3.5 text-[12px] leading-relaxed text-[var(--lw-text-secondary)]">
+                <div class="flex items-center gap-1.5 font-semibold text-[var(--lw-text-primary)]">
+                  <WaveIcon name="info" size={14} class="text-[var(--lw-text-secondary)]" />
+                  <span>Why does LastWave lag on some PCs?</span>
+                </div>
+                <p class="mt-1.5">
+                  Integrated graphics (like Intel HD Graphics 3000) and dual-core processors share system RAM and have limited video decode bandwidth. LastWave normally runs looping video covers, multi-pass window blur shaders, and high-frequency text animations simultaneously.
+                </p>
+                <p class="mt-2">
+                  Performance Mode pauses these visual-heavy tasks without affecting sound quality — ensuring smooth 60fps window scrolling and zero playback stutter.
+                </p>
+              </div>
+
+              <div class="space-y-2">
+                <div class="text-[11px] font-bold tracking-[0.06em] uppercase text-[var(--lw-text-primary)]">
+                  What will be optimized
+                </div>
+                <div class="text-[12px] text-[var(--lw-text-secondary)]">
+                  Turning this ON will pause these 5 heavy tasks to improve smoothness on this PC.
+                </div>
+                <ul class="space-y-2 pt-0.5">
+                  {#each PERFORMANCE_ITEMS as item (item.title)}
+                    <li class="flex items-start gap-2.5 text-[12px]">
+                      <span class="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-[var(--lw-text-tertiary)]"></span>
+                      <div>
+                        <div class="font-semibold text-[var(--lw-text-primary)]">{item.title}</div>
+                        <div class="text-[var(--lw-text-tertiary)]">{item.sub}</div>
+                      </div>
+                    </li>
+                  {/each}
+                </ul>
+              </div>
+            </div>
+          {/if}
+        </div>
+      </div>
+
       <!-- Language -->
       <div id="settings-group-general.language" class="lw-settings-group" data-spotlight={highlightId === 'general.language'}>
         {@render groupHeader('Language', 'Select the interface and InnerTube language')}
@@ -1592,80 +1666,6 @@
                 ? 'A calm tone from the artwork that follows your theme (light in Pearl).'
                 : 'Vivid colours from the artwork on a dark stage with white text. Looks the same in every theme.'}
           </p>
-        </div>
-      </div>
-
-      <!-- Performance Mode (matches legacy optimization details card) -->
-      <div id="settings-group-appearance.performance" class="lw-settings-group" data-spotlight={highlightId === 'appearance.performance'}>
-        <div class="lw-settings-group-body space-y-3">
-          <div class="flex items-center justify-between gap-3">
-            <div class="flex min-w-0 flex-1 items-center gap-3">
-              <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-[var(--lw-surface-raised)] text-[var(--lw-text-secondary)]">
-                <WaveIcon name="gauge" size={16} />
-              </div>
-              <div class="min-w-0 flex-1">
-                <div class="text-[13.5px] font-semibold">Performance Mode</div>
-                <div class="text-[12px] text-[var(--lw-text-secondary)]">
-                  Optimizes graphics, blurs, and background tasks for smooth playback.
-                </div>
-              </div>
-            </div>
-            <Switch
-              label="Performance Mode"
-              checked={settingsStore.performanceMode}
-              onchange={(v) => {
-                settingsStore.performanceMode = v;
-                settingsStore.saveBoolPref('lw_performance_mode', v);
-                syncThemeDocument();
-              }}
-            />
-          </div>
-
-          <button
-            type="button"
-            onclick={() => (perfDetailsOpen = !perfDetailsOpen)}
-            class="flex w-full cursor-pointer items-center gap-2 rounded-[8px] bg-[var(--lw-surface-raised)] px-3 py-1.5 text-left text-[12px] font-medium text-[var(--lw-text-secondary)] transition hover:bg-[var(--lw-wash-hover)] hover:text-[var(--lw-text-primary)]"
-          >
-            <WaveIcon name={perfDetailsOpen ? 'chevronUp' : 'chevronDown'} size={13} />
-            <span>{perfDetailsOpen ? 'Hide optimization details' : 'Show optimization details'}</span>
-          </button>
-
-          {#if perfDetailsOpen}
-            <div class="space-y-3 pt-0.5">
-              <div class="rounded-[10px] border border-[var(--lw-outline-soft)] bg-[var(--lw-surface-raised)]/60 p-3.5 text-[12px] leading-relaxed text-[var(--lw-text-secondary)]">
-                <div class="flex items-center gap-1.5 font-semibold text-[var(--lw-text-primary)]">
-                  <WaveIcon name="info" size={14} class="text-[var(--lw-text-secondary)]" />
-                  <span>Why does LastWave lag on some PCs?</span>
-                </div>
-                <p class="mt-1.5">
-                  Integrated graphics (like Intel HD Graphics 3000) and dual-core processors share system RAM and have limited video decode bandwidth. LastWave normally runs looping video covers, multi-pass window blur shaders, and high-frequency text animations simultaneously.
-                </p>
-                <p class="mt-2">
-                  Performance Mode pauses these visual-heavy tasks without affecting sound quality — ensuring smooth 60fps window scrolling and zero playback stutter.
-                </p>
-              </div>
-
-              <div class="space-y-2">
-                <div class="text-[11px] font-bold tracking-[0.06em] uppercase text-[var(--lw-text-primary)]">
-                  What will be optimized
-                </div>
-                <div class="text-[12px] text-[var(--lw-text-secondary)]">
-                  Turning this ON will pause these 5 heavy tasks to improve smoothness on this PC.
-                </div>
-                <ul class="space-y-2 pt-0.5">
-                  {#each PERFORMANCE_ITEMS as item (item.title)}
-                    <li class="flex items-start gap-2.5 text-[12px]">
-                      <span class="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-[var(--lw-text-tertiary)]"></span>
-                      <div>
-                        <div class="font-semibold text-[var(--lw-text-primary)]">{item.title}</div>
-                        <div class="text-[var(--lw-text-tertiary)]">{item.sub}</div>
-                      </div>
-                    </li>
-                  {/each}
-                </ul>
-              </div>
-            </div>
-          {/if}
         </div>
       </div>
 
