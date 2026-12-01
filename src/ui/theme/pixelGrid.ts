@@ -1,14 +1,23 @@
-// Snap Tailwind's spacing step to whole device pixels.
+// Snap Tailwind's spacing step to whole device pixels when custom scaling creates a fractional step.
 //
-// The step is 0.25rem = 3.25px (13px root font). At fractional scaling (Windows 125%/150%/175%,
-// or a non-1 UI scale) that puts nearly every edge between two device pixels, and the GPU
-// rounds those edges differently from frame to frame, so panes shake 1-2px. Rounding the step
-// to the device grid keeps the look (3.25px -> 3.333px at 150%) and puts edges on real pixels.
-// At whole-number scaling the step is left alone.
+// app.css pins --spacing to 4px, which already lands on exact device pixels at 100%, 125% (5px),
+// 150% (6px), and 175% (7px). Only adjust --spacing when a fractional zoom * DPR combination
+// leaves the step off the device grid, reading the stylesheet baseline without overwriting it
+// with the old 3.25px (0.25rem) fallback.
 
 export function snapSpacingStep(baseStepPx: number, deviceScale: number): number | null {
-  if (Number.isInteger(deviceScale)) return null;
-  const devicePx = Math.max(1, Math.round(baseStepPx * deviceScale));
+  if (
+    !Number.isFinite(baseStepPx) ||
+    baseStepPx <= 0 ||
+    !Number.isFinite(deviceScale) ||
+    deviceScale <= 0 ||
+    Number.isInteger(deviceScale)
+  ) {
+    return null;
+  }
+  const exactDevicePx = baseStepPx * deviceScale;
+  const devicePx = Math.max(1, Math.round(exactDevicePx));
+  if (Math.abs(exactDevicePx - devicePx) < 1e-6) return null;
   return devicePx / deviceScale;
 }
 
@@ -24,16 +33,22 @@ export function wholePixelStep(deviceScale: number): number {
 }
 
 export function startPixelGrid(root: HTMLElement = document.documentElement) {
+  let baseSpacing: number | null = null;
+  let ownsOverride = false;
+
   const apply = () => {
     const zoom = parseFloat(root.style.getPropertyValue('--lw-ui-scale')) || 1;
-    const base = (parseFloat(getComputedStyle(root).fontSize) || 13) / 4;
+    if (!ownsOverride || baseSpacing === null) {
+      baseSpacing = parseFloat(getComputedStyle(root).getPropertyValue('--spacing')) || 4;
+    }
     const scale = Math.round(window.devicePixelRatio * zoom * 1000) / 1000;
-    const step = snapSpacingStep(base, scale);
+    const step = snapSpacingStep(baseSpacing, scale);
     const pxStep = `${wholePixelStep(scale)}px`;
     if (root.style.getPropertyValue('--lw-px-step') !== pxStep) root.style.setProperty('--lw-px-step', pxStep);
     const next = step === null ? '' : `${step}px`;
     // Only write on change: the style attribute is also what we observe.
     if (root.style.getPropertyValue('--spacing') !== next) {
+      ownsOverride = Boolean(next);
       if (next) root.style.setProperty('--spacing', next);
       else root.style.removeProperty('--spacing');
     }

@@ -81,6 +81,8 @@
 <style>
   .stage {
     background: var(--lw-glass-veil);
+    isolation: isolate;
+    contain: strict;
   }
 
   .layer {
@@ -100,6 +102,8 @@
     max-width: none;
     object-fit: cover;
     transform: translate(-50%, -50%) scale(6.4);
+    will-change: transform;
+    backface-visibility: hidden;
   }
 
   .tint {
@@ -129,6 +133,8 @@
   .dither {
     opacity: 0.035;
     mix-blend-mode: overlay;
+    will-change: transform;
+    transform: translateZ(0);
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='1' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   }
 </style>
