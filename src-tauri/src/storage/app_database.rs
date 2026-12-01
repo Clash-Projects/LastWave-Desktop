@@ -12,7 +12,7 @@ use crate::models::artist_parser::split_artist_credits;
 
 use super::diagnostics_log::DiagnosticsLog;
 
-pub const SCHEMA_VERSION: i64 = 11;
+pub const SCHEMA_VERSION: i64 = 12;
 pub const DEFAULT_CACHE_CAP: i64 = 100;
 // Rows are ~100 bytes: 500k plays (~50MB) keeps decades of history for all-time stats.
 pub const LOCAL_PLAYS_CAP: i64 = 500_000;
@@ -351,6 +351,10 @@ impl AppDatabase {
             Self::create_v11(&conn);
             conn.execute_batch("PRAGMA user_version=11;")?;
         }
+        if version < 12 {
+            Self::create_v12(&conn);
+            conn.execute_batch("PRAGMA user_version=12;")?;
+        }
         Ok(())
     }
 
@@ -548,6 +552,15 @@ impl AppDatabase {
     fn create_v11(conn: &Connection) {
         let _ = conn.execute(
             "ALTER TABLE local_plays ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0;",
+            [],
+        );
+    }
+
+    /// v12: the track's own artwork on local plays, so stats can show covers
+    /// for songs no official artwork service knows.
+    fn create_v12(conn: &Connection) {
+        let _ = conn.execute(
+            "ALTER TABLE local_plays ADD COLUMN artwork_url TEXT NOT NULL DEFAULT '';",
             [],
         );
     }
@@ -974,7 +987,14 @@ impl AppDatabase {
 
     // -- local play log (keyless-guest taste) --------------------------------
 
-    pub fn record_local_play(&self, title: &str, artist: &str, album: &str, duration_ms: i64) {
+    pub fn record_local_play(
+        &self,
+        title: &str,
+        artist: &str,
+        album: &str,
+        duration_ms: i64,
+        artwork_url: &str,
+    ) {
         let t = title.trim();
         let a = artist.trim();
         let al = album.trim();
@@ -1008,9 +1028,10 @@ impl AppDatabase {
             }
 
             let _ = conn.execute(
-                "INSERT INTO local_plays (title, artist, album, duration_ms, played_at_millis) \
-                 VALUES (?, ?, ?, ?, ?);",
-                params![t, a, al, dur, now],
+                "INSERT INTO local_plays \
+                 (title, artist, album, duration_ms, artwork_url, played_at_millis) \
+                 VALUES (?, ?, ?, ?, ?, ?);",
+                params![t, a, al, dur, artwork_url.trim(), now],
             );
             let _ = conn.execute(
                 // PK range delete: O(log n) instead of scanning a NOT IN subquery on every play.
@@ -1734,10 +1755,10 @@ mod tests {
     fn local_play_deduplication_and_stats_aggregation() {
         let db = AppDatabase::in_memory();
         // Immediate repeat of same track within 10 minutes is deduplicated.
-        db.record_local_play("Song One", "Drake, Future", "Album A", 0);
-        db.record_local_play("Song One", "Drake, Future", "Album A", 180_000);
+        db.record_local_play("Song One", "Drake, Future", "Album A", 0, "");
+        db.record_local_play("Song One", "Drake, Future", "Album A", 180_000, "");
         db.update_latest_local_play_duration("Song One", "Drake, Future", 200_000);
-        db.record_local_play("Song Two", "Tyler, The Creator", "IGOR", 190_000);
+        db.record_local_play("Song Two", "Tyler, The Creator", "IGOR", 190_000, "");
 
         let summary = db.get_local_stats_summary(None, None).unwrap();
         assert_eq!(summary.total_plays, 2);

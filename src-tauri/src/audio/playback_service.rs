@@ -200,9 +200,10 @@ impl SessionStore {
         artist: &str,
         album: &str,
         duration_ms: i64,
+        artwork_url: &str,
     ) {
         self.db
-            .record_local_play(title, artist, album, duration_ms);
+            .record_local_play(title, artist, album, duration_ms, artwork_url);
     }
 
     pub fn update_latest_local_play_duration(
@@ -6472,6 +6473,7 @@ impl PlaybackService {
             &track.artist,
             &track.album,
             known_dur_ms,
+            &track.artwork_url,
         );
         self.flush_scrobble(false);
         {
