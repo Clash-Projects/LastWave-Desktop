@@ -1323,7 +1323,7 @@
                       class:break-playing={breakActive && playbackAdvancing}
                       style:font-size={`${effectiveSize.toFixed(1)}px`}
                     >
-                      <span class="break-note" aria-hidden="true">♪</span>
+                      <span class="break-note" aria-hidden="true">♪︎</span>
                       {#each [0.25, 0.5, 0.75] as threshold (threshold)}
                         <span class="break-dot" class:lit={progress >= threshold} aria-hidden="true"></span>
                       {/each}
@@ -1535,6 +1535,9 @@
     transition-duration: var(--lw-motion-normal);
   }
   .break-note {
+    /* Plain text note, never the colour emoji Windows substitutes for U+266A. */
+    font-family: 'Segoe UI Symbol', 'Segoe UI', sans-serif;
+    font-variant-emoji: text;
     margin-inline-end: 0.17em;
     font-weight: 700;
     text-shadow: 0 0 10px color-mix(in srgb, var(--lw-lyric-ink) 60%, transparent);
