@@ -231,8 +231,23 @@ pub async fn lyrics_fetch(
     request_id: Option<String>,
 ) -> Result<LyricsResult, String> {
     use tauri::Emitter;
-    let excludes: HashSet<String> = exclude_provider_ids.into_iter().collect();
     let tid = track_id.unwrap_or_default();
+    // Local and downloaded songs: lyrics beside or inside the file win (offline, and they match
+    // the file). A local track's id is its path; a download is found by title/artist.
+    if !force_refresh {
+        let local_path = if std::path::Path::new(&tid).is_file() {
+            Some(tid.clone())
+        } else {
+            state.downloads.local_path_for(&title, &artist)
+        };
+        if let Some(res) = local_path
+            .as_deref()
+            .and_then(crate::integrations::lyrics::local_lyrics::read_local_lyrics)
+        {
+            return Ok(res);
+        }
+    }
+    let excludes: HashSet<String> = exclude_provider_ids.into_iter().collect();
     let rid = request_id.unwrap_or_default();
     let emit_app = app.clone();
     Ok(state
