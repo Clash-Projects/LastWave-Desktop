@@ -1458,7 +1458,7 @@ impl Prefs {
 
     // -- Music video integration ---------------------------------------------
     pub fn music_video_enabled(&self) -> bool {
-        self.get_bool("lw_music_video_enabled").unwrap_or(true)
+        self.get_bool("lw_music_video_enabled").unwrap_or(false)
     }
 
     pub fn set_music_video_enabled(&self, v: bool) {

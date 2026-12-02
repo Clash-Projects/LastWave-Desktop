@@ -83,7 +83,7 @@ class SettingsStore {
   gaplessPlayback = $state(true);
   autoplaySimilar = $state(true);
   canvasEnabled = $state(true);
-  musicVideoEnabled = $state(true);
+  musicVideoEnabled = $state(false);
   videoQuality = $state(1080);
   videoLyricsScrim = $state<VideoLyricsScrim>('medium');
   crossfadeEnabled = $state(false);
