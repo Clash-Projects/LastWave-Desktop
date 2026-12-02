@@ -6,6 +6,7 @@ pub mod audio_graph;
 pub mod automix_analyzer;
 pub mod clarity_analysis;
 pub mod dj_mix_planner;
+pub mod ear_calibration;
 pub mod autoeq;
 pub mod eq_dsp;
 pub mod equalizer_controller;

@@ -373,6 +373,93 @@ pub fn eq_presets() -> Vec<EqPreset> {
     EqualizerPresets::ALL.to_vec()
 }
 
+// Ear calibration (pure-Rust synthesis + libmpv cue playback)
+
+#[tauri::command]
+pub fn ear_calibration_state(
+    state: State<'_, AppState>,
+) -> crate::audio::ear_calibration::EarCalibrationState {
+    state.ear_calibration.state()
+}
+
+#[tauri::command]
+pub fn ear_calibration_play_comfort(
+    state: State<'_, AppState>,
+) -> crate::audio::ear_calibration::EarCalibrationState {
+    state.ear_calibration.play_comfort_tone()
+}
+
+#[tauri::command]
+pub fn ear_calibration_start(
+    state: State<'_, AppState>,
+    mode: crate::audio::ear_calibration::EarTestMode,
+    per_ear: bool,
+    strength: crate::audio::ear_calibration::CalibrationStrength,
+) -> crate::audio::ear_calibration::EarCalibrationState {
+    state.ear_calibration.start(mode, per_ear, strength)
+}
+
+#[tauri::command]
+pub fn ear_calibration_respond(
+    state: State<'_, AppState>,
+    response: crate::audio::ear_calibration::ListenerResponse,
+) -> crate::audio::ear_calibration::EarCalibrationState {
+    state.ear_calibration.respond(response)
+}
+
+#[tauri::command]
+pub fn ear_calibration_toggle_cue(
+    state: State<'_, AppState>,
+) -> crate::audio::ear_calibration::EarCalibrationState {
+    state.ear_calibration.toggle_cue()
+}
+
+#[tauri::command]
+pub fn ear_calibration_set_strength(
+    state: State<'_, AppState>,
+    strength: crate::audio::ear_calibration::CalibrationStrength,
+) -> crate::audio::ear_calibration::EarCalibrationState {
+    state.ear_calibration.set_strength(strength)
+}
+
+#[tauri::command]
+pub fn ear_calibration_stop(
+    state: State<'_, AppState>,
+) -> crate::audio::ear_calibration::EarCalibrationState {
+    state.ear_calibration.stop()
+}
+
+#[tauri::command]
+pub fn ear_calibration_apply(
+    state: State<'_, AppState>,
+    name: Option<String>,
+) -> Result<crate::audio::ear_calibration::EarCalibrationState, String> {
+    state.ear_calibration.apply_current(name)
+}
+
+#[tauri::command]
+pub fn ear_calibration_saved_profiles(
+    state: State<'_, AppState>,
+) -> Vec<crate::audio::ear_calibration::EarCalibrationResult> {
+    state.ear_calibration.saved_profiles()
+}
+
+#[tauri::command]
+pub fn ear_calibration_apply_saved(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Vec<crate::audio::ear_calibration::EarCalibrationResult>, String> {
+    state.ear_calibration.apply_saved(&id)
+}
+
+#[tauri::command]
+pub fn ear_calibration_delete_saved(
+    state: State<'_, AppState>,
+    id: String,
+) -> Vec<crate::audio::ear_calibration::EarCalibrationResult> {
+    state.ear_calibration.delete_saved(&id)
+}
+
 // Audio output / WASAPI / bit-perfect
 
 #[tauri::command]
