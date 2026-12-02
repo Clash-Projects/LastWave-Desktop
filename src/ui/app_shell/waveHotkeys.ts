@@ -89,7 +89,7 @@ export function attachWaveHotkeys(): () => void {
           router.navigate('/now-playing');
           void immersiveState.setImmersive(true);
         } else {
-          void immersiveState.toggleImmersive();
+          immersiveState.toggleImmersive();
         }
         break;
       case 'escape':

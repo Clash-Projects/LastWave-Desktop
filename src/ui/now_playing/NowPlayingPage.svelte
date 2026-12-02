@@ -135,7 +135,7 @@
   class:lw-dark-stage={track && !settingsStore.performanceMode && ['apple', 'aurora', 'mesh'].includes(settingsStore.ambientStyle)}
   use:waveModeTransition={`${settingsStore.nowPlayingStyle}:${immersiveState.isImmersive}`}
   style:cursor={immersiveState.controlsIdle ? 'none' : 'default'}
-  onpointermove={() => immersiveState.ping()}
+  onpointermove={(e) => immersiveState.pingPointerMove(e)}
   onpointerdown={() => immersiveState.ping()}
 >
   {#if !track}

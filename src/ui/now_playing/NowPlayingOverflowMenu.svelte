@@ -681,7 +681,10 @@
       <button
         type="button"
         onpointerenter={scheduleCloseSubmenu}
-        onclick={() => immersiveState.toggleImmersive()}
+        onclick={() => {
+          closeMenu();
+          immersiveState.toggleImmersive();
+        }}
         class="lw-menu-row"
       >
         <WaveIcon name={immersiveState.isImmersive ? 'miniContract' : 'expand'} size={15} class={immersiveState.isImmersive ? 'text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-secondary)]'} />
