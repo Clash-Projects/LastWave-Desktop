@@ -165,8 +165,13 @@
           }
         }}
         oncanplay={({ currentTarget }) => {
+          const url = currentTarget.getAttribute('src') ?? '';
           if (isSyncedVideo) {
             syncVideoWithPlayer(currentTarget, false);
+            if (currentTarget.readyState >= 2) {
+              playingUrl = url;
+              musicVideoStore.markPlaying(url, currentTarget.videoWidth, currentTarget.videoHeight);
+            }
           } else if (currentTarget.paused) {
             void currentTarget.play().catch(() => {});
           }

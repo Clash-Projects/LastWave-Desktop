@@ -6380,13 +6380,22 @@ impl InnerTubeMusicApi {
         duration_sec: Option<i64>,
     ) -> Vec<MusicVideoStream> {
         let _ = tokio::time::timeout(Duration::from_secs(4), self.ensure_config()).await;
+        let has_title = title.map(str::trim).is_some_and(|t| !t.is_empty());
         let mut was_atv = false;
         if !video_id.is_empty() {
-            let (streams, is_atv) = self.resolve_video_id_streams(video_id).await;
-            if !streams.is_empty() {
-                return streams;
+            if has_title && self.is_atv_video_id(video_id).await {
+                was_atv = true;
+            } else {
+                let (streams, is_atv) = self.resolve_video_id_streams(video_id).await;
+                if !streams.is_empty() {
+                    DiagnosticsLog::info(&format!(
+                        "music-video resolved direct video_id={video_id} streams={}",
+                        streams.len()
+                    ));
+                    return streams;
+                }
+                was_atv = is_atv;
             }
-            was_atv = is_atv;
         }
         if video_id.is_empty() || was_atv {
             if let Some(title) = title.map(str::trim).filter(|t| !t.is_empty()) {
@@ -6400,29 +6409,79 @@ impl InnerTubeMusicApi {
                     .await
                 {
                     let (streams, is_atv) = self.resolve_video_id_streams(&mv_id).await;
+                    DiagnosticsLog::info(&format!(
+                        "music-video search src_id={video_id} was_atv={was_atv} mv_id={mv_id} is_atv={is_atv} streams={}",
+                        streams.len()
+                    ));
                     if !is_atv && !streams.is_empty() {
                         return streams;
                     }
+                } else {
+                    DiagnosticsLog::info(&format!(
+                        "music-video none found src_id={video_id} was_atv={was_atv} title=\"{title}\""
+                    ));
                 }
             }
         }
         Vec::new()
     }
 
+    async fn is_atv_video_id(&self, video_id: &str) -> bool {
+        let (api_key, client_ver, visitor) = self.current_web_config();
+        let url = format!("{MUSIC_API}/player?key={api_key}&prettyPrint=false");
+        let body = json!({
+            "context": self.web_context(&client_ver, visitor.as_deref()),
+            "videoId": video_id,
+        });
+        let Ok(Ok(root)) = tokio::time::timeout(
+            Duration::from_secs(3),
+            self.post_json(
+                &url,
+                &body,
+                "WEB_REMIX",
+                &client_ver,
+                WEB_USER_AGENT,
+                false,
+                Some(MUSIC_ORIGIN),
+                Some(&format!("{MUSIC_ORIGIN}/")),
+                visitor.as_deref(),
+                1,
+                None,
+                None,
+            ),
+        )
+        .await
+        else {
+            return false;
+        };
+        root.pointer("/videoDetails/musicVideoType")
+            .and_then(Value::as_str)
+            == Some("MUSIC_VIDEO_TYPE_ATV")
+    }
+
     async fn resolve_video_id_streams(&self, video_id: &str) -> (Vec<MusicVideoStream>, bool) {
         if video_id.is_empty() {
             return (Vec::new(), false);
         }
-        let pot = tokio::time::timeout(Duration::from_secs(6), self.mint_po_token(video_id, false))
-            .await
-            .ok()
-            .flatten()
-            .map(|p| p.session_token)
-            .filter(|s| !s.is_empty());
-
+        let mut pot: Option<String> = None;
+        let mut pot_checked = false;
         let mut script: Option<PlayerScript> = None;
         let clients = self.ordered_fast_clients(video_id);
         for client in clients.into_iter().take(3) {
+            // VISIONOS / IOS / ANDROID_VR video URLs don't require a PO token or JS cipher;
+            // only mint a PO token lazily if we fall back past them.
+            if !matches!(client.name, "VISIONOS" | "IOS" | "ANDROID_VR") && !pot_checked {
+                pot_checked = true;
+                pot = tokio::time::timeout(
+                    Duration::from_secs(5),
+                    self.mint_po_token(video_id, false),
+                )
+                .await
+                .ok()
+                .flatten()
+                .map(|p| p.session_token)
+                .filter(|s| !s.is_empty());
+            }
             if client.requires_cipher() && script.is_none() {
                 script = tokio::time::timeout(
                     Duration::from_secs(8),

@@ -1247,13 +1247,29 @@ fn stream_chunked_video(entry: VideoProxyEntry, start: u64, end: u64) -> Body {
                 for (k, v) in &st.entry.request_headers {
                     req = req.header(k.as_str(), v.as_str());
                 }
-                if let Ok(resp) = req.send().await {
-                    if resp.status().is_success()
-                        || resp.status() == reqwest::StatusCode::PARTIAL_CONTENT
+                match req.send().await {
+                    Ok(resp)
+                        if resp.status().is_success()
+                            || resp.status() == reqwest::StatusCode::PARTIAL_CONTENT =>
                     {
                         fetched = Some(Box::pin(resp.bytes_stream())
                             as Pin<Box<dyn futures_util::Stream<Item = Result<axum::body::Bytes, reqwest::Error>> + Send>>);
                         break;
+                    }
+                    Ok(resp) => {
+                        slog(&format!(
+                            "video upstream status={} range={}-{}",
+                            resp.status(),
+                            st.pos,
+                            st.chunk_end
+                        ));
+                    }
+                    Err(err) => {
+                        slog(&format!(
+                            "video upstream err={err} range={}-{}",
+                            st.pos,
+                            st.chunk_end
+                        ));
                     }
                 }
             }
@@ -1292,6 +1308,7 @@ async fn serve_video(
     };
 
     let Some(total) = probe_video_length(&entry).await else {
+        slog(&format!("video probe_length failed for id={id}"));
         return StatusCode::BAD_GATEWAY.into_response();
     };
     if total == 0 {
@@ -1651,6 +1668,20 @@ impl LocalMediaServer {
         slog(&format!("evicted session and disk cache for {safe}"));
     }
 
+    fn video_http_client(fallback: reqwest::Client) -> reqwest::Client {
+        static VIDEO_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+        VIDEO_CLIENT
+            .get_or_init(|| {
+                reqwest::Client::builder()
+                    .connect_timeout(Duration::from_secs(10))
+                    .read_timeout(Duration::from_secs(15))
+                    .redirect(reqwest::redirect::Policy::limited(10))
+                    .build()
+                    .unwrap_or(fallback)
+            })
+            .clone()
+    }
+
     pub async fn url_for_video(
         &self,
         client: reqwest::Client,
@@ -1666,7 +1697,7 @@ impl LocalMediaServer {
             "mp4"
         };
         let entry = VideoProxyEntry {
-            client,
+            client: Self::video_http_client(client),
             url: url.to_string(),
             mime_type: mime_type.to_string(),
             request_headers,

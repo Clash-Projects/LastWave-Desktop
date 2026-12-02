@@ -202,14 +202,14 @@
       id="lw-now-playing-options"
       data-open={open}
       inert={!open}
-      class="lw-popover lw-has-cascade now-playing-flyout absolute top-10 right-0 z-40 w-[300px]"
+      class="lw-popover lw-has-cascade now-playing-flyout absolute top-9 right-0 z-40 w-[300px]"
     >
       <!-- 1. Timing Offset Row (stays open while tapping) -->
       {#if track}
         <div
           role="presentation"
           onpointerenter={scheduleCloseSubmenu}
-          class="flex items-center justify-between gap-2 px-3 pt-2 pb-1.5"
+          class="flex items-center justify-between gap-2 px-3 pt-1 pb-1"
         >
           <div>
             <div class="text-[13px] font-semibold text-[var(--lw-text-primary)]">Lyrics offset</div>
@@ -707,9 +707,9 @@
       <div
         role="presentation"
         onpointerenter={scheduleCloseSubmenu}
-        class="px-2.5 pt-1 pb-2"
+        class="px-2.5 pt-0.5 pb-1"
       >
-        <div class="mb-1.5 text-[10px] font-bold tracking-[0.8px] text-[var(--lw-text-tertiary)] uppercase">
+        <div class="mb-1 text-[10px] font-bold tracking-[0.8px] text-[var(--lw-text-tertiary)] uppercase">
           NOW PLAYING STYLE
         </div>
         <div class="grid grid-cols-3 gap-0.5 rounded-[8px] border border-white/10 bg-white/8 p-[3px]">
@@ -799,6 +799,15 @@
     border: 1px solid transparent;
     color: var(--lw-text-primary);
     scrollbar-width: none;
+  }
+
+  .now-playing-flyout :global(.lw-menu-row) {
+    min-height: 27px;
+    padding: 4px 10px 4px 11px;
+  }
+
+  .now-playing-flyout :global(.lw-menu-sep) {
+    margin: 3px 0;
   }
 
   .now-playing-flyout:not(.lw-has-cascade) {

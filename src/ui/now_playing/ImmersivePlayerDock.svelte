@@ -305,11 +305,16 @@
     align-items: center;
     justify-content: center;
     border-radius: 9999px;
-    background: var(--lw-text-primary);
-    color: var(--lw-bg);
+    background: #ffffff;
+    color: #141418;
     transition:
       transform var(--lw-motion-fast),
       opacity var(--lw-motion-fast);
+  }
+
+  :global(:root[data-theme="light"]) :global(:not(.lw-dark-stage)) .immersive-dock .immersive-play {
+    background: #141418;
+    color: #ffffff;
   }
 
   .immersive-play:hover {
