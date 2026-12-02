@@ -51,7 +51,7 @@
       progress <= 0 ||
       progress >= 1
     ) {
-      return { transform: 'none', trailA: '', trailB: '' };
+      return { transform: 'none', trailA: '', trailB: '', shiftX: 0, liftY: 0 };
     }
     const p = progress;
     const bounce = Math.sin(Math.PI * p);
@@ -67,6 +67,7 @@
         liftY = -2.8 * bounce;
         break;
       case 'apple_fluid':
+        liftY = -1.2 * bounce;
         break;
       case 'kinetic_pop':
         liftY = -5.2 * bounce;
@@ -152,29 +153,33 @@
       trailB = buildTransform(Math.cos(spinB) * orbitR, Math.sin(spinB) * orbitR, 0.04 * Math.sin(spinB), 0.99);
     }
 
-    return { transform: buildTransform(), trailA, trailB };
+    return { transform: buildTransform(), trailA, trailB, shiftX, liftY };
   });
 
-  // Complementary 3-band feathered masks so sung & unsung portions never double-composite or ghost.
-  // The wipe overlay uses 20px padding (-inset-5 p-5) so text-shadow glow isn't
-  // clipped at the starting edge; its stops map [0..1] into [20px .. calc(100% - 20px)].
+  // Complementary feathered masks so sung & unsung portions never double-composite or ghost.
+  // Both singing layers use 40px padding (-inset-10 p-10) so large glows (up to 24px blur),
+  // italic overhangs, and syllable transforms are never clipped to the layout box.
+  const MASK_PAD_PX = 40;
   let masks = $derived.by(() => {
     if (sylState !== 'singing') {
       return null;
     }
     const p = Math.max(0, Math.min(1, progress));
-    const featherPx = 14;
-    const dir = isRtl ? 'to left' : 'to right';
-    const wipePos = (t: number) =>
-      `calc(${p.toFixed(4)} * (100% - 40px) + ${(20 + featherPx * (t - 1 + p)).toFixed(2)}px)`;
-    const idlePos = (t: number) =>
-      `calc(${p.toFixed(4)} * 100% + ${(featherPx * (t - 1 + p)).toFixed(2)}px)`;
+    const isItalic = animationStyle === 'italic_wave' || animationStyle === 'chaos_vortex';
+    const overhangPx = isItalic ? 8 : 2;
+    const featherPx = 18;
+    const dir = isItalic ? (isRtl ? '258deg' : '102deg') : isRtl ? 'to left' : 'to right';
+    const spanExpr = `100% - ${MASK_PAD_PX * 2 - overhangPx}px`;
+    const posAt = (t: number) =>
+      `calc(${p.toFixed(4)} * (${spanExpr}) + ${(MASK_PAD_PX + featherPx * (t - 1 + p)).toFixed(2)}px)`;
     return {
-      wipe: `linear-gradient(${dir}, #000 ${wipePos(0)}, rgba(0,0,0,0.68) ${wipePos(0.33)}, rgba(0,0,0,0.32) ${wipePos(0.66)}, transparent ${wipePos(1)})`,
-      idle: `linear-gradient(${dir}, transparent ${idlePos(0)}, rgba(0,0,0,0.32) ${idlePos(0.33)}, rgba(0,0,0,0.68) ${idlePos(0.66)}, #000 ${idlePos(1)})`,
+      wipe: `linear-gradient(${dir}, #000 ${posAt(0)}, rgba(0,0,0,0.85) ${posAt(0.25)}, rgba(0,0,0,0.5) ${posAt(0.5)}, rgba(0,0,0,0.15) ${posAt(0.75)}, transparent ${posAt(1)})`,
+      idle: `linear-gradient(${dir}, transparent ${posAt(0)}, rgba(0,0,0,0.15) ${posAt(0.25)}, rgba(0,0,0,0.5) ${posAt(0.5)}, rgba(0,0,0,0.85) ${posAt(0.75)}, #000 ${posAt(1)})`,
+      wipeOpacity: Math.min(1, p * 8),
     };
   });
 
+  let sylEl = $state<HTMLSpanElement | null>(null);
   let vfxCanvas = $state<HTMLCanvasElement | null>(null);
   let usesVfx = $derived(
     animateMotion &&
@@ -182,19 +187,37 @@
       sylState === 'singing' &&
       (animationStyle === 'hyper_warp' || animationStyle === 'chaos_vortex')
   );
+  let vfxBox = $derived.by(() => {
+    if (!usesVfx) return { w: 0, h: 0, baseRadius: 0 };
+    const rw = sylEl?.offsetWidth ?? 56;
+    const rh = sylEl?.offsetHeight ?? 48;
+    const baseRadius = Math.max(18, Math.min(rw, rh) * 0.55);
+    const pad = Math.ceil(baseRadius * 1.45);
+    return {
+      w: Math.max(96, Math.ceil(rw + pad * 2)),
+      h: Math.max(84, Math.ceil(rh + pad * 2)),
+      baseRadius,
+    };
+  });
 
   $effect(() => {
     if (!usesVfx || !vfxCanvas) return;
     const p = progress;
+    const { w, h, baseRadius } = vfxBox;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const targetW = Math.round(w * dpr);
+    const targetH = Math.round(h * dpr);
+    if (vfxCanvas.width !== targetW || vfxCanvas.height !== targetH) {
+      vfxCanvas.width = targetW;
+      vfxCanvas.height = targetH;
+    }
     const ctx = vfxCanvas.getContext('2d');
     if (!ctx) return;
-    const w = vfxCanvas.width;
-    const h = vfxCanvas.height;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
     const cx = w * 0.5;
     const cy = h * 0.5;
-    const baseRadius = Math.min(w, h) * 0.28;
 
     if (animationStyle === 'hyper_warp') {
       const fadeOut = Math.max(0, Math.min(1, 1 - p));
@@ -253,20 +276,26 @@
 
 {#if text}
   <span
+    bind:this={sylEl}
     data-singing={sylState === 'singing' ? '' : undefined}
     class="lw-syl relative inline-block select-none"
   ><span
       class="inline-block text-[var(--lw-lyric-ink)]"
-      style:opacity={sylState === 'sung' ? 1 : 0.38}
+      style:opacity={sylState === 'singing' && masks ? 0 : sylState === 'sung' ? 1 : 0.38}
       style:text-shadow={sylState === 'sung' && !joined ? activeShadow : 'none'}
-      style:-webkit-mask-image={masks?.idle}
-      style:mask-image={masks?.idle}
-    >{text}</span>{#if usesVfx}<canvas
-        bind:this={vfxCanvas}
-        width={120}
-        height={84}
+    >{text}</span>{#if sylState === 'singing' && masks}<span
         aria-hidden="true"
-        class="pointer-events-none absolute top-1/2 left-1/2 z-0 h-[84px] w-[120px] -translate-x-1/2 -translate-y-1/2"
+        class="pointer-events-none absolute -inset-10 z-0 inline-block p-10 whitespace-pre text-[var(--lw-lyric-ink)]"
+        style:opacity={0.38}
+        style:-webkit-mask-image={masks.idle}
+        style:mask-image={masks.idle}
+      >{text}</span>{/if}{#if usesVfx}<canvas
+        bind:this={vfxCanvas}
+        aria-hidden="true"
+        class="pointer-events-none absolute top-1/2 left-1/2 z-0"
+        style:width={`${vfxBox.w}px`}
+        style:height={`${vfxBox.h}px`}
+        style:transform={`translate3d(calc(-50% + ${motion.shiftX.toFixed(2)}px), calc(-50% + ${motion.liftY.toFixed(2)}px), 0)`}
       ></canvas>{/if}{#if sylState === 'singing' && animationStyle === 'hyper_warp' && motion.trailA}<span
         aria-hidden="true"
         class="pointer-events-none absolute inset-0 z-1 inline-block whitespace-pre"
@@ -291,14 +320,14 @@
         style:color="rgba(255, 208, 0, 0.75)"
         style:transform={motion.trailB}
         style:transform-origin="center center"
-      >{text}</span>{/if}<span
+      >{text}</span>{/if}{#if sylState === 'singing' && masks}<span
       aria-hidden="true"
-      class="pointer-events-none absolute -inset-5 z-2 inline-block p-5 whitespace-pre text-[var(--lw-lyric-ink)]"
-      style:opacity={sylState === 'singing' && masks ? 1 : 0}
+      class="pointer-events-none absolute -inset-10 z-2 inline-block p-10 whitespace-pre text-[var(--lw-lyric-ink)]"
+      style:opacity={masks.wipeOpacity}
       style:transform={motion.transform}
       style:transform-origin="center center"
-      style:text-shadow={sylState === 'singing' && !joined ? activeShadow : 'none'}
-      style:-webkit-mask-image={masks?.wipe}
-      style:mask-image={masks?.wipe}
-    >{text}</span></span>
+      style:text-shadow={!joined ? activeShadow : 'none'}
+      style:-webkit-mask-image={masks.wipe}
+      style:mask-image={masks.wipe}
+    >{text}</span>{/if}</span>
 {/if}

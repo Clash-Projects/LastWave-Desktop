@@ -83,7 +83,7 @@
           class:pointer-events-none={!showLyrics}
         >
           <div class="h-full min-h-0 min-w-[320px] overflow-hidden">
-            <KaraokeLyricsView fontSize={34} showHeaderControls={false} />
+            <KaraokeLyricsView fontSize={34} showHeaderControls={false} active={showLyrics} />
           </div>
         </div>
       </div>

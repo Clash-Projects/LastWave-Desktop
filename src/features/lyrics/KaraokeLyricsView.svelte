@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
-  import { prefersReducedMotion } from 'svelte/motion';
   import { dismissFlyout } from '$src/app/accessibility';
   import {
     featuresStore,
@@ -36,6 +35,7 @@
     fontSize?: number;
     showHeaderControls?: boolean;
     toolbarRightInset?: number;
+    active?: boolean;
     onClose?: () => void;
   }
 
@@ -44,6 +44,7 @@
     fontSize,
     showHeaderControls = true,
     toolbarRightInset = 0,
+    active = true,
     onClose,
   }: Props = $props();
 
@@ -61,9 +62,11 @@
     return Math.min(rawFontSize, maxReadable);
   });
   let animStyle = $derived(featuresStore.lyricsAnimation);
-  let reduceMotion = $derived(
-    settingsStore.reduceMotion || settingsStore.performanceMode || prefersReducedMotion.current
-  );
+  // Match Flutter `karaoke_lyrics_view.dart`: Windows "Animation effects" / WebView2
+  // `prefers-reduced-motion` must not silently disable all 9 lyrics animation styles;
+  // only the explicit in-app Reduce Motion toggle suppresses lyrics motion, while
+  // Performance Mode turns off word-by-word karaoke (`isWordKaraoke`).
+  let reduceMotion = $derived(settingsStore.reduceMotion);
   let playbackAdvancing = $derived(playerStore.isPlaying && !playerStore.isBuffering);
 
   // Follow-scroll & Multi-line Share Card selection state
@@ -232,22 +235,55 @@
     return gap ? Math.max(0, Math.min(1, (posMs - gap.start) / Math.max(1, gap.end - gap.start))) : 0;
   });
 
-  let needsContinuousTicker = $derived(
-    Boolean(
-      playbackAdvancing &&
-        doc?.synced &&
-        !untimed &&
-        (isWordKaraoke ||
-          breakIdx >= 0 ||
-          (!reduceMotion && (animStyle === 'hyper_warp' || animStyle === 'chaos_vortex')))
-    )
-  );
+  let inActiveMotionWindow = $derived.by(() => {
+    if (!active || !playbackAdvancing || !doc?.synced || untimed || !doc.lines.length) {
+      return false;
+    }
+    const reactorActive =
+      !reduceMotion && (animStyle === 'hyper_warp' || animStyle === 'chaos_vortex');
+    if (!isWordKaraoke && !reactorActive) return false;
+
+    const lines = doc.lines;
+    const pos = posMs;
+    if (pos < lines[0].startMs - 100) return false;
+
+    const lastIdx = lines.length - 1;
+    const lastLine = lines[lastIdx];
+    const lastEnd = Math.max(
+      timedWordEnds[lastIdx] ?? lastLine.startMs,
+      lastLine.endMs,
+      lastLine.startMs + 3000
+    );
+    if (pos > lastEnd + 500) return false;
+
+    if (activeIdx >= 0 && activeIdx < lastIdx) {
+      const curLine = lines[activeIdx];
+      const wordEnd = timedWordEnds[activeIdx] ?? curLine.startMs;
+      const singEndMs = curLine.words?.length
+        ? Math.max(wordEnd, curLine.startMs + 200)
+        : Math.max(curLine.endMs, curLine.startMs + 800);
+      const curEnd = Math.max(singEndMs, curLine.startMs + 600);
+      const nextStart = lines[activeIdx + 1].startMs;
+      if (nextStart - curEnd > 400 && pos > curEnd + 150 && pos < nextStart - 100) {
+        return false;
+      }
+    }
+    return true;
+  });
+
+  let needsContinuousTicker = $derived(inActiveMotionWindow);
+
+  $effect(() => {
+    if (active) {
+      liveAudioMs = currentClockAudioMs();
+    }
+  });
 
   $effect(() => {
     if (!needsContinuousTicker) return;
     let rafId = 0;
     let lastCommit = 0;
-    const MIN_FRAME_MS = 33; // ~30 fps cap to keep WebView2 CPU low on 60–144Hz displays
+    const MIN_FRAME_MS = 16; // ~60 Hz cap matching Flutter `_KaraokeView` (`minInterval = 16`)
     const tick = (now: number) => {
       if (typeof document === 'undefined' || !document.hidden) {
         if (now - lastCommit >= MIN_FRAME_MS) {
@@ -271,24 +307,44 @@
     };
   });
 
-  // Exact boundary timer for line-synced mode (0% idle 60fps churn, sub-ms cue flip matching Flutter `_armLineTimer`)
+  // One-shot boundary timer for line-synced mode, instrumental break dot thresholds,
+  // and adaptive gap sleep/wake (matching Flutter `_armLineTimer` + `_scheduleWakeTimer`).
   $effect(() => {
     if (lineTimer) {
       clearTimeout(lineTimer);
       lineTimer = null;
       lineTimerTargetMs = -1;
     }
-    if (needsContinuousTicker || !playbackAdvancing || !doc?.synced || untimed) return;
+    if (needsContinuousTicker || !active || !playbackAdvancing || !doc?.synced || untimed) return;
     const lines = doc.lines;
     const curPos = liveAudioMs - offsetMs;
     const nextLineIdx = activeIdx + 1;
+    const preWake =
+      isWordKaraoke ||
+      (!reduceMotion && (animStyle === 'hyper_warp' || animStyle === 'chaos_vortex'));
+
     let nextBoundaryMs: number | null = null;
+    const pick = (candidate: number) => {
+      if (candidate > curPos && (nextBoundaryMs === null || candidate < nextBoundaryMs)) {
+        nextBoundaryMs = candidate;
+      }
+    };
+
     if (nextLineIdx >= 0 && nextLineIdx < lines.length) {
+      const nextLineMs = lines[nextLineIdx].startMs;
+      pick(preWake ? nextLineMs - 80 : nextLineMs);
+      if (preWake) pick(nextLineMs);
+
       const gap = instrumentalBreaks[nextLineIdx];
-      if (gap && curPos < gap.start) {
-        nextBoundaryMs = gap.start;
-      } else {
-        nextBoundaryMs = lines[nextLineIdx].startMs;
+      if (gap) {
+        if (curPos < gap.start) {
+          pick(gap.start);
+        } else if (curPos < gap.end) {
+          const span = Math.max(1, gap.end - gap.start);
+          for (const threshold of [0.25, 0.5, 0.75]) {
+            pick(Math.ceil(gap.start + threshold * span));
+          }
+        }
       }
     }
     if (nextBoundaryMs === null) return;
@@ -300,7 +356,7 @@
     lineTimerTargetMs = targetAudioMs;
     lineTimer = setTimeout(() => {
       lineTimer = null;
-      if (playbackAdvancing && lineTimerTargetMs >= 0) {
+      if (active && playbackAdvancing && lineTimerTargetMs >= 0) {
         liveAudioMs = Math.max(currentClockAudioMs(), lineTimerTargetMs);
       }
     }, delayMs);
@@ -437,7 +493,7 @@
       case 'elastic_tilt':
         return '340ms';
       default:
-        return '240ms';
+        return '180ms';
     }
   });
 
@@ -552,17 +608,25 @@
     }
   }
 
+  let wasActive = true;
   $effect(() => {
     const tid = doc?.trackId ?? '';
     const idx = activeIdx;
     const isFollow = following;
+    const isShown = active;
     const enrichSig = doc
       ? `${featuresStore.showTranslation}:${featuresStore.showRomanized}:${doc.lines.length}:${Boolean(doc.lines[0]?.translation)}:${Boolean(doc.lines[0]?.romanized)}`
       : '';
+    if (!isShown) {
+      wasActive = false;
+      return;
+    }
+    const becameActive = !wasActive;
+    wasActive = true;
     if (!doc || !isFollow || untimed) return;
 
     const trackChanged = tid !== lastScrolledTrack;
-    if (trackChanged) {
+    if (trackChanged || becameActive) {
       lastScrolledTrack = tid;
       lastScrolledIdx = idx;
       lastEnrichSig = enrichSig;
@@ -658,6 +722,12 @@
       .slice(0, 12);
     shareLines = sorted.map((i) => doc!.lines[i].text).filter(Boolean);
     moreMenuOpen = false;
+  }
+
+  function syllableClockMs(pos: number, startMs: number, endMs: number): number {
+    if (pos <= startMs) return startMs;
+    if (pos >= endMs) return endMs;
+    return pos;
   }
 
   function formatOffset(ms: number): string {
@@ -1275,7 +1345,7 @@
         onwheel={handleUserWheel}
         ontouchmove={handleTouchMove}
         class="lw-karaoke-scroll relative h-full w-full overflow-y-auto"
-        style:padding={compact ? `round(nearest, 24vh, var(--lw-px-step, 1px)) 10px 84px 10px` : `round(nearest, 18vh, var(--lw-px-step, 1px)) 20px 120px 20px`}
+        style:padding={compact ? `round(nearest, 24vh, var(--lw-px-step, 1px)) 16px 84px 16px` : `round(nearest, 18vh, var(--lw-px-step, 1px)) 28px 120px 28px`}
       >
         <div class="mx-auto flex w-full max-w-[960px] flex-col">
           {#each doc.lines as line, i (`${doc.trackId}-${i}-${line.startMs}`)}
@@ -1343,7 +1413,7 @@
                   ? 'bg-[var(--lw-accent)]/16'
                   : ''}"
                 style:max-width={isUnison || compact || !hasDuet
-                  ? 'round(down, 95%, var(--lw-px-step, 1px))'
+                  ? 'round(down, 94%, var(--lw-px-step, 1px))'
                   : 'round(down, 86%, var(--lw-px-step, 1px))'}
               >
                 <button
@@ -1358,9 +1428,9 @@
                     : isUnison
                       ? 'text-center'
                       : 'text-left'}"
-                  style:padding={compact ? `${devPx(6)} 10px` : isWordKaraoke ? `${devPx(6)} 12px` : `${devPx(8)} 12px`}
-                  style:padding-right={!rtl ? (compact ? '14px' : '18px') : undefined}
-                  style:padding-left={rtl ? (compact ? '14px' : '18px') : undefined}
+                  style:padding={compact ? `${devPx(6)} 14px` : isWordKaraoke ? `${devPx(6)} 18px` : `${devPx(8)} 18px`}
+                  style:padding-right={!rtl ? (compact ? '18px' : '22px') : undefined}
+                  style:padding-left={rtl ? (compact ? '18px' : '22px') : undefined}
                   style:opacity={lineAlpha}
                   style:transform={isActive && !reduceMotion ? activeLineTransform(rtl) : 'none'}
                   style:transform-origin={rtl || isDuetRight
@@ -1373,6 +1443,7 @@
                   <div
                     class="lw-lyric-reactor"
                     style:transform={usesReactor ? activeReactorTransform(rtl) : 'none'}
+                    style:will-change={usesReactor ? 'transform' : undefined}
                     style:transform-origin={rtl || isDuetRight
                       ? 'right center'
                       : isUnison
@@ -1396,7 +1467,7 @@
                               class:wrap-syllables={wg.canWrap}
                             >{#each wg.syllables as syl, si (si)}<KaraokeSyllable
                                 syllable={syl}
-                                {posMs}
+                                posMs={syllableClockMs(posMs, syl.startMs, syl.endMs)}
                                 isRtl={rtl}
                                 animationStyle={animStyle}
                                 animateMotion={!reduceMotion}
@@ -1425,7 +1496,7 @@
                         {#if isActive && romanWords?.length}
                           {#each romanWords as rw, ri (ri)}<span class="lyric-word"><KaraokeSyllable
                                 syllable={rw}
-                                {posMs}
+                                posMs={syllableClockMs(posMs, rw.startMs, rw.endMs)}
                                 isRtl={false}
                                 animationStyle="apple_fluid"
                                 animateMotion={false}
@@ -1495,15 +1566,15 @@
     overflow-anchor: none;
     overscroll-behavior: contain;
     scrollbar-width: none;
-    /* Eased edge fade (ease-in-out stops, not a linear ramp): lines melt away over the top 16%
+    /* Eased edge fade (ease-in-out stops, not a linear ramp): lines melt away over the top 12%
        and bottom 22% instead of being cut by a visible band. */
     --lw-lyric-fade: linear-gradient(
       to bottom,
       transparent 0%,
-      rgb(0 0 0 / 0.08) 3%,
-      rgb(0 0 0 / 0.3) 7%,
-      rgb(0 0 0 / 0.7) 11.5%,
-      #000 16%,
+      rgb(0 0 0 / 0.08) 2%,
+      rgb(0 0 0 / 0.3) 5%,
+      rgb(0 0 0 / 0.7) 8.5%,
+      #000 12%,
       #000 78%,
       rgb(0 0 0 / 0.7) 84%,
       rgb(0 0 0 / 0.3) 90%,
@@ -1526,6 +1597,9 @@
   }
   .lw-lyric-main {
     overflow-wrap: break-word;
+  }
+  .lw-lyric-main > span {
+    transition: text-shadow 140ms ease-out;
   }
   .lyric-word {
     display: inline-block;
