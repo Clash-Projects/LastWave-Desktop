@@ -1,4 +1,5 @@
 import { SvelteMap } from 'svelte/reactivity';
+import { pruneExpiredAndCap } from '$src/lib/boundedCache';
 import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
 import type { Track } from './types';
 
@@ -22,6 +23,7 @@ interface AlbumRequest {
 const cacheKey = 'lw_track_album_metadata';
 const cacheLimit = 500;
 const retryAfterMs = 5 * 60 * 1000;
+const attemptedLimit = 1000;
 const maxConcurrentLookups = 6;
 const maxBackgroundLookups = 2;
 
@@ -131,7 +133,9 @@ function startPendingLookups() {
     const [videoId, { track, consumers }] = next;
     const background = consumers === 0;
     pending.delete(videoId);
-    attempted.set(videoId, Date.now());
+    const now = Date.now();
+    pruneExpiredAndCap(attempted, now, retryAfterMs, attemptedLimit - 1);
+    attempted.set(videoId, now);
     active += 1;
     if (background) backgroundActive += 1;
     void resolveAlbum(track).finally(() => {

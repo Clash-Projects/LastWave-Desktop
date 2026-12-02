@@ -286,10 +286,15 @@
     void refreshSnapshot();
     void refreshCounts();
 
+    let active = true;
     let unlisten: (() => void) | null = null;
     void ipcListen<JamSnapshot>('jam:snapshot', (payload) => {
       applySnapshot(payload);
     }).then((fn) => {
+      if (!active) {
+        fn?.();
+        return;
+      }
       unlisten = fn;
     });
 
@@ -310,6 +315,7 @@
     }, 1000);
 
     return () => {
+      active = false;
       unlisten?.();
       clearInterval(countsTimer);
       clearInterval(tickTimer);

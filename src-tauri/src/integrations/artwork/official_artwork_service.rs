@@ -146,6 +146,7 @@ impl ServiceState {
 pub struct OfficialArtworkService {
     spotify_auth: std::sync::OnceLock<Arc<crate::integrations::spotify::spotify_auth::SpotifyAuth>>,
     http: reqwest::Client,
+    no_redirect_http: reqwest::Client,
     db: Mutex<Option<Arc<AppDatabase>>>,
     state: Mutex<ServiceState>,
     semaphore: Semaphore,
@@ -154,8 +155,15 @@ pub struct OfficialArtworkService {
 
 impl OfficialArtworkService {
     pub fn new(http: Option<reqwest::Client>, db: Option<Arc<AppDatabase>>) -> Self {
+        let http = http.unwrap_or_else(Self::create_artwork_client);
+        let no_redirect_http = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(6))
+            .build()
+            .unwrap_or_else(|_| http.clone());
         Self {
-            http: http.unwrap_or_else(Self::create_artwork_client),
+            http,
+            no_redirect_http,
             db: Mutex::new(db),
             state: Mutex::new(ServiceState::default()),
             semaphore: Semaphore::new(MAX_PARALLEL),
@@ -896,12 +904,7 @@ impl OfficialArtworkService {
     }
 
     async fn deezer_photo_is_stock(&self, url: &str) -> bool {
-        let no_redir = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(6))
-            .build()
-            .unwrap_or_else(|_| self.http.clone());
-        if let Ok(res) = no_redir.head(url).send().await {
+        if let Ok(res) = self.no_redirect_http.head(url).send().await {
             if let Some(loc) = res.headers().get("location").and_then(|v| v.to_str().ok()) {
                 return Self::is_deezer_blank(loc);
             }

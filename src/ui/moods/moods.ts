@@ -1,3 +1,4 @@
+import { setBoundedMap } from '$src/lib/boundedCache';
 import { ipcInvoke } from '$src/lib/ipc';
 import { mapYtShelf, type BackendYtHomeShelf } from '$src/state/library.svelte';
 import type { HomeShelfItem } from '$src/state/types';
@@ -30,6 +31,7 @@ export function fetchMoodChips(): Promise<MoodChip[]> {
   return chipsPromise;
 }
 
+const SHELVES_CACHE_LIMIT = 24;
 const shelvesCache = new Map<string, Promise<HomeShelfItem[]>>();
 
 /** The mood's own YT Music page; cached so the tile art and the opened page share one request. */
@@ -44,8 +46,11 @@ export function fetchMoodShelves(chip: Pick<MoodChip, 'browseId' | 'params'>): P
       const mapped = (shelves ?? []).map(mapYtShelf);
       if (!mapped.length) shelvesCache.delete(key);
       return mapped;
+    }).catch((err) => {
+      shelvesCache.delete(key);
+      throw err;
     });
-    shelvesCache.set(key, pending);
+    setBoundedMap(shelvesCache, key, pending, SHELVES_CACHE_LIMIT);
   }
   return pending;
 }
