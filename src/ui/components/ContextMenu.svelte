@@ -12,6 +12,7 @@
   import { uiSlots } from '$src/lib/plugins/uiSlots.svelte';
   import { featuresStore } from '$src/state/features.svelte';
   import { libraryStore } from '$src/state/library.svelte';
+  import { settingsStore } from '$src/state/settings.svelte';
   import { formatDuration } from '$src/state/player.svelte';
   import { loadTrackMetadata } from '$src/state/trackMetadata';
   import type { Playlist, Track } from '$src/state/types';
@@ -31,6 +32,38 @@
   let customPlaylists = $derived(
     libraryStore.playlists.filter((p) => p.id !== 'pl-liked' && p.source === 'local')
   );
+
+  // YouTube Music playlists in "Add to playlist": adding goes straight to the real playlist on
+  // YouTube Music (two-way for YT only; local playlists stay local, Spotify is read-only).
+  let ytPlaylists = $state<{ id: string; title: string }[]>([]);
+  $effect(() => {
+    if (!submenuOpen || !settingsStore.ytConnected || !isTauriRuntime()) return;
+    let current = true;
+    void ipcInvoke<{ id: string; title: string }[]>('yt_swr_account_playlists')
+      .then((rows) => {
+        // Liked Music is a like, not a playlist you add to.
+        if (current && rows) ytPlaylists = rows.filter((r) => r.id && !/^(VL)?LM$/.test(r.id));
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  });
+
+  async function addToYtPlaylist(pl: { id: string; title: string }, track: Track) {
+    if (!track.videoId) {
+      featuresStore.showToast({ title: "This song isn't on YouTube Music", subtitle: track.title, severity: 'warning' });
+      return;
+    }
+    const ok = await ipcInvoke<boolean>('yt_add_videos_to_remote_playlist', { playlistId: pl.id, videoIds: [track.videoId] }).catch(() => false);
+    featuresStore.showToast({
+      title: ok ? `Added to ${pl.title}` : `Could not add to ${pl.title}`,
+      subtitle: ok ? `${track.title} · on YouTube Music` : 'YouTube Music refused the change (is it your playlist?)',
+      severity: ok ? 'success' : 'warning',
+    });
+    // An open copy of that playlist reloads, so the song shows up there live.
+    if (ok) window.dispatchEvent(new CustomEvent('lw:yt-playlist-changed', { detail: pl.id }));
+  }
 
   let propsDialog = $state<HTMLDialogElement | null>(null);
   // Apple Music genre for Properties: undefined = looking up, '' = Apple has none, null = unreachable.
@@ -432,6 +465,23 @@
             {/each}
 
             {#if customPlaylists.length > 0}
+              <div class="lw-menu-sep"></div>
+            {/if}
+
+            {#if ytPlaylists.length > 0}
+              <div class="px-3 pt-1 pb-0.5 text-[10.5px] font-bold tracking-[0.06em] text-[var(--lw-text-tertiary)] uppercase">YouTube Music</div>
+              {#each ytPlaylists as pl (pl.id)}
+                <button
+                  type="button"
+                  role="menuitem"
+                  tabindex="-1"
+                  onclick={() => run(() => void addToYtPlaylist(pl, track))}
+                  class="lw-menu-row"
+                >
+                  <WaveIcon name="playlists" size={16} />
+                  <span class="min-w-0 flex-1 truncate">{pl.title}</span>
+                </button>
+              {/each}
               <div class="lw-menu-sep"></div>
             {/if}
 
