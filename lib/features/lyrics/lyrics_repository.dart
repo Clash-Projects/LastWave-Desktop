@@ -565,7 +565,7 @@ class LyricsRepository {
           );
     }
 
-    // Preferred non-word provider (LRCLIB, Musixmatch, Megalobiz, YouTube, Genius)
+    // Preferred non-word provider (LRCLIB, Megalobiz, YouTube, Genius)
     // goes first so explicit choice is honored. A word-sync hit from anywhere later
     // can still supersede unless line mode was requested.
     var lrclibAttempted = false;
@@ -715,12 +715,6 @@ class LyricsRepository {
       return display(lineSettled);
     }
     // Extra line-sync & plain catalogue after the race.
-    final mxm = normalize(await attempt('musixmatch'));
-    if (mxm != null && mxm.isSynced && plausible(mxm)) {
-      _store(key, mxm, queryTitle: title);
-      return display(mxm);
-    }
-
     final mb = normalize(await attempt('megalobiz'));
     if (mb != null && mb.isSynced && plausible(mb)) {
       _store(key, mb, queryTitle: title);
@@ -886,13 +880,6 @@ class LyricsRepository {
             isWordSynced: false,
             plainLyrics: text.trim(),
             source: 'YouTube Music',
-          );
-        case 'musixmatch':
-          return await fetchMusixmatch(
-            _dio,
-            title: title,
-            artist: artist,
-            durationSeconds: durationSeconds,
           );
         case 'megalobiz':
           return await fetchMegalobizLyrics(

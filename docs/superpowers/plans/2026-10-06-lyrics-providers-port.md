@@ -2,11 +2,11 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Port every active native lyrics provider to desktop (lrc.red in the first-party slot, plus BetterLyrics, Kugou, Musixmatch, SimpMusic), with Auto-first word-sync racing, a Settings primary-provider picker (Auto default), and a Now Playing per-track source switcher that retries excluding the current provider.
+**Goal:** Port active lyrics providers to desktop (lrc.red in the first-party slot, plus BetterLyrics, Kugou, SimpMusic), with Auto-first word-sync racing, a Settings primary-provider picker (Auto default), and a Now Playing per-track source switcher that retries excluding the current provider.
 
-**Architecture:** New `lib/features/lyrics/lyrics_providers.dart` holds theprovider enum, one fetch function per upstream, and the ported matching/parsing helpers; `lyrics_repository.dart` keeps its public shape and becomes the race orchestrator (preferred 4s head-start → 6-way word race → Musixmatch → LRCLIB, word-sync always beats line-sync); prefs + Settings + karaoke toolbar expose the picker/switcher. Existing LRCLIB/Apple paths are not touched.
+**Architecture:** New `lib/features/lyrics/lyrics_providers.dart` holds the provider enum, one fetch function per upstream, and the ported matching/parsing helpers; `lyrics_repository.dart` keeps its public shape and becomes the race orchestrator (preferred 4s head-start → word race → LRCLIB, word-sync always beats line-sync); prefs + Settings + karaoke toolbar expose the picker/switcher. Existing LRCLIB/Apple paths are not touched.
 
-**Tech Stack:** Flutter/Dart, Riverpod, Dio (`dio: ^5.11.1`), `crypto: ^3.0.7` (Musixmatch HMAC), `dart:io` ZLibCodec (KRC decrypt), `dart:convert` Base64.
+**Tech Stack:** Flutter/Dart, Riverpod, Dio (`dio: ^5.11.1`), `dart:io` ZLibCodec (KRC decrypt), `dart:convert` Base64.
 
 **Spec:** User directive 2026-10-06 (port all, verify each API live first, word-by-word priority over line-by-line, Auto default, Now Playing switcher excludes current, no PR/push) + native source `LastWave-Native @ 55b6bb8`, `app/src/main/java/com/lastwave/app/data/lyrics/*.kt`.
 
@@ -25,14 +25,12 @@
 - BetterLyrics `lyrics-api.boidu.dev/getLyrics` → 200 TTML `itunes:timing="Word"`.
 - lrc.red `lrc.red/api/v1?q=|track+artist|isrc=` → 200 Bini-identical schema (`results[]`: `track_name/artist_name/album_name/duration/isrc/timing_type/lyricsUrl`, `source HIT-LRC-RED`); `/s/{ISRC}.ttml` → 200 TTML `lrc:timing="Word"`. NOTE: `lyrics-api.binimum.org` 307-redirects to `lrc.red/api/v1` — Bini is dead, lrc.red is its successor; port BiniLyricsApi verbatim with base `https://lrc.red/api/v1`.
 - Kugou `lyrics.kugou.com/search|download` → 200, full round-trip captured: id `531021744`, fmt `krc`, 9184-char payload saved as fixture input (`kugou_krc_b64.txt` in temp; commit a trimmed copy as `test/fixtures/kugou_sample_krc.b64`).
-- Musixmatch `apic.musixmatch.com/ws/1.1/token.get` unsigned → 401 JSON (host alive; signed flow ported from native incl. HMAC `RJDefUswhwjkZDeM`, date `yyyyMMdd` UTC, token refresh on 401/402).
 - SimpMusic `api-lyrics.simpmusic.org/v1/{videoId}` → 403 Cloudflare from datacenter curl (any UA); kept as non-blocking race entry (needs `PlayableTrack.videoId`, exists on desktop).
 
 ## Review Focus
 
 - Wrong-cut lyrics (live/remix/cover served for studio request): every new provider gates on `lyricsSameVersion` + duration tiers — test in Task 2/3/5.
 - KRC decrypt with ≤4-byte/short payload or bad accesskey returns null, never throws — test in Task 5.
-- Musixmatch 401/402 mid-race refreshes token once, then gives up quietly — test in Task 6.
 - Provider switch never serves the previous provider's cached result: cache key includes provider id + excludes — test in Task 8.
 - SimpMusic 403/timeout never delays or poisons the race result — test in Task 7/8.
 
@@ -64,9 +62,9 @@
 
 **Interfaces:**
 - Consumes: `Prefs` SharedPreferences pattern (`lw_word_by_word`).
-- Produces: `enum LyricsProviderId { auto, lrcRed, appleMusic, betterLyrics, kugou, simpMusic, musixmatch, lrclib }` with `id`, `title`, `subtitle`, `isWordProvider`, `fromId()` (AUTO fallback); `Prefs.lyricsProviderId` (`lw_lyrics_provider`, default `'auto'`).
+- Produces: `enum LyricsProviderId { auto, lrcRed, appleMusic, betterLyrics, kugou, simpMusic, lrclib }` with `id`, `title`, `subtitle`, `isWordProvider`, `fromId()` (AUTO fallback); `Prefs.lyricsProviderId` (`lw_lyrics_provider`, default `'auto'`).
 
-Titles/subtitles (match native, `Lrc.Red` replaces LastWave slot): auto `Auto` / `Fastest word-sync wins, LRCLIB fallback`; lrcRed `Lrc.Red` / `Recording-matched word-sync first`; appleMusic `Apple Music` / `Syllable-synced Apple Music lyrics first`; betterLyrics `BetterLyrics` / `Word-synced lyrics first`; kugou `Kugou` / `KRC word-synced lyrics first`; simpMusic `Video-Match` / `Matched on the playing video first`; musixmatch `Catalog` / `Largest catalogue line-sync first`; lrclib `LRCLIB` / `Line-synced community lyrics first`.
+Titles/subtitles (match native, `Lrc.Red` replaces LastWave slot): auto `Auto` / `Fastest word-sync wins, LRCLIB fallback`; lrcRed `Lrc.Red` / `Recording-matched word-sync first`; appleMusic `Apple Music` / `Syllable-synced Apple Music lyrics first`; betterLyrics `BetterLyrics` / `Word-synced lyrics first`; kugou `Kugou` / `KRC word-synced lyrics first`; simpMusic `Video-Match` / `Matched on the playing video first`; lrclib `LRCLIB` / `Line-synced community lyrics first`.
 
 - [ ] **Step 1: Write the failing test** `test/lyrics_provider_pref_test.dart`: `fromId('kugou') == LyricsProviderId.kugou`, `fromId('bogus') == auto`, `fromId(null) == auto`, all non-auto ids round-trip, `isWordProvider` true for all except auto/lrclib (lrclib false; auto false).
 - [ ] **Step 2: Run it to verify it fails.** Run: `flutter test test/lyrics_provider_pref_test.dart` Expected: FAIL (file under test missing).
@@ -138,22 +136,6 @@ Titles/subtitles (match native, `Lrc.Red` replaces LastWave slot): auto `Auto` /
 - [ ] **Step 4: Run tests + analyze.** Expected: PASS, clean.
 - [ ] **Step 5: Commit.** `git commit -m "feat(lyrics): Kugou KRC word-sync provider"`
 
-### Task 6: Musixmatch provider (signed web-client flow)
-
-**Files:**
-- Modify: `lib/features/lyrics/lyrics_providers.dart`
-- Test: `test/lyrics_musixmatch_test.dart`
-
-**Interfaces:**
-- Consumes: `crypto` Hmac(sha256, `RJDefUswhwjkZDeM`).
-- Produces: `String musixmatchSign(String url)` (`url + yyyyMMdd-UTC` → HMAC-SHA256 → Base64 → `&signature={enc}&signature_protocol=sha256`); `subtitleToLrc(String subtitleBody)` (JSON `[{text,time:{total:sec}}]` → `[mm:ss.mmm]text`); `fetchMusixmatch(...)` (`token.get` cached, refresh once on 401/402 → `track.search` q_track/q_artist, score ≥80 with mandatory artist → `track.subtitle.get` requires `has_subtitles==1` → `parseLrc`) source `Catalog (Line-Sync)` after plausible gate. Base `https://apic.musixmatch.com/ws/1.1`, `app_id web-desktop-app-v1.0`.
-
-- [ ] **Step 1: Write failing tests**: sign output contains `signature_protocol=sha256` and changes with date override (test via injectable date param defaulting to now); subtitle JSON → exact `[00:00.140]` LRC lines; scorer rejects artist-mismatch ≥ threshold.
-- [ ] **Step 2: Run to verify fail.** Expected: FAIL.
-- [ ] **Step 3: Implement** (port `MusixmatchLyricsApi` incl. token cache var + single retry).
-- [ ] **Step 4: Run tests + analyze.** Expected: PASS, clean.
-- [ ] **Step 5: Commit.** `git commit -m "feat(lyrics): Musixmatch catalogue line-sync provider"`
-
 ### Task 7: SimpMusic provider (videoId-keyed)
 
 **Files:**
@@ -178,12 +160,12 @@ Titles/subtitles (match native, `Lrc.Red` replaces LastWave slot): auto `Auto` /
 
 **Interfaces:**
 - Consumes: Tasks 1–7, existing `_fetchLrclib/_fetchAppleWordByWord/isBetterCandidate/normalizeKaraokeTimings`.
-- Produces: `getLyrics` gains optional `{String preferredProviderId = 'auto', Set<String> excludeProviderIds = const {}}`: cache key `title|artist|album|duration|wordByWord|preferred|sortedExcludes`; preferred==lrclib → LRCLIB first (stashed fallback, word later still wins); preferred word-provider → 4s head-start single attempt (line result stashed + `onPartialResult`); 12s word race over non-excluded {lrcRed, apple, betterLyrics, kugou, simpMusic(videoId only)} via `Stream.fromFutures` — first `isWordSynced` + plausible wins, first plausible line result streamed as partial; explicit preferred line-fallback outranks race line; then Musixmatch (non-excluded); then LRCLIB if not attempted; empty fallback. Per-request `.timeout(10s)` → null. `wordByWord:false` short-circuits on first settled (local-download path in download_manager unchanged).
+- Produces: `getLyrics` gains optional `{String preferredProviderId = 'auto', Set<String> excludeProviderIds = const {}}`: cache key `title|artist|album|duration|wordByWord|preferred|sortedExcludes`; preferred==lrclib → LRCLIB first (stashed fallback, word later still wins); preferred word-provider → 4s head-start single attempt (line result stashed + `onPartialResult`); 12s word race over non-excluded {lrcRed, apple, betterLyrics, kugou, simpMusic(videoId only)} via `Stream.fromFutures` — first `isWordSynced` + plausible wins, first plausible line result streamed as partial; explicit preferred line-fallback outranks race line; then LRCLIB if not attempted; empty fallback. Per-request `.timeout(10s)` → null. `wordByWord:false` short-circuits on first settled (local-download path in download_manager unchanged).
 
 - [ ] **Step 1: Write failing tests** (overrides): preferred kugou word hit beats faster apple line hit; exclude={kugou} with kugou-only-word returns apple line; cache key differs across preferred ids (switching never replays stale); 12s race resolves from partial when all-word hang (fake delayed futures).
 - [ ] **Step 2: Run to verify fail.** Expected: FAIL.
 - [ ] **Step 3: Implement** race in `getLyrics` (port native `getLyrics` flow §§preferred/race/fallback, minus local-download + Bini-ISRC fan-out which have no desktop counterpart).
-- [ ] **Step 4: Run full suite.** Run: `flutter test test/lyrics_race_test.dart test/lyrics_better_test.dart test/lyrics_lrcred_test.dart test/lyrics_kugou_test.dart test/lyrics_musixmatch_test.dart test/lyrics_simp_test.dart test/lyrics_match_parse_test.dart test/lyrics_provider_pref_test.dart test/flutter_lyric_adapter_test.dart` Expected: all PASS. Run: `flutter analyze lib test` Expected: clean.
+- [ ] **Step 4: Run full suite.** Run: `flutter test test/lyrics_race_test.dart test/lyrics_better_test.dart test/lyrics_lrcred_test.dart test/lyrics_kugou_test.dart test/lyrics_simp_test.dart test/lyrics_match_parse_test.dart test/lyrics_provider_pref_test.dart test/flutter_lyric_adapter_test.dart` Expected: all PASS. Run: `flutter analyze lib test` Expected: clean.
 - [ ] **Step 5: Commit.** `git commit -m "feat(lyrics): word-first provider race with preferred head-start and exclusions"`
 
 ### Task 9: Now Playing source switcher (per-track override + retry-excluding-current)
@@ -204,16 +186,16 @@ Titles/subtitles (match native, `Lrc.Red` replaces LastWave slot): auto `Auto` /
 
 ### Task 10: Full verification, local branch only
 
-- [ ] **Step 1: Run full verification.** Run: `flutter analyze` Expected: clean. Run: `flutter test test/lyrics_provider_pref_test.dart test/lyrics_match_parse_test.dart test/lyrics_better_test.dart test/lyrics_lrcred_test.dart test/lyrics_kugou_test.dart test/lyrics_musixmatch_test.dart test/lyrics_simp_test.dart test/lyrics_race_test.dart test/lyrics_source_menu_test.dart test/flutter_lyric_adapter_test.dart test/audio_output_test.dart` Expected: all PASS (`karaoke_lyrics_test.dart` excluded — pre-existing `kAddonClientSecret` load failure on clean main).
+- [ ] **Step 1: Run full verification.** Run: `flutter analyze` Expected: clean. Run: `flutter test test/lyrics_provider_pref_test.dart test/lyrics_match_parse_test.dart test/lyrics_better_test.dart test/lyrics_lrcred_test.dart test/lyrics_kugou_test.dart test/lyrics_simp_test.dart test/lyrics_race_test.dart test/lyrics_source_menu_test.dart test/flutter_lyric_adapter_test.dart test/audio_output_test.dart` Expected: all PASS (`karaoke_lyrics_test.dart` excluded — pre-existing `kAddonClientSecret` load failure on clean main).
 - [ ] **Step 2: Confirm no push.** Run: `git log --oneline origin/main..HEAD` (10 commits + branch point) and `git status --porcelain` (clean). No `git push`, no `gh pr` commands.
 - [ ] **Step 3: Final local commit if needed** (nothing should remain).
 
 ## File map
 
-- NEW `lib/features/lyrics/lyrics_providers.dart` — enum + 5 fetchers + Better/LrcRed/Kugou/Musixmatch/Simp helpers.
+- NEW `lib/features/lyrics/lyrics_providers.dart` — enum + fetchers + Better/LrcRed/Kugou/Simp helpers.
 - EDIT `lib/features/lyrics/lyrics_repository.dart` — Task 2 helpers, Task 8 race (LRCLIB/Apple privates untouched).
 - EDIT `lib/core/storage/prefs.dart` — `lyricsProviderId`.
 - EDIT `lib/ui/settings/settings_page.dart` — `_Lyrics` ComboBox.
 - EDIT `lib/ui/lyrics/lyrics_panel.dart` — override/exclude providers + plumbing.
 - EDIT `lib/features/lyrics/karaoke_lyrics_view.dart` — toolbar source menu only.
-- NEW tests `test/lyrics_{provider_pref,match_parse,better,lrcred,kugou,musixmatch,simp,race,source_menu}_test.dart` + `test/fixtures/kugou_sample_krc.b64`.
+- NEW tests `test/lyrics_{provider_pref,match_parse,better,lrcred,kugou,simp,race,source_menu}_test.dart` + `test/fixtures/kugou_sample_krc.b64`.
