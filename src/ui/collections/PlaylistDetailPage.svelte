@@ -51,7 +51,8 @@
 
   const renameId = $props.id();
 
-  let playlist = $derived(libraryStore.playlists.find((p) => p.id === playlistId) ?? libraryStore.playlists[0]);
+  // No fallback: an unknown id used to show the first library playlist instead.
+  let playlist = $derived(libraryStore.playlists.find((p) => p.id === playlistId));
   let canEdit = $derived(
     Boolean(playlist && playlist.source === 'local' && playlist.id !== 'pl-liked' && playlist.id !== 'pl-local'),
   );
@@ -289,6 +290,8 @@
     {:else}
       <States icon="queue" title="Playlist is empty" description="Right-click any track to add it to this playlist." />
     {/if}
+  {:else}
+    <States icon="playlists" title="Playlist not found" description="It may have been deleted. Open Playlists to pick another one." />
   {/if}
 </div>
 
