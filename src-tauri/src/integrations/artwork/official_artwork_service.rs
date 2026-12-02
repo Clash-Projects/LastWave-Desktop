@@ -57,9 +57,8 @@ const OFFICIAL_CDNS: &[&str] = &[
     "resources.tidal.com",
 ];
 
-const TIDAL_SEARCH_URL: &str = "https://api.tidal.com/v1/search";
-const TIDAL_EMBED_TOKEN: &str = "vNVdglQOjFJJGG2U";
-const QOBUZ_APP_ID: &str = "950096963";
+// Tidal and Qobuz cover lookups were removed (2026-12): both public client keys were revoked
+// (HTTP 401), and neither beat Apple 3000 / Spotify 2000 / Deezer 1900 px covers anyway.
 
 const YOUTUBE_CDNS: &[&str] = &["ytimg.com", "googleusercontent.com", "ggpht.com"];
 
@@ -119,9 +118,7 @@ struct ServiceState {
     fallback_order: Vec<String>,
     itunes_403_streak: u32,
     itunes_skip_until_ms: i64,
-    spotify_token: Option<(String, i64)>,
     spotify_skip_until_ms: i64,
-    qobuz_skip_until_ms: i64,
 }
 
 impl ServiceState {
@@ -147,6 +144,7 @@ impl ServiceState {
 }
 
 pub struct OfficialArtworkService {
+    spotify_auth: std::sync::OnceLock<Arc<crate::integrations::spotify::spotify_auth::SpotifyAuth>>,
     http: reqwest::Client,
     db: Mutex<Option<Arc<AppDatabase>>>,
     state: Mutex<ServiceState>,
@@ -162,7 +160,13 @@ impl OfficialArtworkService {
             state: Mutex::new(ServiceState::default()),
             semaphore: Semaphore::new(MAX_PARALLEL),
             inflight: Mutex::new(HashMap::new()),
+            spotify_auth: std::sync::OnceLock::new(),
         }
+    }
+
+    /// The signed-in Spotify session, used for Spotify cover lookups (set once at startup).
+    pub fn set_spotify_auth(&self, auth: Arc<crate::integrations::spotify::spotify_auth::SpotifyAuth>) {
+        let _ = self.spotify_auth.set(auth);
     }
 
     pub fn create_artwork_client() -> reqwest::Client {
@@ -536,6 +540,22 @@ impl OfficialArtworkService {
         Some(res)
     }
 
+    /// Last resort for songs no catalog has a cover for. Common for Indian indie releases: Apple
+    /// doesn't list them, Deezer returns no search rows in India, and Spotify's anonymous token is
+    /// gone. Takes YouTube Music's own cover of the strictly matching song (same title/artist rules
+    /// as covers) and caches it like any other cover.
+    pub async fn remember_youtube_cover(
+        &self,
+        title: &str,
+        artist: &str,
+        candidates: impl IntoIterator<Item = (String, String, String)>,
+    ) -> Option<OfficialArtworkResult> {
+        let (_, _, url) = candidates.into_iter().find(|(t, a, url)| {
+            !url.is_empty() && confirmed_track_match(title, t) && confirmed_artist_match(artist, a)
+        })?;
+        self.remember_fallback_track(title, artist, &url).await
+    }
+
     pub async fn resolve_album_artwork(
         &self,
         album: &str,
@@ -574,25 +594,45 @@ impl OfficialArtworkService {
     /// `None` when Apple couldn't be asked (offline, throttled, error) so callers never cache a
     /// failure as "no match"; `Some(results)` for a real answer, empty or not.
     async fn itunes_search_checked(&self, term: &str, entity: &str, limit: &str) -> Option<Vec<Value>> {
+        self.itunes_get(
+            "https://itunes.apple.com/search",
+            &[("term", term), ("entity", entity), ("limit", limit), ("media", "music"), ("country", "us")],
+        )
+        .await
+    }
+
+    /// Apple's song search misses some songs that are on Apple Music (KR$NA's "Boom Shaka" never
+    /// comes back for "KR$NA Boom Shaka"). Fallback: find the artist, then list their songs.
+    async fn itunes_artist_songs(&self, raw_artist: &str) -> Option<Vec<Value>> {
+        let primary = primary_artist_name(raw_artist);
+        let wanted = Self::normalize_for_search(&primary);
+        if wanted.is_empty() {
+            return None;
+        }
+        let artists = self.itunes_search_checked(&primary, "musicArtist", "5").await?;
+        let id = artists.iter().find_map(|a| {
+            let name = a.get("artistName").and_then(Value::as_str)?;
+            (Self::normalize_for_search(name) == wanted).then(|| a.get("artistId")?.as_i64())?
+        })?;
+        let id = id.to_string();
+        let rows = self
+            .itunes_get(
+                "https://itunes.apple.com/lookup",
+                &[("id", id.as_str()), ("entity", "song"), ("limit", "200"), ("country", "us")],
+            )
+            .await?;
+        Some(rows.into_iter().filter(|r| r.get("wrapperType").and_then(Value::as_str) == Some("track")).collect())
+    }
+
+    /// `None` when Apple couldn't be asked (offline, throttled, error).
+    async fn itunes_get(&self, url: &str, query: &[(&str, &str)]) -> Option<Vec<Value>> {
         {
             let st = self.state.lock().await;
             if now_ms() < st.itunes_skip_until_ms {
                 return None;
             }
         }
-        let Ok(res) = self
-            .http
-            .get("https://itunes.apple.com/search")
-            .query(&[
-                ("term", term),
-                ("entity", entity),
-                ("limit", limit),
-                ("media", "music"),
-                ("country", "us"),
-            ])
-            .send()
-            .await
-        else {
+        let Ok(res) = self.http.get(url).query(query).send().await else {
             return None;
         };
 
@@ -665,9 +705,14 @@ impl OfficialArtworkService {
             .itunes_search_checked(&format!("{clean_artist} {clean_title}"), "song", "25")
             .await?;
         let primary = Self::normalize_for_search(&primary_artist_name(artist));
-        let genre = Self::itunes_genre(&items, &clean_title, &clean_artist)
-            .or_else(|| Self::itunes_genre(&items, &clean_title, &primary))
-            .unwrap_or_default();
+        let mut genre = Self::itunes_genre(&items, &clean_title, &clean_artist)
+            .or_else(|| Self::itunes_genre(&items, &clean_title, &primary));
+        if genre.is_none() {
+            let songs = self.itunes_artist_songs(artist).await.unwrap_or_default();
+            genre = Self::itunes_genre(&songs, &clean_title, &clean_artist)
+                .or_else(|| Self::itunes_genre(&songs, &clean_title, &primary));
+        }
+        let genre = genre.unwrap_or_default();
         self.save_genre(artist, title, &genre).await;
         Some(genre)
     }
@@ -738,150 +783,14 @@ impl OfficialArtworkService {
             .collect()
     }
 
-    fn tidal_cover_url(uuid: &str, dim: u32) -> Option<String> {
-        let parts: Vec<&str> = uuid.trim().split('-').collect();
-        if parts.len() != 5 || parts.iter().any(|p| p.is_empty()) {
-            return None;
-        }
-        Some(format!(
-            "https://resources.tidal.com/images/{}/{dim}x{dim}.jpg",
-            parts.join("/")
-        ))
-    }
-
-    async fn tidal_search(&self, query: &str, types: &str) -> Option<Value> {
-        let res = self
-            .http
-            .get(TIDAL_SEARCH_URL)
-            .header("X-Tidal-Token", TIDAL_EMBED_TOKEN)
-            .query(&[
-                ("query", query),
-                ("limit", "10"),
-                ("types", types),
-                ("countryCode", "US"),
-            ])
-            .send()
-            .await
-            .ok()?;
-        if !res.status().is_success() {
-            return None;
-        }
-        res.json::<Value>().await.ok()
-    }
-
-    async fn tidal_track_hits(&self, query: &str) -> Vec<Value> {
-        let Some(root) = self.tidal_search(query, "TRACKS").await else {
-            return Vec::new();
-        };
-        let Some(items) = root
-            .get("tracks")
-            .and_then(|t| t.get("items"))
-            .and_then(Value::as_array)
-        else {
-            return Vec::new();
-        };
-        items
-            .iter()
-            .filter_map(|item| {
-                let obj = item.as_object()?;
-                let album = obj.get("album").and_then(Value::as_object);
-                let uuid = album.and_then(|a| a.get("cover")).and_then(Value::as_str)?;
-                let cover = Self::tidal_cover_url(uuid, 1280)?;
-                let artist_name = obj
-                    .get("artists")
-                    .and_then(Value::as_array)
-                    .and_then(|arr| arr.first())
-                    .and_then(|a| a.get("name"))
-                    .and_then(Value::as_str)
-                    .or_else(|| {
-                        obj.get("artist")
-                            .and_then(|a| a.get("name"))
-                            .and_then(Value::as_str)
-                    })
-                    .unwrap_or("");
-                Some(json!({
-                    "trackName": obj.get("title").and_then(Value::as_str).unwrap_or(""),
-                    "artistName": artist_name,
-                    "collectionName": album.and_then(|a| a.get("title")).and_then(Value::as_str).unwrap_or(""),
-                    "artworkUrl100": cover,
-                    "releaseDate": obj.get("streamStartDate").and_then(Value::as_str).unwrap_or(""),
-                }))
-            })
-            .collect()
-    }
-
-    async fn tidal_album_hits(&self, query: &str) -> Vec<Value> {
-        let Some(root) = self.tidal_search(query, "ALBUMS").await else {
-            return Vec::new();
-        };
-        let Some(items) = root
-            .get("albums")
-            .and_then(|t| t.get("items"))
-            .and_then(Value::as_array)
-        else {
-            return Vec::new();
-        };
-        items
-            .iter()
-            .filter_map(|item| {
-                let obj = item.as_object()?;
-                let uuid = obj.get("cover").and_then(Value::as_str)?;
-                let cover = Self::tidal_cover_url(uuid, 1280)?;
-                let artist_name = obj
-                    .get("artists")
-                    .and_then(Value::as_array)
-                    .and_then(|arr| arr.first())
-                    .and_then(|a| a.get("name"))
-                    .and_then(Value::as_str)
-                    .or_else(|| {
-                        obj.get("artist")
-                            .and_then(|a| a.get("name"))
-                            .and_then(Value::as_str)
-                    })
-                    .unwrap_or("");
-                Some(json!({
-                    "collectionName": obj.get("title").and_then(Value::as_str).unwrap_or(""),
-                    "artistName": artist_name,
-                    "artworkUrl100": cover,
-                }))
-            })
-            .collect()
-    }
-
+    /// Spotify's anonymous web-player token endpoint returns 403 since 2025; the signed-in
+    /// session's token (Spotify's current TOTP flow, cached by SpotifyAuth) is the one that works.
+    /// Signed out, Spotify simply isn't asked for covers.
     async fn spotify_access_token(&self) -> Option<String> {
-        {
-            let st = self.state.lock().await;
-            if now_ms() < st.spotify_skip_until_ms {
-                return None;
-            }
-            if let Some((ref tok, exp)) = st.spotify_token {
-                if now_ms() + 15_000 < exp {
-                    return Some(tok.clone());
-                }
-            }
-        }
-        let res = self
-            .http
-            .get("https://open.spotify.com/get_access_token?reason=transport&productType=web_player")
-            .send()
-            .await
-            .ok()?;
-        if !res.status().is_success() {
-            self.state.lock().await.spotify_skip_until_ms = now_ms() + 10 * 60 * 1000;
+        if now_ms() < self.state.lock().await.spotify_skip_until_ms {
             return None;
         }
-        let body: Value = res.json().await.ok()?;
-        let token = body
-            .get("accessToken")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())?
-            .to_string();
-        let exp = body
-            .get("accessTokenExpirationTimestampMs")
-            .and_then(Value::as_i64)
-            .unwrap_or_else(|| now_ms() + 20 * 60 * 1000);
-        self.state.lock().await.spotify_token = Some((token.clone(), exp));
-        Some(token)
+        self.spotify_auth.get()?.personal_token().await
     }
 
     async fn spotify_search(&self, query: &str, kind: &str) -> Option<Value> {
@@ -895,9 +804,7 @@ impl OfficialArtworkService {
             .await
             .ok()?;
         if res.status().as_u16() == 401 || res.status().as_u16() == 429 {
-            let mut st = self.state.lock().await;
-            st.spotify_token = None;
-            st.spotify_skip_until_ms = now_ms() + 5 * 60 * 1000;
+            self.state.lock().await.spotify_skip_until_ms = now_ms() + 5 * 60 * 1000;
             return None;
         }
         if !res.status().is_success() {
@@ -976,106 +883,6 @@ impl OfficialArtworkService {
                     .unwrap_or("");
                 Some(json!({
                     "collectionName": obj.get("name").and_then(Value::as_str).unwrap_or(""),
-                    "artistName": artist_name,
-                    "artworkUrl100": cover,
-                }))
-            })
-            .collect()
-    }
-
-    async fn qobuz_search(&self, endpoint: &str, query: &str) -> Option<Value> {
-        if now_ms() < self.state.lock().await.qobuz_skip_until_ms {
-            return None;
-        }
-        let url = format!("https://www.qobuz.com/api.json/0.2/{endpoint}");
-        let res = self
-            .http
-            .get(&url)
-            .query(&[("query", query), ("limit", "10"), ("app_id", QOBUZ_APP_ID)])
-            .send()
-            .await
-            .ok()?;
-        let code = res.status().as_u16();
-        if code == 400 || code == 401 || code == 403 || code == 429 {
-            self.state.lock().await.qobuz_skip_until_ms = now_ms() + 15 * 60 * 1000;
-            return None;
-        }
-        if !res.status().is_success() {
-            return None;
-        }
-        res.json::<Value>().await.ok()
-    }
-
-    async fn qobuz_track_hits(&self, query: &str) -> Vec<Value> {
-        let Some(root) = self.qobuz_search("track/search", query).await else {
-            return Vec::new();
-        };
-        let Some(items) = root
-            .get("tracks")
-            .and_then(|t| t.get("items"))
-            .and_then(Value::as_array)
-        else {
-            return Vec::new();
-        };
-        items
-            .iter()
-            .filter_map(|item| {
-                let obj = item.as_object()?;
-                let album = obj.get("album").and_then(Value::as_object)?;
-                let img = album.get("image").and_then(Value::as_object)?;
-                let cover = img
-                    .get("large")
-                    .or_else(|| img.get("small"))
-                    .and_then(Value::as_str)?;
-                let artist_name = obj
-                    .get("performer")
-                    .and_then(|p| p.get("name"))
-                    .and_then(Value::as_str)
-                    .or_else(|| {
-                        album
-                            .get("artist")
-                            .and_then(|a| a.get("name"))
-                            .and_then(Value::as_str)
-                    })
-                    .unwrap_or("");
-                Some(json!({
-                    "trackName": obj.get("title").and_then(Value::as_str).unwrap_or(""),
-                    "artistName": artist_name,
-                    "collectionName": album.get("title").and_then(Value::as_str).unwrap_or(""),
-                    "artworkUrl100": cover,
-                    "releaseDate": album.get("release_date_original").and_then(Value::as_str).unwrap_or(""),
-                }))
-            })
-            .collect()
-    }
-
-    async fn qobuz_album_hits(&self, query: &str) -> Vec<Value> {
-        let Some(root) = self.qobuz_search("album/search", query).await else {
-            return Vec::new();
-        };
-        let Some(items) = root
-            .get("albums")
-            .and_then(|t| t.get("items"))
-            .and_then(Value::as_array)
-        else {
-            return Vec::new();
-        };
-        items
-            .iter()
-            .filter_map(|item| {
-                let obj = item.as_object()?;
-                let img = obj.get("image").and_then(Value::as_object)?;
-                let cover = img
-                    .get("large")
-                    .or_else(|| img.get("small"))
-                    .and_then(Value::as_str)?;
-                let artist_name = obj
-                    .get("artist")
-                    .and_then(|a| a.get("name"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                Some(json!({
-                    "collectionName": obj.get("title").and_then(Value::as_str).unwrap_or(""),
                     "artistName": artist_name,
                     "artworkUrl100": cover,
                 }))
@@ -1328,15 +1135,7 @@ impl OfficialArtworkService {
         } else {
             format!("{clean_artist} {clean_album}")
         };
-        let (t_hits, s_hits, q_hits) = tokio::join!(
-            self.tidal_album_hits(&album_q),
-            self.spotify_album_hits(&album_q),
-            self.qobuz_album_hits(&album_q),
-        );
-        let mut extra_mapped: Vec<Value> = Vec::new();
-        extra_mapped.extend(t_hits);
-        extra_mapped.extend(s_hits);
-        extra_mapped.extend(q_hits);
+        let extra_mapped: Vec<Value> = self.spotify_album_hits(&album_q).await;
         if let Some(hit) = Self::match_album(&extra_mapped, clean_album, clean_artist) {
             if let Some(res) = Self::album_result_from(&hit.1, raw_album, raw_artist) {
                 return Some(res);
@@ -1413,7 +1212,7 @@ impl OfficialArtworkService {
             format!("{clean_artist} {clean_title}")
         };
 
-        let (c1, c2, c3, d1, d2, d3, t1, s1, q1) = tokio::join!(
+        let (c1, c2, c3, d1, d2, d3, s1) = tokio::join!(
             async {
                 if !clean_artist.is_empty() {
                     self.itunes_search(&format!("{clean_artist} {clean_title}"), "song", "25")
@@ -1448,9 +1247,7 @@ impl OfficialArtworkService {
                 }
             },
             self.deezer_track_hits(raw_title),
-            self.tidal_track_hits(&track_q),
             self.spotify_track_hits(&track_q),
-            self.qobuz_track_hits(&track_q),
         );
 
         // The cover lookup already asked Apple about this song: keep its genre too (no extra request).
@@ -1470,13 +1267,23 @@ impl OfficialArtworkService {
         all_items.extend(d1);
         all_items.extend(d2);
         all_items.extend(d3);
-        all_items.extend(t1);
         all_items.extend(s1);
-        all_items.extend(q1);
 
         let mut found = Self::find_best_match(&all_items, clean_title, clean_artist);
         if found.is_none() && !clean_primary.is_empty() && clean_primary != clean_artist {
             found = Self::find_best_match(&all_items, clean_title, &clean_primary);
+        }
+        // Apple's search misses some songs it has: look in the artist's own song list.
+        if found.is_none() && !raw_artist.trim().is_empty() {
+            if let Some(songs) = self.itunes_artist_songs(raw_artist).await {
+                found = Self::find_best_match(&songs, clean_title, clean_artist)
+                    .or_else(|| Self::find_best_match(&songs, clean_title, &clean_primary));
+                if self.peek_genre(raw_title, raw_artist).await.is_none() {
+                    if let Some(genre) = Self::itunes_genre(&songs, clean_title, clean_artist) {
+                        self.save_genre(raw_artist, raw_title, &genre).await;
+                    }
+                }
+            }
         }
 
         if let Some(ref m) = found {
@@ -1775,6 +1582,13 @@ mod tests {
             println!("{title} / {artist} => {got:?}");
             assert_eq!(got.as_deref(), Some(want), "{title}");
         }
+        // Missed by Apple's song search, found through the artist's song list.
+        let krsna = svc.resolve_genre("Boom Shaka", "KR$NA").await;
+        println!("Boom Shaka / KR$NA => {krsna:?}");
+        assert_eq!(krsna.as_deref(), Some("Hip-Hop"));
+        let cover = svc.resolve_official_artwork("Boom Shaka", "KR$NA", "").await;
+        println!("Boom Shaka cover => {:?}", cover.as_ref().map(|c| &c.artwork_url));
+        assert!(cover.is_some_and(|c| c.artwork_url.contains("mzstatic.com")));
         let unknown = svc.resolve_genre("zzqx nonexistent song", "nobody at all").await;
         println!("unknown => {unknown:?}");
         assert_eq!(unknown.as_deref(), Some(""), "no confident match is Other, not an error");

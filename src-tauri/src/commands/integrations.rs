@@ -991,9 +991,26 @@ pub async fn artwork_resolve_track(
             .resolve_verified_cover(&title, &artist, album.as_deref().unwrap_or(""))
             .await);
     }
-    Ok(state
+    // A cover found before (official or YouTube Music) is reused without any network request.
+    if let Some(known) = state.official_artwork.peek_display_track(&title, &artist).await {
+        return Ok(Some(known));
+    }
+    if let Some(hit) = state
         .official_artwork
         .resolve_official_artwork(&title, &artist, album.as_deref().unwrap_or(""))
+        .await
+    {
+        return Ok(Some(hit));
+    }
+    // No catalog has it (e.g. lossless tracks of Indian indie releases): use YouTube Music's cover.
+    let found = state
+        .tube
+        .search_songs(&format!("{artist} {title}"), 10)
+        .await
+        .unwrap_or_default();
+    Ok(state
+        .official_artwork
+        .remember_youtube_cover(&title, &artist, found.into_iter().map(|t| (t.title, t.artist, t.artwork_url)))
         .await)
 }
 

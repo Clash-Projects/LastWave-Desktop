@@ -232,6 +232,7 @@ impl AppState {
             http.clone(),
         ));
         let spotify_api = Arc::new(SpotifyApi::new(Arc::clone(&spotify_auth)));
+        official_artwork.set_spotify_auth(Arc::clone(&spotify_auth));
         let jam = Arc::new(JamController::new(Arc::clone(&prefs), http.clone()));
 
         let playlists = Arc::new(PlaylistRepository::new(Arc::clone(&db)));
