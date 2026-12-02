@@ -1254,11 +1254,23 @@ pub async fn stats_track_genres(
         tauri::async_runtime::spawn(async move {
             use tauri::Emitter;
             let mut since_emit = 0;
-            for (title, artist) in missing {
-                // Apple unreachable or throttling: stop here, the next visit picks up again.
-                if service.resolve_genre(&title, &artist).await.is_none() {
-                    break;
+            let mut failures = 0;
+            'songs: for (title, artist) in missing {
+                // Apple rate-limits often (cover lookups use it too): wait it out and carry on
+                // instead of giving up. Only repeated failures with no rate limit (offline) stop us.
+                while service.resolve_genre(&title, &artist).await.is_none() {
+                    let backoff = service.apple_backoff_ms().await;
+                    if backoff > 0 {
+                        tokio::time::sleep(Duration::from_millis(backoff as u64 + 3_000)).await;
+                        continue;
+                    }
+                    failures += 1;
+                    if failures >= 4 {
+                        break 'songs;
+                    }
+                    tokio::time::sleep(Duration::from_secs(30)).await;
                 }
+                failures = 0;
                 since_emit += 1;
                 if since_emit >= 5 {
                     since_emit = 0;

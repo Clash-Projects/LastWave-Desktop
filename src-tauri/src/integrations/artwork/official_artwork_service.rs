@@ -684,6 +684,11 @@ impl OfficialArtworkService {
         }
     }
 
+    /// How long Apple is still being left alone after rate-limiting us (0 when it can be asked).
+    pub async fn apple_backoff_ms(&self) -> i64 {
+        (self.state.lock().await.itunes_skip_until_ms - now_ms()).max(0)
+    }
+
     /// Cached genre only: `Some("")` = Apple has none (Other), `None` = never looked up.
     pub async fn peek_genre(&self, title: &str, artist: &str) -> Option<String> {
         let db = self.db.lock().await;
@@ -1566,6 +1571,20 @@ mod tests {
             OfficialArtworkService::artwork_artist_score("MF DOOM", "Madvillain"),
             100
         );
+    }
+
+    /// Coverage probe on real listening history (prints only): `cargo test --lib apple_genre_coverage -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore = "hits the network"]
+    async fn apple_genre_coverage() {
+        let svc = OfficialArtworkService::new(None, None);
+        for (title, artist) in [
+            ("Boom Shaka", "KR$NA"), ("BAAWE", "Raftaar"), ("DEHSHAT HO", "Raftaar"), ("Filam", "Duryodhan Rana"),
+            ("I Guess", "KR$NA"), ("BHID MAT", "Duryodhan Rana"), ("Joota Japani", "Mukesh"), ("Galat Karam", "Panther"),
+        ] {
+            println!("{title} / {artist} => {:?}", svc.resolve_genre(title, artist).await);
+            tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+        }
     }
 
     /// Live check against Apple's real API: `cargo test --lib apple_genre_live -- --ignored`.
