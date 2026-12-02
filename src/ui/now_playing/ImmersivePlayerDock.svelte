@@ -31,6 +31,9 @@
       data-lw="immersive-player-dock"
       data-idle={immersiveState.controlsIdle}
       class="immersive-dock lw-player-controls pointer-events-auto"
+      onmousedown={(e) => {
+        if ((e.target as HTMLElement | null)?.closest('button')) e.preventDefault();
+      }}
       onpointermove={pingControls}
       onpointerdown={pingControls}
       onfocusin={pingControls}

@@ -159,7 +159,7 @@
   }
 </script>
 
-<div class="flex items-center gap-1.5">
+<div class="flex items-center gap-1.5" onmousedown={(e) => { if ((e.target as HTMLElement | null)?.closest('button')) e.preventDefault(); }}>
   {#if musicVideoStore.hasVideo}
     <button
       type="button"
@@ -811,7 +811,7 @@
   }
 
   .now-playing-flyout:not(.lw-has-cascade) {
-    background: rgba(20, 20, 24, 0.72);
+    background: rgba(18, 18, 22, 0.94);
     border-color: rgba(255, 255, 255, 0.14);
     box-shadow: var(--lw-shadow-flyout);
     backdrop-filter: blur(30px) saturate(1.2);
@@ -826,7 +826,7 @@
     z-index: -1;
     border-radius: inherit;
     pointer-events: none;
-    background: rgba(20, 20, 24, 0.72);
+    background: rgba(18, 18, 22, 0.94);
     border: 1px solid rgba(255, 255, 255, 0.14);
     box-shadow: var(--lw-shadow-flyout);
     backdrop-filter: blur(30px) saturate(1.2);
@@ -844,7 +844,7 @@
 
   :global(:root[data-theme="light"]) .now-playing-flyout:not(.lw-has-cascade),
   :global(:root[data-theme="light"]) .now-playing-flyout.lw-has-cascade::before {
-    background: rgba(245, 245, 247, 0.84);
+    background: rgba(246, 246, 249, 0.95);
     border-color: rgba(0, 0, 0, 0.10);
   }
 </style>

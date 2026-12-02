@@ -1481,6 +1481,22 @@ impl Prefs {
         self.set_int("lw_video_quality", chosen);
     }
 
+    pub fn video_lyrics_scrim(&self) -> String {
+        let raw = self.get_string("lw_video_lyrics_scrim").unwrap_or_default();
+        match raw.as_str() {
+            "off" | "low" | "medium" | "high" => raw,
+            _ => "medium".to_string(),
+        }
+    }
+
+    pub fn set_video_lyrics_scrim(&self, v: &str) {
+        let chosen = match v {
+            "off" | "low" | "medium" | "high" => v,
+            _ => "medium",
+        };
+        self.set_string("lw_video_lyrics_scrim", chosen);
+    }
+
     pub fn spotify_canvas_enabled(&self) -> bool {
         self.get_bool("spotify_canvas_enabled").unwrap_or(true)
     }

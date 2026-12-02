@@ -31,10 +31,12 @@
   import { playerStore } from '$src/state/player.svelte';
   import {
     settingsStore,
+    VIDEO_LYRICS_SCRIM_OPTIONS,
     VIDEO_QUALITY_OPTIONS,
     type AccentSource,
     type AmbientStyle,
     type MiniPlayerStyle,
+    type VideoLyricsScrim,
   } from '$src/state/settings.svelte';
   import LastfmKeyGuide from '$src/ui/auth/LastfmKeyGuide.svelte';
   import Buttons from '$src/ui/components/Buttons.svelte';
@@ -848,6 +850,29 @@
               onchange={(v) => {
                 settingsStore.videoQuality = v;
                 settingsStore.saveIntPref('lw_video_quality', v);
+              }}
+            />
+          </div>
+        </div>
+
+        <div class="settings-behaviour-row">
+          <div class="min-w-0 flex-1">
+            <div class="text-[13.5px] font-semibold">Video lyrics shading</div>
+            <div class="text-[12px] text-[var(--lw-text-secondary)]">
+              Subtle dark fade behind lyrics over full-screen music videos
+            </div>
+          </div>
+          <div class="w-[200px] shrink-0">
+            <Select
+              expanded
+              disabled={!settingsStore.musicVideoEnabled}
+              label="Video lyrics shading"
+              value={settingsStore.videoLyricsScrim}
+              options={VIDEO_LYRICS_SCRIM_OPTIONS.map((o) => ({ value: o.value, label: o.label, hint: o.desc }))}
+              onchange={(v) => {
+                const next = v as VideoLyricsScrim;
+                settingsStore.videoLyricsScrim = next;
+                settingsStore.saveStringPref('lw_video_lyrics_scrim', next);
               }}
             />
           </div>

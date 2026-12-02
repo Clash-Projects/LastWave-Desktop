@@ -15,6 +15,7 @@
   import WaveSlider from '$src/ui/components/WaveSlider.svelte';
   import { contextMenu } from '$src/ui/components/contextMenuState.svelte';
   import { waveTooltip } from '$src/ui/components/tooltip';
+  import { immersiveState } from '$src/ui/now_playing/immersive.svelte';
   import WaveHaze from '$src/ui/theme/WaveHaze.svelte';
   import WaveIcon, { type WaveIconName } from '$src/ui/theme/WaveIcon.svelte';
 
@@ -195,9 +196,13 @@
   }
 </script>
 
+<!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   data-lw="player-bar"
   class="player-dock {glass ? 'glass-sheen' : ''}"
+  onmousedown={(e) => {
+    if ((e.target as HTMLElement | null)?.closest('button')) e.preventDefault();
+  }}
 >
   <WaveHaze
     level={glass ? 'l3' : 'l1'}
@@ -602,10 +607,16 @@
     <button
       type="button"
       class="dock-glyph dock-expand-btn dock-press"
-      onclick={() => router.navigate(router.path === '/now-playing' ? '/home' : '/now-playing')}
-      use:waveTooltip={'Now Playing'}
-      aria-label="Now Playing"
-      aria-pressed={router.path === '/now-playing'}
+      onclick={() => {
+        if (router.path !== '/now-playing') {
+          router.navigate('/now-playing');
+        } else {
+          void immersiveState.setImmersive(true);
+        }
+      }}
+      use:waveTooltip={router.path === '/now-playing' ? 'Fullscreen (F11)' : 'Now Playing'}
+      aria-label={router.path === '/now-playing' ? 'Fullscreen' : 'Now Playing'}
+      aria-pressed={router.path === '/now-playing' && immersiveState.isImmersive}
     >
       <WaveIcon name="expand" size={15} />
     </button>

@@ -3,6 +3,7 @@
   import { featuresStore } from '$src/state/features.svelte';
   import { musicVideoStore } from '$src/state/musicVideo.svelte';
   import { playerStore } from '$src/state/player.svelte';
+  import { settingsStore } from '$src/state/settings.svelte';
   import AmbientStage from '$src/ui/components/AmbientStage.svelte';
   import AnimatedArtworkVideo from '$src/ui/components/AnimatedArtworkVideo.svelte';
   import { waveTooltip } from '$src/ui/components/tooltip';
@@ -11,12 +12,14 @@
   import NowPlayingOverflowMenu from './NowPlayingOverflowMenu.svelte';
 
   interface Props {
+    lyricsVisible?: boolean;
     videoUrls: readonly string[];
     ambientArtworkUrl: string;
     onArtworkLoad: (url: string) => void;
+    onToggleLyrics?: () => void;
   }
 
-  let { videoUrls, ambientArtworkUrl, onArtworkLoad }: Props = $props();
+  let { lyricsVisible = true, videoUrls, ambientArtworkUrl, onArtworkLoad, onToggleLyrics }: Props = $props();
 
   let track = $derived(playerStore.currentTrack);
   let doc = $derived(track ? featuresStore.getLyrics(track.id) : null);
@@ -27,6 +30,22 @@
   let isInstrumental = $derived(Boolean(doc?.isInstrumental));
   let musicVideoUrl = $derived(musicVideoStore.activeStream?.url ?? null);
   let fullscreenVideo = $derived(musicVideoStore.isVideoVisible);
+  let hideLyricsPane = $derived(!lyricsVisible || lyricsMissing);
+
+  let videoScrimGradient = $derived.by(() => {
+    if (!fullscreenVideo || hideLyricsPane) return null;
+    switch (settingsStore.videoLyricsScrim) {
+      case 'off':
+        return null;
+      case 'low':
+        return 'linear-gradient(to right, rgba(0,0,0,0) 0%, rgba(0,0,0,0.02) 42%, rgba(0,0,0,0.14) 64%, rgba(0,0,0,0.28) 84%, rgba(0,0,0,0.34) 100%)';
+      case 'high':
+        return 'linear-gradient(to right, rgba(0,0,0,0) 0%, rgba(0,0,0,0.08) 32%, rgba(0,0,0,0.34) 54%, rgba(0,0,0,0.62) 76%, rgba(0,0,0,0.76) 100%)';
+      case 'medium':
+      default:
+        return 'linear-gradient(to right, rgba(0,0,0,0) 0%, rgba(0,0,0,0.04) 36%, rgba(0,0,0,0.22) 56%, rgba(0,0,0,0.44) 78%, rgba(0,0,0,0.56) 100%)';
+    }
+  });
 </script>
 
 {#if track}
@@ -38,10 +57,15 @@
          Sizes are rounded to whole device pixels: a half-pixel edge made the cover stretch and the
          lyrics shake 1-2px whenever a new frame was drawn (lyrics, cursor movement). -->
     <div
-      class="pointer-events-none absolute top-0 bottom-0 left-0 overflow-hidden transition-all duration-[420ms] ease-[cubic-bezier(0.4,0,0.2,1)]"
+      class="pointer-events-none absolute overflow-hidden transition-all duration-[420ms] ease-[cubic-bezier(0.4,0,0.2,1)]"
       style={fullscreenVideo
-        ? 'right: 0; width: 100%;'
-        : `
+        ? 'top: 0; right: 0; bottom: 0; left: 0; width: 100%;'
+        : hideLyricsPane
+          ? 'top: 50%; left: 50%; width: min(68vh, 68vw); aspect-ratio: 1 / 1; transform: translate(-50%, -50%); border-radius: 14px; box-shadow: var(--lw-shadow-artwork);'
+          : `
+        top: 0;
+        bottom: 0;
+        left: 0;
         width: round(nearest, clamp(240px, max(44%, 96vh), 52%), var(--lw-px-step, 1px));
         -webkit-mask-image: linear-gradient(
           to right,
@@ -84,36 +108,32 @@
           class="h-full w-full"
         />
       {/key}
-      {#if fullscreenVideo}
+      {#if videoScrimGradient}
         <div
           class="pointer-events-none absolute inset-0"
-          style={lyricsMissing
-            ? 'background: radial-gradient(circle at center, rgba(0,0,0,0.06) 0%, rgba(0,0,0,0.28) 100%);'
-            : 'background: linear-gradient(to right, rgba(0,0,0,0) 0%, rgba(0,0,0,0.04) 36%, rgba(0,0,0,0.22) 56%, rgba(0,0,0,0.44) 78%, rgba(0,0,0,0.56) 100%);'}
+          style:background={videoScrimGradient}
         ></div>
       {/if}
     </div>
 
     <!-- 2. Lyrics Overlay (right pane over fullscreen video, or right column beside cover art) -->
-    {#if !(fullscreenVideo && lyricsMissing)}
+    {#if !hideLyricsPane}
       <div
         class="absolute top-0 right-0 bottom-0 z-10 flex flex-col pt-[56px] pr-[36px] pb-[24px] pl-[20px]"
         style="left: round(nearest, min(44%, clamp(240px, max(44%, 96vh), 52%) * 0.90), var(--lw-px-step, 1px));"
       >
-        {#if lyricsMissing}
-          <div
-            class="lw-player-controls flex h-full items-center justify-center"
-            data-idle={immersiveState.controlsIdle}
-          >
-            <span class="text-[16px] font-medium tracking-[-0.1px] text-[var(--lw-text-secondary)]">
-              {isInstrumental ? 'Instrumental' : 'Lyrics not found'}
-            </span>
-          </div>
-        {:else}
-          <div class="h-full min-h-0 flex-1 overflow-hidden">
-            <KaraokeLyricsView fontSize={34} showHeaderControls={false} overVideo={fullscreenVideo} />
-          </div>
-        {/if}
+        <div class="h-full min-h-0 flex-1 overflow-hidden">
+          <KaraokeLyricsView fontSize={34} showHeaderControls={false} overVideo={fullscreenVideo} />
+        </div>
+      </div>
+    {:else if !fullscreenVideo && lyricsVisible && lyricsMissing}
+      <div
+        class="lw-player-controls pointer-events-none absolute inset-x-0 bottom-24 z-10 flex justify-center"
+        data-idle={immersiveState.controlsIdle}
+      >
+        <span class="text-[14px] font-medium tracking-[-0.1px] text-[var(--lw-text-secondary)]">
+          {isInstrumental ? 'Instrumental' : 'Lyrics not found'}
+        </span>
       </div>
     {/if}
 
@@ -143,7 +163,7 @@
       class="lw-player-controls absolute top-[18px] right-[20px] z-30"
       data-idle={immersiveState.controlsIdle}
     >
-      <NowPlayingOverflowMenu showAmbientToggle={false} />
+      <NowPlayingOverflowMenu showAmbientToggle={false} {lyricsVisible} {onToggleLyrics} />
     </div>
   </div>
 {/if}

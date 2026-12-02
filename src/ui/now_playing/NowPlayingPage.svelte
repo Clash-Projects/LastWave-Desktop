@@ -118,17 +118,10 @@
 
   onMount(() => {
     immersiveState.ping();
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'F11') {
-        e.preventDefault();
-        immersiveState.toggleImmersive();
-      } else if (e.key === 'Escape') {
-        close();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
     return () => {
-      window.removeEventListener('keydown', onKeyDown);
+      if (immersiveState.isImmersive) {
+        void immersiveState.setImmersive(false);
+      }
       immersiveState.reset();
       musicVideoStore.clearPlaybackVisual();
     };
@@ -155,7 +148,13 @@
       </button>
     </div>
   {:else if settingsStore.nowPlayingStyle === 'fullBleed'}
-    <NowPlayingFullBleedView videoUrls={fullBleedVideoUrls} {ambientArtworkUrl} onArtworkLoad={rememberCover} />
+    <NowPlayingFullBleedView
+      {lyricsVisible}
+      videoUrls={fullBleedVideoUrls}
+      {ambientArtworkUrl}
+      onArtworkLoad={rememberCover}
+      onToggleLyrics={toggleLyrics}
+    />
   {:else if settingsStore.nowPlayingStyle === 'minimal'}
     <NowPlayingMinimalView
       {lyricsVisible}

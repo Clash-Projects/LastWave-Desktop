@@ -2,12 +2,17 @@ import { router } from '$src/app/router.svelte';
 import { windowState } from '$src/app/window.svelte';
 import { setUiScale, stepUiScale } from '$src/features/settings/uiScale.svelte';
 import { playerStore } from '$src/state/player.svelte';
+import { immersiveState } from '$src/ui/now_playing/immersive.svelte';
 import { resolveHotkeyCommand } from './hotkeyActions';
 
 export function attachWaveHotkeys(): () => void {
   const handleEscape = (): boolean => {
     if (windowState.activeRightPanel !== 'none') {
       windowState.closeRightPanel();
+      return true;
+    }
+    if (immersiveState.isImmersive) {
+      void immersiveState.setImmersive(false);
       return true;
     }
     if (windowState.isFullscreen) {
@@ -80,8 +85,12 @@ export function attachWaveHotkeys(): () => void {
         break;
       case 'toggleFullscreen':
         e.preventDefault();
-        if (router.path !== '/now-playing') router.navigate('/now-playing');
-        void windowState.toggleFullscreen();
+        if (router.path !== '/now-playing') {
+          router.navigate('/now-playing');
+          void immersiveState.setImmersive(true);
+        } else {
+          void immersiveState.toggleImmersive();
+        }
         break;
       case 'escape':
         if (handleEscape()) e.preventDefault();

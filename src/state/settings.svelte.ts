@@ -15,8 +15,16 @@ export type ThemeMode = (typeof THEME_MODES)[number]['value'];
 export type AccentSource = 'custom' | 'lastwave' | 'system' | 'artwork';
 export type HazeMaterial = 'automatic' | 'haze' | 'solid';
 export type HazeIntensity = 'low' | 'medium' | 'high';
+export type VideoLyricsScrim = 'off' | 'low' | 'medium' | 'high';
 export type AmbientStyle = 'apple' | 'soft' | 'aurora' | 'wash' | 'mesh' | 'off';
 export type MiniPlayerStyle = 'classic' | 'compact' | 'card' | 'ambient' | 'lyrics';
+
+export const VIDEO_LYRICS_SCRIM_OPTIONS = [
+  { value: 'off', label: 'Off', desc: 'Keep the video bright with no extra dark fade' },
+  { value: 'low', label: 'Low', desc: 'Minimal edge darkening behind lyrics' },
+  { value: 'medium', label: 'Medium', desc: 'Balanced readability (default)' },
+  { value: 'high', label: 'High', desc: 'Stronger contrast for bright videos' },
+] as const;
 
 export const VIDEO_QUALITY_OPTIONS = [
   { value: 0, label: 'Auto (Highest)', desc: 'Always pick the highest resolution available' },
@@ -77,6 +85,7 @@ class SettingsStore {
   canvasEnabled = $state(true);
   musicVideoEnabled = $state(true);
   videoQuality = $state(1080);
+  videoLyricsScrim = $state<VideoLyricsScrim>('medium');
   crossfadeEnabled = $state(false);
   crossfadeSeconds = $state(6);
   autoMixEnabled = $state(false);
@@ -286,6 +295,12 @@ class SettingsStore {
         const vq = all.videoQuality;
         if ([0, 2160, 1440, 1080, 720, 480, 360].includes(vq)) {
           this.videoQuality = vq;
+        }
+      }
+      if (typeof all.videoLyricsScrim === 'string') {
+        const vls = all.videoLyricsScrim as VideoLyricsScrim;
+        if (vls === 'off' || vls === 'low' || vls === 'medium' || vls === 'high') {
+          this.videoLyricsScrim = vls;
         }
       }
       if (typeof all.crossfadeEnabled === 'boolean') this.crossfadeEnabled = all.crossfadeEnabled;
