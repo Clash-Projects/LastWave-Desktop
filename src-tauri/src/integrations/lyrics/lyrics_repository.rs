@@ -882,6 +882,30 @@ impl LyricsRepository {
             }
         }
 
+        let mut ytm_plain_fallback: Option<LyricsResult> = None;
+        if video_id.map(|v| !v.is_empty()).unwrap_or(false) {
+            if let Some(ytm) = normalize_res(
+                self.attempt_provider(
+                    "youtube_music",
+                    title,
+                    artist,
+                    album,
+                    duration_seconds,
+                    video_id,
+                    exclude_provider_ids,
+                )
+                .await,
+            ) {
+                if ytm.is_synced && plausible(&ytm) {
+                    self.store(&key, &ytm, title).await;
+                    return lyrics_for_display_mode(&ytm, word_by_word);
+                }
+                if plausible(&ytm) {
+                    ytm_plain_fallback = Some(ytm);
+                }
+            }
+        }
+
         for extra_id in ["megalobiz"] {
             if let Some(res) = normalize_res(
                 self.attempt_provider(
@@ -947,24 +971,9 @@ impl LyricsRepository {
             return lyrics_for_display_mode(&settled, word_by_word);
         }
 
-        if video_id.map(|v| !v.is_empty()).unwrap_or(false) {
-            if let Some(ytm) = normalize_res(
-                self.attempt_provider(
-                    "youtube_music",
-                    title,
-                    artist,
-                    album,
-                    duration_seconds,
-                    video_id,
-                    exclude_provider_ids,
-                )
-                .await,
-            ) {
-                if plausible(&ytm) {
-                    self.store(&key, &ytm, title).await;
-                    return lyrics_for_display_mode(&ytm, word_by_word);
-                }
-            }
+        if let Some(ytm_plain) = ytm_plain_fallback {
+            self.store(&key, &ytm_plain, title).await;
+            return lyrics_for_display_mode(&ytm_plain, word_by_word);
         }
 
         if let Some(gn) = normalize_res(
@@ -1092,7 +1101,39 @@ impl LyricsRepository {
             "youtube_music" => {
                 let vid = video_id.filter(|v| !v.is_empty())?;
                 let tube = self.tube.as_ref()?;
-                let text = tube.fetch_lyrics_tab_text(vid).await?;
+                let content = tube.fetch_lyrics_tab_content(vid).await?;
+                if !content.timed_entries.is_empty() {
+                    let lines: Vec<LyricLine> = content
+                        .timed_entries
+                        .into_iter()
+                        .map(|entry| LyricLine {
+                            time_ms: entry.start_ms,
+                            duration_ms: entry.duration_ms,
+                            text: entry.line,
+                            syllables: Vec::new(),
+                            transliteration: String::new(),
+                            agent: None,
+                        })
+                        .collect();
+                    if lyrics_plausible_duration(&lines, duration_seconds) {
+                        let plain = content.untimed_text.unwrap_or_else(|| {
+                            lines
+                                .iter()
+                                .map(|l| l.text.as_str())
+                                .collect::<Vec<_>>()
+                                .join("\n")
+                        });
+                        return Some(LyricsResult {
+                            lines,
+                            is_synced: true,
+                            is_word_synced: false,
+                            plain_lyrics: plain,
+                            is_instrumental: false,
+                            source: "YouTube Music (Line-Sync)".to_string(),
+                        });
+                    }
+                }
+                let text = content.untimed_text?;
                 let trimmed = text.trim();
                 if trimmed.is_empty() {
                     return None;
@@ -1116,7 +1157,7 @@ impl LyricsRepository {
                     is_word_synced: false,
                     plain_lyrics: trimmed.to_string(),
                     is_instrumental: false,
-                    source: "YouTube Music".to_string(),
+                    source: "YouTube Music (Plain)".to_string(),
                 })
             }
             "megalobiz" => {

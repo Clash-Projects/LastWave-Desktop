@@ -161,7 +161,7 @@ impl LyricsProviderId {
             Self::LyricsPlus => "Syllable-synced on community mirrors first",
             Self::Unison => "Community-submitted synced lyrics first",
             Self::YoutubeCaptions => "Timed captions from the playing video first",
-            Self::YoutubeMusic => "Plain lyrics from the video's Lyrics tab first",
+            Self::YoutubeMusic => "Time-synced & plain lyrics from the video's Lyrics tab first",
             Self::Megalobiz => "Community line-synced LRC first",
             Self::Genius => "Plain-text web catalogue, tried last",
         }

@@ -530,6 +530,19 @@ pub struct TranscriptCue {
     pub text: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct YouTubeTimedLyricEntry {
+    pub start_ms: i64,
+    pub duration_ms: i64,
+    pub line: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct YouTubeMusicTabLyrics {
+    pub timed_entries: Vec<YouTubeTimedLyricEntry>,
+    pub untimed_text: Option<String>,
+}
+
 // Player Client Table (14 clients)
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -4572,6 +4585,12 @@ impl InnerTubeMusicApi {
     // Lyrics & Transcripts
 
     pub async fn fetch_lyrics_tab_text(&self, video_id: &str) -> Option<String> {
+        self.fetch_lyrics_tab_content(video_id)
+            .await
+            .and_then(|tab| tab.untimed_text)
+    }
+
+    pub async fn fetch_lyrics_tab_content(&self, video_id: &str) -> Option<YouTubeMusicTabLyrics> {
         let id = video_id.trim();
         if id.is_empty() {
             return None;
@@ -4632,14 +4651,81 @@ impl InnerTubeMusicApi {
         if browse_id.is_empty() {
             return None;
         }
-        let params = ep.get("params").and_then(Value::as_str);
+        let params = ep.get("params").and_then(Value::as_str).filter(|s| !s.is_empty());
+
+        // YouTube Music returns `timedLyricsData` only to mobile app clients, and
+        // leaving `authenticated` false keeps account headers from breaking browse.
+        if let Some(mobile) = PLAYER_CLIENTS
+            .iter()
+            .find(|client| client.kind == YtClientKind::AndroidMusic)
+        {
+            let mobile_url = format!(
+                "{MUSIC_API}/browse?key={}&prettyPrint=false",
+                mobile.api_key
+            );
+            let mut mobile_body = json!({
+                "context": self.build_context(
+                    mobile.name,
+                    mobile.version,
+                    visitor.as_deref(),
+                    mobile.os_name,
+                    mobile.os_version,
+                    mobile.device_make,
+                    mobile.device_model,
+                    mobile.android_sdk_version,
+                    None,
+                ),
+                "browseId": browse_id,
+            });
+            if let Some(p) = params {
+                if let Some(obj) = mobile_body.as_object_mut() {
+                    obj.insert("params".to_string(), json!(p));
+                }
+            }
+            if let Ok(mobile_page) = self
+                .post_json(
+                    &mobile_url,
+                    &mobile_body,
+                    mobile.name,
+                    mobile.version,
+                    mobile.user_agent,
+                    false,
+                    Some(MUSIC_ORIGIN),
+                    Some(&format!("{MUSIC_ORIGIN}/")),
+                    visitor.as_deref(),
+                    2,
+                    None,
+                    None,
+                )
+                .await
+            {
+                let timed = parse_timed_lyrics_payload(&mobile_page);
+                if !timed.is_empty() {
+                    let joined = timed
+                        .iter()
+                        .map(|entry| entry.line.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    return Some(YouTubeMusicTabLyrics {
+                        timed_entries: timed,
+                        untimed_text: Some(joined),
+                    });
+                }
+                if let Some(plain) = parse_description_shelf_lyrics(&mobile_page) {
+                    return Some(YouTubeMusicTabLyrics {
+                        timed_entries: Vec::new(),
+                        untimed_text: Some(plain),
+                    });
+                }
+            }
+        }
 
         let browse_url = format!("{MUSIC_API}/browse?key={api_key}&prettyPrint=false");
         let mut browse_body = json!({
             "context": self.web_context(&client_ver, visitor.as_deref()),
             "browseId": browse_id,
         });
-        if let Some(p) = params.filter(|s| !s.is_empty()) {
+        if let Some(p) = params {
             if let Some(obj) = browse_body.as_object_mut() {
                 obj.insert("params".to_string(), json!(p));
             }
@@ -4662,16 +4748,10 @@ impl InnerTubeMusicApi {
             .await
             .ok()?;
 
-        let mut shelves = Vec::new();
-        collect_objects(&page, "musicDescriptionShelfRenderer", &mut shelves);
-        for shelf in shelves {
-            let desc_obj = shelf.get("description");
-            let desc = desc_obj.and_then(|d| d.get("runs").and_then(runs_text).or_else(|| runs_text(d)));
-            if let Some(text) = desc.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) {
-                return Some(text);
-            }
-        }
-        None
+        parse_description_shelf_lyrics(&page).map(|plain| YouTubeMusicTabLyrics {
+            timed_entries: Vec::new(),
+            untimed_text: Some(plain),
+        })
     }
 
     pub async fn fetch_transcript_cues(&self, video_id: &str) -> Option<Vec<TranscriptCue>> {
@@ -8401,6 +8481,87 @@ fn collect_objects(element: &Value, key: &str, out: &mut Vec<Map<String, Value>>
     }
 }
 
+fn collect_arrays<'a>(element: &'a Value, key: &str, out: &mut Vec<&'a [Value]>) {
+    match element {
+        Value::Object(map) => {
+            for (name, child) in map {
+                if name == key {
+                    if let Some(arr) = child.as_array() {
+                        out.push(arr.as_slice());
+                    }
+                }
+                collect_arrays(child, key, out);
+            }
+        }
+        Value::Array(arr) => {
+            for child in arr {
+                collect_arrays(child, key, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn json_i64(val: Option<&Value>) -> Option<i64> {
+    let v = val?;
+    v.as_i64()
+        .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+}
+
+fn parse_timed_lyrics_payload(page: &Value) -> Vec<YouTubeTimedLyricEntry> {
+    let mut buckets = Vec::new();
+    collect_arrays(page, "timedLyricsData", &mut buckets);
+    if buckets.is_empty() {
+        return Vec::new();
+    }
+    let mut entries: Vec<YouTubeTimedLyricEntry> = buckets
+        .into_iter()
+        .flatten()
+        .filter_map(|node| {
+            let obj = node.as_object()?;
+            let cue = obj.get("cueRange").and_then(Value::as_object)?;
+            let start_ms = json_i64(cue.get("startTimeMilliseconds")).filter(|&ms| ms >= 0)?;
+            let end_ms = json_i64(cue.get("endTimeMilliseconds"));
+            let line = obj
+                .get("lyricLine")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or_default();
+            if line.is_empty() {
+                return None;
+            }
+            let duration_ms = match end_ms {
+                Some(end) if end > start_ms => end - start_ms,
+                _ => 0,
+            };
+            Some(YouTubeTimedLyricEntry {
+                start_ms,
+                duration_ms,
+                line: line.to_string(),
+            })
+        })
+        .collect();
+    entries.sort_by_key(|entry| entry.start_ms);
+    entries
+}
+
+fn parse_description_shelf_lyrics(page: &Value) -> Option<String> {
+    let mut shelves = Vec::new();
+    collect_objects(page, "musicDescriptionShelfRenderer", &mut shelves);
+    for shelf in shelves {
+        let desc_obj = shelf.get("description");
+        let desc = desc_obj.and_then(|d| {
+            d.get("runs")
+                .and_then(runs_text)
+                .or_else(|| runs_text(d))
+        });
+        if let Some(text) = desc.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) {
+            return Some(text);
+        }
+    }
+    None
+}
+
 fn find_string(element: &Value, key: &str) -> Option<String> {
     match element {
         Value::Object(map) => {
@@ -9360,6 +9521,95 @@ mod tests {
                 "https://lh3.googleusercontent.com/xyz=w544-h544-p-k-no-nu"
             ),
             "https://lh3.googleusercontent.com/xyz=w544-h544-p-k-no-nu"
+        );
+    }
+
+    #[test]
+    fn parse_timed_lyrics_payload_sorts_and_computes_duration() {
+        let payload = json!({
+            "contents": {
+                "sectionListRenderer": {
+                    "contents": [{
+                        "elementRenderer": {
+                            "newElement": {
+                                "type": {
+                                    "componentType": {
+                                        "model": {
+                                            "timedLyricsModel": {
+                                                "lyricsData": {
+                                                    "timedLyricsData": [
+                                                        {
+                                                            "lyricLine": "  Second phrase  ",
+                                                            "cueRange": {
+                                                                "startTimeMilliseconds": "5200",
+                                                                "endTimeMilliseconds": "8100"
+                                                            }
+                                                        },
+                                                        {
+                                                            "lyricLine": "",
+                                                            "cueRange": {
+                                                                "startTimeMilliseconds": "4500",
+                                                                "endTimeMilliseconds": "5000"
+                                                            }
+                                                        },
+                                                        {
+                                                            "lyricLine": "First phrase",
+                                                            "cueRange": {
+                                                                "startTimeMilliseconds": 1000,
+                                                                "endTimeMilliseconds": 4000
+                                                            }
+                                                        },
+                                                        {
+                                                            "lyricLine": "Ignored negative",
+                                                            "cueRange": {
+                                                                "startTimeMilliseconds": "-100",
+                                                                "endTimeMilliseconds": "500"
+                                                            }
+                                                        }
+                                                    ]
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }]
+                }
+            }
+        });
+        let entries = parse_timed_lyrics_payload(&payload);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].line, "First phrase");
+        assert_eq!(entries[0].start_ms, 1000);
+        assert_eq!(entries[0].duration_ms, 3000);
+        assert_eq!(entries[1].line, "Second phrase");
+        assert_eq!(entries[1].start_ms, 5200);
+        assert_eq!(entries[1].duration_ms, 2900);
+    }
+
+    #[test]
+    fn parse_description_shelf_lyrics_reads_plain_fallback() {
+        let payload = json!({
+            "contents": {
+                "sectionListRenderer": {
+                    "contents": [{
+                        "musicDescriptionShelfRenderer": {
+                            "description": {
+                                "runs": [
+                                    { "text": "Line A\n" },
+                                    { "text": "Line B" }
+                                ]
+                            }
+                        }
+                    }]
+                }
+            }
+        });
+        assert!(parse_timed_lyrics_payload(&payload).is_empty());
+        assert_eq!(
+            parse_description_shelf_lyrics(&payload).as_deref(),
+            Some("Line A\nLine B")
         );
     }
 }

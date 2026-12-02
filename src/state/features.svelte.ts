@@ -27,7 +27,7 @@ export const LYRICS_PROVIDERS: ReadonlyArray<{ id: string; label: string; subtit
   { id: 'lyrics_plus', label: 'LyricsPlus', subtitle: 'Syllable-synced on community mirrors first' },
   { id: 'unison', label: 'Unison', subtitle: 'Community-submitted synced lyrics first' },
   { id: 'youtube_captions', label: 'YouTube Captions', subtitle: 'Timed captions from the playing video first' },
-  { id: 'youtube_music', label: 'YouTube Music', subtitle: "Plain lyrics from the video's Lyrics tab first" },
+  { id: 'youtube_music', label: 'YouTube Music', subtitle: "Time-synced & plain lyrics from the video's Lyrics tab first" },
   { id: 'megalobiz', label: 'Megalobiz', subtitle: 'Community line-synced LRC first' },
   { id: 'genius', label: 'Genius', subtitle: 'Plain-text web catalogue, tried last' },
 ];
