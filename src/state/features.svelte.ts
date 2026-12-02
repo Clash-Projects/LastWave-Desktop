@@ -174,12 +174,32 @@ interface BackendDacDevice {
   formats?: Array<{ sampleRate?: number; bitDepth?: number }>;
 }
 
+export interface BackendOutputPathStatus {
+  deviceName?: string;
+  deviceId?: string;
+  mode?: 'exclusive' | 'shared';
+  exclusiveRequested?: boolean;
+  exclusiveActive?: boolean;
+  source?: { sampleRate?: number; bitDepth?: number; channels?: number } | null;
+  output?: { sampleRate?: number; bitDepth?: number; channels?: number } | null;
+  resampling?: boolean;
+  dspActive?: boolean;
+  peqActive?: boolean;
+  softwareVolume?: boolean;
+  hardwareVolume?: boolean;
+  crossfade?: boolean;
+  speed?: number;
+  reason?: string;
+  error?: string | null;
+}
+
 interface BackendAudioOutputState {
   platform?: 'windows' | 'macos' | 'linux';
   devices?: BackendDacDevice[];
   selectedId?: string;
   exclusiveRequested?: boolean;
   bitPerfectRequested?: boolean;
+  path?: BackendOutputPathStatus;
 }
 
 interface BackendLyricsResult {
@@ -240,6 +260,7 @@ class FeaturesStore {
 
   devices = $state<AudioDevice[]>([]);
   selectedDeviceId = $state('');
+  outputPath = $state<BackendOutputPathStatus | null>(null);
 
   lyricsByTrack = $state<Record<string, LyricsDocument>>({});
   lyricsErrorByTrack = $state<Record<string, string>>({});
@@ -282,13 +303,37 @@ class FeaturesStore {
   private lyricsReqOrder = new Set<string>();
   private unlistenPartial: (() => void) | null = null;
   private unlistenPartialPending = false;
+  private audioPathHooked = false;
+  private audioPathTimer: ReturnType<typeof setTimeout> | null = null;
 
   selectedDevice = $derived<AudioDevice | undefined>(
-    this.devices.find((d) => d.id === this.selectedDeviceId) ?? this.devices[0]
+    this.devices.find((d) => d.id === this.selectedDeviceId) ??
+      this.devices.find((d) => d.isDefault) ??
+      this.devices[0]
   );
+
+  private scheduleAudioPathSync(delayMs = 80) {
+    if (!isTauriRuntime()) return;
+    if (this.audioPathTimer) clearTimeout(this.audioPathTimer);
+    this.audioPathTimer = setTimeout(() => {
+      this.audioPathTimer = null;
+      void this.syncAudioOutputState();
+    }, delayMs);
+  }
 
   async connectBackend() {
     if (!isTauriRuntime()) return;
+    if (!this.audioPathHooked) {
+      this.audioPathHooked = true;
+      if (typeof window !== 'undefined') {
+        window.addEventListener('lw:audio-path-refresh', () => {
+          this.scheduleAudioPathSync(60);
+        });
+      }
+      playerStore.on('trackChange', () => {
+        this.scheduleAudioPathSync(250);
+      });
+    }
     if (!this.unlistenPartial && !this.unlistenPartialPending) {
       this.unlistenPartialPending = true;
       void ipcListen<BackendLyricsPartialEvent>('lyrics-partial', (ev) => {
@@ -353,14 +398,8 @@ class FeaturesStore {
     }
   }
 
-  async refreshAudioOutput() {
-    if (!isTauriRuntime()) return;
-    // A fresh device scan, so plugged-in earphones / speakers show up.
-    const state =
-      (await ipcInvoke<BackendAudioOutputState>('audio_output_refresh_devices')) ??
-      (await ipcInvoke<BackendAudioOutputState>('audio_output_state'));
+  private applyAudioOutputState(state: BackendAudioOutputState | null | undefined) {
     if (!state) return;
-
     if (state.platform === 'windows' || state.platform === 'macos' || state.platform === 'linux') {
       settingsStore.platform = state.platform;
     }
@@ -371,13 +410,22 @@ class FeaturesStore {
       settingsStore.bitPerfectEnabled = state.bitPerfectRequested;
     }
     if (Array.isArray(state.devices)) {
-      const driver =
+      const fallbackDriver =
         state.platform === 'macos'
           ? 'CoreAudio'
           : state.platform === 'linux'
             ? 'PipeWire'
             : 'WASAPI';
       this.devices = state.devices.map((d) => {
+        const driver = d.id.startsWith('alsa/')
+          ? 'ALSA'
+          : d.id.startsWith('pipewire/')
+            ? 'PipeWire'
+            : d.id.startsWith('pulse/')
+              ? 'PulseAudio'
+              : d.id.startsWith('coreaudio')
+                ? 'CoreAudio'
+                : fallbackDriver;
         const maxSampleRateHz = (d.formats ?? []).reduce(
           (max, f) => Math.max(max, Number(f.sampleRate) || 0),
           48000
@@ -397,14 +445,42 @@ class FeaturesStore {
         };
       });
     }
-    if (typeof state.selectedId === 'string' && state.selectedId) {
+    if (typeof state.selectedId === 'string') {
       this.selectedDeviceId = state.selectedId;
     }
+    if (state.path) {
+      this.outputPath = state.path;
+    }
+  }
+
+  async refreshAudioOutput() {
+    if (!isTauriRuntime()) return;
+    // A fresh device scan, so plugged-in earphones / speakers show up.
+    const state =
+      (await ipcInvoke<BackendAudioOutputState>('audio_output_refresh_devices')) ??
+      (await ipcInvoke<BackendAudioOutputState>('audio_output_state'));
+    this.applyAudioOutputState(state);
+  }
+
+  async syncAudioOutputState() {
+    if (!isTauriRuntime()) return;
+    const state = await ipcInvoke<BackendAudioOutputState>('audio_output_state');
+    this.applyAudioOutputState(state);
   }
 
   selectDevice(deviceId: string) {
     this.selectedDeviceId = deviceId;
-    void ipcInvoke('audio_output_select_device', { id: deviceId });
+    void ipcInvoke<BackendAudioOutputState>('audio_output_select_device', { id: deviceId }).then(
+      (res) => this.applyAudioOutputState(res)
+    );
+  }
+
+  setExclusiveMode(enabled: boolean) {
+    settingsStore.exclusiveMode = enabled;
+    settingsStore.bitPerfectEnabled = enabled;
+    void ipcInvoke<BackendAudioOutputState>('audio_output_set_exclusive', {
+      exclusive: enabled,
+    }).then((res) => this.applyAudioOutputState(res));
   }
 
   async loadPodcasts(force = false) {
@@ -667,7 +743,9 @@ class FeaturesStore {
         }).catch(() => null);
         if (Array.isArray(res) && res.length === lineTexts.length) {
           translated = res;
-          setBoundedMap(this.translationMemory, cacheKey, res, 120);
+          if (res.some((v) => typeof v === 'string' && v.trim().length > 0)) {
+            setBoundedMap(this.translationMemory, cacheKey, res, 120);
+          }
         }
       }
       const latest = this.lyricsByTrack[trackId];
@@ -705,7 +783,9 @@ class FeaturesStore {
           }).catch(() => null);
           if (Array.isArray(res) && res.length === lineTexts.length) {
             romanized = res;
-            setBoundedMap(this.romanizeMemory, romKey, res, 120);
+            if (res.some((v) => typeof v === 'string' && v.trim().length > 0)) {
+              setBoundedMap(this.romanizeMemory, romKey, res, 120);
+            }
           }
         }
         const latest = this.lyricsByTrack[trackId];

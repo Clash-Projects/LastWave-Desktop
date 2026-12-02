@@ -158,7 +158,7 @@ export interface GenreItem {
 export interface AudioDevice {
   id: string;
   name: string;
-  driver: 'WASAPI' | 'CoreAudio' | 'PipeWire';
+  driver: 'WASAPI' | 'CoreAudio' | 'PipeWire' | 'ALSA' | 'PulseAudio';
   maxSampleRateHz: number;
   maxBitDepth: number;
   supportsExclusive: boolean;

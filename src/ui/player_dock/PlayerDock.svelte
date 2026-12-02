@@ -3,6 +3,7 @@
   import { router } from '$src/app/router.svelte';
   import { downloadTrack, toggleTrackLike } from '$src/app/trackActions';
   import { windowState } from '$src/app/window.svelte';
+  import { formatDriverMode } from '$src/features/audio_output/platformAudio';
   import { uiSlots } from '$src/lib/plugins/uiSlots.svelte';
   import { featuresStore } from '$src/state/features.svelte';
   import { libraryStore } from '$src/state/library.svelte';
@@ -397,7 +398,11 @@
           class="dock-quality-badge dock-press"
           aria-expanded={qualityOpen}
           use:waveTooltip={`${track.codec}${track.bitrateKbps > 0 ? ` · ${track.bitrateKbps} kbps` : ''} — details`}
-          onclick={() => (qualityOpen = !qualityOpen)}
+          onclick={() => {
+            const next = !qualityOpen;
+            qualityOpen = next;
+            if (next) void featuresStore.syncAudioOutputState();
+          }}
         >
           {qualityBadge}
         </button>
@@ -444,6 +449,32 @@
             </div>
           {/if}
           <div class="lw-menu-sep"></div>
+          <button
+            type="button"
+            onclick={() => {
+              qualityOpen = false;
+              void featuresStore.syncAudioOutputState();
+              if (windowState.activeRightPanel !== 'output') {
+                windowState.toggleRightPanel('output');
+              }
+            }}
+            class="lw-menu-row"
+          >
+            <WaveIcon name="streamPath" size={15} />
+            <span class="min-w-0 flex-1 truncate">Path</span>
+            <span
+              class="lw-menu-hint font-medium"
+              style:color={featuresStore.outputPath?.reason === 'bitPerfect'
+                ? 'var(--lw-success)'
+                : undefined}
+            >
+              {featuresStore.outputPath?.reason === 'bitPerfect'
+                ? 'Bit-Perfect'
+                : settingsStore.exclusiveMode
+                  ? 'Direct'
+                  : 'Shared'}
+            </span>
+          </button>
           <button
             type="button"
             onclick={() => {
@@ -688,16 +719,25 @@
                   </button>
                 {/each}
                 <div class="lw-menu-sep"></div>
-                <div class="lw-menu-row pointer-events-none">
+                <button
+                  type="button"
+                  onclick={() => {
+                    overflowOpen = false;
+                    dockSubmenu = null;
+                    void featuresStore.syncAudioOutputState();
+                    windowState.toggleRightPanel('output');
+                  }}
+                  class="lw-menu-row"
+                >
                   <WaveIcon name="streamPath" size={15} />
                   <span class="min-w-0 flex-1 truncate">
-                    {settingsStore.platform === 'windows'
-                      ? settingsStore.exclusiveMode
-                        ? 'WASAPI · Exclusive'
-                        : 'WASAPI · Shared'
-                      : 'System output'}
+                    {formatDriverMode(
+                      settingsStore.platform,
+                      featuresStore.selectedDevice?.driver,
+                      settingsStore.exclusiveMode
+                    )}
                   </span>
-                </div>
+                </button>
                 <button
                   type="button"
                   onclick={() => {

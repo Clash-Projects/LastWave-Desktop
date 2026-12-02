@@ -423,7 +423,11 @@ class PlayerStore {
     this.volume = clamped;
     this.muted = clamped === 0;
     if (clamped > 0) this.preMuteVolume = clamped;
-    void ipcInvoke('player_set_volume', { volume: clamped, software: true });
+    void ipcInvoke('audio_output_set_volume', { volume: clamped }).then(() => {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('lw:audio-path-refresh'));
+      }
+    });
   }
 
   toggleMute() {
