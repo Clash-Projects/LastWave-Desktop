@@ -612,12 +612,14 @@ impl AudioOutputController {
         };
         let source = Self::source_of(snap.stream.as_ref());
         let live = snap.output_format;
+        let blocked = self.playback.processing_blocks_exclusive();
+        let effective_exclusive = exclusive_requested && !blocked;
         let mut decision = source.map(|s| {
             self.negotiator
-                .negotiate(s, device.as_ref(), exclusive_requested)
+                .negotiate(s, device.as_ref(), effective_exclusive)
         });
 
-        if exclusive_requested && snap.output_is_float {
+        if effective_exclusive && snap.output_is_float {
             if let Some(s) = source {
                 decision = Some(FormatDecision {
                     source: s,
@@ -628,7 +630,7 @@ impl AudioOutputController {
                     note: "Output is float — not bit-perfect".to_string(),
                 });
             }
-        } else if exclusive_requested {
+        } else if effective_exclusive {
             if let (Some(l), Some(s), Some(d)) = (live, source, decision.as_ref()) {
                 if d.native_match && l.sample_rate_hz != s.sample_rate_hz {
                     decision = Some(FormatDecision {
@@ -643,22 +645,23 @@ impl AudioOutputController {
             }
         }
 
-        let hw = exclusive_requested && device.as_ref().is_some_and(|d| d.hardware_volume);
-        let software_vol = !hw && snap.volume < 0.999;
-        let blocked = self.playback.processing_blocks_exclusive();
         let wasapi_error = self.playback.wasapi_error();
         let exclusive_applied = self.playback.exclusive_applied();
-        let exclusive_active = exclusive_requested
-            && !blocked
+        let exclusive_active = effective_exclusive
             && exclusive_applied
             && wasapi_error.is_none()
             && device.as_ref().is_some_and(|d| d.exclusive_supported)
             && decision.as_ref().and_then(|d| d.output).is_some();
+        // Hardware volume is only on the exclusive DAC endpoint path — never in shared mixer mode.
+        let hw = exclusive_active && device.as_ref().is_some_and(|d| d.hardware_volume);
+        let software_vol = !hw && snap.volume < 0.999;
 
         let peq = self.prefs.equalizer_enabled();
         let loudness_on = self.prefs.loudness_mode() != "off";
         let auto_mix = self.prefs.auto_mix_enabled();
         let crossfade = self.prefs.crossfade_enabled();
+        let clarity_running =
+            !exclusive_active && !peq && self.prefs.studio_clarity_enabled();
 
         let fallback_decision = FormatDecision {
             source: source.unwrap_or_else(|| PcmFormat::new(44100, 16, 2)),
@@ -685,9 +688,9 @@ impl AudioOutputController {
         };
         let reason = self.negotiator.evaluate(&eval_input);
 
-        // Exclusive DAC format is the negotiated integer PCM — never the
-        // decoder's s32/float container that libmpv reports as audio-params.
-        let output = if exclusive_requested {
+        // Exclusive DAC format is the negotiated integer PCM; in shared mixer
+        // mode always report the live AO / mixer format instead.
+        let output = if exclusive_active {
             decision.as_ref().and_then(|d| d.output).or(live).or(source)
         } else {
             live.or(source)
@@ -712,7 +715,7 @@ impl AudioOutputController {
             source,
             output,
             resampling: decision.as_ref().is_some_and(|d| d.resampling),
-            dsp_active: loudness_on || auto_mix,
+            dsp_active: clarity_running || loudness_on || auto_mix,
             peq_active: peq,
             software_volume: software_vol,
             hardware_volume: hw,

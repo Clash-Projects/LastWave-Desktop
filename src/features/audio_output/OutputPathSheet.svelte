@@ -5,9 +5,12 @@
   import { waveSmoothScroll } from '$src/ui/theme/smoothScroll';
   import { windowState } from '$src/app/window.svelte';
   import {
+    computeSignalMetrics,
     describeOutputPath,
     formatDriverMode,
+    formatGainDb,
     getPlatformAudioCopy,
+    isLosslessTrackSource,
   } from '$src/features/audio_output/platformAudio';
   import { featuresStore } from '$src/state/features.svelte';
   import { playerStore } from '$src/state/player.svelte';
@@ -26,6 +29,7 @@
     value: string;
     detail?: string;
     badge?: string;
+    flags?: string[];
     tone: NodeTone;
   }
 
@@ -39,72 +43,117 @@
   let device = $derived(featuresStore.selectedDevice);
   let audioCopy = $derived(getPlatformAudioCopy(settingsStore.platform));
   let path = $derived(featuresStore.outputPath);
-  let volPct = $derived(Math.round((playerStore.muted ? 0 : playerStore.volume) * 100));
+  let volRatio = $derived(playerStore.muted ? 0 : playerStore.volume);
+  let volPct = $derived(Math.round(volRatio * 100));
+
+  // Keep output path diagnostics in sync as playback or DSP toggles change while open.
+  $effect(() => {
+    void track?.id;
+    void featuresStore.eqEnabled;
+    void featuresStore.clarity;
+    void settingsStore.loudnessMode;
+    void settingsStore.crossfadeEnabled;
+    void settingsStore.autoMixEnabled;
+    void playerStore.speed;
+    void volPct;
+    const timer = setTimeout(() => {
+      void featuresStore.syncAudioOutputState();
+    }, 120);
+    return () => clearTimeout(timer);
+  });
+
+  let exclusiveOn = $derived(
+    Boolean(
+      path?.exclusiveActive ??
+        (settingsStore.exclusiveMode &&
+          settingsStore.bitPerfectEnabled &&
+          (device?.supportsExclusive ?? true) &&
+          !featuresStore.eqEnabled)
+    )
+  );
+  let eqActive = $derived(Boolean(path?.peqActive ?? featuresStore.eqEnabled));
+  // Studio Master Clarity is bypassed whenever EQ or exclusive mode is active (playback_service.rs).
+  let clarityOn = $derived(!eqActive && !exclusiveOn && featuresStore.clarity);
+  let loudnessOn = $derived(settingsStore.loudnessMode !== 'off');
+  let crossfadeOn = $derived(Boolean(path?.crossfade ?? settingsStore.crossfadeEnabled));
+  let autoMixOn = $derived(settingsStore.autoMixEnabled);
+  let speedVal = $derived(path?.speed ?? playerStore.speed ?? 1);
+  let speedChanged = $derived(Math.abs(speedVal - 1) > 0.005);
+
+  let dspModifiers = $derived.by(() => {
+    const eqKind = featuresStore.autoeq
+      ? `AutoEQ (${featuresStore.autoeq.name})`
+      : `15-Band PEQ (${featuresStore.eqPreset})`;
+    const list: string[] = [];
+    if (eqActive) list.push(eqKind);
+    if (clarityOn) list.push('Studio Master Clarity');
+    if (loudnessOn) list.push(`Loudness (${settingsStore.loudnessMode})`);
+    if (crossfadeOn) list.push(`Crossfade (${settingsStore.crossfadeSeconds}s)`);
+    if (autoMixOn) list.push('Timed AutoMix');
+    if (speedChanged) list.push(`Speed ${speedVal.toFixed(2)}×`);
+    return list;
+  });
+
   let pathView = $derived(
     describeOutputPath(settingsStore.platform, {
       reason: path?.reason,
       error: path?.error,
       exclusiveRequested: path?.exclusiveRequested,
-      exclusiveActive: path?.exclusiveActive,
+      exclusiveActive: exclusiveOn,
       softwareVolume: path?.softwareVolume,
-      hardwareVolume: path?.hardwareVolume,
-      peqActive: path?.peqActive,
-      dspActive: path?.dspActive,
-      crossfade: path?.crossfade,
-      speed: path?.speed,
+      hardwareVolume: exclusiveOn && Boolean(path?.hardwareVolume),
+      peqActive: eqActive,
+      dspActive: clarityOn || loudnessOn || autoMixOn,
+      crossfade: crossfadeOn,
+      speed: speedVal,
       resampling: path?.resampling,
       bitPerfectEnabled: settingsStore.bitPerfectEnabled,
       exclusiveMode: settingsStore.exclusiveMode,
       eqEnabled: featuresStore.eqEnabled,
       supportsExclusive: device ? device.supportsExclusive : true,
-      volumeRatio: playerStore.muted ? 0 : playerStore.volume,
+      volumeRatio: volRatio,
     })
   );
   let bitPerfectActive = $derived(pathView.bitPerfect);
   let blockingReason = $derived(pathView.detail);
 
+  let srcHz = $derived(path?.source?.sampleRate || track?.sampleRateHz || 0);
+  let srcBits = $derived(path?.source?.bitDepth || track?.bitDepth || 0);
+  let outHz = $derived(path?.output?.sampleRate || srcHz);
+  let outBits = $derived(path?.output?.bitDepth || srcBits);
+  let resampled = $derived(Boolean(path?.resampling) || (srcHz > 0 && outHz > 0 && srcHz !== outHz));
+  let bitConverted = $derived(srcBits > 0 && outBits > 0 && srcBits !== outBits);
+  let sourceIsLossless = $derived(isLosslessTrackSource(track?.codec, track?.qualityTier));
+  let hwVol = $derived(exclusiveOn && Boolean(path?.hardwareVolume));
+
+  let metrics = $derived(
+    computeSignalMetrics({
+      bitPerfect: bitPerfectActive,
+      exclusiveActive: exclusiveOn,
+      sourceIsLossless,
+      sourceSampleRateHz: srcHz,
+      outputSampleRateHz: outHz,
+      resampling: resampled,
+      dspStageCount: dspModifiers.length,
+      hardwareVolume: hwVol,
+      volumeRatio: volRatio,
+      deviceAvailable: Boolean(path?.deviceName || device?.name),
+    })
+  );
+
   let signalSteps = $derived.by((): SignalPathStep[] => {
-    const srcHz = path?.source?.sampleRate || track?.sampleRateHz || 0;
-    const srcBits = path?.source?.bitDepth || track?.bitDepth || 0;
-    const outHz = path?.output?.sampleRate || srcHz;
-    const outBits = path?.output?.bitDepth || srcBits;
-    const driverMode = formatDriverMode(
-      settingsStore.platform,
-      device?.driver,
-      path?.exclusiveActive ?? settingsStore.exclusiveMode
-    );
-
-    const eqActive = path?.peqActive ?? featuresStore.eqEnabled;
-    const eqKind = featuresStore.autoeq
-      ? `AutoEQ (${featuresStore.autoeq.name})`
-      : `15-Band PEQ (${featuresStore.eqPreset})`;
-    const clarityOn = featuresStore.clarity && !(path?.exclusiveActive ?? settingsStore.exclusiveMode);
-    const loudnessOn = settingsStore.loudnessMode !== 'off';
-    const crossfadeOn = path?.crossfade ?? settingsStore.crossfadeEnabled;
-    const autoMixOn = settingsStore.autoMixEnabled;
-    const speedVal = path?.speed ?? playerStore.speed ?? 1;
-    const speedChanged = Math.abs(speedVal - 1) > 0.005;
-
-    const dspModifiers: string[] = [];
-    if (eqActive) dspModifiers.push(eqKind);
-    if (clarityOn) dspModifiers.push('Studio Master Clarity');
-    if (loudnessOn) dspModifiers.push(`Loudness (${settingsStore.loudnessMode})`);
-    if (crossfadeOn) dspModifiers.push(`Crossfade (${settingsStore.crossfadeSeconds}s)`);
-    if (autoMixOn) dspModifiers.push('Timed AutoMix');
-    if (speedChanged) dspModifiers.push(`Speed ${speedVal.toFixed(2)}×`);
-
+    const driverMode = formatDriverMode(settingsStore.platform, device?.driver, exclusiveOn);
     const sourceOrigin = track?.isLocal
       ? 'Local file'
       : track?.isDownloaded
         ? 'Downloaded offline'
-        : 'Lossless stream';
+        : sourceIsLossless
+          ? 'Lossless stream'
+          : 'Lossy stream';
 
-    const exclusiveOn = path?.exclusiveActive ?? (settingsStore.exclusiveMode && (device?.supportsExclusive ?? true));
-    const hwVol = Boolean(path?.hardwareVolume);
     const unityVol = volPct >= 100;
-
-    const resampled = Boolean(path?.resampling) || (srcHz > 0 && outHz > 0 && srcHz !== outHz);
-    const bitConverted = srcBits > 0 && outBits > 0 && srcBits !== outBits;
+    const gainDb = formatGainDb(volRatio);
+    const volClean = exclusiveOn && (hwVol || (unityVol && dspModifiers.length === 0 && !resampled));
 
     const steps: SignalPathStep[] = [
       {
@@ -116,20 +165,23 @@
         detail: track
           ? `${sourceOrigin}${track.bitrateKbps > 0 ? ` · ${track.bitrateKbps} kbps` : ''}`
           : undefined,
-        badge: track?.qualityTier === 'hiRes192' || track?.qualityTier === 'hiRes96'
-          ? 'Hi-Res'
-          : track?.qualityTier === 'cdFlac'
-            ? 'Lossless'
-            : track?.qualityTier === 'atmos'
-              ? 'Atmos'
-              : undefined,
-        tone: 'clean',
+        badge: !track
+          ? undefined
+          : track.qualityTier === 'hiRes192' || track.qualityTier === 'hiRes96'
+            ? 'Hi-Res'
+            : sourceIsLossless
+              ? 'Lossless'
+              : track.qualityTier === 'atmos'
+                ? 'Atmos'
+                : 'Lossy',
+        tone: !track || sourceIsLossless ? 'clean' : 'modified',
       },
       {
         id: 'dsp',
         label: 'Processing & DSP',
         value: dspModifiers.length === 0 ? 'Bypassed (Untouched PCM)' : dspModifiers.join(' · '),
-        badge: dspModifiers.length === 0 ? 'Untouched' : 'Active',
+        detail: `${metrics.dspSummary}${outHz > 0 ? ` · ${Math.round(outHz / 1000)} kHz pipeline` : ''}`,
+        badge: dspModifiers.length === 0 ? 'Bypassed' : 'Active',
         tone: dspModifiers.length === 0 ? 'clean' : 'modified',
       },
       {
@@ -154,6 +206,7 @@
             : resampled
               ? 'Resampled'
               : 'Mixer',
+        flags: metrics.flags,
         tone: path?.error ? 'warn' : exclusiveOn && !resampled && !bitConverted ? 'clean' : 'modified',
       },
       {
@@ -161,12 +214,28 @@
         label: 'Volume Stage',
         value: hwVol
           ? `DAC Hardware Volume (${volPct}%)`
-          : unityVol
+          : exclusiveOn && unityVol
             ? '100% Unity Gain (Transparent)'
-            : `Software Attenuation (${volPct}%)`,
-        detail: !hwVol && !unityVol && exclusiveOn ? 'Set volume to 100% for bit-perfect output' : undefined,
-        badge: hwVol || unityVol ? 'Bit-Perfect' : 'Scaled',
-        tone: hwVol || unityVol ? 'clean' : 'modified',
+            : unityVol
+              ? 'System Mixer · Unity Gain (100%)'
+              : `Software Attenuation (${volPct}%)`,
+        detail: hwVol
+          ? `Gain: ${gainDb} · Hardware DAC control`
+          : !unityVol && exclusiveOn
+            ? `Gain: ${gainDb} · Set volume to 100% for bit-perfect output`
+            : `Gain: ${gainDb}${!exclusiveOn ? ' · Routed through OS mixer' : ''}`,
+        badge: hwVol
+          ? bitPerfectActive
+            ? 'Bit-Perfect'
+            : 'Hardware'
+          : unityVol && exclusiveOn && dspModifiers.length === 0 && !resampled
+            ? 'Bit-Perfect'
+            : unityVol && !exclusiveOn
+              ? 'Mixer'
+              : unityVol
+                ? 'Unity'
+                : 'Scaled',
+        tone: volClean ? 'clean' : 'modified',
       },
       {
         id: 'output',
@@ -175,7 +244,13 @@
         detail: device
           ? `${device.driver} · up to ${device.maxBitDepth}-bit / ${Math.round(device.maxSampleRateHz / 1000)} kHz`
           : undefined,
-        badge: bitPerfectActive ? 'Bit-Perfect' : device?.supportsExclusive === false ? 'Shared only' : undefined,
+        badge: bitPerfectActive
+          ? 'Bit-Perfect'
+          : exclusiveOn
+            ? 'Direct'
+            : device?.supportsExclusive === false
+              ? 'Shared only'
+              : 'Shared',
         tone: bitPerfectActive ? 'clean' : 'modified',
       },
     ];
@@ -289,7 +364,71 @@
                   {step.detail}
                 </div>
               {/if}
+              {#if step.flags && step.flags.length > 0}
+                <div class="mt-1.5 flex flex-wrap gap-1">
+                  {#each step.flags as flag (flag)}
+                    <span class="rounded px-1.5 py-0.5 font-mono text-[9.5px] font-semibold tracking-wide bg-[var(--lw-wash-hover)] text-[var(--lw-text-secondary)]">
+                      {flag}
+                    </span>
+                  {/each}
+                </div>
+              {/if}
             </div>
+          </div>
+        {/each}
+      </div>
+    </div>
+
+    <!-- LastWave-Native Fidelity & DSP Summary Card -->
+    <div class="grid grid-cols-2 gap-2.5">
+      <div class="rounded-[12px] border border-[var(--lw-outline-soft)] bg-[var(--lw-surface)] px-3.5 py-3">
+        <div class="flex items-center justify-between">
+          <span class="text-[11px] font-bold tracking-[0.6px] text-[var(--lw-text-tertiary)] uppercase">Fidelity</span>
+          <span
+            use:waveTooltip={'Signal path fidelity out of 100 (100 requires untouched lossless pass-through in exclusive mode)'}
+            class="flex h-4 w-4 items-center justify-center rounded-full bg-[var(--lw-wash-hover)] text-[10px] font-bold text-[var(--lw-text-secondary)]"
+          >i</span>
+        </div>
+        <div
+          class="mt-1 text-[26px] leading-none font-extrabold tabular-nums {bitPerfectActive
+            ? 'text-[var(--lw-success)]'
+            : metrics.fidelityScore >= 80
+              ? 'text-[var(--lw-accent-ink)]'
+              : 'text-[var(--lw-text-primary)]'}"
+        >
+          {metrics.fidelityScore}
+        </div>
+        <div class="mt-1 truncate text-[10.5px] text-[var(--lw-text-secondary)]">{metrics.fidelityNote}</div>
+      </div>
+
+      <div class="rounded-[12px] border border-[var(--lw-outline-soft)] bg-[var(--lw-surface)] px-3.5 py-3">
+        <div class="flex items-center justify-between">
+          <span class="text-[11px] font-bold tracking-[0.6px] text-[var(--lw-text-tertiary)] uppercase">DSP</span>
+          <span
+            use:waveTooltip={'Float DSP precision and active stages (PEQ, Clarity, Loudness, Crossfade, AutoMix, Speed)'}
+            class="flex h-4 w-4 items-center justify-center rounded-full bg-[var(--lw-wash-hover)] text-[10px] font-bold text-[var(--lw-text-secondary)]"
+          >i</span>
+        </div>
+        <div class="mt-1 text-[26px] leading-none font-extrabold tabular-nums {dspModifiers.length > 0 ? 'text-[var(--lw-warn)]' : 'text-[var(--lw-text-primary)]'}">
+          {metrics.dspScore}
+        </div>
+        <div class="mt-1 truncate text-[10.5px] text-[var(--lw-text-secondary)]">{metrics.dspDetail}</div>
+      </div>
+    </div>
+
+    <!-- Verified Signal Path Checks -->
+    <div class="rounded-[12px] border border-[var(--lw-outline-soft)] bg-[var(--lw-surface)] px-3.5 py-3">
+      <div class="mb-2 text-[10.5px] font-bold tracking-[0.6px] text-[var(--lw-text-tertiary)] uppercase">
+        Path Verification
+      </div>
+      <div class="space-y-1.5">
+        {#each metrics.checks as chk (chk.id)}
+          <div class="flex items-center justify-between gap-2 text-[11.5px]">
+            <div class="flex min-w-0 items-center gap-2">
+              <span class="h-1.5 w-1.5 shrink-0 rounded-full {chk.passed ? 'bg-[var(--lw-success)]' : 'bg-[var(--lw-warn)]'}"></span>
+              <span class="font-medium text-[var(--lw-text-primary)]">{chk.label}</span>
+            </div>
+            <span class="truncate text-right text-[11px] text-[var(--lw-text-secondary)]">{chk.detail}</span>
           </div>
         {/each}
       </div>
