@@ -28,6 +28,8 @@ class MusicVideoStore {
   failedUrls = $state<string[]>([]);
   playingUrl = $state('');
   videoDimensions = $state<{ width: number; height: number } | null>(null);
+  /** Detected baked-in top/bottom letterbox fraction per edge (0..0.16). */
+  letterboxCrop = $state(0);
 
   private cache = new Map<string, CacheEntry>();
   private resolveSeq = 0;
@@ -62,7 +64,8 @@ class MusicVideoStore {
     if (!this.isVideoVisible || !this.videoDimensions) return null;
     const { width, height } = this.videoDimensions;
     if (width <= 0 || height <= 0) return null;
-    return `${width} / ${height}`;
+    const activeHeight = this.letterboxCrop >= 0.04 ? height * Math.max(0.65, 1 - 2 * this.letterboxCrop) : height;
+    return `${width} / ${activeHeight.toFixed(2)}`;
   });
 
   activeQualityLabel = $derived(
@@ -83,6 +86,7 @@ class MusicVideoStore {
       this.failedUrls = [];
       this.playingUrl = '';
       this.videoDimensions = null;
+      this.letterboxCrop = 0;
       return;
     }
 
@@ -96,6 +100,7 @@ class MusicVideoStore {
     this.failedUrls = [];
     this.playingUrl = '';
     this.videoDimensions = null;
+    this.letterboxCrop = 0;
     this.streams = [];
     this.resolved = false;
 
@@ -159,11 +164,15 @@ class MusicVideoStore {
     if (this.userHidden) {
       this.playingUrl = '';
       this.videoDimensions = null;
+      this.letterboxCrop = 0;
     }
   }
 
   markPlaying(url: string, width = 0, height = 0) {
     if (this.activeStream?.url !== url) return;
+    if (this.playingUrl !== url) {
+      this.letterboxCrop = 0;
+    }
     this.playingUrl = url;
     if (width > 0 && height > 0) {
       this.videoDimensions = { width, height };
@@ -177,17 +186,25 @@ class MusicVideoStore {
     }
   }
 
+  markLetterboxCrop(url: string, fraction: number) {
+    if (this.activeStream?.url !== url) return;
+    const clamped = Number.isFinite(fraction) ? Math.max(0, Math.min(0.16, fraction)) : 0;
+    this.letterboxCrop = clamped >= 0.04 ? clamped : 0;
+  }
+
   markFailed(url: string) {
     if (!url || this.failedUrls.includes(url)) return;
     this.failedUrls = [...this.failedUrls, url];
     if (this.playingUrl === url) {
       this.playingUrl = '';
+      this.letterboxCrop = 0;
     }
   }
 
   clearPlaybackVisual() {
     this.playingUrl = '';
     this.videoDimensions = null;
+    this.letterboxCrop = 0;
   }
 
   reset() {
@@ -201,6 +218,7 @@ class MusicVideoStore {
     this.failedUrls = [];
     this.playingUrl = '';
     this.videoDimensions = null;
+    this.letterboxCrop = 0;
   }
 }
 

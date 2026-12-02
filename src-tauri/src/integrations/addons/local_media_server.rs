@@ -1282,6 +1282,20 @@ fn stream_chunked_video(entry: VideoProxyEntry, start: u64, end: u64) -> Body {
     Body::from_stream(s)
 }
 
+async fn serve_video_options() -> Response {
+    Response::builder()
+        .status(StatusCode::NO_CONTENT)
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header(header::ACCESS_CONTROL_ALLOW_METHODS, "GET, HEAD, OPTIONS")
+        .header(header::ACCESS_CONTROL_ALLOW_HEADERS, "Range")
+        .header(
+            header::ACCESS_CONTROL_EXPOSE_HEADERS,
+            "Content-Length, Content-Range, Accept-Ranges",
+        )
+        .body(Body::empty())
+        .unwrap_or_else(|_| StatusCode::NO_CONTENT.into_response())
+}
+
 async fn serve_video(
     method: Method,
     State(state): State<ServerState>,
@@ -1352,6 +1366,10 @@ async fn serve_video(
         .header(header::CONTENT_TYPE, entry.mime_type.as_str())
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header(
+            header::ACCESS_CONTROL_EXPOSE_HEADERS,
+            "Content-Length, Content-Range, Accept-Ranges",
+        )
         .header(header::CONTENT_LENGTH, body_len.to_string());
     if is_partial {
         builder = builder.header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{total}"));
@@ -1514,7 +1532,7 @@ impl LocalMediaServer {
         };
         let app = Router::new()
             .route("/a/{filename}", get(serve_audio))
-            .route("/v/{filename}", get(serve_video))
+            .route("/v/{filename}", get(serve_video).options(serve_video_options))
             .with_state(state);
         tokio::spawn(async move {
             let _ = axum::serve(listener, app).await;

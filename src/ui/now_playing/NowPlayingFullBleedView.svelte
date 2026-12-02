@@ -88,8 +88,8 @@
         <div
           class="pointer-events-none absolute inset-0"
           style={lyricsMissing
-            ? 'background: radial-gradient(circle at center, rgba(0,0,0,0.08) 0%, rgba(0,0,0,0.34) 100%);'
-            : 'background: linear-gradient(to left, rgba(0,0,0,0.72) 0%, rgba(0,0,0,0.46) 52%, rgba(0,0,0,0.18) 100%);'}
+            ? 'background: radial-gradient(circle at center, rgba(0,0,0,0.06) 0%, rgba(0,0,0,0.28) 100%);'
+            : 'background: linear-gradient(to right, rgba(0,0,0,0) 0%, rgba(0,0,0,0.04) 36%, rgba(0,0,0,0.22) 56%, rgba(0,0,0,0.44) 78%, rgba(0,0,0,0.56) 100%);'}
         ></div>
       {/if}
     </div>
@@ -111,7 +111,7 @@
           </div>
         {:else}
           <div class="h-full min-h-0 flex-1 overflow-hidden">
-            <KaraokeLyricsView fontSize={34} showHeaderControls={false} />
+            <KaraokeLyricsView fontSize={34} showHeaderControls={false} overVideo={fullscreenVideo} />
           </div>
         {/if}
       </div>

@@ -39,6 +39,8 @@
   let failedUrls = $state<string[]>([]);
   let playingUrl = $state('');
   let videoEl = $state<HTMLVideoElement | null>(null);
+  let boxW = $state(0);
+  let boxH = $state(0);
   let lastSeekRevision = -1;
   let docHidden = $state(typeof document !== 'undefined' ? document.hidden : false);
   let canvasAllowed = $derived(settingsStore.canvasEnabled && !settingsStore.performanceMode && !docHidden);
@@ -50,6 +52,94 @@
         ? videoUrls.find((url) => !failedUrls.includes(url))
         : undefined
   );
+  let barFillScale = $derived.by(() => {
+    const crop = musicVideoStore.letterboxCrop;
+    const dims = musicVideoStore.videoDimensions;
+    if (!isSyncedVideo || aspectRatio || fit !== 'cover' || crop < 0.04 || !dims || dims.height <= 0 || boxH <= 0) {
+      return 1;
+    }
+    const videoRatio = dims.width / dims.height;
+    const activeRatio = videoRatio / Math.max(0.65, 1 - 2 * crop);
+    const coveredRatio = Math.max(boxW / boxH, videoRatio);
+    if (coveredRatio >= activeRatio) return 1;
+    return Math.min(1.24, activeRatio / coveredRatio);
+  });
+
+  function sampleLetterboxCrop(el: HTMLVideoElement, probeCanvas: HTMLCanvasElement): number | null {
+    if (el.readyState < 2 || el.videoWidth < 320 || el.videoHeight < 180) return null;
+    const w = 64;
+    const h = 36;
+    if (probeCanvas.width !== w) probeCanvas.width = w;
+    if (probeCanvas.height !== h) probeCanvas.height = h;
+    try {
+      const ctx = probeCanvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return null;
+      ctx.drawImage(el, 0, 0, w, h);
+      const data = ctx.getImageData(0, 0, w, h).data;
+
+      let centerSum = 0;
+      let centerCount = 0;
+      for (let y = 11; y <= 24; y++) {
+        for (let x = 10; x <= 53; x++) {
+          const idx = (y * w + x) * 4;
+          centerSum += Math.max(data[idx], data[idx + 1], data[idx + 2]);
+          centerCount += 1;
+        }
+      }
+      if (centerCount === 0 || centerSum / centerCount < 26) return null;
+
+      const isDarkRow = (y: number) => {
+        let dark = 0;
+        const total = 60;
+        for (let x = 2; x < 62; x++) {
+          const idx = (y * w + x) * 4;
+          if (Math.max(data[idx], data[idx + 1], data[idx + 2]) <= 18) dark += 1;
+        }
+        return dark >= total * 0.92;
+      };
+
+      const maxScan = 7;
+      let topRows = 0;
+      while (topRows < maxScan && isDarkRow(topRows)) topRows += 1;
+      let bottomRows = 0;
+      while (bottomRows < maxScan && isDarkRow(h - 1 - bottomRows)) bottomRows += 1;
+
+      if (topRows < 2 || bottomRows < 2 || Math.abs(topRows - bottomRows) > 2) return 0;
+      return Math.max(0, (Math.min(topRows, bottomRows) - 0.25) / h);
+    } catch {
+      return null;
+    }
+  }
+
+  $effect(() => {
+    const el = videoEl;
+    const url = playingUrl;
+    if (!el || !isSyncedVideo || !url || url !== activeUrl) return;
+    const probeCanvas = document.createElement('canvas');
+    let samples = 0;
+    let minPositiveCrop: number | null = null;
+    const runProbe = () => {
+      samples += 1;
+      const frac = sampleLetterboxCrop(el, probeCanvas);
+      if (frac === 0) {
+        musicVideoStore.markLetterboxCrop(url, 0);
+        clearInterval(timer);
+        return;
+      }
+      if (frac !== null && frac > 0) {
+        minPositiveCrop = minPositiveCrop === null ? frac : Math.min(minPositiveCrop, frac);
+        if (samples >= 2) {
+          musicVideoStore.markLetterboxCrop(url, minPositiveCrop);
+        }
+      }
+      if (samples >= 6) {
+        clearInterval(timer);
+      }
+    };
+    const timer = setInterval(runProbe, 750);
+    runProbe();
+    return () => clearInterval(timer);
+  });
 
   onMount(() => {
     const onVisibility = () => {
@@ -124,6 +214,8 @@
 </script>
 
 <div
+  bind:clientWidth={boxW}
+  bind:clientHeight={boxH}
   class="relative overflow-hidden {className}"
   style:width={size ? `${size}px` : undefined}
   style:height={size ? `${size}px` : undefined}
@@ -151,6 +243,7 @@
         bind:this={videoEl}
         use:releaseVideo
         src={activeUrl}
+        crossorigin={isSyncedVideo ? 'anonymous' : undefined}
         autoplay={!isSyncedVideo || (playerStore.isPlaying && !playerStore.isBuffering)}
         loop={!isSyncedVideo}
         muted
@@ -193,9 +286,10 @@
             failedUrls = [...failedUrls, failed];
           }
         }}
-        class="absolute inset-0 h-full w-full transition-opacity duration-300 {fit === 'contain'
+        class="absolute inset-0 h-full w-full transition-[opacity,transform] duration-300 {fit === 'contain'
           ? 'bg-black object-contain'
           : 'object-cover'}"
+        style:transform={barFillScale > 1.005 ? `scale(${barFillScale.toFixed(3)})` : undefined}
         class:opacity-0={playingUrl !== activeUrl}
       ></video>
     {/key}

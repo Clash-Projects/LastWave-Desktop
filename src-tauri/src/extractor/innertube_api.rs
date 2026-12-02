@@ -6566,7 +6566,14 @@ impl InnerTubeMusicApi {
                 }
             }
             let lower = c.title.to_ascii_lowercase();
-            let mut score = (title_overlap as i32) * 20 - (idx as i32) * 4;
+            let mut score = (title_overlap as i32) * 20 - (idx as i32) * 6;
+            if !norm_title.is_empty() && cand_norm == norm_title {
+                // Canonical YouTube Music video entries use the bare track title with no reupload spam.
+                score += 40;
+            }
+            if Self::candidate_shares_artist(&c, artist) {
+                score += 25;
+            }
             if lower.contains("official music video") || lower.contains("official video") {
                 score += 40;
             } else if lower.contains("music video") || lower.contains("mv") {
@@ -6574,6 +6581,17 @@ impl InnerTubeMusicApi {
             }
             if lower.contains("lyric") || lower.contains("audio") || lower.contains("cover") || lower.contains("live") {
                 score -= 25;
+            }
+            if lower.contains("slowed")
+                || lower.contains("reverb")
+                || lower.contains("lofi")
+                || lower.contains("lo-fi")
+                || lower.contains("8d")
+                || lower.contains("status")
+                || lower.contains("whatsapp")
+                || lower.contains("karaoke")
+            {
+                score -= 40;
             }
             if duration_sec > 0 && c.duration_seconds > 0 {
                 let diff = (c.duration_seconds - duration_sec).abs();

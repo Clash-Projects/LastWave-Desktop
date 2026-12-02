@@ -36,6 +36,7 @@
     showHeaderControls?: boolean;
     toolbarRightInset?: number;
     active?: boolean;
+    overVideo?: boolean;
     onClose?: () => void;
   }
 
@@ -45,6 +46,7 @@
     showHeaderControls = true,
     toolbarRightInset = 0,
     active = true,
+    overVideo = false,
     onClose,
   }: Props = $props();
 
@@ -748,19 +750,23 @@
     return groupSyllablesIntoWords(interpolated, line.text);
   }
 
-  // Flutter parity: an idle line is dimmed twice — idle ink alpha (0.38 past / 0.44 upcoming) times the
-  // distance opacity (0.45/0.55 next to the active line, 0.35/0.42 two away, 0.35 beyond). The port
-  // only kept one factor, so neighbours sat ~2× too bright and the column never really faded.
   function distanceOpacity(idx: number, active: number): number {
     if (selectMode) return 1;
     if (untimed) return 0.92;
     if (idx === active) return 1;
     const isPast = active >= 0 && idx < active;
-    const ink = isPast ? 0.38 : 0.44;
-    if (!following) return ink;
+    if (!following) return isPast ? 0.68 : 0.78;
     const dist = Math.abs(idx - (active >= 0 ? active : 0));
-    const line = dist === 1 ? (isPast ? 0.45 : 0.55) : dist === 2 ? (isPast ? 0.35 : 0.42) : 0.35;
-    return ink * line;
+    const base =
+      dist === 1
+        ? (isPast ? 0.48 : 0.62)
+        : dist === 2
+          ? (isPast ? 0.36 : 0.46)
+          : (isPast ? 0.28 : 0.34);
+    if (overVideo) {
+      return Math.max(base, dist === 1 ? 0.68 : dist === 2 ? 0.54 : 0.42);
+    }
+    return base;
   }
 
   let toolbarStatusTitle = $derived.by(() => {
@@ -831,6 +837,7 @@
   data-lw="lyrics-view"
   data-animation={animStyle}
   class:reduce-motion={reduceMotion}
+  class:over-video={overVideo}
   onpointerenter={pokeControls}
   onpointermove={pokeControls}
   class="lw-karaoke-root relative flex h-full min-h-0 w-full flex-col"
@@ -1478,7 +1485,7 @@
                       {:else}
                         <span
                           class="text-[var(--lw-lyric-ink)]"
-                          style:text-shadow={isActive ? activeShadow : 'none'}
+                          style:text-shadow={isActive && activeShadow !== 'none' ? activeShadow : undefined}
                         >{line.text}</span>
                       {/if}
                     </div>
@@ -1488,10 +1495,10 @@
                       {@const romanWords = romanWordGroupsByLine[i]}
                       <div
                         dir="ltr"
-                        class="mt-0.5 font-normal italic tracking-[0.01em] text-[var(--lw-lyric-ink)] transition-opacity duration-200"
+                        class="lw-lyric-sub mt-0.5 font-normal italic tracking-[0.01em] text-[var(--lw-lyric-ink)] transition-opacity duration-200"
                         style:font-size={`${romFontSize.toFixed(1)}px`}
                         style:line-height={devPx(romFontSize * 1.28)}
-                        style:opacity={isActive ? (romanWords?.length ? 0.8 : 0.64) : 0.46}
+                        style:opacity={isActive ? (romanWords?.length ? 0.86 : 0.76) : 0.72}
                       >
                         {#if isActive && romanWords?.length}
                           {#each romanWords as rw, ri (ri)}<span class="lyric-word"><KaraokeSyllable
@@ -1512,7 +1519,7 @@
                     {#if featuresStore.showTranslation && line.translation}
                       <div
                         dir="ltr"
-                        class="{featuresStore.showRomanized && line.romanized ? 'mt-1.5' : 'mt-1'} font-medium transition-opacity duration-200 {isUnison
+                        class="lw-lyric-sub {featuresStore.showRomanized && line.romanized ? 'mt-1.5' : 'mt-1'} font-medium transition-opacity duration-200 {isUnison
                           ? ''
                           : isDuetRight
                             ? 'border-r-2 border-[var(--lw-accent-ink)]/55 pr-2'
@@ -1520,7 +1527,7 @@
                         style:font-size={`${transFontSize.toFixed(1)}px`}
                         style:line-height={devPx(transFontSize * 1.3)}
                         style:color="color-mix(in srgb, var(--lw-accent-ink) 28%, var(--lw-lyric-ink))"
-                        style:opacity={isActive ? 0.9 : 0.66}
+                        style:opacity={isActive ? 0.94 : 0.82}
                       >
                         {line.translation}
                       </div>
@@ -1558,6 +1565,10 @@
 <style>
   .lw-karaoke-root {
     --lw-lyric-ink: var(--lw-text-primary);
+  }
+  .lw-karaoke-root.over-video .lw-lyric-main,
+  .lw-karaoke-root.over-video .lw-lyric-sub {
+    text-shadow: 0 1px 10px rgba(0, 0, 0, 0.72), 0 1px 2px rgba(0, 0, 0, 0.55);
   }
   .lw-karaoke-scroll {
     /* Stable compositor layer: see .lw-scroll in app.css (stops lines snapping apart). */
