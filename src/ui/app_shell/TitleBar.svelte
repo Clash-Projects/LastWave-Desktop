@@ -23,6 +23,7 @@
   // macOS keeps native traffic lights (titleBarStyle Overlay, tauri.macos.conf.json):
   // clear their corner (they end around x=74) and skip our own trio.
   const isMac = detectHostPlatform() === 'macos';
+  let shortcutMod = $derived(settingsStore.platform === 'macos' ? 'Cmd' : 'Ctrl');
 
   const appWindow = isTauriRuntime() ? getCurrentWindow() : null;
 
@@ -370,7 +371,7 @@
             aria-hidden="true"
             class="pointer-events-none absolute right-2 text-[10px] font-medium tracking-[0.2px] text-[var(--lw-text-tertiary)]/70"
           >
-            Ctrl F
+            {shortcutMod} F
           </span>
         {/if}
       </form>
@@ -426,8 +427,8 @@
     <button
       type="button"
       onclick={() => (windowState.commandPaletteOpen = true)}
-      use:waveTooltip={'Commands (Ctrl+K)'}
-      aria-label="Commands (Ctrl+K)"
+      use:waveTooltip={`Commands (${shortcutMod}+K)`}
+      aria-label={`Commands (${shortcutMod}+K)`}
       class="bar-btn command-trigger ml-1 hidden sm:flex"
     >
       <WaveIcon name="command" size={15} />
@@ -568,7 +569,7 @@
           >
             <WaveIcon name="search" size={15} />
             <span class="min-w-0 flex-1 truncate">Search</span>
-            <span class="lw-menu-hint">Ctrl+K</span>
+            <span class="lw-menu-hint">{shortcutMod}+K</span>
           </button>
           <div class="lw-menu-sep"></div>
           <button

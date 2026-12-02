@@ -23,6 +23,7 @@
   import { contextMenu } from './contextMenuState.svelte';
 
   let track = $derived(contextMenu.track ? libraryStore.trackWithMetadata(contextMenu.track) : null);
+  let shortcutMod = $derived(settingsStore.platform === 'macos' ? 'Cmd' : 'Ctrl');
   let menu = $state<HTMLDivElement>();
   let submenuOpen = $state(false);
   let submenuFlipLeft = $state(false);
@@ -410,7 +411,7 @@
     >
       <WaveIcon name="download" size={16} />
       <span class="min-w-0 flex-1 truncate">Download</span>
-      <span class="lw-menu-hint">Ctrl+D</span>
+      <span class="lw-menu-hint">{shortcutMod}+D</span>
     </button>
 
     <!-- Submenu cascade: Add to playlist (matches waveAddToPlaylistEntry in menus.dart) -->

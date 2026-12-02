@@ -10,6 +10,7 @@ export interface SettingsSearchEntry {
 
 export function getSettingsSearchIndex(platform: HostPlatform = 'windows'): SettingsSearchEntry[] {
   const audioCopy = getPlatformAudioCopy(platform);
+  const shortcutMod = platform === 'macos' ? 'Cmd' : 'Ctrl';
   return [
     {
       id: 'general.behaviour',
@@ -204,8 +205,8 @@ export function getSettingsSearchIndex(platform: HostPlatform = 'windows'): Sett
       id: 'appearance.scale',
       section: 'appearance',
       title: 'Interface scale',
-      subtitle: 'Adjust app zoom for display resolution or preference (Ctrl +/-)',
-      keywords: 'zoom scale interface size display resolution dpi ctrl+ ctrl- magnify window',
+      subtitle: `Adjust app zoom for display resolution or preference (${shortcutMod} +/-)`,
+      keywords: 'zoom scale interface size display resolution dpi ctrl+ ctrl- cmd+ cmd- magnify window',
     },
     {
       id: 'appearance.haze',
