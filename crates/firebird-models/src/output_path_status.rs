@@ -32,14 +32,24 @@ impl BitPerfectReason {
             Self::SoftwareVolume => "Software — Bit-Perfect unavailable",
             Self::Resampling => "Bit-Perfect unavailable — resampling.",
             Self::FormatConversion => "Native format unavailable",
-            Self::ExclusiveUnavailable => "WASAPI Exclusive unavailable",
+            Self::ExclusiveUnavailable => {
+                if cfg!(target_os = "windows") {
+                    "WASAPI Exclusive unavailable"
+                } else if cfg!(target_os = "macos") {
+                    "CoreAudio Exclusive unavailable"
+                } else {
+                    "Direct Exclusive Output unavailable"
+                }
+            }
             Self::DeviceUnavailable => "Output device unavailable",
             Self::FormatUnsupported => "Native format unavailable",
             Self::SharedMode => {
                 if cfg!(target_os = "windows") {
                     "WASAPI Shared — mixer in path"
+                } else if cfg!(target_os = "macos") {
+                    "CoreAudio Shared — mixer in path"
                 } else {
-                    "Shared — mixer in path"
+                    "Shared mixer in path"
                 }
             }
             Self::SpeedNotUnity => "Bit-Perfect unavailable — playback speed ≠ 1.0.",

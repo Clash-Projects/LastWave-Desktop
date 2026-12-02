@@ -3776,9 +3776,6 @@ impl PlaybackService {
     }
 
     async fn recover_audio_device(&self) {
-        if !cfg!(target_os = "windows") {
-            return;
-        }
         let prev_dev = {
             let mut d = self.data.lock().expect("playback lock poisoned");
             let prev = d.current_audio_device.clone();
@@ -3786,6 +3783,7 @@ impl PlaybackService {
             d.exclusive_applied = false;
             d.lock_software_volume = false;
             d.hardware_volume = false;
+            d.forced_ao_format = None;
             prev
         };
         self.crumb(&format!("recoverAudioDevice -> auto (was={prev_dev})"));
@@ -3795,7 +3793,17 @@ impl PlaybackService {
             (d.player.clone(), Self::full_deck_volume_from(&d))
         };
         if let Some(player) = p {
+            #[cfg(target_os = "macos")]
+            {
+                let _ = player.set_property("ao", "coreaudio");
+                let _ = player.set_property("coreaudio-change-physical-format", "no");
+            }
+            #[cfg(target_os = "linux")]
+            {
+                let _ = player.set_property("ao", "pipewire,pulse,alsa");
+            }
             let _ = player.set_property("audio-exclusive", "no");
+            let _ = player.set_property("audio-format", "no");
             let _ = player.set_audio_device("auto");
             let _ = player.set_volume(full_vol);
         }
@@ -3809,16 +3817,6 @@ impl PlaybackService {
         output_format: Option<PcmFormat>,
     ) {
         if !self.ensure_player().await {
-            return;
-        }
-        if !cfg!(target_os = "windows") {
-            if let Ok(mut d) = self.data.lock() {
-                d.lock_software_volume = false;
-                d.exclusive_applied = false;
-                d.wasapi_error = None;
-                d.forced_ao_format = None;
-            }
-            self.refresh_ao_format();
             return;
         }
         if exclusive {
@@ -3858,40 +3856,13 @@ impl PlaybackService {
             return;
         };
         self.crumb(&format!(
-            "configureWasapi exclusive={exclusive} device={mpv_device}"
+            "configureOutput exclusive={exclusive} device={mpv_device}"
         ));
 
         let full_vol = {
             let _guard = self.mpv_lock.lock().await;
-            #[cfg(windows)]
-            let ao_driver = "wasapi";
-            #[cfg(target_os = "macos")]
-            let ao_driver = "coreaudio";
-            #[cfg(target_os = "linux")]
-            let ao_driver = if mpv_device.starts_with("alsa/") {
-                "alsa"
-            } else {
-                "pipewire,pulse,alsa"
-            };
-            #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
-            let ao_driver = "auto";
-
-            let _ = player.set_property("ao", ao_driver);
             let mut err: Option<String> = None;
-            if let Err(e) = player.set_property("audio-exclusive", if exclusive { "yes" } else { "no" })
-            {
-                if exclusive {
-                    err = Some(format!("Exclusive Mode denied: {e}"));
-                }
-            }
-            let _ = player.set_property("gapless-audio", if exclusive { "weak" } else { "yes" });
-            if let Some(ref fmt) = forced {
-                if let Err(e) = player.set_property("audio-format", fmt) {
-                    if exclusive && err.is_none() {
-                        err = Some(format!("audio-format failed: {e}"));
-                    }
-                }
-            }
+
             if exclusive {
                 if player.set_property("af", "").is_ok() {
                     if let Ok(mut d) = self.data.lock() {
@@ -3903,7 +3874,114 @@ impl PlaybackService {
                 let _ = player.set_property("replaygain-fallback", "0");
                 let _ = player.set_property("audio-normalize-downmix", "no");
             }
-            let _ = player.set_audio_device(mpv_device);
+            let _ = player.set_property("gapless-audio", if exclusive { "weak" } else { "yes" });
+
+            if let Some(ref fmt) = forced {
+                if let Err(e) = player.set_property("audio-format", fmt) {
+                    if exclusive && err.is_none() {
+                        err = Some(format!("audio-format failed: {e}"));
+                    }
+                }
+            } else {
+                let _ = player.set_property("audio-format", "no");
+            }
+
+            #[cfg(windows)]
+            {
+                let _ = player.set_property("ao", "wasapi");
+                if let Err(e) =
+                    player.set_property("audio-exclusive", if exclusive { "yes" } else { "no" })
+                {
+                    if exclusive && err.is_none() {
+                        err = Some(format!("WASAPI Exclusive denied: {e}"));
+                    }
+                }
+                if let Err(e) = player.set_audio_device(mpv_device) {
+                    if exclusive && err.is_none() {
+                        err = Some(format!("Audio device error: {e}"));
+                    }
+                }
+            }
+
+            #[cfg(target_os = "macos")]
+            {
+                let shared_dev = super::platform_devices::coreaudio_shared_device_id(mpv_device);
+                if exclusive {
+                    let excl_dev =
+                        super::platform_devices::coreaudio_exclusive_device_id(mpv_device);
+                    let _ = player.set_property("coreaudio-change-physical-format", "yes");
+                    let _ = player.set_property("audio-exclusive", "yes");
+
+                    // Prefer true CoreAudio Hog Mode (`coreaudio_exclusive`) and fall
+                    // back to physical-format HAL switching on `coreaudio` if rejected
+                    // (e.g., virtual/wireless endpoints).
+                    let hog_ok = player.set_property("ao", "coreaudio_exclusive").is_ok()
+                        && player.set_audio_device(&excl_dev).is_ok();
+                    if !hog_ok {
+                        let ao_res = player.set_property("ao", "coreaudio");
+                        let dev_res = player.set_audio_device(&shared_dev);
+                        if let Err(e) = ao_res {
+                            if err.is_none() {
+                                err = Some(format!("CoreAudio exclusive unavailable: {e}"));
+                            }
+                        } else if let Err(e) = dev_res {
+                            if err.is_none() {
+                                err = Some(format!("CoreAudio device error: {e}"));
+                            }
+                        }
+                    }
+                } else {
+                    let _ = player.set_property("ao", "coreaudio");
+                    let _ = player.set_property("coreaudio-change-physical-format", "no");
+                    let _ = player.set_property("audio-exclusive", "no");
+                    let _ = player.set_audio_device(&shared_dev);
+                }
+            }
+
+            #[cfg(target_os = "linux")]
+            {
+                let is_alsa = mpv_device.starts_with("alsa/");
+                let is_pipewire = mpv_device.starts_with("pipewire/");
+                let ao_driver = if is_alsa {
+                    "alsa"
+                } else if is_pipewire {
+                    "pipewire"
+                } else {
+                    "pipewire,pulse,alsa"
+                };
+
+                if let Err(e) = player.set_property("ao", ao_driver) {
+                    if exclusive && err.is_none() {
+                        err = Some(format!("Linux audio driver {ao_driver} failed: {e}"));
+                    }
+                }
+                if exclusive {
+                    if let Err(e) = player.set_property("audio-exclusive", "yes") {
+                        // PipeWire streams do not always expose mpv `audio-exclusive`,
+                        // whereas direct ALSA hardware (`alsa/hw:...`) should fail fast
+                        // if exclusive lock cannot be acquired.
+                        if is_alsa && err.is_none() {
+                            err = Some(format!("ALSA Exclusive denied: {e}"));
+                        }
+                    }
+                    if let Err(e) = player.set_audio_device(mpv_device) {
+                        if err.is_none() {
+                            err = Some(format!("Audio device open failed: {e}"));
+                        }
+                    }
+                } else {
+                    let _ = player.set_property("audio-exclusive", "no");
+                    let _ = player.set_audio_device(mpv_device);
+                }
+            }
+
+            #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+            {
+                let _ = player.set_property("ao", "auto");
+                let _ = player.set_property("audio-exclusive", if exclusive { "yes" } else { "no" });
+                let _ = player.set_audio_device(mpv_device);
+            }
+
             let full = self
                 .data
                 .lock()
@@ -6852,29 +6930,7 @@ impl PlaybackOutputSink for PlaybackService {
 /// Parses mpv's `audio-device-list` (JSON array of `{name, description}`),
 /// leaving out `auto`.
 fn parse_mpv_audio_devices(json: &str) -> Vec<DacDevice> {
-    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(json) else {
-        return Vec::new();
-    };
-    items
-        .iter()
-        .filter_map(|item| {
-            let name = item.get("name")?.as_str()?.trim();
-            if name.is_empty() || name == "auto" {
-                return None;
-            }
-            let description = item
-                .get("description")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|d| !d.is_empty())
-                .unwrap_or(name);
-            Some(DacDevice {
-                id: name.to_string(),
-                name: description.to_string(),
-                ..Default::default()
-            })
-        })
-        .collect()
+    super::platform_devices::parse_mpv_audio_devices(json)
 }
 
 /// Wrapper providing full `Arc<PlaybackService>` capability (including `ensure_player`
@@ -6952,10 +7008,8 @@ impl PlaybackOutputSink for PlaybackServiceOutputSink {
 
     fn mpv_audio_devices(&self) -> Vec<DacDevice> {
         let player = self.service.data.lock().ok().and_then(|d| d.player.clone());
-        player
-            .and_then(|p| p.get_property("audio-device-list"))
-            .map(|json| parse_mpv_audio_devices(&json))
-            .unwrap_or_default()
+        let json = player.and_then(|p| p.get_property("audio-device-list"));
+        super::platform_devices::probe_platform_devices(json.as_deref())
     }
 }
 

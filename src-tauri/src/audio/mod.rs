@@ -18,6 +18,7 @@ pub mod mix_planner;
 pub mod mpris_service;
 pub mod mpv_paths;
 pub mod output_controller;
+pub mod platform_devices;
 pub mod play_diag;
 pub mod playback_service;
 pub mod app_identity;

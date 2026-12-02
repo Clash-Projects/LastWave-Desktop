@@ -140,6 +140,7 @@ struct ControllerInner {
     pending_hotplug_events: Vec<WasapiDeviceEvent>,
     hotplug_debounce_task: Option<JoinHandle<()>>,
     hotplug_listener_task: Option<JoinHandle<()>>,
+    mpv_devices_probed: bool,
 }
 
 /// Owns WASAPI device selection, exclusive-mode mpv properties, hardware
@@ -192,6 +193,7 @@ impl AudioOutputController {
                 pending_hotplug_events: Vec::new(),
                 hotplug_debounce_task: None,
                 hotplug_listener_task: None,
+                mpv_devices_probed: false,
             }),
         }
     }
@@ -271,6 +273,22 @@ impl AudioOutputController {
                 && self.path_inputs_unchanged()
             {
                 return;
+            }
+        }
+
+        if !self.engine.is_supported() && next.stream.is_some() {
+            let need_probe = self
+                .inner
+                .lock()
+                .map(|g| !g.mpv_devices_probed)
+                .unwrap_or(false);
+            if need_probe {
+                self.refresh_devices().await;
+                if let Ok(mut g) = self.inner.lock() {
+                    if !g.state.devices.is_empty() {
+                        g.mpv_devices_probed = true;
+                    }
+                }
             }
         }
 
@@ -784,6 +802,7 @@ mod tests {
     use crate::storage::prefs::Prefs;
 
     struct MockWasapi {
+        supported: bool,
         devices: Mutex<Vec<DacDevice>>,
         events_tx: broadcast::Sender<WasapiDeviceEvent>,
         fail_hw_volume: AtomicBool,
@@ -794,17 +813,24 @@ mod tests {
         fn new(devices: Vec<DacDevice>) -> Self {
             let (events_tx, _) = broadcast::channel(16);
             Self {
+                supported: true,
                 devices: Mutex::new(devices),
                 events_tx,
                 fail_hw_volume: AtomicBool::new(false),
                 last_hw_volume: Mutex::new(None),
             }
         }
+
+        fn unsupported() -> Self {
+            let mut m = Self::new(Vec::new());
+            m.supported = false;
+            m
+        }
     }
 
     impl WasapiBackend for MockWasapi {
         fn is_supported(&self) -> bool {
-            true
+            self.supported
         }
 
         fn subscribe_events(&self) -> broadcast::Receiver<WasapiDeviceEvent> {
@@ -879,6 +905,7 @@ mod tests {
 
     struct MockPlayback {
         snap: Mutex<PlayerSnapshot>,
+        mpv_devices: Mutex<Vec<DacDevice>>,
         exclusive_applied: AtomicBool,
         blocks_exclusive: AtomicBool,
         wasapi_error: Mutex<Option<String>>,
@@ -891,6 +918,7 @@ mod tests {
         fn new(snap: PlayerSnapshot) -> Self {
             Self {
                 snap: Mutex::new(snap),
+                mpv_devices: Mutex::new(Vec::new()),
                 exclusive_applied: AtomicBool::new(false),
                 blocks_exclusive: AtomicBool::new(false),
                 wasapi_error: Mutex::new(None),
@@ -902,6 +930,10 @@ mod tests {
     }
 
     impl PlaybackOutputSink for MockPlayback {
+        fn mpv_audio_devices(&self) -> Vec<DacDevice> {
+            self.mpv_devices.lock().unwrap().clone()
+        }
+
         fn processing_blocks_exclusive(&self) -> bool {
             self.blocks_exclusive.load(Ordering::Relaxed)
         }
@@ -1086,6 +1118,74 @@ mod tests {
             ctrl.state().path.error.as_deref(),
             Some("Audio device disconnected")
         );
+        ctrl.dispose();
+    }
+
+    #[tokio::test]
+    async fn non_windows_coreaudio_and_alsa_exclusive_flow() {
+        let prefs = Arc::new(Prefs::in_memory());
+        let engine = Arc::new(MockWasapi::unsupported());
+        let snap = PlayerSnapshot {
+            stream: Some(ResolvedStream {
+                audio_codec: "flac".to_string(),
+                bit_depth: 24,
+                sampling_rate_khz: 96.0,
+                ..Default::default()
+            }),
+            volume: 1.0,
+            ..Default::default()
+        };
+        let playback = Arc::new(MockPlayback::new(snap));
+        *playback.mpv_devices.lock().unwrap() = vec![
+            DacDevice {
+                id: "coreaudio/USB-DAC-UID".to_string(),
+                name: "USB DAC".to_string(),
+                is_default: true,
+                exclusive_supported: true,
+                hardware_volume: false,
+                formats: vec![PcmFormat::new(96000, 24, 2)],
+                ..Default::default()
+            },
+            DacDevice {
+                id: "alsa/hw:CARD=D90,DEV=0".to_string(),
+                name: "Topping D90 [ALSA]".to_string(),
+                is_default: false,
+                exclusive_supported: true,
+                hardware_volume: false,
+                formats: vec![PcmFormat::new(96000, 24, 2)],
+                ..Default::default()
+            },
+        ];
+
+        let ctrl = Arc::new(AudioOutputController::with_backends(
+            Arc::clone(&prefs),
+            engine,
+            playback.clone(),
+        ));
+        ctrl.attach().await;
+
+        // Default selection on macOS/Linux keeps shared `auto` initially.
+        assert_eq!(ctrl.state().devices.len(), 2);
+
+        // Enabling exclusive routes to default `coreaudio/...` and reaches BitPerfect at 100% volume.
+        ctrl.set_exclusive(true).await;
+        let cfg = playback.last_configure.lock().unwrap().clone().unwrap();
+        assert!(cfg.0);
+        assert_eq!(cfg.1, "coreaudio/USB-DAC-UID");
+        assert_eq!(cfg.3, Some(PcmFormat::new(96000, 24, 2)));
+        assert_eq!(ctrl.state().path.mode, WasapiShareMode::Exclusive);
+        assert_eq!(ctrl.state().path.reason, BitPerfectReason::BitPerfect);
+
+        // Selecting direct Linux ALSA hardware device pins `alsa/hw:CARD=D90,DEV=0`.
+        ctrl.select_device("alsa/hw:CARD=D90,DEV=0").await;
+        let cfg_alsa = playback.last_configure.lock().unwrap().clone().unwrap();
+        assert_eq!(cfg_alsa.1, "alsa/hw:CARD=D90,DEV=0");
+        assert_eq!(ctrl.state().path.reason, BitPerfectReason::BitPerfect);
+
+        // Lowering software volume below 100% without hardware volume flags SoftwareVolume.
+        ctrl.set_volume(0.8).await;
+        assert_eq!(ctrl.state().path.reason, BitPerfectReason::SoftwareVolume);
+
         ctrl.dispose();
     }
 }

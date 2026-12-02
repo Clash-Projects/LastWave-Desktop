@@ -65,8 +65,12 @@ impl FormatNegotiator {
                 format_conversion: exclusive_requested,
                 note: if exclusive_requested {
                     "No output device selected".to_string()
-                } else {
+                } else if cfg!(target_os = "windows") {
                     "Shared mode — Windows mixer may resample".to_string()
+                } else if cfg!(target_os = "macos") {
+                    "Shared mode — macOS mixer may resample".to_string()
+                } else {
+                    "Shared mode — system mixer may resample".to_string()
                 },
             };
         };
@@ -78,7 +82,13 @@ impl FormatNegotiator {
                 native_match: false,
                 resampling: true,
                 format_conversion: true,
-                note: "WASAPI Shared — Windows mixer in path".to_string(),
+                note: if cfg!(target_os = "windows") {
+                    "WASAPI Shared — Windows mixer in path".to_string()
+                } else if cfg!(target_os = "macos") {
+                    "CoreAudio Shared — macOS mixer in path".to_string()
+                } else {
+                    "Shared — PipeWire/Pulse mixer in path".to_string()
+                },
             };
         }
 
@@ -89,7 +99,13 @@ impl FormatNegotiator {
                 native_match: false,
                 resampling: true,
                 format_conversion: true,
-                note: format!("WASAPI Exclusive unavailable on {}", device.name),
+                note: if cfg!(target_os = "windows") {
+                    format!("WASAPI Exclusive unavailable on {}", device.name)
+                } else if cfg!(target_os = "macos") {
+                    format!("CoreAudio Exclusive unavailable on {}", device.name)
+                } else {
+                    format!("Exclusive output unavailable on {}", device.name)
+                },
             };
         }
 
