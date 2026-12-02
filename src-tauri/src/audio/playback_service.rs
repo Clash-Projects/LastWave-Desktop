@@ -1618,7 +1618,10 @@ impl PlaybackService {
 
         self.bind_player_events(&deck);
         self.start_mix_watchdog();
-        self.restore_session().await;
+        // open() can create the player mid-play; never clobber a live queue with the saved one.
+        if self.data.lock().is_ok_and(|d| d.snapshot.queue.is_empty()) {
+            self.restore_session().await;
+        }
         self.rebuild_processing_filter();
         if !self.data.lock().is_ok_and(|d| d.exclusive_applied) {
             let album = self
@@ -5483,6 +5486,10 @@ impl PlaybackService {
                 play_url = u.to_string();
                 self.crumb(&format!("open key={wanted_key} file-uri=yes"));
             }
+        }
+        // play_at/next/prev etc. reach here without ensure_player; with no deck the open was a silent no-op.
+        if !self.ensure_player().await {
+            return;
         }
         let was_dash = self.data.lock().is_ok_and(|d| d.last_was_dash);
         let is_dash = stream.mime_type.contains("dash");
