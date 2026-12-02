@@ -10,6 +10,7 @@
   import WaveHaze from '$src/ui/theme/WaveHaze.svelte';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
   import AutoEqSection from './AutoEqSection.svelte';
+  import EarCalibrationWizard from './EarCalibrationWizard.svelte';
   import EqPresets from './EqPresets.svelte';
   import { autoEqDb, logFrequencies, logX, sliderDb } from './eqResponse';
 
@@ -18,6 +19,7 @@
   }
 
   let { embedded = false }: Props = $props();
+  let activeTab = $state<'eq' | 'calibration'>('eq');
 
   onMount(() => {
     if (!isTauriRuntime()) return;
@@ -119,6 +121,31 @@
     {/if}
   </div>
 
+  <!-- Mode switcher -->
+  <div class="grid shrink-0 grid-cols-2 gap-1 border-b border-[var(--lw-divider)] px-4 py-2">
+    <button
+      type="button"
+      onclick={() => (activeTab = 'eq')}
+      class="cursor-pointer rounded-[8px] py-1.5 text-[11.5px] font-semibold transition-colors {activeTab === 'eq'
+        ? 'bg-[var(--lw-accent-soft)] text-[var(--lw-accent-ink)]'
+        : 'text-[var(--lw-text-secondary)] hover:text-[var(--lw-text-primary)]'}"
+    >
+      15-Band EQ
+    </button>
+    <button
+      type="button"
+      onclick={() => (activeTab = 'calibration')}
+      class="cursor-pointer rounded-[8px] py-1.5 text-[11.5px] font-semibold transition-colors {activeTab === 'calibration'
+        ? 'bg-[var(--lw-accent-soft)] text-[var(--lw-accent-ink)]'
+        : 'text-[var(--lw-text-secondary)] hover:text-[var(--lw-text-primary)]'}"
+    >
+      Ear Calibration
+    </button>
+  </div>
+
+  {#if activeTab === 'calibration'}
+    <EarCalibrationWizard onApplied={() => (activeTab = 'eq')} />
+  {:else}
   <!-- Body -->
   <div use:waveSmoothScroll class="lw-scroll flex-1 space-y-4 px-4 py-4">
     <!-- Response graph -->
@@ -293,4 +320,5 @@
       </div>
     </section>
   </div>
+  {/if}
 </WaveHaze>

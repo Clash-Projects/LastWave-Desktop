@@ -8,6 +8,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
 use crate::audio::autoeq::AutoEqClient;
+use crate::audio::ear_calibration::EarCalibrationService;
 use crate::audio::equalizer_controller::EqualizerController;
 use crate::audio::output_controller::AudioOutputController;
 use crate::audio::playback_service::PlaybackServiceOutputSink;
@@ -99,6 +100,7 @@ pub struct AppState {
     pub discord_presence: Arc<DiscordPresenceService>,
     pub update_service: Arc<UpdateService>,
     pub equalizer: Arc<EqualizerController>,
+    pub ear_calibration: Arc<EarCalibrationService>,
     pub autoeq: Arc<AutoEqClient>,
     pub audio_output: Arc<AudioOutputController>,
     pub playback: Arc<PlaybackService>,
@@ -268,6 +270,10 @@ impl AppState {
         });
 
         let equalizer = Arc::new(EqualizerController::new(Arc::clone(&prefs)));
+        let ear_calibration = Arc::new(crate::audio::ear_calibration::EarCalibrationService::new(
+            &app_support_dir,
+            Arc::clone(&equalizer),
+        ));
         let autoeq = Arc::new(AutoEqClient::new(http.clone()));
         let playback = PlaybackService::new(
             Arc::clone(&tube),
@@ -339,6 +345,7 @@ impl AppState {
             discord_presence,
             update_service,
             equalizer,
+            ear_calibration,
             autoeq,
             audio_output,
             playback,
