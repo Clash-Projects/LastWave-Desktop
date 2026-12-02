@@ -441,7 +441,7 @@ struct AddonState {
     inflight: HashMap<String, watch::Receiver<Option<Result<Option<ResolvedStream>, LosslessResolveError>>>>,
     manifests: HashMap<String, (AddonManifest, Instant)>,
     quota_by_base: HashMap<String, AddonQuota>,
-    /// Tracks `cache_name` entries minted per `addon:v3:{title}|{artist}|` prefix
+    /// Tracks `cache_name` entries minted per `addon:v4:{title}|{artist}|` prefix
     /// so `invalidate_stream` can also evict loopback/disk assemblies.
     media_keys_by_prefix: HashMap<String, Vec<String>>,
     disk_index: HashMap<String, PersistedStreamEntry>,
@@ -1126,24 +1126,41 @@ impl AddonApi {
             .to_string()
     }
 
+    fn artist_credit_parts(artist: &str) -> Vec<HashSet<String>> {
+        // Keep ", The ..." / ", And ..." (e.g. "Tyler, The Creator") intact as a single artist.
+        let masked = COMMA_AND_THE_RE.replace_all(artist, |caps: &regex::Captures<'_>| {
+            caps[0].replace(',', " ")
+        });
+        let mut out = Vec::new();
+        for seg in masked.split(';').flat_map(|s| s.split(" / ")) {
+            for part in CREDIT_SPLIT_RE.split(seg) {
+                let toks = Self::credit_tokens_of_text(part);
+                if !toks.is_empty() {
+                    out.push(toks);
+                }
+            }
+        }
+        out
+    }
+
     fn artist_ok(candidate: &str, target: &str) -> bool {
-        let a = Self::clean(candidate);
-        let b = Self::clean(target);
-        if a.is_empty() || b.is_empty() {
+        let ta = Self::credit_tokens_of_text(candidate);
+        let tb = Self::credit_tokens_of_text(target);
+        if ta.is_empty() || tb.is_empty() {
             return false;
         }
-        if a == b {
+        if ta == tb {
             return true;
         }
-        let toks = |s: &str| -> HashSet<String> {
-            s.split(' ')
-                .filter(|t| !t.is_empty() && !CREDIT_STOP.contains(t))
-                .map(|t| t.to_string())
-                .collect()
-        };
-        let ta = toks(&a);
-        let tb = toks(&b);
-        !ta.is_empty() && !tb.is_empty() && (tb.is_superset(&ta) || ta.is_superset(&tb))
+        // Only allow subset matching across explicit multi-artist credit boundaries
+        // (e.g. "Sia, ZAYN" for "ZAYN"), never inside a single artist name ("Zayn Adam" != "ZAYN").
+        let cand_parts = Self::artist_credit_parts(candidate);
+        let targ_parts = Self::artist_credit_parts(target);
+        cand_parts.len() > 1
+            && !targ_parts.is_empty()
+            && targ_parts
+                .iter()
+                .all(|tp| cand_parts.iter().any(|cp| cp == tp))
     }
 
     fn artist_ok_with_primary(candidate: &str, target: &str) -> bool {
@@ -1927,7 +1944,7 @@ impl AddonApi {
 
     fn stream_cache_key(title: &str, artist: &str, tier: i64, album: &str) -> String {
         format!(
-            "addon:v3:{}|{}|{tier}|{}",
+            "addon:v4:{}|{}|{tier}|{}",
             Self::clean(title),
             Self::clean(artist),
             Self::clean(album)
@@ -2235,7 +2252,7 @@ impl LosslessSourceBackend for AddonApi {
 
             let cache_key = Self::stream_cache_key(title, artist, preferred_quality, album);
             let prefix_key = format!(
-                "addon:v3:{}|{}|",
+                "addon:v4:{}|{}|",
                 Self::clean(title),
                 Self::clean(artist)
             );
@@ -2420,7 +2437,7 @@ impl LosslessSourceBackend for AddonApi {
 
     fn invalidate_stream(&self, title: &str, artist: &str) {
         let prefix = format!(
-            "addon:v3:{}|{}|",
+            "addon:v4:{}|{}|",
             Self::clean(title),
             Self::clean(artist)
         );
@@ -2670,5 +2687,59 @@ mod tests {
             "",
         )
         .is_none());
+    }
+
+    #[test]
+    fn artist_match_rejects_unrelated_artist_sharing_first_name() {
+        // Regression: "sHe" by "ZAYN" with unknown duration/album must not match
+        // "She" by "Zayn Adam" (243s) over "sHe" by "ZAYN" (190s).
+        assert!(AddonApi::best_match(
+            &[track("205306825", "She", "Zayn Adam", 243)],
+            "sHe",
+            "ZAYN",
+            0,
+            "",
+        )
+        .is_none());
+
+        let m = AddonApi::best_match(
+            &[
+                track("205306825", "She", "Zayn Adam", 243),
+                track("58627897", "sHe", "ZAYN", 190),
+            ],
+            "sHe",
+            "ZAYN",
+            0,
+            "",
+        )
+        .unwrap();
+        assert_eq!(m.id, "58627897");
+
+        // Multi-artist credits still match when separated by credit delimiters,
+        // while ", The" stays intact as a single artist name.
+        assert!(AddonApi::best_match(
+            &[track("collab", "She", "Sia, ZAYN", 200)],
+            "She",
+            "ZAYN",
+            0,
+            "",
+        )
+        .is_some());
+        assert!(AddonApi::best_match(
+            &[track("tyler", "See You Again", "Tyler, The Creator", 180)],
+            "See You Again",
+            "Tyler",
+            0,
+            "",
+        )
+        .is_none());
+        assert!(AddonApi::best_match(
+            &[track("tyler2", "See You Again", "Tyler, The Creator, Kali Uchis", 180)],
+            "See You Again",
+            "Tyler, The Creator",
+            0,
+            "",
+        )
+        .is_some());
     }
 }
