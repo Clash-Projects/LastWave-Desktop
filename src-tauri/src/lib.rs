@@ -327,10 +327,12 @@ fn shutdown_audio_and_resources(app: &tauri::AppHandle) {
     let playback = Arc::clone(&state.playback);
     let audio_output = Arc::clone(&state.audio_output);
     let tube = Arc::clone(&state.tube);
+    let prefs = Arc::clone(&state.prefs);
     let (done_tx, done_rx) = std::sync::mpsc::sync_channel::<()>(1);
     let _ = std::thread::Builder::new()
         .name("lw-shutdown".to_string())
         .spawn(move || {
+            prefs.flush_sync();
             // Let an in-flight cookie rotation finish writing before exit
             // (close, quit, or handing over to the updater).
             tauri::async_runtime::block_on(async {
@@ -563,25 +565,52 @@ pub fn run() {
                         tb_ref.apply_state_on_main_thread(tb_state);
                     });
                 }
-                let discord_snap = Arc::clone(&discord);
-                let snap_clone = snap.clone();
-                tauri::async_runtime::spawn(async move {
-                    discord_snap.on_snapshot(snap_clone).await;
-                });
-                let prev = prev_player_snap
-                    .lock()
-                    .ok()
-                    .and_then(|mut guard| guard.replace(snap.clone()));
-                let queue_changed = prev.as_ref().is_none_or(|p| p.queue != snap.queue);
-                let current_changed =
-                    queue_changed || prev.as_ref().is_none_or(|p| p.current != snap.current);
-                let jam_sync_pb = Arc::clone(&jam_sync);
-                let next_clone = snap.clone();
-                tauri::async_runtime::spawn(async move {
-                    jam_sync_pb
-                        .on_player_snapshot(prev.as_ref(), &next_clone)
-                        .await;
-                });
+                if discord.should_dispatch() {
+                    let discord_snap = Arc::clone(&discord);
+                    let snap_clone = snap.clone_without_queue();
+                    tauri::async_runtime::spawn(async move {
+                        discord_snap.on_snapshot(snap_clone).await;
+                    });
+                }
+                let jam_active = jam_sync.is_active();
+                let (prev, queue_changed, current_changed) = match prev_player_snap.lock() {
+                    Ok(mut guard) => {
+                        let q_changed = guard.as_ref().is_none_or(|p| p.queue != snap.queue);
+                        let c_changed =
+                            q_changed || guard.as_ref().is_none_or(|p| p.current != snap.current);
+                        let mut prev_for_jam = if jam_active {
+                            guard.as_ref().map(|p| p.clone_without_queue())
+                        } else {
+                            None
+                        };
+                        match guard.as_mut() {
+                            Some(cached) => {
+                                if q_changed {
+                                    cached.queue = snap.queue.clone();
+                                }
+                                if c_changed {
+                                    cached.current = snap.current.clone();
+                                }
+                                cached.position_ms = snap.position_ms;
+                            }
+                            None => {
+                                *guard = Some(snap.clone());
+                                prev_for_jam = None;
+                            }
+                        }
+                        (prev_for_jam, q_changed, c_changed)
+                    }
+                    Err(_) => (None, true, true),
+                };
+                if jam_active {
+                    let jam_sync_pb = Arc::clone(&jam_sync);
+                    let next_clone = snap.clone_without_queue();
+                    tauri::async_runtime::spawn(async move {
+                        jam_sync_pb
+                            .on_player_snapshot(prev.as_ref(), &next_clone)
+                            .await;
+                    });
+                }
                 #[derive(serde::Serialize)]
                 #[serde(rename_all = "camelCase")]
                 struct PlayerSnapshotTick<'a> {

@@ -735,23 +735,29 @@ fn classify_member(
     body: &str,
     env: &HashMap<String, i64>,
 ) -> Result<DecipherOp, SignatureDecipherError> {
+    static SPLICE_RE: OnceLock<Regex> = OnceLock::new();
+    static SLICE_RE: OnceLock<Regex> = OnceLock::new();
+    static PUSH_RE: OnceLock<Regex> = OnceLock::new();
+    static UNSHIFT_RE: OnceLock<Regex> = OnceLock::new();
+    static SWAP_RE: OnceLock<Regex> = OnceLock::new();
+
     let b: String = body.chars().filter(|c| !c.is_whitespace()).collect();
     if b.contains(".reverse(") {
         return Ok(DecipherOp::new(DecipherOpType::Reverse, Vec::new()));
     }
     if b.contains(".splice(") {
-        let args = Regex::new(r"\.splice\(([^)]*)\)")
-            .ok()
-            .and_then(|re| re.captures(&b))
+        let re = SPLICE_RE.get_or_init(|| Regex::new(r"\.splice\(([^)]*)\)").expect("splice regex"));
+        let args = re
+            .captures(&b)
             .and_then(|c| c.get(1))
             .map(|m| split_args(m.as_str()))
             .unwrap_or_default();
         return Ok(splice_op(&args, env));
     }
     if b.contains(".slice(") {
-        let arg = Regex::new(r"\.slice\(([^),]*)")
-            .ok()
-            .and_then(|re| re.captures(&b))
+        let re = SLICE_RE.get_or_init(|| Regex::new(r"\.slice\(([^),]*)").expect("slice regex"));
+        let arg = re
+            .captures(&b)
             .and_then(|c| c.get(1))
             .map(|m| m.as_str())
             .unwrap_or("0");
@@ -759,9 +765,9 @@ fn classify_member(
         return Ok(DecipherOp::new(DecipherOpType::Slice, vec![n]));
     }
     if b.contains(".push(") {
-        let arg = Regex::new(r"\.push\(([^)]*)\)")
-            .ok()
-            .and_then(|re| re.captures(&b))
+        let re = PUSH_RE.get_or_init(|| Regex::new(r"\.push\(([^)]*)\)").expect("push regex"));
+        let arg = re
+            .captures(&b)
             .and_then(|c| c.get(1))
             .map(|m| m.as_str())
             .unwrap_or("");
@@ -772,9 +778,10 @@ fn classify_member(
         return Ok(DecipherOp::new(DecipherOpType::Push, vec![n]));
     }
     if b.contains(".unshift(") {
-        let arg = Regex::new(r"\.unshift\(([^)]*)\)")
-            .ok()
-            .and_then(|re| re.captures(&b))
+        let re =
+            UNSHIFT_RE.get_or_init(|| Regex::new(r"\.unshift\(([^)]*)\)").expect("unshift regex"));
+        let arg = re
+            .captures(&b)
             .and_then(|c| c.get(1))
             .map(|m| m.as_str())
             .unwrap_or("");
@@ -791,7 +798,8 @@ fn classify_member(
         return Ok(DecipherOp::new(DecipherOpType::Pop, Vec::new()));
     }
     if b.contains("[0]") {
-        if let Some(caps) = Regex::new(r"\[([^\]]+)%").ok().and_then(|re| re.captures(&b)) {
+        let re = SWAP_RE.get_or_init(|| Regex::new(r"\[([^\]]+)%").expect("swap regex"));
+        if let Some(caps) = re.captures(&b) {
             if let Some(expr) = caps.get(1).map(|m| m.as_str()) {
                 let n = eval_int(expr, env, 0).unwrap_or(0);
                 return Ok(DecipherOp::new(DecipherOpType::Swap, vec![n]));

@@ -1391,15 +1391,20 @@ impl PlaybackService {
     }
 
     fn emit_snapshot(&self, snap: PlayerSnapshot) {
+        self.emit_snapshot_ref(&snap);
+    }
+
+    fn emit_snapshot_ref(&self, snap: &PlayerSnapshot) {
         if let Some(ref smtc) = self.smtc.lock().ok().and_then(|g| g.clone()) {
-            smtc.on_snapshot(&snap);
+            smtc.on_snapshot(snap);
         }
+        #[cfg(target_os = "linux")]
         if let Some(ref mpris) = self.mpris.lock().ok().and_then(|g| g.clone()) {
             mpris.on_snapshot(snap.clone());
         }
         if let Ok(listeners) = self.snapshot_listeners.lock() {
             for cb in listeners.iter() {
-                cb(&snap);
+                cb(snap);
             }
         }
     }
@@ -1410,7 +1415,7 @@ impl PlaybackService {
             f(&mut d.snapshot);
             d.snapshot.clone()
         };
-        self.emit_snapshot(snap.clone());
+        self.emit_snapshot_ref(&snap);
         snap
     }
 

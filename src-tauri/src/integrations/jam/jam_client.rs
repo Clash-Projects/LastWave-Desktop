@@ -317,6 +317,13 @@ impl JamController {
         self.state.read().await.clone()
     }
 
+    pub fn is_active_fast(&self) -> bool {
+        self.state
+            .try_read()
+            .map(|s| s.phase == JamPhase::Active)
+            .unwrap_or(true)
+    }
+
     pub fn subscribe_remote(&self) -> broadcast::Receiver<JamRemote> {
         self.remote_tx.subscribe()
     }

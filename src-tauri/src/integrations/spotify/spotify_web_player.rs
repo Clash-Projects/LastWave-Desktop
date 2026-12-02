@@ -328,9 +328,14 @@ impl SpotifyWebPlayer {
         .await;
 
         if let Ok(Ok(enabled)) = enabled_out {
+            static ENABLE_RE: LazyLock<Regex> = LazyLock::new(|| {
+                Regex::new(r"ProxyEnable\s+REG_DWORD\s+0x1\b").expect("proxy enable regex")
+            });
+            static SRV_RE: LazyLock<Regex> = LazyLock::new(|| {
+                Regex::new(r"ProxyServer\s+REG_SZ\s+(.+)").expect("proxy server regex")
+            });
             let stdout = String::from_utf8_lossy(&enabled.stdout);
-            let enable_re = Regex::new(r"ProxyEnable\s+REG_DWORD\s+0x1\b").unwrap();
-            if enabled.status.success() && enable_re.is_match(&stdout) {
+            if enabled.status.success() && ENABLE_RE.is_match(&stdout) {
                 let server_out = tokio::time::timeout(
                     Duration::from_secs(3),
                     Command::new("reg")
@@ -346,8 +351,7 @@ impl SpotifyWebPlayer {
                 if let Ok(Ok(server)) = server_out {
                     if server.status.success() {
                         let s_out = String::from_utf8_lossy(&server.stdout);
-                        let srv_re = Regex::new(r"ProxyServer\s+REG_SZ\s+(.+)").unwrap();
-                        if let Some(caps) = srv_re.captures(&s_out) {
+                        if let Some(caps) = SRV_RE.captures(&s_out) {
                             let raw = caps.get(1).map(|m| m.as_str().trim()).unwrap_or("");
                             if !raw.is_empty() {
                                 let mut picked = raw.to_string();

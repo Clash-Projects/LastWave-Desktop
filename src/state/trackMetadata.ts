@@ -59,17 +59,37 @@ export function mergeTrackMetadata(track: Track, known?: TrackMetadata): Track {
   return { ...track, album, albumId, durationSec };
 }
 
+let persistTimer: ReturnType<typeof setTimeout> | null = null;
+let flushListenerRegistered = false;
+
+function flushMetadataCache() {
+  if (persistTimer !== null) {
+    clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  try {
+    localStorage.setItem(cacheKey, JSON.stringify([...trackMetadataCache]));
+  } catch {
+    // Keep the metadata available in this session.
+  }
+}
+
+function schedulePersist() {
+  if (!flushListenerRegistered && typeof window !== 'undefined') {
+    flushListenerRegistered = true;
+    window.addEventListener('pagehide', flushMetadataCache);
+  }
+  if (persistTimer !== null) clearTimeout(persistTimer);
+  persistTimer = setTimeout(flushMetadataCache, 1000);
+}
+
 function remember(videoId: string, metadata: TrackMetadata) {
   if (trackMetadataCache.size >= cacheLimit) {
     const oldest = trackMetadataCache.keys().next().value;
     if (oldest !== undefined) trackMetadataCache.delete(oldest);
   }
   trackMetadataCache.set(videoId, metadata);
-  try {
-    localStorage.setItem(cacheKey, JSON.stringify([...trackMetadataCache]));
-  } catch {
-    // Keep the metadata available in this session.
-  }
+  schedulePersist();
 }
 
 function normalize(value: string) {

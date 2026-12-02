@@ -299,9 +299,9 @@ impl AppDatabase {
             PRAGMA busy_timeout=5000;
             PRAGMA journal_mode=WAL;
             PRAGMA synchronous=NORMAL;
-            PRAGMA cache_size=-2000;
+            PRAGMA cache_size=-16000;
             PRAGMA mmap_size=0;
-            PRAGMA temp_store=FILE;
+            PRAGMA temp_store=MEMORY;
             ",
         )?;
 
@@ -569,20 +569,21 @@ impl AppDatabase {
 
     pub fn kv_get(&self, key: &str) -> Option<String> {
         self.with_conn(|conn| {
-            conn.query_row("SELECT v FROM kv_store WHERE k = ?;", [key], |r| r.get(0))
-                .optional()
-                .ok()
-                .flatten()
+            let mut stmt = conn
+                .prepare_cached("SELECT v FROM kv_store WHERE k = ?;")
+                .ok()?;
+            stmt.query_row([key], |r| r.get(0)).optional().ok().flatten()
         })
     }
 
     pub fn kv_set(&self, key: &str, value: &str) {
         self.with_conn(|conn| {
-            let _ = conn.execute(
+            if let Ok(mut stmt) = conn.prepare_cached(
                 "INSERT INTO kv_store(k, v) VALUES(?, ?) \
                  ON CONFLICT(k) DO UPDATE SET v = excluded.v;",
-                params![key, value],
-            );
+            ) {
+                let _ = stmt.execute(params![key, value]);
+            }
         });
     }
 
@@ -905,19 +906,25 @@ impl AppDatabase {
     pub fn cache_get(&self, key: &str, now_ms: Option<i64>) -> Option<SnapshotCacheEntry> {
         let at = now_ms.unwrap_or_else(now_millis);
         self.with_conn(|conn| {
-            let row = conn
-                .query_row(
-                    "SELECT v, saved_at FROM snapshot_cache WHERE k = ?;",
-                    [key],
-                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
-                )
+            let row = {
+                let mut stmt = conn
+                    .prepare_cached("SELECT v, saved_at, hit_at FROM snapshot_cache WHERE k = ?;")
+                    .ok()?;
+                stmt.query_row([key], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
+                })
                 .optional()
                 .ok()
-                .flatten()?;
-            let _ = conn.execute(
-                "UPDATE snapshot_cache SET hit_at = ? WHERE k = ?;",
-                params![at, key],
-            );
+                .flatten()?
+            };
+            // Throttle LRU touch writes in runtime so repeated reads avoid WAL writes.
+            if now_ms.is_some() || (at - row.2).abs() >= 60_000 {
+                if let Ok(mut upd) = conn.prepare_cached(
+                    "UPDATE snapshot_cache SET hit_at = ? WHERE k = ?;",
+                ) {
+                    let _ = upd.execute(params![at, key]);
+                }
+            }
             Some(SnapshotCacheEntry {
                 value: row.0,
                 saved_at_ms: row.1,
@@ -929,25 +936,29 @@ impl AppDatabase {
         let at = now_ms.unwrap_or_else(now_millis);
         let cap = cache_cap_for(group);
         self.with_conn(|conn| {
-            let _ = conn.execute(
+            if let Ok(mut stmt) = conn.prepare_cached(
                 "INSERT INTO snapshot_cache(k, grp, v, saved_at, hit_at) \
                  VALUES(?, ?, ?, ?, ?) \
                  ON CONFLICT(k) DO UPDATE SET grp = excluded.grp, v = excluded.v, \
                  saved_at = excluded.saved_at, hit_at = excluded.hit_at;",
-                params![key, group, value, at, at],
-            );
-            let _ = conn.execute(
+            ) {
+                let _ = stmt.execute(params![key, group, value, at, at]);
+            }
+            if let Ok(mut stmt) = conn.prepare_cached(
                 "DELETE FROM snapshot_cache WHERE grp = ? AND k NOT IN (\
                  SELECT k FROM snapshot_cache WHERE grp = ? \
                  ORDER BY hit_at DESC LIMIT ?);",
-                params![group, group, cap],
-            );
+            ) {
+                let _ = stmt.execute(params![group, group, cap]);
+            }
         });
     }
 
     pub fn cache_delete(&self, key: &str) {
         self.with_conn(|conn| {
-            let _ = conn.execute("DELETE FROM snapshot_cache WHERE k = ?;", [key]);
+            if let Ok(mut stmt) = conn.prepare_cached("DELETE FROM snapshot_cache WHERE k = ?;") {
+                let _ = stmt.execute([key]);
+            }
         });
     }
 
@@ -1005,21 +1016,23 @@ impl AppDatabase {
         let now = now_millis();
         self.with_conn(|conn| {
             let last: Option<(String, String, i64)> = conn
-                .query_row(
+                .prepare_cached(
                     "SELECT title, artist, played_at_millis FROM local_plays \
                      ORDER BY id DESC LIMIT 1;",
-                    [],
-                    |r| {
+                )
+                .ok()
+                .and_then(|mut stmt| {
+                    stmt.query_row([], |r| {
                         Ok((
                             r.get::<_, Option<String>>(0)?.unwrap_or_default(),
                             r.get::<_, Option<String>>(1)?.unwrap_or_default(),
                             r.get::<_, Option<i64>>(2)?.unwrap_or(0),
                         ))
-                    },
-                )
-                .optional()
-                .ok()
-                .flatten();
+                    })
+                    .optional()
+                    .ok()
+                    .flatten()
+                });
 
             if let Some((lt, la, lat)) = last {
                 if lt == t && la == a && now - lat < 10 * 60 * 1000 {
@@ -1027,18 +1040,20 @@ impl AppDatabase {
                 }
             }
 
-            let _ = conn.execute(
+            if let Ok(mut stmt) = conn.prepare_cached(
                 "INSERT INTO local_plays \
                  (title, artist, album, duration_ms, artwork_url, played_at_millis) \
                  VALUES (?, ?, ?, ?, ?, ?);",
-                params![t, a, al, dur, artwork_url.trim(), now],
-            );
-            let _ = conn.execute(
+            ) {
+                let _ = stmt.execute(params![t, a, al, dur, artwork_url.trim(), now]);
+            }
+            if let Ok(mut stmt) = conn.prepare_cached(
                 // PK range delete: O(log n) instead of scanning a NOT IN subquery on every play.
                 "DELETE FROM local_plays WHERE id <= (\
                  SELECT id FROM local_plays ORDER BY id DESC LIMIT 1 OFFSET ?);",
-                [LOCAL_PLAYS_CAP],
-            );
+            ) {
+                let _ = stmt.execute([LOCAL_PLAYS_CAP]);
+            }
         });
     }
 
@@ -1570,23 +1585,24 @@ impl AppDatabase {
 
     pub fn load_match_entry(&self, key: &str) -> Option<MatchCacheRow> {
         self.with_conn(|conn| {
-            conn.query_row(
-                "SELECT key, video_id, title, artist, album, artwork_url, \
-                 duration_seconds, updated_at_ms FROM match_cache WHERE key = ?;",
-                [key],
-                |r| {
-                    Ok(MatchCacheRow {
-                        key: r.get(0)?,
-                        video_id: r.get(1)?,
-                        title: r.get(2)?,
-                        artist: r.get(3)?,
-                        album: r.get(4)?,
-                        artwork_url: r.get(5)?,
-                        duration_seconds: r.get(6)?,
-                        updated_at_ms: r.get(7)?,
-                    })
-                },
-            )
+            let mut stmt = conn
+                .prepare_cached(
+                    "SELECT key, video_id, title, artist, album, artwork_url, \
+                     duration_seconds, updated_at_ms FROM match_cache WHERE key = ?;",
+                )
+                .ok()?;
+            stmt.query_row([key], |r| {
+                Ok(MatchCacheRow {
+                    key: r.get(0)?,
+                    video_id: r.get(1)?,
+                    title: r.get(2)?,
+                    artist: r.get(3)?,
+                    album: r.get(4)?,
+                    artwork_url: r.get(5)?,
+                    duration_seconds: r.get(6)?,
+                    updated_at_ms: r.get(7)?,
+                })
+            })
             .optional()
             .ok()
             .flatten()
@@ -1605,7 +1621,7 @@ impl AppDatabase {
     ) {
         let now = now_millis();
         self.with_conn(|conn| {
-            let _ = conn.execute(
+            if let Ok(mut stmt) = conn.prepare_cached(
                 "INSERT INTO match_cache(key, video_id, title, artist, album, \
                  artwork_url, duration_seconds, updated_at_ms) \
                  VALUES(?, ?, ?, ?, ?, ?, ?, ?) \
@@ -1614,7 +1630,8 @@ impl AppDatabase {
                  album = excluded.album, artwork_url = excluded.artwork_url, \
                  duration_seconds = excluded.duration_seconds, \
                  updated_at_ms = excluded.updated_at_ms;",
-                params![
+            ) {
+                let _ = stmt.execute(params![
                     key,
                     video_id,
                     title,
@@ -1623,13 +1640,14 @@ impl AppDatabase {
                     artwork_url,
                     duration_seconds,
                     now,
-                ],
-            );
-            let _ = conn.execute(
+                ]);
+            }
+            if let Ok(mut stmt) = conn.prepare_cached(
                 "DELETE FROM match_cache WHERE key NOT IN (\
                  SELECT key FROM match_cache ORDER BY updated_at_ms DESC LIMIT 1024);",
-                [],
-            );
+            ) {
+                let _ = stmt.execute([]);
+            }
         });
     }
 
@@ -1643,16 +1661,15 @@ impl AppDatabase {
 
     pub fn load_artwork_entry(&self, cache_key: &str) -> Option<ArtworkEntry> {
         self.with_conn(|conn| {
-            conn.query_row(
-                "SELECT url, provider FROM artwork_cache WHERE cache_key = ?;",
-                [cache_key],
-                |r| {
-                    Ok(ArtworkEntry {
-                        url: r.get(0)?,
-                        provider: r.get(1)?,
-                    })
-                },
-            )
+            let mut stmt = conn
+                .prepare_cached("SELECT url, provider FROM artwork_cache WHERE cache_key = ?;")
+                .ok()?;
+            stmt.query_row([cache_key], |r| {
+                Ok(ArtworkEntry {
+                    url: r.get(0)?,
+                    provider: r.get(1)?,
+                })
+            })
             .optional()
             .ok()
             .flatten()
@@ -1661,17 +1678,18 @@ impl AppDatabase {
 
     pub fn load_artwork_record(&self, cache_key: &str) -> Option<ArtworkRecord> {
         self.with_conn(|conn| {
-            conn.query_row(
-                "SELECT url, provider, timestamp_millis FROM artwork_cache WHERE cache_key = ?;",
-                [cache_key],
-                |r| {
-                    Ok(ArtworkRecord {
-                        url: r.get(0)?,
-                        provider: r.get(1)?,
-                        timestamp_millis: r.get::<_, Option<i64>>(2)?.unwrap_or(0),
-                    })
-                },
-            )
+            let mut stmt = conn
+                .prepare_cached(
+                    "SELECT url, provider, timestamp_millis FROM artwork_cache WHERE cache_key = ?;",
+                )
+                .ok()?;
+            stmt.query_row([cache_key], |r| {
+                Ok(ArtworkRecord {
+                    url: r.get(0)?,
+                    provider: r.get(1)?,
+                    timestamp_millis: r.get::<_, Option<i64>>(2)?.unwrap_or(0),
+                })
+            })
             .optional()
             .ok()
             .flatten()
@@ -1681,15 +1699,16 @@ impl AppDatabase {
     pub fn save_artwork_entry(&self, cache_key: &str, url: &str, provider: &str) {
         let now = now_millis();
         self.with_conn(|conn| {
-            let _ = conn.execute(
+            if let Ok(mut stmt) = conn.prepare_cached(
                 "INSERT INTO artwork_cache(cache_key, url, provider, timestamp_millis) \
                  VALUES(?, ?, ?, ?) \
                  ON CONFLICT(cache_key) DO UPDATE SET \
                  url = excluded.url, \
                  provider = excluded.provider, \
                  timestamp_millis = excluded.timestamp_millis;",
-                params![cache_key, url, provider, now],
-            );
+            ) {
+                let _ = stmt.execute(params![cache_key, url, provider, now]);
+            }
         });
     }
 

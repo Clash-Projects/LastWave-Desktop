@@ -267,16 +267,33 @@ class PlayerStore {
     }
     applySnap(initial);
 
-    // Smoothly interpolate the seekbar between 200ms backend ticks.
-    const smoothTimer = setInterval(() => {
+    const syncInterpolatedPosition = () => {
       if (!this.isPlaying || this.isBuffering || this.seeking || this.snapAnchorTime === 0) return;
       const elapsedSec = ((performance.now() - this.snapAnchorTime) / 1000) * this.speed;
       const next = this.snapAnchorMs / 1000 + elapsedSec;
       this.positionSec = this.durationSec > 0 ? Math.min(this.durationSec, next) : next;
+    };
+
+    // Smoothly interpolate the seekbar between 200ms backend ticks.
+    const smoothTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      syncInterpolatedPosition();
     }, 100);
+
+    const onVisibilityChange = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        syncInterpolatedPosition();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
 
     return () => {
       clearInterval(smoothTimer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
       unlisten?.();
     };
   }

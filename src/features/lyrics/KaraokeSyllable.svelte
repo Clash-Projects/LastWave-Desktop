@@ -282,7 +282,7 @@
   ><span
       class="inline-block text-[var(--lw-lyric-ink)]"
       style:opacity={sylState === 'singing' && masks ? 0 : sylState === 'sung' ? 1 : 0.38}
-      style:text-shadow={sylState === 'sung' && !joined ? activeShadow : 'none'}
+      style:text-shadow={sylState === 'sung' ? activeShadow : 'none'}
     >{text}</span>{#if sylState === 'singing' && masks}<span
         aria-hidden="true"
         class="pointer-events-none absolute -inset-10 z-0 inline-block p-10 whitespace-pre text-[var(--lw-lyric-ink)]"
@@ -326,7 +326,7 @@
       style:opacity={masks.wipeOpacity}
       style:transform={motion.transform}
       style:transform-origin="center center"
-      style:text-shadow={!joined ? activeShadow : 'none'}
+      style:text-shadow={activeShadow}
       style:-webkit-mask-image={masks.wipe}
       style:mask-image={masks.wipe}
     >{text}</span>{/if}</span>

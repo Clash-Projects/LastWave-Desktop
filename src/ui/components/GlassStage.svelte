@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { prefersReducedMotion } from 'svelte/motion';
   import { fade } from 'svelte/transition';
   import { router } from '$src/app/router.svelte';
   import { resolveAccent } from '$src/features/settings/accent.svelte';
@@ -40,6 +41,7 @@
   let tint = $derived(light ? 0.74 : flavor[1]);
   let sheen = $derived(light ? 0.35 : 0.03);
   let glow = $derived(glassTone(resolveAccent().color, light));
+  let fadeDuration = $derived(settingsStore.reduceMotion || prefersReducedMotion.current ? 0 : 450);
 </script>
 
 {#if glassActive}
@@ -52,7 +54,7 @@
   >
     {#if cover}
       {#key cover}
-        <div class="layer" transition:fade={{ duration: 1400 }}>
+        <div class="layer" transition:fade={{ duration: fadeDuration }}>
           <img
             src={cover}
             alt=""
@@ -66,7 +68,7 @@
     {:else}
       <div
         class="layer"
-        transition:fade={{ duration: 1400 }}
+        transition:fade={{ duration: fadeDuration }}
         style:background="linear-gradient(180deg, color-mix(in srgb, {glow} 78%, var(--lw-glass-veil)) 0%, var(--lw-glass-veil) 100%)"
       ></div>
     {/if}

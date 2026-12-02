@@ -343,6 +343,10 @@ impl JamSyncBridge {
         }
     }
 
+    pub fn is_active(&self) -> bool {
+        self.jam.is_active_fast()
+    }
+
     pub async fn on_player_snapshot(
         &self,
         previous: Option<&PlayerSnapshot>,

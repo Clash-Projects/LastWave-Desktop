@@ -4,19 +4,22 @@ use std::hash::{Hash, Hasher};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
+use futures_util::future::join_all;
 use futures_util::stream::{self, StreamExt};
 use regex::Regex;
-use reqwest::header::{ACCEPT, REFERER, USER_AGENT};
+use reqwest::header::{ACCEPT, ORIGIN, REFERER, USER_AGENT};
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::Mutex;
 
-use crate::extractor::http_client::HttpClientFactory;
+use crate::extractor::http_client::{HttpClientConfig, HttpClientFactory};
 use crate::storage::diagnostics_log::DiagnosticsLog;
 use crate::storage::prefs::LYRICS_TRANSLATION_OPTIONS;
 
 const TRANSLATE_ENDPOINT: &str = "https://translate.googleapis.com/translate_a/single";
+const CLIENTS5_TRANSLATE_ENDPOINT: &str = "https://clients5.google.com/translate_a/t";
+const BING_ORIGIN: &str = "https://www.bing.com";
 const BING_TRANSLATOR_URL: &str = "https://www.bing.com/translator";
 const BING_TRANSLATE_ENDPOINT: &str = "https://www.bing.com/ttranslatev3";
 const BING_TRANSLITERATE_ENDPOINT: &str = "https://www.bing.com/ttransliteratev3";
@@ -25,7 +28,13 @@ const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
 
 const MAX_BATCH_CHARS: usize = 1600;
 const MAX_BATCH_LINES: usize = 25;
-const FALLBACK_CONCURRENCY: usize = 3;
+// Bing `ttransliteratev3` enforces a tight ~500 char cap per call (`statusCode: 400`).
+const MAX_ROMAN_BATCH_CHARS: usize = 400;
+const MAX_ROMAN_BATCH_LINES: usize = 10;
+const MAX_BING_TRANSLATE_CHARS: usize = 850;
+const MAX_BING_TRANSLATE_LINES: usize = 12;
+const BATCH_CONCURRENCY: usize = 5;
+const FALLBACK_CONCURRENCY: usize = 6;
 const BING_SESSION_TTL: Duration = Duration::from_secs(480);
 const GOOGLE_COOLDOWN: Duration = Duration::from_secs(300);
 
@@ -49,7 +58,15 @@ struct BingSession {
     key: String,
     token: String,
     counter: u64,
+    gen: u64,
     fetched_at: Instant,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum BingOutcome {
+    Ok(Vec<String>),
+    LineMismatch,
+    Failed,
 }
 
 /// One translate request for the lines of the track that is open.
@@ -68,7 +85,9 @@ pub struct LyricsTranslator {
     memory: Mutex<HashMap<String, Vec<Option<String>>>>,
     roman_memory: Mutex<HashMap<String, Vec<Option<String>>>>,
     bing_session: Mutex<Option<BingSession>>,
+    bing_gen: Mutex<u64>,
     google_blocked_until: Mutex<Option<Instant>>,
+    google_c5_blocked_until: Mutex<Option<Instant>>,
 }
 
 impl Default for LyricsTranslator {
@@ -79,7 +98,15 @@ impl Default for LyricsTranslator {
 
 impl LyricsTranslator {
     pub fn new() -> Self {
-        let client = HttpClientFactory::create().unwrap_or_else(|_| Client::new());
+        let config = HttpClientConfig {
+            cookie_store: true,
+            connect_timeout: Duration::from_secs(5),
+            request_timeout: Duration::from_secs(8),
+            ..Default::default()
+        };
+        let client = HttpClientFactory::create_with(&config)
+            .or_else(|_| Client::builder().cookie_store(true).build())
+            .unwrap_or_else(|_| Client::new());
         Self::with_client(client)
     }
 
@@ -89,7 +116,9 @@ impl LyricsTranslator {
             memory: Mutex::new(HashMap::new()),
             roman_memory: Mutex::new(HashMap::new()),
             bing_session: Mutex::new(None),
+            bing_gen: Mutex::new(0),
             google_blocked_until: Mutex::new(None),
+            google_c5_blocked_until: Mutex::new(None),
         }
     }
 
@@ -113,20 +142,35 @@ impl LyricsTranslator {
         }
     }
 
-    async fn next_bing_session(&self, force_refresh: bool) -> Option<(String, String, String, String, u64)> {
+    async fn google_c5_is_blocked(&self) -> bool {
+        let guard = self.google_c5_blocked_until.lock().await;
+        guard.is_some_and(|until| Instant::now() < until)
+    }
+
+    async fn mark_google_c5_blocked(&self, status: StatusCode) {
+        if status == StatusCode::TOO_MANY_REQUESTS || status == StatusCode::FORBIDDEN {
+            let mut guard = self.google_c5_blocked_until.lock().await;
+            *guard = Some(Instant::now() + GOOGLE_COOLDOWN);
+        }
+    }
+
+    async fn next_bing_session(
+        &self,
+        refresh_if_gen: Option<u64>,
+    ) -> Option<(String, String, String, String, u64, u64)> {
         let mut guard = self.bing_session.lock().await;
-        if !force_refresh {
-            if let Some(sess) = guard.as_mut() {
-                if sess.fetched_at.elapsed() < BING_SESSION_TTL {
-                    sess.counter = sess.counter.saturating_add(1);
-                    return Some((
-                        sess.ig.clone(),
-                        sess.iid.clone(),
-                        sess.key.clone(),
-                        sess.token.clone(),
-                        sess.counter,
-                    ));
-                }
+        if let Some(sess) = guard.as_mut() {
+            let stale = refresh_if_gen == Some(sess.gen);
+            if !stale && sess.fetched_at.elapsed() < BING_SESSION_TTL {
+                sess.counter = sess.counter.saturating_add(1);
+                return Some((
+                    sess.ig.clone(),
+                    sess.iid.clone(),
+                    sess.key.clone(),
+                    sess.token.clone(),
+                    sess.counter,
+                    sess.gen,
+                ));
             }
         }
 
@@ -160,21 +204,30 @@ impl LyricsTranslator {
         let key = helper.get(1)?.as_str().to_string();
         let token = helper.get(2)?.as_str().to_string();
 
+        let next_gen = {
+            let mut g = self.bing_gen.lock().await;
+            *g = g.saturating_add(1);
+            *g
+        };
+
         let sess = BingSession {
             ig: ig.clone(),
             iid: iid.clone(),
             key: key.clone(),
             token: token.clone(),
             counter: 1,
+            gen: next_gen,
             fetched_at: Instant::now(),
         };
         *guard = Some(sess);
-        Some((ig, iid, key, token, 1))
+        Some((ig, iid, key, token, 1, next_gen))
     }
 
-    async fn invalidate_bing_session(&self) {
+    async fn invalidate_bing_session(&self, failed_gen: u64) {
         let mut guard = self.bing_session.lock().await;
-        *guard = None;
+        if guard.as_ref().is_some_and(|s| s.gen == failed_gen) {
+            *guard = None;
+        }
     }
 
     /// Phonetic romanisation for lines containing non-Latin scripts
@@ -233,7 +286,7 @@ impl LyricsTranslator {
             remaining_indices.push(uidx);
         }
 
-        // 2. Group remaining lines by script for Bing `ttransliteratev3` batching.
+        // 2. Group remaining lines by script for concurrent Bing `ttransliteratev3` batches.
         let mut by_script: HashMap<(&'static str, &'static str), Vec<usize>> = HashMap::new();
         let mut unmapped_indices: Vec<usize> = Vec::new();
         for uidx in remaining_indices {
@@ -244,58 +297,86 @@ impl LyricsTranslator {
             }
         }
 
-        for ((lang, script), indices) in by_script {
-            let mut start = 0;
-            while start < indices.len() {
-                let mut end = start;
-                let mut length = 0usize;
-                while end < indices.len() && (end - start) < MAX_BATCH_LINES {
-                    let added = unique_texts[indices[end]].chars().count() + 2;
-                    if end > start && length + added > MAX_BATCH_CHARS {
-                        break;
+        if !by_script.is_empty() {
+            // Warm Bing cookie/token session once before fanning out concurrent batches.
+            let _ = self.next_bing_session(None).await;
+
+            let mut jobs: Vec<(&'static str, &'static str, Vec<usize>, Vec<String>)> = Vec::new();
+            for ((lang, script), indices) in by_script {
+                let mut start = 0;
+                while start < indices.len() {
+                    let mut end = start;
+                    let mut length = 0usize;
+                    while end < indices.len() && (end - start) < MAX_ROMAN_BATCH_LINES {
+                        let added = unique_texts[indices[end]].chars().count() + 1;
+                        if end > start && length + added > MAX_ROMAN_BATCH_CHARS {
+                            break;
+                        }
+                        length += added;
+                        end += 1;
                     }
-                    length += added;
-                    end += 1;
+                    let batch_indices = indices[start..end].to_vec();
+                    let batch_texts = batch_indices
+                        .iter()
+                        .map(|&uidx| unique_texts[uidx].clone())
+                        .collect();
+                    jobs.push((lang, script, batch_indices, batch_texts));
+                    start = end;
                 }
+            }
 
-                let batch_indices = &indices[start..end];
-                let batch_texts: Vec<&str> = batch_indices
+            for group in jobs.chunks(BATCH_CONCURRENCY) {
+                let futs = group
                     .iter()
-                    .map(|&uidx| unique_texts[uidx].as_str())
-                    .collect();
-
-                let resolved = self
-                    .romanize_bing_or_fallback(lang, script, &batch_texts)
-                    .await;
-                for (offset, val) in resolved.into_iter().enumerate() {
-                    if let Some(raw) = val {
-                        let uidx = batch_indices[offset];
-                        let clean = raw.trim();
-                        if !clean.is_empty() && !clean.eq_ignore_ascii_case(&unique_texts[uidx]) {
-                            unique_resolved[uidx] = Some(clean.to_string());
+                    .map(|(lang, script, batch_indices, batch_texts)| async move {
+                        let refs: Vec<&str> = batch_texts.iter().map(String::as_str).collect();
+                        let resolved = self.romanize_bing_or_fallback(lang, script, &refs).await;
+                        (batch_indices.as_slice(), resolved)
+                    });
+                for (batch_indices, resolved) in join_all(futs).await {
+                    for (offset, val) in resolved.into_iter().enumerate() {
+                        if let Some(raw) = val {
+                            let uidx = batch_indices[offset];
+                            let clean = raw.trim();
+                            if !clean.is_empty() && !clean.eq_ignore_ascii_case(&unique_texts[uidx]) {
+                                unique_resolved[uidx] = Some(clean.to_string());
+                            }
                         }
                     }
                 }
-                start = end;
             }
         }
 
-        // 3. Fallback for any remaining lines without a resolved romanisation (Google dt=rm -> offline script map).
-        for uidx in unmapped_indices {
-            if unique_resolved[uidx].is_some() {
-                continue;
-            }
-            if let Some(rom) = self.romanize_fallback_single(&unique_texts[uidx]).await {
-                if !rom.eq_ignore_ascii_case(&unique_texts[uidx]) {
-                    unique_resolved[uidx] = Some(rom);
+        // 3. Fallback concurrently for any unmapped/unresolved lines (Google dt=rm -> offline script map).
+        let fallback_needed: Vec<usize> = unique_resolved
+            .iter()
+            .enumerate()
+            .filter_map(|(uidx, val)| {
+                if val.is_none() && (unmapped_indices.contains(&uidx) || needs_romanization(&unique_texts[uidx])) {
+                    Some(uidx)
+                } else {
+                    None
                 }
-            }
-        }
-        for (uidx, text) in unique_texts.iter().enumerate() {
-            if unique_resolved[uidx].is_none() {
-                if let Some(offline) = romanize_offline_fallback(text) {
-                    if !offline.eq_ignore_ascii_case(text) {
-                        unique_resolved[uidx] = Some(offline);
+            })
+            .collect();
+
+        if !fallback_needed.is_empty() {
+            let fallback_inputs: Vec<(usize, String)> = fallback_needed
+                .into_iter()
+                .map(|uidx| (uidx, unique_texts[uidx].clone()))
+                .collect();
+            let resolved_fb: Vec<(usize, Option<String>)> = stream::iter(fallback_inputs)
+                .map(|(uidx, text)| async move {
+                    let rom = self.romanize_fallback_single(&text).await;
+                    (uidx, rom)
+                })
+                .buffer_unordered(FALLBACK_CONCURRENCY)
+                .collect()
+                .await;
+            for (uidx, rom_opt) in resolved_fb {
+                if let Some(rom) = rom_opt {
+                    if !rom.eq_ignore_ascii_case(&unique_texts[uidx]) {
+                        unique_resolved[uidx] = Some(rom);
                     }
                 }
             }
@@ -318,29 +399,50 @@ impl LyricsTranslator {
         script: &str,
         texts: &[&str],
     ) -> Vec<Option<String>> {
-        if let Some(parts) = self.bing_transliterate_batch(lang, script, texts).await {
-            return parts
-                .into_iter()
-                .map(|s| {
-                    let t = s.trim();
-                    if t.is_empty() {
-                        None
-                    } else {
-                        Some(t.to_string())
-                    }
-                })
-                .collect();
+        match self.bing_transliterate_batch(lang, script, texts).await {
+            BingOutcome::Ok(parts) => {
+                return parts
+                    .into_iter()
+                    .map(|s| {
+                        let t = s.trim();
+                        if t.is_empty() {
+                            None
+                        } else {
+                            Some(t.to_string())
+                        }
+                    })
+                    .collect();
+            }
+            BingOutcome::LineMismatch if texts.len() > 1 => {
+                let mid = texts.len() / 2;
+                let (left, right) = tokio::join!(
+                    Box::pin(self.romanize_bing_or_fallback(lang, script, &texts[..mid])),
+                    Box::pin(self.romanize_bing_or_fallback(lang, script, &texts[mid..])),
+                );
+                return left.into_iter().chain(right).collect();
+            }
+            BingOutcome::LineMismatch | BingOutcome::Failed => {}
         }
 
-        if texts.len() > 1 {
-            // Bisect once before single-line fallback so a single odd line doesn't force N calls.
-            let mid = texts.len() / 2;
-            let left = Box::pin(self.romanize_bing_or_fallback(lang, script, &texts[..mid])).await;
-            let right = Box::pin(self.romanize_bing_or_fallback(lang, script, &texts[mid..])).await;
-            return left.into_iter().chain(right).collect();
+        // Batch transport/auth failed or single line couldn't use Bing: resolve concurrently cleanly.
+        let owned: Vec<(usize, String)> = texts
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (i, (*s).to_string()))
+            .collect();
+        let pairs: Vec<(usize, Option<String>)> = stream::iter(owned)
+            .map(|(i, text)| async move {
+                let rom = self.romanize_fallback_single(&text).await;
+                (i, rom)
+            })
+            .buffer_unordered(FALLBACK_CONCURRENCY)
+            .collect()
+            .await;
+        let mut out = vec![None; texts.len()];
+        for (i, val) in pairs {
+            out[i] = val;
         }
-
-        vec![self.romanize_fallback_single(texts[0]).await]
+        out
     }
 
     async fn bing_transliterate_batch(
@@ -348,9 +450,9 @@ impl LyricsTranslator {
         lang: &str,
         script: &str,
         texts: &[&str],
-    ) -> Option<Vec<String>> {
+    ) -> BingOutcome {
         if texts.is_empty() {
-            return Some(Vec::new());
+            return BingOutcome::Ok(Vec::new());
         }
         let joined = texts
             .iter()
@@ -358,16 +460,19 @@ impl LyricsTranslator {
             .collect::<Vec<_>>()
             .join("\n");
 
-        for attempt in 0..2 {
-            let Some((ig, iid, key, token, counter)) = self.next_bing_session(attempt > 0).await
+        let mut failed_gen: Option<u64> = None;
+        for _attempt in 0..2 {
+            let Some((ig, iid, key, token, counter, gen)) =
+                self.next_bing_session(failed_gen).await
             else {
-                return None;
+                return BingOutcome::Failed;
             };
             let url = format!("{BING_TRANSLITERATE_ENDPOINT}?isVertical=1&&IG={ig}&IID={iid}.{counter}");
             let resp = self
                 .client
                 .post(&url)
                 .header(USER_AGENT, BROWSER_UA)
+                .header(ORIGIN, BING_ORIGIN)
                 .header(REFERER, BING_TRANSLATOR_URL)
                 .header(ACCEPT, "application/json, */*")
                 .form(&[
@@ -382,27 +487,34 @@ impl LyricsTranslator {
                 .await;
 
             let Ok(resp) = resp else {
-                self.invalidate_bing_session().await;
+                self.invalidate_bing_session(gen).await;
+                failed_gen = Some(gen);
                 continue;
             };
             if !resp.status().is_success() {
-                self.invalidate_bing_session().await;
+                self.invalidate_bing_session(gen).await;
+                failed_gen = Some(gen);
                 continue;
             }
             let Ok(body) = resp.text().await else {
-                continue;
+                return BingOutcome::Failed;
             };
             if let Some(parts) = parse_bing_transliterate_response(&body, texts.len()) {
-                return Some(parts);
+                return BingOutcome::Ok(parts);
             }
-            // Retry with fresh token if Bing returned an error payload (e.g. token expired).
-            if body.contains("statusCode") || body.contains("ShowDetailedMessage") {
-                self.invalidate_bing_session().await;
+            // Retry with fresh token if Bing returned an expired-session payload;
+            // otherwise treat as newline mismatch rather than hammering Bing auth.
+            if body.contains("\"statusCode\":401") || body.contains("ShowDetailedMessage") {
+                self.invalidate_bing_session(gen).await;
+                failed_gen = Some(gen);
                 continue;
             }
-            break;
+            if body.contains("\"statusCode\"") {
+                return BingOutcome::Failed;
+            }
+            return BingOutcome::LineMismatch;
         }
-        None
+        BingOutcome::Failed
     }
 
     async fn romanize_fallback_single(&self, text: &str) -> Option<String> {
@@ -502,6 +614,7 @@ impl LyricsTranslator {
         }
 
         let mut unique_resolved: Vec<Option<String>> = vec![None; unique_texts.len()];
+        let mut jobs: Vec<(usize, Vec<String>)> = Vec::new();
         let mut start = 0;
         while start < unique_texts.len() {
             let mut end = start;
@@ -514,46 +627,24 @@ impl LyricsTranslator {
                 length += added;
                 end += 1;
             }
-            let batch_inputs: Vec<&str> = unique_texts[start..end]
-                .iter()
-                .map(String::as_str)
-                .collect();
+            jobs.push((start, unique_texts[start..end].to_vec()));
+            start = end;
+        }
 
-            let mut translated = self.bing_translate_batch_bisect(&batch_inputs, target).await;
-            if translated
-                .as_ref()
-                .is_none_or(|v| v.len() != batch_inputs.len())
-            {
-                translated = self.google_batch(&batch_inputs, target).await;
-            }
+        let batch_results: Vec<(usize, Vec<Option<String>>)> = stream::iter(jobs)
+            .map(|(batch_start, chunk)| async move {
+                let refs: Vec<&str> = chunk.iter().map(String::as_str).collect();
+                let resolved = self.translate_chunk_fast(&refs, target).await;
+                (batch_start, resolved)
+            })
+            .buffer_unordered(BATCH_CONCURRENCY)
+            .collect()
+            .await;
 
-            if translated
-                .as_ref()
-                .is_none_or(|v| v.len() != batch_inputs.len())
-            {
-                let owned_batch: Vec<(usize, String, String)> = batch_inputs
-                    .iter()
-                    .enumerate()
-                    .map(|(offset, s)| (offset, (*s).to_string(), target.to_string()))
-                    .collect();
-                let pairs: Vec<(usize, String)> = stream::iter(owned_batch)
-                    .map(|(offset, text, tgt)| async move {
-                        let single = self.translate_fallback_single(&text, &tgt).await.unwrap_or_default();
-                        (offset, single)
-                    })
-                    .buffer_unordered(FALLBACK_CONCURRENCY)
-                    .collect()
-                    .await;
-                let mut per_line = vec![String::new(); batch_inputs.len()];
-                for (offset, val) in pairs {
-                    per_line[offset] = val;
-                }
-                translated = Some(per_line);
-            }
-
-            if let Some(items) = translated {
-                for (offset, raw) in items.into_iter().enumerate() {
-                    let uidx = start + offset;
+        for (batch_start, items) in batch_results {
+            for (offset, opt_raw) in items.into_iter().enumerate() {
+                if let Some(raw) = opt_raw {
+                    let uidx = batch_start + offset;
                     let text = raw.trim();
                     let original = unique_texts[uidx].as_str();
                     if !text.is_empty() && !text.eq_ignore_ascii_case(original) {
@@ -561,7 +652,6 @@ impl LyricsTranslator {
                     }
                 }
             }
-            start = end;
         }
 
         for (slot_idx, uidx) in slot_to_unique {
@@ -579,22 +669,89 @@ impl LyricsTranslator {
         out
     }
 
-    async fn bing_translate_batch_bisect(&self, texts: &[&str], target: &str) -> Option<Vec<String>> {
-        if let Some(parts) = self.bing_translate_batch(texts, target).await {
-            return Some(parts);
+    async fn translate_chunk_fast(&self, batch_inputs: &[&str], target: &str) -> Vec<Option<String>> {
+        if let Some(parts) = self.clients5_google_batch(batch_inputs, target).await {
+            return parts.into_iter().map(Some).collect();
         }
-        if texts.len() > 1 {
-            let mid = texts.len() / 2;
-            let left = Box::pin(self.bing_translate_batch_bisect(&texts[..mid], target)).await?;
-            let right = Box::pin(self.bing_translate_batch_bisect(&texts[mid..], target)).await?;
-            return Some(left.into_iter().chain(right).collect());
+        if let Some(parts) = self.google_batch(batch_inputs, target).await {
+            return parts.into_iter().map(Some).collect();
         }
-        None
+
+        // Fallback to Bing `ttranslatev3` in bounded sub-chunks (`MAX_BING_TRANSLATE_LINES`),
+        // preserving partial successes so one line failure never discards 24 good lines.
+        let mut results: Vec<Option<String>> = vec![None; batch_inputs.len()];
+        let mut sub_start = 0;
+        while sub_start < batch_inputs.len() {
+            let mut sub_end = sub_start;
+            let mut sub_chars = 0usize;
+            while sub_end < batch_inputs.len() && (sub_end - sub_start) < MAX_BING_TRANSLATE_LINES {
+                let added = batch_inputs[sub_end].chars().count() + 2;
+                if sub_end > sub_start && sub_chars + added > MAX_BING_TRANSLATE_CHARS {
+                    break;
+                }
+                sub_chars += added;
+                sub_end += 1;
+            }
+            let partial = self
+                .bing_translate_batch_partial(&batch_inputs[sub_start..sub_end], target)
+                .await;
+            for (offset, val) in partial.into_iter().enumerate() {
+                results[sub_start + offset] = val;
+            }
+            sub_start = sub_end;
+        }
+
+        let missing: Vec<(usize, String, String)> = results
+            .iter()
+            .enumerate()
+            .filter_map(|(i, val)| {
+                if val.is_none() {
+                    Some((i, batch_inputs[i].to_string(), target.to_string()))
+                } else {
+                    None
+                }
+            })
+            .collect();
+
+        if !missing.is_empty() {
+            let pairs: Vec<(usize, Option<String>)> = stream::iter(missing)
+                .map(|(offset, text, tgt)| async move {
+                    (offset, self.translate_fallback_single(&text, &tgt).await)
+                })
+                .buffer_unordered(FALLBACK_CONCURRENCY)
+                .collect()
+                .await;
+            for (offset, val) in pairs {
+                if val.is_some() {
+                    results[offset] = val;
+                }
+            }
+        }
+        results
     }
 
-    async fn bing_translate_batch(&self, texts: &[&str], target: &str) -> Option<Vec<String>> {
+    async fn bing_translate_batch_partial(
+        &self,
+        texts: &[&str],
+        target: &str,
+    ) -> Vec<Option<String>> {
+        match self.bing_translate_batch(texts, target).await {
+            BingOutcome::Ok(parts) => parts.into_iter().map(Some).collect(),
+            BingOutcome::LineMismatch if texts.len() > 1 => {
+                let mid = texts.len() / 2;
+                let (left, right) = tokio::join!(
+                    Box::pin(self.bing_translate_batch_partial(&texts[..mid], target)),
+                    Box::pin(self.bing_translate_batch_partial(&texts[mid..], target)),
+                );
+                left.into_iter().chain(right).collect()
+            }
+            BingOutcome::LineMismatch | BingOutcome::Failed => vec![None; texts.len()],
+        }
+    }
+
+    async fn bing_translate_batch(&self, texts: &[&str], target: &str) -> BingOutcome {
         if texts.is_empty() {
-            return Some(Vec::new());
+            return BingOutcome::Ok(Vec::new());
         }
         let joined = texts
             .iter()
@@ -602,16 +759,19 @@ impl LyricsTranslator {
             .collect::<Vec<_>>()
             .join("\n");
 
-        for attempt in 0..2 {
-            let Some((ig, iid, key, token, counter)) = self.next_bing_session(attempt > 0).await
+        let mut failed_gen: Option<u64> = None;
+        for _attempt in 0..2 {
+            let Some((ig, iid, key, token, counter, gen)) =
+                self.next_bing_session(failed_gen).await
             else {
-                return None;
+                return BingOutcome::Failed;
             };
             let url = format!("{BING_TRANSLATE_ENDPOINT}?isVertical=1&&IG={ig}&IID={iid}.{counter}");
             let resp = self
                 .client
                 .post(&url)
                 .header(USER_AGENT, BROWSER_UA)
+                .header(ORIGIN, BING_ORIGIN)
                 .header(REFERER, BING_TRANSLATOR_URL)
                 .header(ACCEPT, "application/json, */*")
                 .form(&[
@@ -620,32 +780,69 @@ impl LyricsTranslator {
                     ("to", target),
                     ("token", token.as_str()),
                     ("key", key.as_str()),
-                    ("tryFetchingGenderDebiasedTranslations", "true"),
                 ])
                 .send()
                 .await;
 
             let Ok(resp) = resp else {
-                self.invalidate_bing_session().await;
+                self.invalidate_bing_session(gen).await;
+                failed_gen = Some(gen);
                 continue;
             };
             if !resp.status().is_success() {
-                self.invalidate_bing_session().await;
+                self.invalidate_bing_session(gen).await;
+                failed_gen = Some(gen);
                 continue;
             }
             let Ok(body) = resp.text().await else {
-                continue;
+                return BingOutcome::Failed;
             };
             if let Some(parts) = parse_bing_translate_response(&body, texts.len()) {
-                return Some(parts);
+                return BingOutcome::Ok(parts);
             }
-            if body.contains("statusCode") || body.contains("ShowDetailedMessage") {
-                self.invalidate_bing_session().await;
+            if body.contains("\"statusCode\":401") || body.contains("ShowDetailedMessage") {
+                self.invalidate_bing_session(gen).await;
+                failed_gen = Some(gen);
                 continue;
             }
-            break;
+            if body.contains("\"statusCode\"") {
+                return BingOutcome::Failed;
+            }
+            return BingOutcome::LineMismatch;
         }
-        None
+        BingOutcome::Failed
+    }
+
+    async fn clients5_google_batch(&self, texts: &[&str], target: &str) -> Option<Vec<String>> {
+        if texts.is_empty() {
+            return Some(Vec::new());
+        }
+        if self.google_c5_is_blocked().await {
+            return None;
+        }
+        let payload = build_batch_payload(texts);
+        let Ok(resp) = self
+            .client
+            .post(CLIENTS5_TRANSLATE_ENDPOINT)
+            .query(&[
+                ("client", "dict-chrome-ex"),
+                ("sl", "auto"),
+                ("tl", target),
+            ])
+            .header(USER_AGENT, BROWSER_UA)
+            .header(ACCEPT, "application/json")
+            .form(&[("q", payload.as_str())])
+            .send()
+            .await
+        else {
+            return None;
+        };
+        if !resp.status().is_success() {
+            self.mark_google_c5_blocked(resp.status()).await;
+            return None;
+        }
+        let body = resp.text().await.ok()?;
+        parse_clients5_translate_response(&body, texts.len())
     }
 
     async fn google_batch(&self, texts: &[&str], target: &str) -> Option<Vec<String>> {
@@ -815,7 +1012,12 @@ pub fn parse_bing_translate_response(body: &str, expected_count: usize) -> Optio
 
 pub fn parse_bing_transliterate_response(body: &str, expected_count: usize) -> Option<Vec<String>> {
     let root: Value = serde_json::from_str(body).ok()?;
-    let text = root.as_array()?.first()?.get("text")?.as_str()?;
+    let text = root
+        .as_array()
+        .and_then(|arr| arr.first())
+        .and_then(|v| v.get("text"))
+        .or_else(|| root.get("text"))
+        .and_then(Value::as_str)?;
     if expected_count == 1 {
         let single = text
             .lines()
@@ -1151,6 +1353,31 @@ pub fn build_batch_payload(texts: &[&str]) -> String {
     payload
 }
 
+pub fn parse_clients5_translate_response(body: &str, expected_count: usize) -> Option<Vec<String>> {
+    if body.is_empty() {
+        return None;
+    }
+    let root: Value = serde_json::from_str(body).ok()?;
+    let joined = root
+        .get("value")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.first())
+        .and_then(Value::as_str)
+        .or_else(|| {
+            root.as_array()
+                .and_then(|arr| arr.first())
+                .and_then(|first| first.as_str().or_else(|| first.as_array()?.first()?.as_str()))
+        })?;
+    let parts: Vec<String> = MARKER_RE
+        .split(joined)
+        .map(|s| s.trim().to_string())
+        .collect();
+    if parts.len() != expected_count || parts.iter().all(|s| s.is_empty()) {
+        return None;
+    }
+    Some(parts)
+}
+
 pub fn parse_translate_response(body: &str, expected_count: usize) -> Option<Vec<String>> {
     if body.is_empty() {
         return None;
@@ -1278,6 +1505,13 @@ mod tests {
         let r_json = r#"[{"text":"Tum hi ho\nAb tum hi ho","script":"Latn"}]"#;
         let rparts = parse_bing_transliterate_response(r_json, 2).unwrap();
         assert_eq!(rparts, vec!["Tum hi ho", "Ab tum hi ho"]);
+
+        let c5_json = format!(
+            r#"{{"value":["Need two double R\n\uE0000001\uE001\nClimbed a big mountain","hi"],"Count":2}}"#
+        );
+        let c5_parts = parse_clients5_translate_response(&c5_json, 2).unwrap();
+        assert_eq!(c5_parts, vec!["Need two double R", "Climbed a big mountain"]);
+        assert!(parse_clients5_translate_response(&c5_json, 3).is_none());
     }
 
     #[test]

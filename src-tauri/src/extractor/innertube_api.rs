@@ -8365,17 +8365,36 @@ fn now_unix_ms() -> i64 {
 }
 
 fn find_config(html: &str, key: &str) -> Option<String> {
-    if html.is_empty() {
+    if html.is_empty() || key.is_empty() {
         return None;
     }
-    let pattern = format!(r#""{}"\s*:\s*"([^"]+)""#, regex::escape(key));
-    let re = Regex::new(&pattern).ok()?;
-    let m = re.captures(html)?.get(1)?.as_str();
-    Some(
-        m.replace(r"\u003d", "=")
-            .replace(r"\x3d", "=")
-            .replace(r"\/", "/"),
-    )
+    let needle = format!("\"{key}\"");
+    let mut search_from = 0;
+    while let Some(rel) = html[search_from..].find(&needle) {
+        let idx = search_from + rel + needle.len();
+        search_from += rel + 1;
+        let trimmed_colon = html[idx..].trim_start();
+        if !trimmed_colon.starts_with(':') {
+            continue;
+        }
+        let after_colon = trimmed_colon[1..].trim_start();
+        if !after_colon.starts_with('"') {
+            continue;
+        }
+        let value_start = &after_colon[1..];
+        if let Some(end_quote) = value_start.find('"') {
+            if end_quote == 0 {
+                continue;
+            }
+            let m = &value_start[..end_quote];
+            return Some(
+                m.replace(r"\u003d", "=")
+                    .replace(r"\x3d", "=")
+                    .replace(r"\/", "/"),
+            );
+        }
+    }
+    None
 }
 
 fn val_str(v: Option<&Value>) -> String {

@@ -111,4 +111,32 @@ impl PlayerSnapshot {
     pub fn sleep_remaining(&self) -> Option<Duration> {
         self.sleep_remaining_ms.map(Duration::from_millis)
     }
+
+    /// Clones metadata and playback transport fields while leaving `queue` empty,
+    /// avoiding O(queue.len()) track clones on high-frequency position ticks.
+    pub fn clone_without_queue(&self) -> Self {
+        Self {
+            current: self.current.clone(),
+            queue: Vec::new(),
+            current_index: self.current_index,
+            source_label: self.source_label.clone(),
+            is_playing: self.is_playing,
+            is_buffering: self.is_buffering,
+            position_ms: self.position_ms,
+            buffered_ms: self.buffered_ms,
+            duration_ms: self.duration_ms,
+            shuffle_enabled: self.shuffle_enabled,
+            repeat_mode: self.repeat_mode,
+            speed: self.speed,
+            pitch: self.pitch,
+            stream: self.stream.clone(),
+            error: self.error.clone(),
+            sleep_remaining_ms: self.sleep_remaining_ms,
+            sleep_minutes: self.sleep_minutes,
+            bitrate_kbps: self.bitrate_kbps,
+            volume: self.volume,
+            output_format: self.output_format.clone(),
+            output_is_float: self.output_is_float,
+        }
+    }
 }

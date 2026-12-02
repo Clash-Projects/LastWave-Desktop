@@ -1464,12 +1464,24 @@ pub fn lyrics_artists_match_strict(candidate_artist: &str, request_artist: &str)
         if shorter.chars().count() < 4 {
             return token_overlap(ca, ra, 0.6);
         }
-        let pattern = format!(
-            r"(?i)(^|(?:\s*[,&/;+]\s*|\s+(?:with|feat\.?|ft\.?|featuring|vs\.?|x)\s+)){}(?:$|(?:\s*[,&/;+]\s*|\s+(?:with|feat\.?|ft\.?|featuring|vs\.?|x)\s+))",
-            regex::escape(shorter)
-        );
-        if let Ok(re) = Regex::new(&pattern) {
-            if re.is_match(longer) {
+        static BOUNDARY_BEFORE: OnceLock<Regex> = OnceLock::new();
+        static BOUNDARY_AFTER: OnceLock<Regex> = OnceLock::new();
+        let before_re = BOUNDARY_BEFORE.get_or_init(|| {
+            Regex::new(
+                r"(?i)(?:^|(?:\s*[,&/;+]\s*|\s+(?:with|feat\.?|ft\.?|featuring|vs\.?|x)\s+))$",
+            )
+            .expect("boundary before regex")
+        });
+        let after_re = BOUNDARY_AFTER.get_or_init(|| {
+            Regex::new(
+                r"(?i)^(?:$|(?:\s*[,&/;+]\s*|\s+(?:with|feat\.?|ft\.?|featuring|vs\.?|x)\s+))",
+            )
+            .expect("boundary after regex")
+        });
+        for (idx, _) in longer.match_indices(shorter) {
+            if before_re.is_match(&longer[..idx])
+                && after_re.is_match(&longer[idx + shorter.len()..])
+            {
                 return true;
             }
         }

@@ -2,7 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::RwLock;
+use std::sync::{Arc, Condvar, Mutex, RwLock};
+use std::thread::JoinHandle;
+use std::time::Duration;
 
 use serde_json::Value;
 
@@ -81,6 +83,95 @@ struct PrefsInner {
     data: BTreeMap<String, Value>,
 }
 
+#[derive(Debug)]
+struct PersistState {
+    queue: Mutex<(Option<(PathBuf, BTreeMap<String, Value>)>, bool)>,
+    cv: Condvar,
+    write_lock: Mutex<()>,
+}
+
+#[derive(Debug)]
+struct PersistWorker {
+    state: Arc<PersistState>,
+    handle: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl PersistWorker {
+    fn start() -> Option<Self> {
+        let state = Arc::new(PersistState {
+            queue: Mutex::new((None, false)),
+            cv: Condvar::new(),
+            write_lock: Mutex::new(()),
+        });
+        let worker_state = Arc::clone(&state);
+        let handle = std::thread::Builder::new()
+            .name("lw-prefs-persist".to_string())
+            .spawn(move || loop {
+                let pending = {
+                    let mut guard = match worker_state.queue.lock() {
+                        Ok(g) => g,
+                        Err(e) => e.into_inner(),
+                    };
+                    while guard.0.is_none() && !guard.1 {
+                        guard = match worker_state.cv.wait(guard) {
+                            Ok(g) => g,
+                            Err(e) => e.into_inner(),
+                        };
+                    }
+                    if guard.1 {
+                        guard.0.take()
+                    } else {
+                        // Coalesce bursts of preference mutations before writing once.
+                        let (g, _) = match worker_state
+                            .cv
+                            .wait_timeout(guard, Duration::from_millis(120))
+                        {
+                            Ok(res) => res,
+                            Err(e) => e.into_inner(),
+                        };
+                        guard = g;
+                        guard.0.take()
+                    }
+                };
+                if let Some((path, data)) = pending {
+                    Prefs::write_prefs_atomic(&path, &data, Some(&worker_state.write_lock));
+                }
+                let should_exit = worker_state
+                    .queue
+                    .lock()
+                    .map(|g| g.1 && g.0.is_none())
+                    .unwrap_or(true);
+                if should_exit {
+                    break;
+                }
+            })
+            .ok()?;
+        Some(Self {
+            state,
+            handle: Mutex::new(Some(handle)),
+        })
+    }
+
+    fn enqueue(&self, path: PathBuf, data: BTreeMap<String, Value>) {
+        if let Ok(mut guard) = self.state.queue.lock() {
+            guard.0 = Some((path, data));
+            self.state.cv.notify_one();
+        }
+    }
+
+    fn flush_sync(&self) {
+        let pending = self
+            .state
+            .queue
+            .lock()
+            .ok()
+            .and_then(|mut g| g.0.take());
+        if let Some((path, data)) = pending {
+            Prefs::write_prefs_atomic(&path, &data, Some(&self.state.write_lock));
+        }
+    }
+}
+
 /// Settings + session persistence backed by JSON with atomic writes and
 /// corrupt-file quarantine.
 ///
@@ -88,6 +179,29 @@ struct PrefsInner {
 /// `SessionPreferences` (`lw_*`) so behaviour stays comparable.
 pub struct Prefs {
     inner: RwLock<PrefsInner>,
+    worker: Option<PersistWorker>,
+}
+
+impl Drop for Prefs {
+    fn drop(&mut self) {
+        if let Some(ref worker) = self.worker {
+            let pending = if let Ok(mut guard) = worker.state.queue.lock() {
+                guard.1 = true;
+                worker.state.cv.notify_all();
+                guard.0.take()
+            } else {
+                None
+            };
+            if let Some((path, data)) = pending {
+                Self::write_prefs_atomic(&path, &data, Some(&worker.state.write_lock));
+            }
+            if let Ok(mut h) = worker.handle.lock() {
+                if let Some(handle) = h.take() {
+                    let _ = handle.join();
+                }
+            }
+        }
+    }
 }
 
 impl Prefs {
@@ -98,6 +212,7 @@ impl Prefs {
                 file_path: None,
                 data: BTreeMap::new(),
             }),
+            worker: None,
         }
     }
 
@@ -108,12 +223,18 @@ impl Prefs {
     /// loading is retried; if recovery still fails, falls back to in-memory.
     pub fn load(app_support_dir: &Path) -> Self {
         let file_path = app_support_dir.join(PREFS_FILENAME);
+        let worker = if cfg!(test) {
+            None
+        } else {
+            PersistWorker::start()
+        };
         match Self::try_load_file(&file_path) {
             Ok(data) => Self {
                 inner: RwLock::new(PrefsInner {
                     file_path: Some(file_path),
                     data,
                 }),
+                worker,
             },
             Err(e) => {
                 DiagnosticsLog::info(&format!(
@@ -126,6 +247,7 @@ impl Prefs {
                             file_path: Some(file_path),
                             data,
                         }),
+                        worker,
                     },
                     Err(retry_err) => {
                         DiagnosticsLog::info(&format!(
@@ -172,17 +294,19 @@ impl Prefs {
         }
     }
 
-    fn persist_locked(inner: &PrefsInner) {
-        let Some(path) = inner.file_path.as_ref() else {
-            return;
-        };
+    fn write_prefs_atomic(
+        path: &Path,
+        data: &BTreeMap<String, Value>,
+        write_lock: Option<&Mutex<()>>,
+    ) {
+        let _io_guard = write_lock.and_then(|m| m.lock().ok());
         let Some(parent) = path.parent() else {
             return;
         };
         if !parent.as_os_str().is_empty() && fs::create_dir_all(parent).is_err() {
             return;
         }
-        let Ok(json) = serde_json::to_string_pretty(&inner.data) else {
+        let Ok(json) = serde_json::to_string(data) else {
             return;
         };
         let tmp_name = format!("{PREFS_FILENAME}.{}.tmp", std::process::id());
@@ -194,8 +318,7 @@ impl Prefs {
             .open(&tmp_path)
             .and_then(|mut f| {
                 f.write_all(json.as_bytes())?;
-                f.flush()?;
-                f.sync_all()
+                f.flush()
             })
             .is_ok();
         if !write_ok {
@@ -207,6 +330,12 @@ impl Prefs {
             if fs::rename(&tmp_path, path).is_err() {
                 let _ = fs::remove_file(&tmp_path);
             }
+        }
+    }
+
+    pub fn flush_sync(&self) {
+        if let Some(ref worker) = self.worker {
+            worker.flush_sync();
         }
     }
 
@@ -282,23 +411,58 @@ impl Prefs {
     }
 
     pub fn remove(&self, key: &str) {
-        if let Ok(mut guard) = self.inner.write() {
+        let snapshot = if let Ok(mut guard) = self.inner.write() {
             let r1 = guard.data.remove(key).is_some();
             let r2 = guard.data.remove(&format!("flutter.{key}")).is_some();
-            if r1 || r2 {
-                Self::persist_locked(&guard);
+            if !(r1 || r2) {
+                return;
             }
+            if let Some(ref path) = guard.file_path {
+                if self.worker.is_some() {
+                    Some((path.clone(), guard.data.clone()))
+                } else {
+                    Self::write_prefs_atomic(path, &guard.data, None);
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let (Some(worker), Some((path, data))) = (&self.worker, snapshot) {
+            worker.enqueue(path, data);
         }
     }
 
     fn set_value(&self, key: &str, value: Value) {
-        if let Ok(mut guard) = self.inner.write() {
+        let snapshot = if let Ok(mut guard) = self.inner.write() {
             let flutter_key = format!("flutter.{key}");
-            if guard.data.contains_key(&flutter_key) {
+            let has_flutter = guard.data.contains_key(&flutter_key);
+            let unchanged = guard.data.get(key) == Some(&value)
+                && (!has_flutter || guard.data.get(&flutter_key) == Some(&value));
+            if unchanged {
+                return;
+            }
+            if has_flutter {
                 guard.data.insert(flutter_key, value.clone());
             }
             guard.data.insert(key.to_string(), value);
-            Self::persist_locked(&guard);
+            if let Some(ref path) = guard.file_path {
+                if self.worker.is_some() {
+                    Some((path.clone(), guard.data.clone()))
+                } else {
+                    Self::write_prefs_atomic(path, &guard.data, None);
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let (Some(worker), Some((path, data))) = (&self.worker, snapshot) {
+            worker.enqueue(path, data);
         }
     }
 

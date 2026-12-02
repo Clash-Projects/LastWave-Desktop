@@ -12,17 +12,14 @@ use crate::storage::playlists::{PlaylistRepository, SavedPlaylist, StoredTrack};
 
 use super::innertube_api::{
     InnerTubeMusicApi, YouTubeMusicTrack, YouTubePlaylistSummary, YtConnection,
-    YtOwnedPlaylistItem,
 };
 
 const STATE_KEY: &str = "yt_library_sync_v1";
 const LEGACY_KEY: &str = "yt_playlist_sync_v1";
 
 pub const TICK_EVERY: Duration = Duration::from_secs(60);
-pub const FULL_READ_EVERY_MS: i64 = 10 * 60 * 1000;
 const DEBOUNCE_DELAY: Duration = Duration::from_millis(1500);
 const GRACE_FOR_MS: i64 = 5 * 60 * 1000;
-const MAX_LIKE_WRITES_PER_RUN: usize = 30;
 const MAX_RESOLVES_PER_RUN: usize = 20;
 const ROUND_ROBIN_PER_TICK: usize = 2;
 const MISSES_BEFORE_REMOTE_DELETE: usize = 2;
@@ -215,8 +212,6 @@ struct RuntimeFlags {
     held: usize,
     cursor: usize,
     failures: usize,
-    last_liked_full_ms: Option<i64>,
-    liked_head: String,
     linked_ids: HashSet<String>,
     grace: HashMap<String, i64>,
     misses: HashMap<String, usize>,
@@ -237,7 +232,6 @@ pub struct YtLibrarySync {
     enabled: EnabledCheck,
     on_status: Option<SyncStatusCallback>,
     on_synced: Mutex<Option<SyncedCallback>>,
-    like_pacing: Duration,
     now_ms: ClockFn,
     rt: Mutex<RuntimeFlags>,
     disposed: AtomicBool,
@@ -274,7 +268,7 @@ impl YtLibrarySync {
         enabled: EnabledCheck,
         on_status: Option<SyncStatusCallback>,
         on_synced: Option<SyncedCallback>,
-        like_pacing: Duration,
+        _like_pacing: Duration,
         now_ms: ClockFn,
     ) -> Self {
         let mut rt = RuntimeFlags::default();
@@ -286,7 +280,6 @@ impl YtLibrarySync {
             enabled,
             on_status,
             on_synced: Mutex::new(on_synced),
-            like_pacing,
             now_ms,
             rt: Mutex::new(rt),
             disposed: AtomicBool::new(false),
@@ -549,137 +542,6 @@ impl YtLibrarySync {
         self.notify_synced(playlists_changed);
 
         rerun
-    }
-
-    #[allow(dead_code)]
-    async fn sync_liked(&self, account: &mut AccountSyncState, force: bool) -> bool {
-        let now = (self.now_ms)();
-        let (due, last_head) = self
-            .rt
-            .lock()
-            .map(|g| {
-                let d = g
-                    .last_liked_full_ms
-                    .is_none_or(|prev| now.saturating_sub(prev) >= FULL_READ_EVERY_MS);
-                (d, g.liked_head.clone())
-            })
-            .unwrap_or((true, String::new()));
-
-        if !force && !due {
-            let probe = self.tube.fetch_owned_playlist_items("LM", true).await;
-            if probe.items.is_empty() || Self::head_of(&probe.items) == last_head {
-                return false;
-            }
-        }
-
-        let owned = self.tube.fetch_owned_playlist_items("LM", false).await;
-        if owned.items.is_empty() && !owned.complete && account.liked_seeded {
-            if let Ok(mut g) = self.rt.lock() {
-                g.failures += 1;
-            }
-            return false;
-        }
-        let head = Self::head_of(&owned.items);
-        if let Ok(mut g) = self.rt.lock() {
-            g.last_liked_full_ms = Some(now);
-            g.liked_head = head;
-        }
-
-        let mut liked = self.repo.ensure_liked_songs();
-        liked = self.resolve_missing_ids(liked).await;
-        let remote: Vec<StoredTrack> = owned
-            .items
-            .iter()
-            .filter_map(|item| item.track.as_ref().map(stored_from_yt))
-            .collect();
-
-        let plan = plan_sync(
-            &liked.tracks,
-            &remote,
-            &account.liked_base,
-            owned.complete,
-            &self.active_grace(),
-        );
-        let bulk_approved = self.rt.lock().map(|g| g.bulk_approved).unwrap_or(false);
-        let max_len = liked.tracks.len().max(remote.len());
-        let hold = !bulk_approved && is_bulk_removal(plan.removals(), max_len);
-
-        let mut next = plan.next_base.clone();
-        if hold {
-            if let Ok(mut g) = self.rt.lock() {
-                g.held += plan.removals();
-            }
-            for t in plan.remove_local.iter().chain(plan.remove_remote.iter()) {
-                next.extend(base_entries(t));
-            }
-        }
-
-        let remove_keys: HashSet<String> = if hold {
-            HashSet::new()
-        } else {
-            plan.remove_local.iter().map(StoredTrack::key).collect()
-        };
-        if !plan.add_local.is_empty() || !remove_keys.is_empty() {
-            self.set_applying_local(true);
-            self.repo.apply_batch(liked.id, &plan.add_local, &remove_keys);
-            self.set_applying_local(false);
-            self.notify_synced(false);
-        }
-
-        let mut writes = 0usize;
-        let mut queued = false;
-
-        for t in &plan.add_remote {
-            if writes >= MAX_LIKE_WRITES_PER_RUN {
-                queued = true;
-                break;
-            }
-            if writes > 0 && !self.like_pacing.is_zero() {
-                tokio::time::sleep(self.like_pacing).await;
-            }
-            writes += 1;
-            if self.tube.like_video(&t.video_id).await {
-                next.extend(base_entries(t));
-                self.mark_written(&t.video_id);
-            } else if let Ok(mut g) = self.rt.lock() {
-                g.failures += 1;
-            }
-        }
-
-        if !hold {
-            for t in &plan.remove_remote {
-                if writes >= MAX_LIKE_WRITES_PER_RUN {
-                    queued = true;
-                    next.extend(base_entries(t));
-                    continue;
-                }
-                if writes > 0 && !self.like_pacing.is_zero() {
-                    tokio::time::sleep(self.like_pacing).await;
-                }
-                writes += 1;
-                if self.tube.remove_video_like(&t.video_id).await {
-                    self.mark_written(&t.video_id);
-                } else {
-                    if let Ok(mut g) = self.rt.lock() {
-                        g.failures += 1;
-                    }
-                    next.extend(base_entries(t));
-                }
-            }
-        }
-
-        account.liked_base = next;
-        account.liked_seeded = true;
-        queued
-    }
-
-    fn head_of(items: &[YtOwnedPlaylistItem]) -> String {
-        items
-            .iter()
-            .take(30)
-            .map(|i| i.video_id.as_str())
-            .collect::<Vec<_>>()
-            .join(",")
     }
 
     async fn resolve_missing_ids(&self, playlist: SavedPlaylist) -> SavedPlaylist {
@@ -1199,10 +1061,6 @@ impl YtLibrarySync {
         if let Some(incoming) = state.accounts.get_mut(key) {
             incoming.liked_base.clear();
             incoming.liked_seeded = false;
-        }
-        if let Ok(mut g) = self.rt.lock() {
-            g.liked_head.clear();
-            g.last_liked_full_ms = None;
         }
         false
     }

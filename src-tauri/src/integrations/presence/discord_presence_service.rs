@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -49,6 +50,7 @@ struct InnerState {
 pub struct DiscordPresenceService {
     prefs: Arc<Prefs>,
     state: Mutex<InnerState>,
+    cleared_when_disabled: AtomicBool,
 }
 
 impl DiscordPresenceService {
@@ -56,6 +58,7 @@ impl DiscordPresenceService {
         Arc::new(Self {
             prefs,
             state: Mutex::new(InnerState::default()),
+            cleared_when_disabled: AtomicBool::new(false),
         })
     }
 
@@ -102,6 +105,16 @@ impl DiscordPresenceService {
 
     fn enabled(&self) -> bool {
         self.prefs.discord_rich_presence()
+    }
+
+    /// Returns `true` when Rich Presence is active or needs one clear pass after being turned off.
+    pub fn should_dispatch(&self) -> bool {
+        if self.enabled() && Self::configured() && DiscordIpc::is_supported() {
+            self.cleared_when_disabled.store(false, Ordering::Relaxed);
+            true
+        } else {
+            !self.cleared_when_disabled.swap(true, Ordering::Relaxed)
+        }
     }
 
     pub async fn on_snapshot(self: &Arc<Self>, snap: PlayerSnapshot) {

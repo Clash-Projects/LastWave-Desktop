@@ -66,12 +66,31 @@
         : 'none'
   );
 
+  let cachedThemeBase = '#0e0e0e';
+
+  $effect(() => {
+    const el = canvasEl;
+    void settingsStore.themeMode;
+    void settingsStore.customThemeBase;
+    if (!el) return;
+    const readVeil = () => {
+      const next = getComputedStyle(el).getPropertyValue('--lw-glass-veil').trim() || '#0e0e0e';
+      if (next !== cachedThemeBase) {
+        cachedThemeBase = next;
+        paint();
+      }
+    };
+    readVeil();
+    queueMicrotask(() => {
+      if (canvasEl === el) readVeil();
+    });
+  });
+
   function paint() {
     const el = canvasEl;
     const ctx = el?.getContext('2d');
     if (!el || !ctx) return;
-    const themeBase = getComputedStyle(el).getPropertyValue('--lw-glass-veil').trim() || '#0e0e0e';
-    paintAura(ctx, el.width, el.height, phase, mode, palette, textures, themeBase);
+    paintAura(ctx, el.width, el.height, phase, mode, palette, textures, cachedThemeBase);
   }
 
   // Bake the blurred cover once per artwork; the previous one keeps painting meanwhile.

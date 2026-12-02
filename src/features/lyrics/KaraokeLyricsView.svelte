@@ -1478,7 +1478,7 @@
                       {:else}
                         <span
                           class="text-[var(--lw-lyric-ink)]"
-                          style:text-shadow={isActive && !joined ? activeShadow : 'none'}
+                          style:text-shadow={isActive ? activeShadow : 'none'}
                         >{line.text}</span>
                       {/if}
                     </div>

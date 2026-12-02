@@ -729,10 +729,10 @@ class FeaturesStore {
 
     const lineTexts = doc.lines.map((l) => l.text);
     const fp = lineTexts.join('\n');
-
-    // 1. Live Translation
     const targetLang = this.showTranslation ? this.lyricsTranslationLang : 'off';
-    if (targetLang && targetLang !== 'off') {
+
+    const translateTask = (async () => {
+      if (!targetLang || targetLang === 'off') return;
       const cacheKey = `${trackId}|${targetLang}|${fp}`;
       let translated = this.translationMemory.get(cacheKey);
       if (!translated) {
@@ -764,41 +764,42 @@ class FeaturesStore {
         }));
         this.lyricsByTrack = setBoundedRecord(this.lyricsByTrack, trackId, { ...latest, lines: nextLines }, 80, this.lyricsOrder);
       }
-    }
+    })();
 
-    // 2. Phonetic Romanisation fallback for non-Latin scripts lacking provider transliteration
-    if (this.showRomanized) {
+    const romanizeTask = (async () => {
+      if (!this.showRomanized) return;
       const currentDoc = this.lyricsByTrack[trackId];
       if (!currentDoc) return;
       const missingRoman = currentDoc.lines.some(
         (l) => !l.romanized && needsRomanization(l.text)
       );
-      if (missingRoman) {
-        const romKey = `rom|${trackId}|${fp}`;
-        let romanized = this.romanizeMemory.get(romKey);
-        if (!romanized) {
-          const res = await ipcInvoke<Array<string | null>>('lyrics_romanize', {
-            trackKey: trackId,
-            lines: lineTexts,
-          }).catch(() => null);
-          if (Array.isArray(res) && res.length === lineTexts.length) {
-            romanized = res;
-            if (res.some((v) => typeof v === 'string' && v.trim().length > 0)) {
-              setBoundedMap(this.romanizeMemory, romKey, res, 120);
-            }
+      if (!missingRoman) return;
+      const romKey = `rom|${trackId}|${fp}`;
+      let romanized = this.romanizeMemory.get(romKey);
+      if (!romanized) {
+        const res = await ipcInvoke<Array<string | null>>('lyrics_romanize', {
+          trackKey: trackId,
+          lines: lineTexts,
+        }).catch(() => null);
+        if (Array.isArray(res) && res.length === lineTexts.length) {
+          romanized = res;
+          if (res.some((v) => typeof v === 'string' && v.trim().length > 0)) {
+            setBoundedMap(this.romanizeMemory, romKey, res, 120);
           }
         }
-        const latest = this.lyricsByTrack[trackId];
-        const latestFp = latest?.lines.map((l) => l.text).join('\n');
-        if (romanized && latest && latestFp === fp && latest.lines.length === romanized.length) {
-          const nextLines = latest.lines.map((l, idx) => ({
-            ...l,
-            romanized: l.romanized || romanized![idx] || undefined,
-          }));
-          this.lyricsByTrack = setBoundedRecord(this.lyricsByTrack, trackId, { ...latest, lines: nextLines }, 80, this.lyricsOrder);
-        }
       }
-    }
+      const latest = this.lyricsByTrack[trackId];
+      const latestFp = latest?.lines.map((l) => l.text).join('\n');
+      if (romanized && latest && latestFp === fp && latest.lines.length === romanized.length) {
+        const nextLines = latest.lines.map((l, idx) => ({
+          ...l,
+          romanized: l.romanized || romanized![idx] || undefined,
+        }));
+        this.lyricsByTrack = setBoundedRecord(this.lyricsByTrack, trackId, { ...latest, lines: nextLines }, 80, this.lyricsOrder);
+      }
+    })();
+
+    await Promise.all([translateTask, romanizeTask]);
   }
 
   async fetchLyricsForTrack(
