@@ -186,9 +186,6 @@
           {focusMode}
           onToggleFocus={toggleFocus}
         />
-        <button type="button" onclick={close} aria-label="Close Now Playing" use:waveTooltip={'Close Now Playing'}>
-          <WaveIcon name="close" size={16} />
-        </button>
       </div>
     </header>
 

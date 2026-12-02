@@ -158,23 +158,6 @@
 </script>
 
 <div class="flex items-center gap-1.5">
-  {#if showAmbientToggle && onToggleAmbient}
-    <button
-      type="button"
-      onclick={() => {
-        immersiveState.ping();
-        onToggleAmbient?.();
-      }}
-      aria-pressed={ambientEnabled}
-      use:waveTooltip={ambientEnabled ? 'Disable ambient' : 'Enable ambient'}
-      aria-label={ambientEnabled ? 'Disable ambient' : 'Enable ambient'}
-      class="np-quick-btn"
-      data-active={ambientEnabled}
-    >
-      <WaveIcon name="visualizer" size={15} />
-    </button>
-  {/if}
-
   <button
     type="button"
     onclick={() => immersiveState.toggleImmersive()}

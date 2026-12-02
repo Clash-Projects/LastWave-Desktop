@@ -110,7 +110,7 @@
       </div>
     {/if}
 
-    <!-- 4. Unified Top-Right Control Bar (Ambient, Fullscreen, Overflow — fades on idle) -->
+    <!-- 4. Unified Top-Right Control Bar (Fullscreen, Overflow — fades on idle) -->
     <div
       class="lw-player-controls absolute top-[18px] right-[20px] z-30"
       data-idle={immersiveState.controlsIdle}
