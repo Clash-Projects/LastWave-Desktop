@@ -391,8 +391,8 @@
       </button>
     {/each}
 
-    {#if track && qualityBadge}
-      <div class="relative dock-quality-wrap" use:dismissFlyout={{ open: qualityOpen, close: () => (qualityOpen = false) }}>
+    <div class="relative dock-quality-wrap" use:dismissFlyout={{ open: qualityOpen && Boolean(track && qualityBadge), close: () => (qualityOpen = false) }}>
+      {#if track && qualityBadge}
         <button
           type="button"
           class="dock-quality-badge dock-press"
@@ -487,8 +487,8 @@
             <span class="min-w-0 flex-1 truncate">Quality settings</span>
           </button>
         </div>
-      </div>
-    {/if}
+      {/if}
+    </div>
 
     <button
       type="button"
@@ -1177,7 +1177,8 @@
   }
 
   .dock-quality-wrap {
-    min-width: 12ch;
+    width: 12ch;
+    flex: none;
     display: flex;
     justify-content: end;
   }

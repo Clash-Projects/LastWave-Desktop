@@ -2345,4 +2345,8 @@
       width: 100%;
     }
   }
+
+  [data-lw="settings-page"] .lw-scroll {
+    will-change: scroll-position;
+  }
 </style>
