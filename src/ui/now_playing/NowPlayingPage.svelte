@@ -296,7 +296,7 @@
   .now-meta .now-next { display: flex; align-items: baseline; gap: 7px; margin-top: 10px; font-size: 11.5px; }
   .now-next strong { flex: none; color: var(--lw-text-primary); }
   .now-next span { overflow: hidden; text-overflow: ellipsis; }
-  .now-lyrics { width: min(100%, 660px); height: 100%; min-height: 0; }
+  .now-lyrics { width: min(100%, 860px); height: 100%; min-height: 0; }
   .now-empty { position: relative; align-self: center; justify-self: center; max-width: 90%; padding: 22px 28px 50px; text-align: center; margin: auto; }
   .now-empty-icon { display: grid; width: 62px; height: 62px; place-items: center; margin: 0 auto 13px; border: 1px solid var(--lw-outline); border-radius: 16px; background: var(--lw-surface-raised); color: var(--lw-accent-ink); }
   .now-empty h1 { font-size: clamp(29px, 4vw, 46px); font-weight: 700; }

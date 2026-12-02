@@ -13,7 +13,7 @@ const src = stripTypeScriptTypes(readFileSync(new URL('./lyricAdapter.ts', impor
 );
 const file = join(mkdtempSync(join(tmpdir(), 'lw-lyrics-')), 'lyricAdapter.mjs');
 writeFileSync(file, src);
-const { withStanzaBreaks } = await import(pathToFileURL(file).href);
+const { withStanzaBreaks, romanizedWordsForKaraoke } = await import(pathToFileURL(file).href);
 
 const L = (text, startMs = 0, endMs = startMs) => ({ text, startMs, endMs });
 
@@ -32,4 +32,34 @@ test('a sung pause of 2.5s or more starts a stanza (Flutter assembleStanzas)', (
   // a ends at 2000 → b at 4400 is a 2400ms gap; b ends at max(5000, 4400+1000)=5400 → c at 8100 is 2700ms
   const out = withStanzaBreaks([L('a', 1000, 2000), L('b', 4400, 5000), L('c', 8100, 9000)]);
   assert.deepEqual(out.map((l) => Boolean(l.stanzaStart)), [false, false, true]);
+});
+
+test('romanizedWordsForKaraoke aligns 1:1 when word counts match and interpolates across syllables otherwise', () => {
+  const groups = [
+    { syllables: [{ text: 'तुम', startMs: 1000, endMs: 1400 }], hasTrailingSpace: true, canWrap: false },
+    { syllables: [{ text: 'ही', startMs: 1400, endMs: 1900 }], hasTrailingSpace: true, canWrap: false },
+    { syllables: [{ text: 'हो', startMs: 1900, endMs: 2600 }], hasTrailingSpace: false, canWrap: false },
+  ];
+  assert.deepEqual(romanizedWordsForKaraoke('Tum hi ho', groups, 1000, 2600), [
+    { text: 'Tum', startMs: 1000, endMs: 1400 },
+    { text: 'hi', startMs: 1400, endMs: 1900 },
+    { text: 'ho', startMs: 1900, endMs: 2600 },
+  ]);
+
+  const cjkGroups = [
+    {
+      syllables: [
+        { text: 'こん', startMs: 1000, endMs: 1500 },
+        { text: 'にちは', startMs: 1500, endMs: 2000 },
+        { text: '世界', startMs: 2000, endMs: 3000 },
+      ],
+      hasTrailingSpace: false,
+      canWrap: true,
+    },
+  ];
+  const mapped = romanizedWordsForKaraoke('Konnichiwa sekai', cjkGroups, 1000, 3000);
+  assert.equal(mapped.length, 2);
+  assert.equal(mapped[0].startMs, 1000);
+  assert.ok(mapped[0].endMs > mapped[0].startMs);
+  assert.equal(mapped[1].endMs, 3000);
 });

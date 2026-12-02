@@ -20,10 +20,16 @@
     {#key activeIdx}
       <div dir="auto" class="text-[18px] font-bold text-[var(--lw-text-primary)]">{activeLine.text}</div>
       {#if featuresStore.showRomanized && activeLine.romanized}
-        <div dir="ltr" class="mt-0.5 text-[12.5px] italic text-[var(--lw-text-secondary)]">{activeLine.romanized}</div>
+        <div dir="ltr" class="mt-0.5 text-[12px] italic tracking-[0.01em] text-[var(--lw-text-tertiary)]">{activeLine.romanized}</div>
       {/if}
       {#if featuresStore.showTranslation && activeLine.translation}
-        <div dir="ltr" class="mt-0.5 text-[13px] text-[var(--lw-text-secondary)]">{activeLine.translation}</div>
+        <div
+          dir="ltr"
+          class="{featuresStore.showRomanized && activeLine.romanized ? 'mt-1' : 'mt-0.5'} text-[13px] font-medium"
+          style:color="color-mix(in srgb, var(--lw-accent-ink) 30%, var(--lw-text-primary))"
+        >
+          {activeLine.translation}
+        </div>
       {/if}
     {/key}
   </WaveHaze>

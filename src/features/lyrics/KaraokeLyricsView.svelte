@@ -28,6 +28,7 @@
     isRtlText,
     lyricFollowAlignment,
     lyricsAreUntimed,
+    romanizedWordsForKaraoke,
   } from './lyricAdapter';
 
   interface Props {
@@ -51,7 +52,14 @@
   let errorMsg = $derived(track ? featuresStore.lyricsErrorByTrack[track.id] : undefined);
   let offsetMs = $derived(track ? featuresStore.getLyricsOffset(track.id) : 0);
 
-  let baseFontSize = $derived((fontSize ?? (compact ? 26 : 36)) * featuresStore.lyricsFontScale);
+  let rawFontSize = $derived((fontSize ?? (compact ? 26 : 36)) * featuresStore.lyricsFontScale);
+  let viewportWidth = $state(0);
+  let baseFontSize = $derived.by(() => {
+    if (viewportWidth <= 0) return rawFontSize;
+    const usableW = Math.max(200, viewportWidth - (compact ? 24 : 44));
+    const maxReadable = Math.max(compact ? 18 : 22, usableW / (compact ? 11.5 : 12.5));
+    return Math.min(rawFontSize, maxReadable);
+  });
   let animStyle = $derived(featuresStore.lyricsAnimation);
   let reduceMotion = $derived(
     settingsStore.reduceMotion || settingsStore.performanceMode || prefersReducedMotion.current
@@ -188,6 +196,15 @@
     )
   );
   let wordGroupsByLine = $derived(isWordKaraoke ? doc?.lines.map(lineWordsForKaraoke) ?? [] : []);
+  let romanWordGroupsByLine = $derived(
+    isWordKaraoke && featuresStore.showRomanized && doc
+      ? doc.lines.map((line, i) =>
+          line.romanized
+            ? romanizedWordsForKaraoke(line.romanized, wordGroupsByLine[i] ?? [], line.startMs, line.endMs)
+            : []
+        )
+      : []
+  );
 
   // Effective lyrics timestamp (`audioMs - offsetMs` matching OG Flutter `karaoke_lyrics_view.dart`)
   let posMs = $derived(liveAudioMs - offsetMs);
@@ -297,6 +314,7 @@
 
   // Spatial Duet roles
   let vocalRoles = $derived(doc && track ? computeVocalRoles(doc.lines, track.artist) : []);
+  let hasDuet = $derived(vocalRoles.some((r) => r === 'duetRight'));
 
   // Style-specific typography shared identically across idle & active so font metrics never snap/rewrap
   let lineFontWeight = $derived(
@@ -1253,12 +1271,13 @@
       <!-- Masked Scrolling Karaoke Viewport (10% top / 10% bottom ShaderMask parity) -->
       <div
         bind:this={scrollEl}
+        bind:clientWidth={viewportWidth}
         onwheel={handleUserWheel}
         ontouchmove={handleTouchMove}
         class="lw-karaoke-scroll relative h-full w-full overflow-y-auto"
-        style:padding={compact ? `round(nearest, 24vh, var(--lw-px-step, 1px)) 12px 84px 12px` : `round(nearest, 18vh, var(--lw-px-step, 1px)) 28px 120px 28px`}
+        style:padding={compact ? `round(nearest, 24vh, var(--lw-px-step, 1px)) 10px 84px 10px` : `round(nearest, 18vh, var(--lw-px-step, 1px)) 20px 120px 20px`}
       >
-        <div class="mx-auto flex w-full max-w-[740px] flex-col">
+        <div class="mx-auto flex w-full max-w-[960px] flex-col">
           {#each doc.lines as line, i (`${doc.trackId}-${i}-${line.startMs}`)}
             {@const isCurrent = !untimed && i === activeIdx}
             {@const isActive = isCurrent}
@@ -1273,7 +1292,8 @@
               (line.words && line.words.length > 0 && line.words.every((w) => w.isBackground)) ||
               (trimmedText.startsWith('(') && trimmedText.endsWith(')'))}
             {@const effectiveSize = isBackground ? baseFontSize * 0.65 : baseFontSize}
-            {@const subFontSize = Math.max(12, effectiveSize * 0.52)}
+            {@const romFontSize = Math.max(11, effectiveSize * 0.44)}
+            {@const transFontSize = Math.max(12.5, effectiveSize * 0.5)}
             {@const instrumentalBreak = !untimed ? instrumentalBreaks[i] : null}
             {@const lineAlpha = isActive ? 1 : distanceOpacity(i, activeIdx)}
             {@const selected = selectedIndices.includes(i)}
@@ -1322,7 +1342,9 @@
                 class="max-w-full rounded-[12px] transition-colors duration-150 {selected
                   ? 'bg-[var(--lw-accent)]/16'
                   : ''}"
-                style:max-width={isUnison || compact ? '100%' : 'round(down, 76%, var(--lw-px-step, 1px))'}
+                style:max-width={isUnison || compact || !hasDuet
+                  ? 'round(down, 95%, var(--lw-px-step, 1px))'
+                  : 'round(down, 86%, var(--lw-px-step, 1px))'}
               >
                 <button
                   type="button"
@@ -1336,9 +1358,9 @@
                     : isUnison
                       ? 'text-center'
                       : 'text-left'}"
-                  style:padding={compact ? `${devPx(6)} 8px` : isWordKaraoke ? `${devPx(6)} 12px` : `${devPx(8)} 12px`}
-                  style:padding-right={!rtl ? (compact ? '16px' : '26px') : undefined}
-                  style:padding-left={rtl ? (compact ? '16px' : '26px') : undefined}
+                  style:padding={compact ? `${devPx(6)} 10px` : isWordKaraoke ? `${devPx(6)} 12px` : `${devPx(8)} 12px`}
+                  style:padding-right={!rtl ? (compact ? '14px' : '18px') : undefined}
+                  style:padding-left={rtl ? (compact ? '14px' : '18px') : undefined}
                   style:opacity={lineAlpha}
                   style:transform={isActive && !reduceMotion ? activeLineTransform(rtl) : 'none'}
                   style:transform-origin={rtl || isDuetRight
@@ -1363,7 +1385,7 @@
                       style:font-size={`${effectiveSize.toFixed(1)}px`}
                       style:font-weight={lineFontWeight}
                       style:font-style={lineFontStyle}
-                      style:line-height={devPx(effectiveSize * 1.42)}
+                      style:line-height={devPx(effectiveSize * (effectiveSize >= 40 ? 1.24 : 1.32))}
                       style:letter-spacing={`${tracking}px`}
                     >
                       {#if isActive && wordGroups?.length}
@@ -1390,29 +1412,46 @@
                       {/if}
                     </div>
 
-                    <!-- Inline Translation (`baseFontSize * 0.52`, LTR, alpha 0.78 active / 0.62 idle) -->
-                    {#if featuresStore.showTranslation && line.translation}
+                    <!-- Inline Romanisation (pronunciation directly under main lyric: italic, softer, synced word-by-word when active) -->
+                    {#if featuresStore.showRomanized && line.romanized}
+                      {@const romanWords = romanWordGroupsByLine[i]}
                       <div
                         dir="ltr"
-                        class="mt-1 font-normal text-[var(--lw-lyric-ink)] transition-opacity duration-200"
-                        style:font-size={`${subFontSize.toFixed(1)}px`}
-                        style:line-height={devPx(subFontSize * 1.32)}
-                        style:opacity={isActive ? 0.78 : 0.64}
+                        class="mt-0.5 font-normal italic tracking-[0.01em] text-[var(--lw-lyric-ink)] transition-opacity duration-200"
+                        style:font-size={`${romFontSize.toFixed(1)}px`}
+                        style:line-height={devPx(romFontSize * 1.28)}
+                        style:opacity={isActive ? (romanWords?.length ? 0.8 : 0.64) : 0.46}
                       >
-                        {line.translation}
+                        {#if isActive && romanWords?.length}
+                          {#each romanWords as rw, ri (ri)}<span class="lyric-word"><KaraokeSyllable
+                                syllable={rw}
+                                {posMs}
+                                isRtl={false}
+                                animationStyle="apple_fluid"
+                                animateMotion={false}
+                                activeShadow="none"
+                              /></span>{#if ri < romanWords.length - 1}{' '}{/if}{/each}
+                        {:else}
+                          {line.romanized}
+                        {/if}
                       </div>
                     {/if}
 
-                    <!-- Inline Romanisation (`baseFontSize * 0.52`, Latin LTR, italic, alpha 0.72 active / 0.58 idle) -->
-                    {#if featuresStore.showRomanized && line.romanized}
+                    <!-- Inline Translation (meaning: upright, brighter, accent cue) -->
+                    {#if featuresStore.showTranslation && line.translation}
                       <div
                         dir="ltr"
-                        class="mt-1 font-normal italic text-[var(--lw-lyric-ink)] transition-opacity duration-200"
-                        style:font-size={`${subFontSize.toFixed(1)}px`}
-                        style:line-height={devPx(subFontSize * 1.32)}
-                        style:opacity={isActive ? 0.72 : 0.58}
+                        class="{featuresStore.showRomanized && line.romanized ? 'mt-1.5' : 'mt-1'} font-medium transition-opacity duration-200 {isUnison
+                          ? ''
+                          : isDuetRight
+                            ? 'border-r-2 border-[var(--lw-accent-ink)]/55 pr-2'
+                            : 'border-l-2 border-[var(--lw-accent-ink)]/55 pl-2'}"
+                        style:font-size={`${transFontSize.toFixed(1)}px`}
+                        style:line-height={devPx(transFontSize * 1.3)}
+                        style:color="color-mix(in srgb, var(--lw-accent-ink) 28%, var(--lw-lyric-ink))"
+                        style:opacity={isActive ? 0.9 : 0.66}
                       >
-                        {line.romanized}
+                        {line.translation}
                       </div>
                     {/if}
                   </div>
@@ -1485,8 +1524,12 @@
        while it transitioned, so lines snapped 1-2px each time they were demoted again. */
     will-change: transform;
   }
+  .lw-lyric-main {
+    overflow-wrap: break-word;
+  }
   .lyric-word {
     display: inline-block;
+    max-width: 100%;
     white-space: nowrap;
     backface-visibility: hidden;
   }

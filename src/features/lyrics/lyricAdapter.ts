@@ -264,6 +264,73 @@ export function groupSyllablesIntoWords(
   });
 }
 
+/**
+ * Align romanised words to the line's word-by-word syllable timings so romanisation
+ * wipes smoothly in sync with the main lyric.
+ */
+export function romanizedWordsForKaraoke(
+  romanized: string,
+  wordGroups: readonly KaraokeWordGroup[],
+  lineStartMs: number,
+  lineEndMs: number
+): LyricWord[] {
+  const words = romanized.trim().split(/\s+/u).filter(Boolean);
+  if (words.length === 0) return [];
+
+  if (wordGroups.length > 0 && words.length === wordGroups.length) {
+    return words.map((word, i) => {
+      const syls = wordGroups[i].syllables;
+      const startMs = syls[0]?.startMs ?? lineStartMs;
+      const endMs = Math.max(
+        startMs + 80,
+        syls.reduce((latest, s) => Math.max(latest, s.endMs), startMs)
+      );
+      return { text: word, startMs, endMs };
+    });
+  }
+
+  const timeline: Array<{ f0: number; f1: number; t0: number; t1: number }> = [];
+  const allSyls = wordGroups.flatMap((g) => g.syllables).filter((s) => s.text.trim().length > 0);
+  const totalSrcChars = allSyls.reduce((acc, s) => acc + s.text.trim().length, 0);
+  if (allSyls.length > 0 && totalSrcChars > 0) {
+    let acc = 0;
+    for (const s of allSyls) {
+      const len = s.text.trim().length;
+      const f0 = acc / totalSrcChars;
+      acc += len;
+      const f1 = acc / totalSrcChars;
+      timeline.push({ f0, f1, t0: s.startMs, t1: Math.max(s.startMs + 40, s.endMs) });
+    }
+  } else {
+    const safeEnd = Math.max(lineStartMs + Math.max(400, words.length * 250), lineEndMs);
+    timeline.push({ f0: 0, f1: 1, t0: lineStartMs, t1: safeEnd });
+  }
+
+  const timeAt = (fraction: number): number => {
+    const f = Math.max(0, Math.min(1, fraction));
+    for (const seg of timeline) {
+      if (f <= seg.f1 || seg === timeline[timeline.length - 1]) {
+        const span = Math.max(1e-6, seg.f1 - seg.f0);
+        const local = Math.max(0, Math.min(1, (f - seg.f0) / span));
+        return seg.t0 + (seg.t1 - seg.t0) * local;
+      }
+    }
+    return timeline[timeline.length - 1].t1;
+  };
+
+  const totalRomChars = words.reduce((acc, w) => acc + w.length, 0);
+  if (totalRomChars <= 0) return [];
+  let cursor = 0;
+  return words.map((word) => {
+    const f0 = cursor / totalRomChars;
+    cursor += word.length;
+    const f1 = cursor / totalRomChars;
+    const startMs = Math.round(timeAt(f0));
+    const endMs = Math.max(startMs + 80, Math.round(timeAt(f1)));
+    return { text: word, startMs, endMs };
+  });
+}
+
 /** Viewport alignment for follow-scroll (18% desktop golden-ratio upper-third anchor). */
 export function lyricFollowAlignment(
   _activeIdx: number,
