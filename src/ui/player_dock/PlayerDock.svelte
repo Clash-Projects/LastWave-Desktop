@@ -217,7 +217,7 @@
         class="dock-cover dock-press"
         use:waveTooltip={'Open Now Playing'}
         aria-label="Open Now Playing"
-        onclick={() => router.navigate('/now-playing')}
+        onclick={() => router.navigate(router.path === '/now-playing' ? '/home' : '/now-playing')}
       >
         {#key track.id}
           <div class="lw-route-enter">
@@ -229,7 +229,7 @@
       <button
         type="button"
         class="dock-identity"
-        onclick={() => router.navigate('/now-playing')}
+        onclick={() => router.navigate(router.path === '/now-playing' ? '/home' : '/now-playing')}
       >
         <span class="dock-title">{track.title}</span>
         <span class="dock-artist">{track.artist}</span>
