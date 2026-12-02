@@ -330,6 +330,13 @@ impl AppUpdateInfo {
     }
 }
 
+/// Result of downloading and launching an update package.
+#[derive(Debug, Clone)]
+pub struct InstalledUpdate {
+    pub path: PathBuf,
+    pub should_quit: bool,
+}
+
 /// Service handling GitHub release checks, downloading and running updates.
 pub struct UpdateService {
     client: Client,
@@ -375,14 +382,14 @@ impl UpdateService {
     }
 
     /// Download the selected or best installer asset for the current OS, verify
-    /// its size (when advertised), and launch it.
+    /// its size (when advertised), and launch or stage it for installation.
     pub async fn download_and_install<F>(
         &self,
         update: &AppUpdateInfo,
         target_asset: Option<&AppReleaseAsset>,
         cancel_flag: Option<&Arc<AtomicBool>>,
         mut on_progress: F,
-    ) -> Result<PathBuf, UpdateError>
+    ) -> Result<InstalledUpdate, UpdateError>
     where
         F: FnMut(u64, u64),
     {
@@ -434,12 +441,15 @@ impl UpdateService {
             });
         }
 
-        launch_downloaded_package(&save_path, &temp_dir).await;
-        Ok(save_path)
+        let should_quit = launch_downloaded_package(&save_path, &temp_dir).await;
+        Ok(InstalledUpdate {
+            path: save_path,
+            should_quit,
+        })
     }
 }
 
-async fn launch_downloaded_package(save_path: &Path, temp_dir: &Path) {
+async fn launch_downloaded_package(save_path: &Path, temp_dir: &Path) -> bool {
     let lower = save_path.to_string_lossy().to_ascii_lowercase();
 
     #[cfg(target_os = "windows")]
@@ -450,10 +460,12 @@ async fn launch_downloaded_package(save_path: &Path, temp_dir: &Path) {
                 .args(["/C", "start", "", &save_path.to_string_lossy()])
                 .spawn();
             tokio::time::sleep(Duration::from_millis(400)).await;
+            return true;
         } else {
             let _ = std::process::Command::new("explorer.exe")
                 .arg(format!("/select,{}", save_path.display()))
                 .spawn();
+            return false;
         }
     }
 
@@ -472,18 +484,33 @@ async fn launch_downloaded_package(save_path: &Path, temp_dir: &Path) {
             } else {
                 save_path.to_path_buf()
             };
-            let _ = std::process::Command::new(launch).spawn();
-            tokio::time::sleep(Duration::from_millis(400)).await;
+            // Wait for this process to exit so the new AppImage doesn't hit the single-instance lock.
+            let pid = std::process::id().to_string();
+            let _ = std::process::Command::new("sh")
+                .args([
+                    "-c",
+                    "while kill -0 \"$1\" 2>/dev/null; do sleep 0.1; done; exec \"$2\"",
+                    "_",
+                    &pid,
+                    &launch.to_string_lossy(),
+                ])
+                .spawn();
+            return true;
         } else if lower.ends_with(".deb") || lower.ends_with(".rpm") {
             let _ = std::process::Command::new("xdg-open").arg(save_path).spawn();
         } else {
             let _ = std::process::Command::new("xdg-open").arg(temp_dir).spawn();
         }
+        return false;
     }
 
     #[cfg(target_os = "macos")]
     {
-        let _ = temp_dir;
+        if (lower.ends_with(".zip") || lower.ends_with(".dmg"))
+            && install_macos_in_place(save_path, temp_dir).await
+        {
+            return true;
+        }
         if lower.ends_with(".zip") {
             let _ = std::process::Command::new("open")
                 .arg("-R")
@@ -492,12 +519,193 @@ async fn launch_downloaded_package(save_path: &Path, temp_dir: &Path) {
         } else {
             let _ = std::process::Command::new("open").arg(save_path).spawn();
         }
+        return false;
     }
 
     #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
     {
         let _ = (lower, temp_dir);
+        false
     }
+}
+
+/// Given the path to the running macOS binary (`.../Foo.app/Contents/MacOS/Foo`),
+/// returns the enclosing `.app` bundle path.
+pub fn macos_app_bundle_path(exe_path: &Path) -> Option<PathBuf> {
+    let macos_dir = exe_path.parent()?;
+    if macos_dir.file_name().and_then(|n| n.to_str()) != Some("MacOS") {
+        return None;
+    }
+    let contents_dir = macos_dir.parent()?;
+    if contents_dir.file_name().and_then(|n| n.to_str()) != Some("Contents") {
+        return None;
+    }
+    let app_dir = contents_dir.parent()?;
+    let is_app = app_dir
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("app"));
+    is_app.then(|| app_dir.to_path_buf())
+}
+
+#[cfg(target_os = "macos")]
+fn is_dir_writable(dir: &Path) -> bool {
+    let probe = dir.join(format!(".lastwave_write_test_{}", std::process::id()));
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+    {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn find_first_app_bundle(dir: &Path) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir()
+            && path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("app"))
+        {
+            return Some(path);
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "macos")]
+async fn install_macos_in_place(save_path: &Path, temp_dir: &Path) -> bool {
+    let Some(current_app) = std::env::current_exe()
+        .ok()
+        .and_then(|p| macos_app_bundle_path(&p))
+    else {
+        return false;
+    };
+    let Some(parent_dir) = current_app.parent() else {
+        return false;
+    };
+    if !is_dir_writable(parent_dir) {
+        return false;
+    }
+
+    let stage_dir = temp_dir.join(format!("lastwave_update_{}", std::process::id()));
+    if stage_dir.exists() {
+        let _ = tokio::fs::remove_dir_all(&stage_dir).await;
+    }
+    if tokio::fs::create_dir_all(&stage_dir).await.is_err() {
+        return false;
+    }
+
+    let lower = save_path.to_string_lossy().to_ascii_lowercase();
+    let extracted_ok = if lower.ends_with(".zip") {
+        tokio::process::Command::new("ditto")
+            .args(["-x", "-k"])
+            .arg(save_path)
+            .arg(&stage_dir)
+            .status()
+            .await
+            .is_ok_and(|s| s.success())
+    } else if lower.ends_with(".dmg") {
+        let mount_dir = stage_dir.join("mnt");
+        if tokio::fs::create_dir_all(&mount_dir).await.is_err() {
+            let _ = tokio::fs::remove_dir_all(&stage_dir).await;
+            return false;
+        }
+        let mounted = tokio::process::Command::new("hdiutil")
+            .args(["attach", "-nobrowse", "-readonly", "-mountpoint"])
+            .arg(&mount_dir)
+            .arg(save_path)
+            .status()
+            .await
+            .is_ok_and(|s| s.success());
+        let copied = if mounted {
+            if let Some(src_app) = find_first_app_bundle(&mount_dir) {
+                let dst_name = src_app
+                    .file_name()
+                    .unwrap_or_else(|| std::ffi::OsStr::new("LastWave.app"));
+                let dst_app = stage_dir.join(dst_name);
+                tokio::process::Command::new("ditto")
+                    .arg(&src_app)
+                    .arg(&dst_app)
+                    .status()
+                    .await
+                    .is_ok_and(|s| s.success())
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if mounted {
+            let _ = tokio::process::Command::new("hdiutil")
+                .args(["detach", "-quiet"])
+                .arg(&mount_dir)
+                .status()
+                .await;
+        }
+        let _ = tokio::fs::remove_dir_all(&mount_dir).await;
+        copied
+    } else {
+        false
+    };
+
+    if !extracted_ok {
+        let _ = tokio::fs::remove_dir_all(&stage_dir).await;
+        return false;
+    }
+
+    let Some(staged_app) = find_first_app_bundle(&stage_dir) else {
+        let _ = tokio::fs::remove_dir_all(&stage_dir).await;
+        return false;
+    };
+
+    let _ = tokio::process::Command::new("xattr")
+        .args(["-dr", "com.apple.quarantine"])
+        .arg(&staged_app)
+        .status()
+        .await;
+
+    let script = r#"
+pid="$1"
+current="$2"
+staged="$3"
+stage_dir="$4"
+downloaded="$5"
+backup="${current}.update-bak"
+while kill -0 "$pid" 2>/dev/null; do sleep 0.1; done
+rm -rf "$backup"
+if mv "$current" "$backup" && mv "$staged" "$current"; then
+  rm -rf "$backup" "$stage_dir" "$downloaded"
+  open "$current"
+else
+  [ -e "$backup" ] && [ ! -e "$current" ] && mv "$backup" "$current"
+  rm -rf "$stage_dir"
+  open -R "$downloaded"
+fi
+"#;
+    let spawned = std::process::Command::new("/bin/sh")
+        .args(["-c", script, "_"])
+        .arg(std::process::id().to_string())
+        .arg(&current_app)
+        .arg(&staged_app)
+        .arg(&stage_dir)
+        .arg(save_path)
+        .spawn()
+        .is_ok();
+
+    if !spawned {
+        let _ = tokio::fs::remove_dir_all(&stage_dir).await;
+        return false;
+    }
+    true
 }
 
 /// Swaps the AppImage at `current` for `downloaded`, keeping its path.
@@ -590,6 +798,22 @@ mod tests {
             info.find_best_asset(Some(AppInstallType::LinuxAppImage))
                 .map(|a| a.name.as_str()),
             Some("LastWave-2.7.0.AppImage")
+        );
+    }
+
+    #[test]
+    fn resolves_macos_app_bundle_from_executable() {
+        assert_eq!(
+            macos_app_bundle_path(Path::new("/Applications/LastWave.app/Contents/MacOS/LastWave")),
+            Some(PathBuf::from("/Applications/LastWave.app"))
+        );
+        assert_eq!(
+            macos_app_bundle_path(Path::new("/Users/me/Applications/LastWave.app/Contents/MacOS/lastwave")),
+            Some(PathBuf::from("/Users/me/Applications/LastWave.app"))
+        );
+        assert_eq!(
+            macos_app_bundle_path(Path::new("/Users/me/dev/target/debug/lastwave")),
+            None
         );
     }
 }

@@ -67,7 +67,8 @@
     if (n.endsWith('.exe')) return 'Install update';
     if (n.endsWith('.appimage')) return 'Update AppImage';
     if (n.endsWith('.deb') || n.endsWith('.rpm')) return 'Download package';
-    if (n.endsWith('.zip') || n.endsWith('.dmg')) return 'Download';
+    if ((n.includes('macos') && n.endsWith('.zip')) || n.endsWith('.dmg')) return 'Install & relaunch';
+    if (n.endsWith('.zip')) return 'Download';
     return 'Update now';
   });
   let releaseDate = $derived(

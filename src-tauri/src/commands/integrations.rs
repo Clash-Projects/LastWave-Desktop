@@ -1297,9 +1297,10 @@ fn update_cancel_flag() -> &'static Arc<std::sync::atomic::AtomicBool> {
 }
 
 /// Download the chosen release package (or the best one for this install type), report progress
-/// as `updates:progress` `{ received, total }`, launch it, then quit so the installer can replace
-/// the app (LastWave Desktop `downloadAndInstall` parity). Packages that are only revealed or
-/// opened (zip, deb, rpm, dmg) leave the app running.
+/// Download the chosen release asset, emit progress events
+/// as `updates:progress` `{ received, total }`, launch or stage it, then quit when the
+/// installer or in-place updater needs the running app to exit. Packages that are only revealed
+/// or opened (deb, rpm, portable zip) leave the app running.
 #[tauri::command]
 pub async fn updates_install(
     app: tauri::AppHandle,
@@ -1322,7 +1323,7 @@ pub async fn updates_install(
     let cancel = update_cancel_flag();
     cancel.store(false, Ordering::Release);
     let mut last_emit = std::time::Instant::now() - Duration::from_secs(1);
-    let path = state
+    let installed = state
         .update_service
         .download_and_install(&update, Some(&asset), Some(cancel), |received, total| {
             if last_emit.elapsed() >= Duration::from_millis(120) || received >= total {
@@ -1332,8 +1333,7 @@ pub async fn updates_install(
         })
         .await
         .map_err(|e| e.to_string())?;
-    let name = path.to_string_lossy().to_ascii_lowercase();
-    if name.ends_with(".exe") || name.ends_with(".appimage") {
+    if installed.should_quit {
         crate::quit_application(&app);
     }
     Ok(())
