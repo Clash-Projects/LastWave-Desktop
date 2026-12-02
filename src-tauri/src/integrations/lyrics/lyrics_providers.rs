@@ -211,7 +211,7 @@ pub fn lyrics_source_to_provider_id(source: &str) -> Option<&'static str> {
     if s.starts_with("kugou") {
         return Some(LyricsProviderId::Kugou.id());
     }
-    if s.starts_with("syllable-sync") || s.startsWith("bini") {
+    if s.starts_with("syllable-sync") || s.starts_with("bini") {
         return Some(LyricsProviderId::BiniLyrics.id());
     }
     if s.contains("lrclib") {
