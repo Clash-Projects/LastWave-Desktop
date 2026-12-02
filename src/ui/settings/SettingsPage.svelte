@@ -31,6 +31,7 @@
   import { playerStore } from '$src/state/player.svelte';
   import {
     settingsStore,
+    VIDEO_QUALITY_OPTIONS,
     type AccentSource,
     type AmbientStyle,
     type MiniPlayerStyle,
@@ -809,6 +810,47 @@
               settingsStore.saveBoolPref('lw_canvas_enabled', v);
             }}
           />
+        </div>
+
+        <div class="flex items-center justify-between gap-3 py-1">
+          <div class="min-w-0 flex-1">
+            <div class="text-[13.5px] font-semibold">Music videos</div>
+            <div class="text-[12px] text-[var(--lw-text-secondary)]">
+              Replace cover art with synced music video when one is found
+            </div>
+          </div>
+          <Switch
+            label="Music videos"
+            checked={settingsStore.musicVideoEnabled}
+            onchange={(v) => {
+              settingsStore.musicVideoEnabled = v;
+              settingsStore.saveBoolPref('lw_music_video_enabled', v);
+            }}
+          />
+        </div>
+
+        <div class="settings-behaviour-row">
+          <div class="min-w-0 flex-1">
+            <div class="text-[13.5px] font-semibold">Video quality</div>
+            <div class="text-[12px] text-[var(--lw-text-secondary)]">
+              Picks this resolution, or steps down to the closest lower quality if unavailable
+            </div>
+          </div>
+          <div class="w-[200px] shrink-0">
+            <Select
+              expanded
+              disabled={!settingsStore.musicVideoEnabled}
+              label="Video quality"
+              value={VIDEO_QUALITY_OPTIONS.some((q) => q.value === settingsStore.videoQuality)
+                ? settingsStore.videoQuality
+                : 1080}
+              options={VIDEO_QUALITY_OPTIONS.map((q) => ({ value: q.value, label: q.label, hint: q.desc }))}
+              onchange={(v) => {
+                settingsStore.videoQuality = v;
+                settingsStore.saveIntPref('lw_video_quality', v);
+              }}
+            />
+          </div>
         </div>
 
         <div class="flex items-center justify-between gap-3 py-1">

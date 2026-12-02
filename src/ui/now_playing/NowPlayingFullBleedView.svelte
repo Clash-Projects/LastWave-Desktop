@@ -1,6 +1,7 @@
 <script lang="ts">
   import KaraokeLyricsView from '$src/features/lyrics/KaraokeLyricsView.svelte';
   import { featuresStore } from '$src/state/features.svelte';
+  import { musicVideoStore } from '$src/state/musicVideo.svelte';
   import { playerStore } from '$src/state/player.svelte';
   import AmbientStage from '$src/ui/components/AmbientStage.svelte';
   import AnimatedArtworkVideo from '$src/ui/components/AnimatedArtworkVideo.svelte';
@@ -24,19 +25,23 @@
       (!doc || Boolean(doc.isInstrumental) || doc.lines.length === 0)
   );
   let isInstrumental = $derived(Boolean(doc?.isInstrumental));
+  let musicVideoUrl = $derived(musicVideoStore.activeStream?.url ?? null);
+  let fullscreenVideo = $derived(musicVideoStore.isVideoVisible);
 </script>
 
 {#if track}
-  <div class="relative h-full w-full overflow-hidden">
+  <div class="relative h-full w-full overflow-hidden" class:lw-dark-stage={fullscreenVideo}>
     <!-- 0. Full-Stage Color-Adaptive Ambient Backdrop -->
     <AmbientStage artworkUrl={ambientArtworkUrl} />
 
-    <!-- 1. Left Full-Bleed Canvas / Hi-Res Cover with Wide Smoothstep Feather.
+    <!-- 1. Left Full-Bleed Canvas / Hi-Res Cover with Wide Smoothstep Feather (or Full-Stage video when music video plays).
          Sizes are rounded to whole device pixels: a half-pixel edge made the cover stretch and the
          lyrics shake 1-2px whenever a new frame was drawn (lyrics, cursor movement). -->
     <div
-      class="pointer-events-none absolute top-0 bottom-0 left-0 overflow-hidden"
-      style="
+      class="pointer-events-none absolute top-0 bottom-0 left-0 overflow-hidden transition-all duration-[420ms] ease-[cubic-bezier(0.4,0,0.2,1)]"
+      style={fullscreenVideo
+        ? 'right: 0; width: 100%;'
+        : `
         width: round(nearest, clamp(240px, max(44%, 96vh), 52%), var(--lw-px-step, 1px));
         -webkit-mask-image: linear-gradient(
           to right,
@@ -62,7 +67,7 @@
           transparent 95%,
           transparent 100%
         );
-      "
+      `}
     >
       {#key track.id}
         <AnimatedArtworkVideo
@@ -72,33 +77,45 @@
           album={track.album}
           {onArtworkLoad}
           {videoUrls}
+          {musicVideoUrl}
+          fit="cover"
           radius={0}
           cover
           class="h-full w-full"
         />
       {/key}
-    </div>
-
-    <!-- 2. Right Pane: Lyrics (or clean auto-hiding "Lyrics not found" notice) -->
-    <div
-      class="absolute top-0 right-0 bottom-0 flex flex-col pt-[56px] pr-[36px] pb-[24px] pl-[20px]"
-      style="left: round(nearest, min(44%, clamp(240px, max(44%, 96vh), 52%) * 0.90), var(--lw-px-step, 1px));"
-    >
-      {#if lyricsMissing}
+      {#if fullscreenVideo}
         <div
-          class="lw-player-controls flex h-full items-center justify-center"
-          data-idle={immersiveState.controlsIdle}
-        >
-          <span class="text-[16px] font-medium tracking-[-0.1px] text-[var(--lw-text-secondary)]">
-            {isInstrumental ? 'Instrumental' : 'Lyrics not found'}
-          </span>
-        </div>
-      {:else}
-        <div class="h-full min-h-0 flex-1 overflow-hidden">
-          <KaraokeLyricsView fontSize={34} showHeaderControls={false} />
-        </div>
+          class="pointer-events-none absolute inset-0"
+          style={lyricsMissing
+            ? 'background: radial-gradient(circle at center, rgba(0,0,0,0.08) 0%, rgba(0,0,0,0.34) 100%);'
+            : 'background: linear-gradient(to left, rgba(0,0,0,0.72) 0%, rgba(0,0,0,0.46) 52%, rgba(0,0,0,0.18) 100%);'}
+        ></div>
       {/if}
     </div>
+
+    <!-- 2. Lyrics Overlay (right pane over fullscreen video, or right column beside cover art) -->
+    {#if !(fullscreenVideo && lyricsMissing)}
+      <div
+        class="absolute top-0 right-0 bottom-0 z-10 flex flex-col pt-[56px] pr-[36px] pb-[24px] pl-[20px]"
+        style="left: round(nearest, min(44%, clamp(240px, max(44%, 96vh), 52%) * 0.90), var(--lw-px-step, 1px));"
+      >
+        {#if lyricsMissing}
+          <div
+            class="lw-player-controls flex h-full items-center justify-center"
+            data-idle={immersiveState.controlsIdle}
+          >
+            <span class="text-[16px] font-medium tracking-[-0.1px] text-[var(--lw-text-secondary)]">
+              {isInstrumental ? 'Instrumental' : 'Lyrics not found'}
+            </span>
+          </div>
+        {:else}
+          <div class="h-full min-h-0 flex-1 overflow-hidden">
+            <KaraokeLyricsView fontSize={34} showHeaderControls={false} />
+          </div>
+        {/if}
+      </div>
+    {/if}
 
     <!-- 3. Top-Left Exit Fullscreen button (only in immersive fullscreen, fades on idle) -->
     {#if immersiveState.isImmersive}

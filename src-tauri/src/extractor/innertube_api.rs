@@ -92,6 +92,7 @@ pub const LIKE_ENDPOINT: &str = "like/like";
 pub const REMOVE_LIKE_ENDPOINT: &str = "like/removelike";
 
 pub const SONGS_SEARCH_FILTER: &str = "EgWKAQIIAWoKEAkQBRAKEAMQBA==";
+pub const VIDEOS_SEARCH_FILTER: &str = "EgWKAQIQAWoKEAkQBRAKEAMQBA==";
 pub const ARTIST_SEARCH_FILTER: &str = "EgWKAQIgAWoKEAkQBRAKEAMQBA==";
 pub const ALBUM_SEARCH_FILTER: &str = "EgWKAQIYAWoKEAkQBRAKEAMQBA==";
 pub const PLAYLIST_SEARCH_FILTER: &str = "Eg-KAQwIABAAGAAgACgB";
@@ -2918,6 +2919,23 @@ impl InnerTubeMusicApi {
         query: &str,
         limit: usize,
     ) -> Result<Vec<YouTubeMusicTrack>, InnerTubeError> {
+        self.search_with_filter(query, SONGS_SEARCH_FILTER, limit).await
+    }
+
+    pub async fn search_videos(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<YouTubeMusicTrack>, InnerTubeError> {
+        self.search_with_filter(query, VIDEOS_SEARCH_FILTER, limit).await
+    }
+
+    async fn search_with_filter(
+        &self,
+        query: &str,
+        params: &str,
+        limit: usize,
+    ) -> Result<Vec<YouTubeMusicTrack>, InnerTubeError> {
         let q = query.trim();
         if q.is_empty() {
             return Ok(Vec::new());
@@ -2928,7 +2946,7 @@ impl InnerTubeMusicApi {
         let body = json!({
             "context": self.web_context(&client_ver, visitor.as_deref()),
             "query": q,
-            "params": SONGS_SEARCH_FILTER,
+            "params": params,
         });
         let root = self
             .post_json(
@@ -6351,10 +6369,50 @@ impl InnerTubeMusicApi {
     }
 
     pub async fn resolve_music_video(&self, video_id: &str) -> Vec<MusicVideoStream> {
-        if video_id.is_empty() {
-            return Vec::new();
-        }
+        self.resolve_music_video_for_track(video_id, None, None, None).await
+    }
+
+    pub async fn resolve_music_video_for_track(
+        &self,
+        video_id: &str,
+        title: Option<&str>,
+        artist: Option<&str>,
+        duration_sec: Option<i64>,
+    ) -> Vec<MusicVideoStream> {
         let _ = tokio::time::timeout(Duration::from_secs(4), self.ensure_config()).await;
+        let mut was_atv = false;
+        if !video_id.is_empty() {
+            let (streams, is_atv) = self.resolve_video_id_streams(video_id).await;
+            if !streams.is_empty() {
+                return streams;
+            }
+            was_atv = is_atv;
+        }
+        if video_id.is_empty() || was_atv {
+            if let Some(title) = title.map(str::trim).filter(|t| !t.is_empty()) {
+                if let Some(mv_id) = self
+                    .find_music_video_id(
+                        title,
+                        artist.unwrap_or(""),
+                        duration_sec.unwrap_or(0),
+                        video_id,
+                    )
+                    .await
+                {
+                    let (streams, is_atv) = self.resolve_video_id_streams(&mv_id).await;
+                    if !is_atv && !streams.is_empty() {
+                        return streams;
+                    }
+                }
+            }
+        }
+        Vec::new()
+    }
+
+    async fn resolve_video_id_streams(&self, video_id: &str) -> (Vec<MusicVideoStream>, bool) {
+        if video_id.is_empty() {
+            return (Vec::new(), false);
+        }
         let pot = tokio::time::timeout(Duration::from_secs(6), self.mint_po_token(video_id, false))
             .await
             .ok()
@@ -6374,18 +6432,101 @@ impl InnerTubeMusicApi {
                 .ok()
                 .flatten();
             }
-            if let Ok(Ok(options)) = tokio::time::timeout(
+            if let Ok(Ok((options, is_atv))) = tokio::time::timeout(
                 FAST_CLIENT_TIMEOUT,
                 self.music_video_options(video_id, client, script.as_ref(), pot.as_deref()),
             )
             .await
             {
+                if is_atv {
+                    return (Vec::new(), true);
+                }
                 if !options.is_empty() {
-                    return options;
+                    return (options, false);
                 }
             }
         }
-        Vec::new()
+        (Vec::new(), false)
+    }
+
+    async fn find_music_video_id(
+        &self,
+        title: &str,
+        artist: &str,
+        duration_sec: i64,
+        exclude_video_id: &str,
+    ) -> Option<String> {
+        let core = Self::core_song_title(title, artist);
+        let q_title = if core.is_empty() { title } else { core.as_str() };
+        let primary_artist = Self::primary_artist_for_match(artist);
+        let q_artist = if primary_artist.is_empty() {
+            artist.trim()
+        } else {
+            primary_artist.as_str()
+        };
+        let query = if q_artist.is_empty() {
+            q_title.to_string()
+        } else {
+            format!("{q_title} {q_artist}")
+        };
+        let candidates = tokio::time::timeout(Duration::from_secs(6), self.search_videos(&query, 10))
+            .await
+            .ok()?
+            .ok()?;
+
+        let title_tokens = Self::tokens(q_title);
+        let artist_tokens = Self::tokens(q_artist);
+        let norm_title = Self::normalize(q_title);
+        let known_artist = Self::has_known_artist(artist);
+
+        let mut best: Option<(i32, String)> = None;
+        for (idx, c) in candidates.into_iter().enumerate() {
+            if c.video_id.is_empty() || c.video_id == exclude_video_id {
+                continue;
+            }
+            let cand_title_tokens = Self::tokens(&c.title);
+            let cand_norm = Self::normalize(&c.title);
+            let title_overlap = title_tokens.intersection(&cand_title_tokens).count();
+            let title_ok = (!norm_title.is_empty() && cand_norm.contains(&norm_title))
+                || (!title_tokens.is_empty() && title_overlap * 2 >= title_tokens.len());
+            if !title_ok {
+                continue;
+            }
+            let cand_all_tokens = Self::tokens(&format!("{} {}", c.title, c.artist));
+            let artist_ok = !known_artist
+                || Self::candidate_shares_artist(&c, artist)
+                || (!artist_tokens.is_empty()
+                    && artist_tokens.intersection(&cand_all_tokens).next().is_some());
+            if !artist_ok {
+                continue;
+            }
+            if duration_sec > 0 && c.duration_seconds > 0 {
+                let diff = (c.duration_seconds - duration_sec).abs();
+                if diff > 90 && (c.duration_seconds > duration_sec * 2 || c.duration_seconds * 2 < duration_sec) {
+                    continue;
+                }
+            }
+            let lower = c.title.to_ascii_lowercase();
+            let mut score = (title_overlap as i32) * 20 - (idx as i32) * 4;
+            if lower.contains("official music video") || lower.contains("official video") {
+                score += 40;
+            } else if lower.contains("music video") || lower.contains("mv") {
+                score += 20;
+            }
+            if lower.contains("lyric") || lower.contains("audio") || lower.contains("cover") || lower.contains("live") {
+                score -= 25;
+            }
+            if duration_sec > 0 && c.duration_seconds > 0 {
+                let diff = (c.duration_seconds - duration_sec).abs();
+                if diff <= 15 {
+                    score += 15;
+                }
+            }
+            if best.as_ref().is_none_or(|(b_score, _)| score > *b_score) {
+                best = Some((score, c.video_id));
+            }
+        }
+        best.map(|(_, id)| id)
     }
 
     async fn music_video_options(
@@ -6394,7 +6535,7 @@ impl InnerTubeMusicApi {
         client: &PlayerClient,
         script: Option<&PlayerScript>,
         gvs_po_token: Option<&str>,
-    ) -> Result<Vec<MusicVideoStream>, InnerTubeError> {
+    ) -> Result<(Vec<MusicVideoStream>, bool), InnerTubeError> {
         let visitor = self.current_web_config().2;
         let api_base = if client.name == "WEB_REMIX" {
             MUSIC_API
@@ -6452,7 +6593,15 @@ impl InnerTubeMusicApi {
             .and_then(Value::as_str)
             != Some("OK")
         {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), false));
+        }
+
+        if root
+            .pointer("/videoDetails/musicVideoType")
+            .and_then(Value::as_str)
+            == Some("MUSIC_VIDEO_TYPE_ATV")
+        {
+            return Ok((Vec::new(), true));
         }
 
         let mut headers = client.stream_request_headers();
@@ -6472,7 +6621,7 @@ impl InnerTubeMusicApi {
             }
         }
 
-        let mut by_height: BTreeMap<i32, MusicVideoStream> = BTreeMap::new();
+        let mut by_height: BTreeMap<i32, (i32, MusicVideoStream)> = BTreeMap::new();
         for format in formats {
             let mime = val_str(format.get("mimeType"));
             let clean_mime = mime
@@ -6484,6 +6633,11 @@ impl InnerTubeMusicApi {
             if !clean_mime.starts_with("video/") {
                 continue;
             }
+            let lower_mime = mime.to_ascii_lowercase();
+            if is_hdr_video_mime(&lower_mime) {
+                continue;
+            }
+            let codec_rank = video_codec_rank(&lower_mime);
             let raw_url = format
                 .get("url")
                 .and_then(Value::as_str)
@@ -6526,14 +6680,20 @@ impl InnerTubeMusicApi {
             };
             let replace = match by_height.get(&height) {
                 None => true,
-                Some(prev) => prefer_video(&next, prev),
+                Some((prev_rank, prev)) => {
+                    codec_rank > *prev_rank
+                        || (codec_rank == *prev_rank && prefer_video(&next, prev))
+                }
             };
             if replace {
-                by_height.insert(height, next);
+                by_height.insert(height, (codec_rank, next));
             }
         }
 
-        Ok(by_height.into_values().rev().take(5).collect())
+        Ok((
+            by_height.into_values().rev().map(|(_, s)| s).collect(),
+            false,
+        ))
     }
 
     fn ordered_fast_clients(&self, video_id: &str) -> Vec<&'static PlayerClient> {
@@ -8455,6 +8615,24 @@ fn safe_error_detail(msg: &str) -> String {
         format!("{prefix}…")
     } else {
         compact
+    }
+}
+
+fn is_hdr_video_mime(lower_mime: &str) -> bool {
+    lower_mime.contains("vp9.2")
+        || lower_mime.contains("vp09.02")
+        || (lower_mime.contains("av01") && lower_mime.contains(".10."))
+}
+
+fn video_codec_rank(lower_mime: &str) -> i32 {
+    if lower_mime.contains("avc1") || lower_mime.contains("avc3") {
+        3
+    } else if lower_mime.contains("vp9") || lower_mime.contains("vp09") {
+        2
+    } else if lower_mime.contains("av01") {
+        1
+    } else {
+        0
     }
 }
 

@@ -1,6 +1,7 @@
 <script lang="ts">
   import KaraokeLyricsView from '$src/features/lyrics/KaraokeLyricsView.svelte';
   import { featuresStore } from '$src/state/features.svelte';
+  import { musicVideoStore } from '$src/state/musicVideo.svelte';
   import { playerStore } from '$src/state/player.svelte';
   import AmbientStage from '$src/ui/components/AmbientStage.svelte';
   import AnimatedArtworkVideo from '$src/ui/components/AnimatedArtworkVideo.svelte';
@@ -29,6 +30,9 @@
   );
   let showLyrics = $derived(lyricsVisible && !lyricsMissing);
   let ambientEnabled = $state(true);
+  let musicVideoUrl = $derived(musicVideoStore.activeStream?.url ?? null);
+  let videoAspect = $derived(musicVideoStore.isVideoVisible ? musicVideoStore.aspectRatio : null);
+  let landscapeVideo = $derived(musicVideoStore.isLandscape);
 </script>
 
 {#if track}
@@ -47,11 +51,23 @@
         <!-- Cover + Centered Track Info -->
         <div
           class="flex shrink-0 flex-col items-center transition-all duration-[420ms] ease-[cubic-bezier(0.4,0,0.2,1)]"
-          style:width={showLyrics ? 'min(42%, 440px)' : 'min(100%, 440px)'}
+          style:width={landscapeVideo
+            ? showLyrics
+              ? 'min(48%, 540px)'
+              : 'min(100%, 720px)'
+            : showLyrics
+              ? 'min(42%, 440px)'
+              : 'min(100%, 440px)'}
         >
           <div
-            class="aspect-square w-full overflow-hidden rounded-[2px] shadow-[var(--lw-shadow-artwork)] transition-all duration-[420ms] ease-[cubic-bezier(0.4,0,0.2,1)]"
-            style:max-width={showLyrics ? '420px' : '440px'}
+            class="w-full overflow-hidden rounded-[2px] shadow-[var(--lw-shadow-artwork)] transition-all duration-[420ms] ease-[cubic-bezier(0.4,0,0.2,1)]"
+            style:max-width={landscapeVideo
+              ? showLyrics
+                ? '540px'
+                : '720px'
+              : showLyrics
+                ? '420px'
+                : '440px'}
           >
             {#key track.id}
               <AnimatedArtworkVideo
@@ -61,8 +77,11 @@
                 album={track.album}
                 {onArtworkLoad}
                 {videoUrls}
+                {musicVideoUrl}
+                aspectRatio={videoAspect ?? '1 / 1'}
+                fit="cover"
                 radius={2}
-                class="h-full w-full"
+                class="w-full"
               />
             {/key}
           </div>

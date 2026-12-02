@@ -9,7 +9,9 @@
     lyricsSourceToProviderId,
   } from '$src/state/features.svelte';
   import { playerStore } from '$src/state/player.svelte';
-  import { settingsStore } from '$src/state/settings.svelte';
+  import { musicVideoStore } from '$src/state/musicVideo.svelte';
+  import { settingsStore, VIDEO_QUALITY_OPTIONS } from '$src/state/settings.svelte';
+  import { formatVideoQualityLabel } from '$src/state/videoQuality';
   import { waveTooltip } from '$src/ui/components/tooltip';
   import LyricsShareCard from '$src/ui/lyrics/LyricsShareCard.svelte';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
@@ -36,7 +38,7 @@
     onToggleFocus,
   }: Props = $props();
 
-  type SubmenuKey = 'source' | 'romanisation' | 'translation' | 'textSize' | 'animation' | null;
+  type SubmenuKey = 'source' | 'romanisation' | 'translation' | 'textSize' | 'animation' | 'videoQuality' | null;
 
   let open = $state(false);
   let activeSubmenu = $state<SubmenuKey>(null);
@@ -158,6 +160,19 @@
 </script>
 
 <div class="flex items-center gap-1.5">
+  {#if musicVideoStore.hasVideo}
+    <button
+      type="button"
+      onclick={() => musicVideoStore.toggleVideo()}
+      aria-pressed={musicVideoStore.enabled}
+      use:waveTooltip={musicVideoStore.enabled ? 'Switch to cover art' : 'Watch music video'}
+      aria-label={musicVideoStore.enabled ? 'Switch to cover art' : 'Watch music video'}
+      class="np-quick-btn"
+      data-active={musicVideoStore.enabled}
+    >
+      <WaveIcon name="video" size={15} />
+    </button>
+  {/if}
   <button
     type="button"
     onclick={() => immersiveState.toggleImmersive()}
@@ -554,6 +569,114 @@
         <span class="min-w-0 flex-1 truncate font-medium">Animated artwork</span>
         <span class="text-[12px] {settingsStore.canvasEnabled ? 'font-semibold text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-tertiary)]'}">{settingsStore.canvasEnabled ? 'On' : 'Off'}</span>
       </button>
+
+      <button
+        type="button"
+        onpointerenter={scheduleCloseSubmenu}
+        disabled={settingsStore.musicVideoEnabled && musicVideoStore.resolved && !musicVideoStore.hasVideo}
+        onclick={() => musicVideoStore.toggleVideo()}
+        class="lw-menu-row disabled:cursor-default disabled:opacity-50"
+      >
+        <WaveIcon name="video" size={15} class={musicVideoStore.enabled && musicVideoStore.hasVideo ? 'text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-secondary)]'} />
+        <span class="min-w-0 flex-1 truncate font-medium">Music video</span>
+        <span class="text-[12px] {musicVideoStore.enabled && musicVideoStore.hasVideo ? 'font-semibold text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-tertiary)]'}">
+          {#if settingsStore.musicVideoEnabled && musicVideoStore.loading && !musicVideoStore.resolved}
+            Searching…
+          {:else if settingsStore.musicVideoEnabled && musicVideoStore.resolved && !musicVideoStore.hasVideo}
+            Not found
+          {:else}
+            {musicVideoStore.enabled ? 'On' : 'Off'}
+          {/if}
+        </span>
+      </button>
+
+      <!-- Video quality -->
+      <div
+        role="presentation"
+        class="relative"
+        onpointerenter={() => hoverSubmenu('videoQuality')}
+        onpointerleave={scheduleCloseSubmenu}
+      >
+        <button
+          type="button"
+          data-highlighted={activeSubmenu === 'videoQuality'}
+          onclick={() => openSubmenuNow('videoQuality')}
+          class="lw-menu-row"
+        >
+          <WaveIcon name="gauge" size={15} class={musicVideoStore.selectedHeight !== null ? 'text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-secondary)]'} />
+          <span class="min-w-0 flex-1 truncate font-medium">Video quality</span>
+          <span class="max-w-[116px] truncate text-[12px] {musicVideoStore.selectedHeight !== null ? 'font-semibold text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-tertiary)]'}">
+            {musicVideoStore.hasVideo ? musicVideoStore.activeQualityLabel : formatVideoQualityLabel(settingsStore.videoQuality)}
+          </span>
+          <WaveIcon name="chevronRight" size={12} class="text-[var(--lw-text-tertiary)]" />
+        </button>
+
+        {#if activeSubmenu === 'videoQuality'}
+          <div
+            role="menu"
+            tabindex="-1"
+            use:clampSubmenu
+            onpointerenter={clearTimers}
+            onpointerleave={scheduleCloseSubmenu}
+            class="absolute top-[-4px] right-full z-50 w-[224px] pr-2.5"
+          >
+            <div class="now-playing-flyout">
+              <div class="flyout-scroll max-h-[340px] overflow-y-auto">
+                {#if musicVideoStore.hasVideo}
+                  <button
+                    type="button"
+                    onclick={() => {
+                      musicVideoStore.selectQuality(null);
+                      closeMenu();
+                    }}
+                    class="lw-menu-row"
+                  >
+                    <span class="flex w-[13px] shrink-0 items-center justify-center text-[var(--lw-accent-ink)]">
+                      {#if musicVideoStore.selectedHeight === null}<WaveIcon name="check" size={12} />{/if}
+                    </span>
+                    <span class="min-w-0 flex-1 truncate">Auto ({formatVideoQualityLabel(settingsStore.videoQuality)})</span>
+                  </button>
+                  <div class="lw-menu-sep"></div>
+                  {#each musicVideoStore.streams as stream (stream.url)}
+                    {@const active = musicVideoStore.selectedHeight !== null && musicVideoStore.activeStream?.height === stream.height}
+                    <button
+                      type="button"
+                      onclick={() => {
+                        musicVideoStore.selectQuality(stream.height);
+                        closeMenu();
+                      }}
+                      class="lw-menu-row"
+                    >
+                      <span class="flex w-[13px] shrink-0 items-center justify-center text-[var(--lw-accent-ink)]">
+                        {#if active}<WaveIcon name="check" size={12} />{/if}
+                      </span>
+                      <span class="min-w-0 flex-1 truncate">{formatVideoQualityLabel(stream.height)}</span>
+                    </button>
+                  {/each}
+                {:else}
+                  {#each VIDEO_QUALITY_OPTIONS as opt (opt.value)}
+                    {@const active = settingsStore.videoQuality === opt.value}
+                    <button
+                      type="button"
+                      onclick={() => {
+                        settingsStore.videoQuality = opt.value;
+                        settingsStore.saveIntPref('lw_video_quality', opt.value);
+                        closeMenu();
+                      }}
+                      class="lw-menu-row"
+                    >
+                      <span class="flex w-[13px] shrink-0 items-center justify-center text-[var(--lw-accent-ink)]">
+                        {#if active}<WaveIcon name="check" size={12} />{/if}
+                      </span>
+                      <span class="min-w-0 flex-1 truncate">{opt.label}</span>
+                    </button>
+                  {/each}
+                {/if}
+              </div>
+            </div>
+          </div>
+        {/if}
+      </div>
 
       <button
         type="button"

@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::extract::{Path as AxumPath, Query, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
@@ -1055,9 +1055,19 @@ fn stream_live_session(session: Arc<Session>, start_offset: u64, live_total: Opt
 }
 
 #[derive(Clone)]
+struct VideoProxyEntry {
+    client: reqwest::Client,
+    url: String,
+    mime_type: String,
+    request_headers: HashMap<String, String>,
+    content_length: Arc<Mutex<Option<u64>>>,
+}
+
+#[derive(Clone)]
 struct ServerState {
     auth_token: String,
     sessions: Arc<Mutex<HashMap<String, Arc<Session>>>>,
+    video_streams: Arc<Mutex<HashMap<u64, VideoProxyEntry>>>,
 }
 
 #[derive(Deserialize)]
@@ -1126,6 +1136,219 @@ async fn serve_audio(
         }
     }
     serve_live(session, 0, false).await
+}
+
+const VIDEO_FIRST_CHUNK: u64 = 1 << 20;
+const VIDEO_CHUNK: u64 = 4 << 20;
+
+fn parse_query_clen(url: &str) -> Option<u64> {
+    let query = url.split_once('?')?.1;
+    query.split('&').find_map(|kv| {
+        let val = kv.strip_prefix("clen=")?;
+        val.parse::<u64>().ok().filter(|&n| n > 0)
+    })
+}
+
+async fn probe_video_length(entry: &VideoProxyEntry) -> Option<u64> {
+    if let Some(len) = *entry.content_length.lock().await {
+        return Some(len);
+    }
+    if let Some(clen) = parse_query_clen(&entry.url) {
+        *entry.content_length.lock().await = Some(clen);
+        return Some(clen);
+    }
+    let mut req = entry.client.get(&entry.url).header(RANGE, "bytes=0-0");
+    for (k, v) in &entry.request_headers {
+        req = req.header(k.as_str(), v.as_str());
+    }
+    let resp = req.send().await.ok()?;
+    if !resp.status().is_success() && resp.status() != reqwest::StatusCode::PARTIAL_CONTENT {
+        return None;
+    }
+    let total = resp
+        .headers()
+        .get(CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|cr| CONTENT_RANGE_TOTAL_RE.captures(cr))
+        .and_then(|caps| caps[1].parse::<u64>().ok())
+        .or_else(|| {
+            resp.headers()
+                .get(CONTENT_LENGTH)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|cl| cl.trim().parse::<u64>().ok())
+                .filter(|&n| n > 1)
+        });
+    if let Some(len) = total {
+        *entry.content_length.lock().await = Some(len);
+    }
+    total
+}
+
+fn stream_chunked_video(entry: VideoProxyEntry, start: u64, end: u64) -> Body {
+    use std::pin::Pin;
+    struct State {
+        entry: VideoProxyEntry,
+        pos: u64,
+        end: u64,
+        first: bool,
+        stalls: u8,
+        active: Option<Pin<Box<dyn futures_util::Stream<Item = Result<axum::body::Bytes, reqwest::Error>> + Send>>>,
+        chunk_end: u64,
+    }
+    let init = State {
+        entry,
+        pos: start,
+        end,
+        first: true,
+        stalls: 0,
+        active: None,
+        chunk_end: 0,
+    };
+    let s = stream::unfold(init, |mut st| async move {
+        loop {
+            if st.pos > st.end {
+                return None;
+            }
+            if let Some(ref mut inner) = st.active {
+                match inner.next().await {
+                    Some(Ok(bytes)) if !bytes.is_empty() => {
+                        st.pos = st.pos.saturating_add(bytes.len() as u64);
+                        return Some((Ok::<_, Infallible>(bytes), st));
+                    }
+                    Some(Ok(_)) => continue,
+                    Some(Err(_)) | None => {
+                        st.active = None;
+                        if st.pos <= st.chunk_end {
+                            st.stalls = st.stalls.saturating_add(1);
+                            if st.stalls > 5 {
+                                return None;
+                            }
+                        }
+                    }
+                }
+            }
+            let size = if st.first {
+                st.first = false;
+                VIDEO_FIRST_CHUNK
+            } else {
+                VIDEO_CHUNK
+            };
+            st.chunk_end = st.pos.saturating_add(size - 1).min(st.end);
+            let mut fetched = None;
+            for attempt in 0..3u64 {
+                if attempt > 0 {
+                    tokio::time::sleep(Duration::from_millis(200 * attempt)).await;
+                }
+                let mut req = st
+                    .entry
+                    .client
+                    .get(&st.entry.url)
+                    .header(RANGE, format!("bytes={}-{}", st.pos, st.chunk_end));
+                for (k, v) in &st.entry.request_headers {
+                    req = req.header(k.as_str(), v.as_str());
+                }
+                if let Ok(resp) = req.send().await {
+                    if resp.status().is_success()
+                        || resp.status() == reqwest::StatusCode::PARTIAL_CONTENT
+                    {
+                        fetched = Some(Box::pin(resp.bytes_stream())
+                            as Pin<Box<dyn futures_util::Stream<Item = Result<axum::body::Bytes, reqwest::Error>> + Send>>);
+                        break;
+                    }
+                }
+            }
+            let Some(stream_box) = fetched else {
+                return None;
+            };
+            st.active = Some(stream_box);
+        }
+    });
+    Body::from_stream(s)
+}
+
+async fn serve_video(
+    method: Method,
+    State(state): State<ServerState>,
+    AxumPath(filename): AxumPath<String>,
+    Query(query): Query<TokenQuery>,
+    headers: HeaderMap,
+) -> Response {
+    if query.token.as_deref() != Some(state.auth_token.as_str()) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let id_str = filename
+        .strip_suffix(".mp4")
+        .or_else(|| filename.strip_suffix(".webm"))
+        .unwrap_or(&filename);
+    let Ok(id) = id_str.parse::<u64>() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let entry = {
+        let guard = state.video_streams.lock().await;
+        guard.get(&id).cloned()
+    };
+    let Some(entry) = entry else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+
+    let Some(total) = probe_video_length(&entry).await else {
+        return StatusCode::BAD_GATEWAY.into_response();
+    };
+    if total == 0 {
+        return StatusCode::BAD_GATEWAY.into_response();
+    }
+
+    let range_req = headers
+        .get(RANGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|raw| {
+            let caps = RANGE_HEADER_RE.captures(raw.trim())?;
+            let start = caps[1].parse::<u64>().ok()?;
+            let end = if caps[2].is_empty() {
+                None
+            } else {
+                caps[2].parse::<u64>().ok()
+            };
+            Some((start, end))
+        });
+
+    let (start, end, is_partial) = match range_req {
+        Some((s, e)) => (s, e.unwrap_or(total - 1).min(total - 1), true),
+        None => (0, total - 1, false),
+    };
+
+    if start >= total || end < start {
+        return Response::builder()
+            .status(StatusCode::RANGE_NOT_SATISFIABLE)
+            .header(header::CONTENT_RANGE, format!("bytes */{total}"))
+            .body(Body::empty())
+            .unwrap_or_else(|_| StatusCode::RANGE_NOT_SATISFIABLE.into_response());
+    }
+
+    let body_len = end - start + 1;
+    let mut builder = Response::builder()
+        .status(if is_partial {
+            StatusCode::PARTIAL_CONTENT
+        } else {
+            StatusCode::OK
+        })
+        .header(header::CONTENT_TYPE, entry.mime_type.as_str())
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header(header::CONTENT_LENGTH, body_len.to_string());
+    if is_partial {
+        builder = builder.header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{total}"));
+    }
+
+    if method == Method::HEAD {
+        return builder
+            .body(Body::empty())
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+    }
+
+    builder
+        .body(stream_chunked_video(entry, start, end))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
 async fn serve_range_from_complete_file(
@@ -1215,12 +1438,15 @@ async fn serve_live(session: Arc<Session>, start_offset: u64, partial: bool) -> 
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
-/// Process-wide loopback server for addon DASH / hybrid CENC streams.
+/// Process-wide loopback server for addon DASH / hybrid CENC streams and
+/// chunked YouTube music-video proxying.
 pub struct LocalMediaServer {
     port: Mutex<Option<u16>>,
     auth_token: OnceLock<String>,
     sessions: Arc<Mutex<HashMap<String, Arc<Session>>>>,
     active_partials: Arc<Mutex<HashSet<String>>>,
+    video_streams: Arc<Mutex<HashMap<u64, VideoProxyEntry>>>,
+    video_next: AtomicU64,
 }
 
 impl Default for LocalMediaServer {
@@ -1236,6 +1462,8 @@ impl LocalMediaServer {
             auth_token: OnceLock::new(),
             sessions: Arc::new(Mutex::new(HashMap::new())),
             active_partials: Arc::new(Mutex::new(HashSet::new())),
+            video_streams: Arc::new(Mutex::new(HashMap::new())),
+            video_next: AtomicU64::new(1),
         }
     }
 
@@ -1265,9 +1493,11 @@ impl LocalMediaServer {
         let state = ServerState {
             auth_token: token,
             sessions: Arc::clone(&self.sessions),
+            video_streams: Arc::clone(&self.video_streams),
         };
         let app = Router::new()
             .route("/a/{filename}", get(serve_audio))
+            .route("/v/{filename}", get(serve_video))
             .with_state(state);
         tokio::spawn(async move {
             let _ = axum::serve(listener, app).await;
@@ -1419,6 +1649,41 @@ impl LocalMediaServer {
         let _ = tokio::fs::remove_file(assembled_path_with_ext(&safe, "flac")).await;
         let _ = tokio::fs::remove_file(assembled_path_with_ext(&safe, "part")).await;
         slog(&format!("evicted session and disk cache for {safe}"));
+    }
+
+    pub async fn url_for_video(
+        &self,
+        client: reqwest::Client,
+        url: &str,
+        mime_type: &str,
+        request_headers: HashMap<String, String>,
+    ) -> Option<String> {
+        let port = self.ensure_started().await.ok()?;
+        let id = self.video_next.fetch_add(1, Ordering::AcqRel);
+        let ext = if mime_type.contains("webm") {
+            "webm"
+        } else {
+            "mp4"
+        };
+        let entry = VideoProxyEntry {
+            client,
+            url: url.to_string(),
+            mime_type: mime_type.to_string(),
+            request_headers,
+            content_length: Arc::new(Mutex::new(parse_query_clen(url))),
+        };
+        {
+            let mut guard = self.video_streams.lock().await;
+            if guard.len() > 128 {
+                let min_keep = id.saturating_sub(96);
+                guard.retain(|k, _| *k >= min_keep);
+            }
+            guard.insert(id, entry);
+        }
+        Some(format!(
+            "http://127.0.0.1:{port}/v/{id}.{ext}?token={}",
+            self.token()
+        ))
     }
 
     pub async fn clear_all(&self) {

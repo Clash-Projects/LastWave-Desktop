@@ -1445,6 +1445,31 @@ impl Prefs {
         self.set_bool("lw_canvas_enabled", v);
     }
 
+    // -- Music video integration ---------------------------------------------
+    pub fn music_video_enabled(&self) -> bool {
+        self.get_bool("lw_music_video_enabled").unwrap_or(true)
+    }
+
+    pub fn set_music_video_enabled(&self, v: bool) {
+        self.set_bool("lw_music_video_enabled", v);
+    }
+
+    pub fn video_quality(&self) -> i64 {
+        const ALLOWED: [i64; 7] = [0, 2160, 1440, 1080, 720, 480, 360];
+        let raw = self.get_int("lw_video_quality").unwrap_or(1080);
+        if ALLOWED.contains(&raw) {
+            raw
+        } else {
+            1080
+        }
+    }
+
+    pub fn set_video_quality(&self, q: i64) {
+        const ALLOWED: [i64; 7] = [0, 2160, 1440, 1080, 720, 480, 360];
+        let chosen = if ALLOWED.contains(&q) { q } else { 1080 };
+        self.set_int("lw_video_quality", chosen);
+    }
+
     pub fn spotify_canvas_enabled(&self) -> bool {
         self.get_bool("spotify_canvas_enabled").unwrap_or(true)
     }

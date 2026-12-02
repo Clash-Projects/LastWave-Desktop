@@ -18,6 +18,16 @@ export type HazeIntensity = 'low' | 'medium' | 'high';
 export type AmbientStyle = 'apple' | 'soft' | 'aurora' | 'wash' | 'mesh' | 'off';
 export type MiniPlayerStyle = 'classic' | 'compact' | 'card' | 'ambient' | 'lyrics';
 
+export const VIDEO_QUALITY_OPTIONS = [
+  { value: 0, label: 'Auto (Highest)', desc: 'Always pick the highest resolution available' },
+  { value: 2160, label: '2160p (4K)', desc: 'Ultra HD · steps down if unavailable' },
+  { value: 1440, label: '1440p (2K)', desc: 'Quad HD · steps down if unavailable' },
+  { value: 1080, label: '1080p (Full HD)', desc: 'Recommended · steps down if unavailable' },
+  { value: 720, label: '720p (HD)', desc: 'Balanced · steps down if unavailable' },
+  { value: 480, label: '480p (SD)', desc: 'Lighter bandwidth · steps down if unavailable' },
+  { value: 360, label: '360p', desc: 'Data saver · lowest bandwidth' },
+] as const;
+
 function argbIntToHex(v: unknown): string | null {
   if (typeof v !== 'number' || !Number.isFinite(v)) return null;
   const rgb = (Math.trunc(v) >>> 0) & 0xffffff;
@@ -65,6 +75,8 @@ class SettingsStore {
   gaplessPlayback = $state(true);
   autoplaySimilar = $state(true);
   canvasEnabled = $state(true);
+  musicVideoEnabled = $state(true);
+  videoQuality = $state(1080);
   crossfadeEnabled = $state(false);
   crossfadeSeconds = $state(6);
   autoMixEnabled = $state(false);
@@ -269,6 +281,13 @@ class SettingsStore {
       }
       if (typeof all.autoplaySimilar === 'boolean') this.autoplaySimilar = all.autoplaySimilar;
       if (typeof all.canvasEnabled === 'boolean') this.canvasEnabled = all.canvasEnabled;
+      if (typeof all.musicVideoEnabled === 'boolean') this.musicVideoEnabled = all.musicVideoEnabled;
+      if (typeof all.videoQuality === 'number') {
+        const vq = all.videoQuality;
+        if ([0, 2160, 1440, 1080, 720, 480, 360].includes(vq)) {
+          this.videoQuality = vq;
+        }
+      }
       if (typeof all.crossfadeEnabled === 'boolean') this.crossfadeEnabled = all.crossfadeEnabled;
       if (typeof all.crossfadeSeconds === 'number') this.crossfadeSeconds = all.crossfadeSeconds;
       if (typeof all.autoMixEnabled === 'boolean') this.autoMixEnabled = all.autoMixEnabled;

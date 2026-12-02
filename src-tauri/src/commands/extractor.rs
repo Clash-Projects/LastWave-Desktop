@@ -300,8 +300,34 @@ pub async fn yt_resolve_audio_stream(
 pub async fn yt_resolve_music_video(
     state: State<'_, AppState>,
     video_id: String,
+    title: Option<String>,
+    artist: Option<String>,
+    duration_sec: Option<i64>,
 ) -> Result<Vec<MusicVideoStream>, String> {
-    Ok(state.tube.resolve_music_video(&video_id).await)
+    let mut streams = state
+        .tube
+        .resolve_music_video_for_track(
+            &video_id,
+            title.as_deref(),
+            artist.as_deref(),
+            duration_sec,
+        )
+        .await;
+    let server = crate::integrations::addons::local_media_server::LocalMediaServer::global();
+    for s in &mut streams {
+        if let Some(proxied) = server
+            .url_for_video(
+                state.http.clone(),
+                &s.url,
+                &s.mime_type,
+                s.request_headers.clone(),
+            )
+            .await
+        {
+            s.url = proxied;
+        }
+    }
+    Ok(streams)
 }
 
 #[tauri::command]

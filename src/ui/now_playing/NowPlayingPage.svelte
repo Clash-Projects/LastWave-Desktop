@@ -4,6 +4,7 @@
   import KaraokeLyricsView from '$src/features/lyrics/KaraokeLyricsView.svelte';
   import { ipcInvoke } from '$src/lib/ipc';
   import { featuresStore } from '$src/state/features.svelte';
+  import { musicVideoStore } from '$src/state/musicVideo.svelte';
   import { playerStore } from '$src/state/player.svelte';
   import { settingsStore } from '$src/state/settings.svelte';
   import AmbientStage from '$src/ui/components/AmbientStage.svelte';
@@ -46,6 +47,13 @@
   let effectiveFocusMode = $derived(focusMode && !lyricsMissing);
 
   let animatedArtworkAllowed = $derived(settingsStore.canvasEnabled && !settingsStore.performanceMode);
+  let musicVideoUrl = $derived(musicVideoStore.activeStream?.url ?? null);
+
+  $effect(() => {
+    const currentTrack = track;
+    const mvEnabled = settingsStore.musicVideoEnabled;
+    musicVideoStore.resolveForTrack(mvEnabled ? currentTrack : null);
+  });
 
   $effect(() => {
     if (!track || !animatedArtworkAllowed) {
@@ -122,6 +130,7 @@
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       immersiveState.reset();
+      musicVideoStore.clearPlaybackVisual();
     };
   });
 </script>
@@ -183,7 +192,12 @@
       <div class="now-stage" class:with-lyrics={effectiveLyricsVisible && !effectiveFocusMode}>
         {#if !effectiveFocusMode}
           {#key track.id}
-            <div class="now-track lw-enter" style:--lw-rise="9px">
+            <div
+              class="now-track lw-enter"
+              class:with-video={musicVideoStore.isLandscape}
+              class:with-video-solo={musicVideoStore.isLandscape && !effectiveLyricsVisible}
+              style:--lw-rise="9px"
+            >
               <div class="now-cover">
                 <AnimatedArtworkVideo
                   posterUrl={track.artworkUrl}
@@ -192,8 +206,11 @@
                   album={track.album}
                   onArtworkLoad={rememberCover}
                   videoUrls={albumVideoUrls}
+                  {musicVideoUrl}
+                  aspectRatio={(musicVideoStore.isVideoVisible ? musicVideoStore.aspectRatio : null) ?? '1 / 1'}
+                  fit="cover"
                   radius={18}
-                  class="aspect-square w-full"
+                  class="w-full"
                 />
               </div>
               <div class="now-meta">
@@ -248,7 +265,9 @@
     padding: 13px clamp(24px, 5vw, 82px) 24px;
   }
   .now-stage.with-lyrics { grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.18fr); }
-  .now-track { width: min(100%, clamp(152px, 45vh, 490px)); min-width: 0; }
+  .now-track { width: min(100%, clamp(152px, 45vh, 490px)); min-width: 0; transition: width 420ms cubic-bezier(0.4, 0, 0.2, 1); }
+  .now-track.with-video { width: min(100%, clamp(260px, 56vh, 620px)); }
+  .now-track.with-video-solo { width: min(100%, clamp(320px, 72vh, 780px)); }
   .now-cover { overflow: hidden; border-radius: 18px; box-shadow: var(--lw-shadow-artwork); }
   .now-meta { margin-top: 13px; }
   .now-meta h1 {

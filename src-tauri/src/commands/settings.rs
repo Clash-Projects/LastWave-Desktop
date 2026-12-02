@@ -201,6 +201,8 @@ pub fn prefs_get_all_settings(state: State<'_, AppState>) -> Value {
     m.insert("lyricsAutoHideSeconds".into(), Value::from(p.lyrics_auto_hide_seconds()));
     m.insert("podcastsEnabled".into(), Value::Bool(p.podcasts_enabled()));
     m.insert("canvasEnabled".into(), Value::Bool(p.canvas_enabled()));
+    m.insert("musicVideoEnabled".into(), Value::Bool(p.music_video_enabled()));
+    m.insert("videoQuality".into(), Value::from(p.video_quality()));
     m.insert("spotifyCanvasEnabled".into(), Value::Bool(p.spotify_canvas_enabled()));
     m.insert("preferSpotifyCanvas".into(), Value::Bool(p.prefer_spotify_canvas()));
     m.insert("recommendationSource".into(), Value::String(p.recommendation_source()));

@@ -75,9 +75,9 @@ export function getSettingsSearchIndex(platform: HostPlatform = 'windows'): Sett
       id: 'playback.main',
       section: 'playback',
       title: 'Playback',
-      subtitle: 'Gapless, crossfade and output behaviour',
+      subtitle: 'Gapless, crossfade, music videos and output behaviour',
       keywords:
-        'autoplay similar crossfade gapless radio queue ends canvas animated artwork media controls smtc lock screen macos now playing',
+        'autoplay similar crossfade gapless radio queue ends canvas animated artwork music video quality 4k 2160p 1440p 1080p 720p 480p 360p media controls smtc lock screen macos now playing',
     },
     {
       id: 'audio.output',
