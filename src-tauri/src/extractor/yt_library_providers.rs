@@ -396,7 +396,7 @@ impl YtLibraryProviders {
             |v: &Vec<YouTubeMusicTrack>| encode_yt_tracks(v),
             decode_yt_tracks,
             |v| v.is_empty(),
-            move || async move { tube.fetch_liked_songs(200).await },
+            move || async move { tube.fetch_liked_songs(usize::MAX).await },
         )
         .await
     }

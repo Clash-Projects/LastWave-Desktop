@@ -18,9 +18,21 @@
   let author = $state('');
   let artworkUrl = $state('');
   let tracks = $state<Track[]>([]);
+  // Bumped when a song is added to this playlist from anywhere in the app: reload it fresh.
+  let revision = $state(0);
+
+  $effect(() => {
+    const onChanged = (e: Event) => {
+      const changed = String((e as CustomEvent).detail ?? '').replace(/^VL/, '');
+      if (changed && changed === playlistId.replace(/^VL/, '')) revision += 1;
+    };
+    window.addEventListener('lw:yt-playlist-changed', onChanged);
+    return () => window.removeEventListener('lw:yt-playlist-changed', onChanged);
+  });
 
   $effect(() => {
     const id = playlistId;
+    const forceFresh = revision > 0;
     if (!id || !isTauriRuntime()) return;
     let cancelled = false;
     loading = true;
@@ -30,7 +42,8 @@
       author: string;
       artworkUrl: string;
       tracks: any[];
-    } | null>('yt_fetch_playlist', { playlistIdOrUrl: id, maxTracks: 200 })
+      // Cached (stale-while-revalidate) and complete: every song, not the first 200.
+    } | null>('yt_swr_playlist_detail', { id, forceFresh })
       .then((res) => {
         if (cancelled || !res) return;
         const mapped = (res.tracks ?? []).map(mapYtTrack);
@@ -61,8 +74,18 @@
       {artworkUrl}
     >
       {#snippet actions()}
-        <Buttons variant="primary" onclick={() => tracks[0] && playTrackNow(tracks[0], tracks)}>
+        <Buttons variant="primary" disabled={tracks.length === 0} onclick={() => tracks[0] && playTrackNow(tracks[0], tracks)}>
           <WaveIcon name="play" size={15} filled /> Play
+        </Buttons>
+        <Buttons
+          variant="secondary"
+          disabled={tracks.length === 0}
+          onclick={() => {
+            const shuffled = [...tracks].sort(() => Math.random() - 0.5);
+            playTrackNow(shuffled[0], shuffled);
+          }}
+        >
+          <WaveIcon name="shuffle" size={14} /> Shuffle
         </Buttons>
       {/snippet}
     </HeroHeader>

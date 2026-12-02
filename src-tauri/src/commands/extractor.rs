@@ -530,7 +530,7 @@ pub async fn yt_fetch_liked_songs(
     state: State<'_, AppState>,
     limit: Option<usize>,
 ) -> Result<Vec<YouTubeMusicTrack>, String> {
-    Ok(state.tube.fetch_liked_songs(limit.unwrap_or(200)).await)
+    Ok(state.tube.fetch_liked_songs(limit.unwrap_or(usize::MAX)).await)
 }
 
 #[tauri::command]

@@ -429,7 +429,7 @@ class LibraryStore {
     try {
       let raw = await ipcInvoke<BackendYtTrack[]>('yt_swr_liked_songs', { forceFresh });
       if ((!Array.isArray(raw) || raw.length === 0) && !forceFresh) {
-        raw = await ipcInvoke<BackendYtTrack[]>('yt_fetch_liked_songs', { limit: 200 });
+        raw = await ipcInvoke<BackendYtTrack[]>('yt_fetch_liked_songs', {});
       }
       if (seq !== this.ytLikedLoadSeq || !settingsStore.ytConnected) return;
       if (Array.isArray(raw)) {
