@@ -929,7 +929,7 @@ fn save_profiles(path: &Path, profiles: &[EarCalibrationResult]) -> Result<(), S
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio::playback_service::DeckState;
+    use crate::audio::playback_service::{DeckEvent, DeckState};
     use std::time::Duration;
 
     struct FakeDeck;
@@ -939,7 +939,10 @@ mod tests {
             1
         }
         fn state(&self) -> DeckState {
-            DeckState::Playing
+            DeckState {
+                playing: true,
+                ..DeckState::default()
+            }
         }
         fn set_property(&self, _name: &str, _value: &str) -> Result<(), String> {
             Ok(())
@@ -959,20 +962,32 @@ mod tests {
         ) -> Result<(), String> {
             Ok(())
         }
-        fn pause(&self) -> Result<(), String> {
-            Ok(())
-        }
         fn play(&self) -> Result<(), String> {
             Ok(())
         }
-        fn seek(&self, _pos: Duration) -> Result<(), String> {
+        fn pause(&self) -> Result<(), String> {
+            Ok(())
+        }
+        fn play_or_pause(&self) -> Result<(), String> {
             Ok(())
         }
         fn stop(&self) -> Result<(), String> {
             Ok(())
         }
+        fn seek(&self, _pos: Duration) -> Result<(), String> {
+            Ok(())
+        }
         fn set_volume(&self, _volume: f64) -> Result<(), String> {
             Ok(())
+        }
+        fn set_rate(&self, _rate: f64) -> Result<(), String> {
+            Ok(())
+        }
+        fn set_audio_device(&self, _device: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn subscribe_events(&self) -> Option<tokio::sync::mpsc::UnboundedReceiver<DeckEvent>> {
+            None
         }
         fn dispose(&self) {}
     }
@@ -1030,7 +1045,7 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        let prefs = Arc::new(crate::storage::prefs::Prefs::open_in_memory().unwrap());
+        let prefs = Arc::new(crate::storage::prefs::Prefs::in_memory());
         let eq = Arc::new(EqualizerController::new(prefs));
         let svc = EarCalibrationService::with_factory(&tmp, eq, Arc::new(FakeDeckFactory));
 
