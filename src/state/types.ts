@@ -167,6 +167,11 @@ export interface AudioDevice {
 
 export interface DownloadItem {
   trackId: string;
+  key?: string;
+  title?: string;
+  artist?: string;
+  artworkUrl?: string;
+  error?: string;
   status: 'queued' | 'downloading' | 'completed' | 'failed';
   progress: number;
   sizeMb: number;
