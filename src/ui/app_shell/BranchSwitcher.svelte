@@ -31,8 +31,12 @@
     }
     lastKey = key;
     const restoreY = savedScroll.get(key) ?? 0;
+    const dpr = window.devicePixelRatio || 1;
+    const zoom = parseFloat(document.documentElement.style.getPropertyValue('--lw-ui-scale')) || 1;
+    const scale = dpr * zoom;
+    const snappedY = Math.round(restoreY * scale) / scale;
     const frame = requestAnimationFrame(() => {
-      el.scrollTop = restoreY;
+      el.scrollTop = snappedY;
     });
     return () => cancelAnimationFrame(frame);
   });
@@ -63,6 +67,5 @@
 <style>
   .stage-scroll {
     overscroll-behavior: contain;
-    will-change: scroll-position;
   }
 </style>

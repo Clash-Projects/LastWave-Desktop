@@ -2094,7 +2094,7 @@
 <div bind:clientWidth={pageWidth} data-lw="settings-page" class="flex h-full flex-col">
   {#if narrow}
     <!-- Top search box for narrow layout -->
-    <div class="relative z-20 border-b border-[var(--lw-divider)] px-4 pt-3.5 pb-3">
+    <div class="relative z-20 shrink-0 border-b border-[var(--lw-divider)] px-4 pt-3.5 pb-3">
       {@render searchBox()}
     </div>
 
@@ -2127,7 +2127,7 @@
   {:else}
     <!-- Wide layout (settings_page.dart build + _layout): search row across the top (24/14/24,
          max 640), then a 220px rail, a 1px divider and the 640px content column. -->
-    <div class="relative z-20 px-[24px] pt-[14px]">
+    <div class="relative z-20 shrink-0 px-[24px] pt-[14px]">
       {@render searchBox()}
     </div>
     <div class="flex min-h-0 flex-1 items-stretch">

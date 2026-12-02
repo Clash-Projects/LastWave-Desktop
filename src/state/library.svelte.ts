@@ -223,7 +223,7 @@ class LibraryStore {
   localFolders = $state<string[]>([]);
   downloads = $state<DownloadItem[]>([]);
   homeShelves = $state<HomeShelfItem[]>([]);
-  loadingHome = $state(false);
+  loadingHome = $state(isTauriRuntime());
   homeError = $state<string | null>(null);
 
   upsertTracks(incoming: Track[]) {

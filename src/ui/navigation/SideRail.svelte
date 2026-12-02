@@ -90,7 +90,6 @@
     overflow: hidden;
     border-right: 1px solid var(--lw-divider);
     background: var(--lw-rail-translucent);
-    will-change: opacity;
     transition:
       flex-basis var(--lw-motion-normal) var(--ease-wave),
       width var(--lw-motion-normal) var(--ease-wave);

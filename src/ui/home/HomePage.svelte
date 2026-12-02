@@ -109,7 +109,10 @@
             <div>
               <h2 class="text-[16px] font-bold">Discover</h2>
               <p class="mt-1 text-[13px] text-[var(--lw-text-secondary)]">
-                {libraryStore.homeError ?? 'Connect YouTube Music to see personalized recommendations from your account.'}
+                {libraryStore.homeError ??
+                  (settingsStore.ytConnected
+                    ? 'Could not load recommendations right now. Try refreshing.'
+                    : 'Connect YouTube Music to see personalized recommendations from your account.')}
               </p>
             </div>
             <div class="flex items-center gap-2">
@@ -120,13 +123,15 @@
               >
                 <WaveIcon name="refresh" size={13} /> Refresh
               </button>
-              <button
-                type="button"
-                onclick={() => router.navigate('/settings/integrations')}
-                class="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] bg-[var(--lw-accent)] px-3 text-[12px] font-bold text-[var(--lw-on-accent)]"
-              >
-                <WaveIcon name="globe" size={13} /> Music accounts
-              </button>
+              {#if !settingsStore.ytConnected}
+                <button
+                  type="button"
+                  onclick={() => router.navigate('/settings/integrations')}
+                  class="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] bg-[var(--lw-accent)] px-3 text-[12px] font-bold text-[var(--lw-on-accent)]"
+                >
+                  <WaveIcon name="globe" size={13} /> Music accounts
+                </button>
+              {/if}
             </div>
           </div>
         </section>

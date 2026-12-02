@@ -294,7 +294,7 @@
   level="l1"
   enableBlur={false}
   dataLw="title-bar"
-  class="relative z-30"
+  class="relative z-30 flex-none"
 >
   <div class="title-bar" data-tauri-drag-region>
     <div class="flex items-center gap-0.5 pl-1.5" style:padding-left={isMac ? '84px' : undefined}>

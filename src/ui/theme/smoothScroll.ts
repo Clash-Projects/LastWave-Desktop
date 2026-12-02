@@ -68,7 +68,10 @@ export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
   // child is promoted/demoted to its own layer, which makes the whole page jump 1-2px ("shake").
   const toDevicePx = (v: number) => {
     const dpr = window.devicePixelRatio || 1;
-    return Math.round(v * dpr) / dpr;
+    const rawZoom = document.documentElement.style?.getPropertyValue?.('--lw-ui-scale');
+    const zoom = rawZoom ? parseFloat(rawZoom) || 1 : 1;
+    const scale = dpr * zoom;
+    return Math.round(v * scale) / scale;
   };
 
   const startGlide = (nextTarget: number) => {
@@ -86,12 +89,24 @@ export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
     }
   };
 
+  const schedulePrecisionSnap = () => {
+    if (typeof window.setTimeout !== 'function') return;
+    window.clearTimeout(precisionTimer);
+    precisionTimer = window.setTimeout(() => {
+      precisionTimer = 0;
+      snapToCurrent();
+    }, 140);
+    updateSnap();
+  };
+
   const snapToCurrent = () => {
+    const cur = getCurrent();
     if (!snap) {
+      const aligned = toDevicePx(Math.max(0, Math.min(getMax(), cur)));
+      if (Math.abs(aligned - cur) > 1e-4) setCurrent(aligned);
       updateSnap();
       return;
     }
-    const cur = getCurrent();
     const snapped = toDevicePx(Math.max(0, Math.min(getMax(), snap(cur, 0))));
     if (isReducedMotion() || Math.abs(snapped - cur) < 0.6) {
       setCurrent(snapped);
@@ -148,6 +163,7 @@ export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
     const glide = isNotchedWheel && !isReducedMotion();
     if (!glide && !lockAxis) {
       stopGlide();
+      if (snap) schedulePrecisionSnap();
       return;
     }
 
@@ -168,14 +184,7 @@ export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
     e.preventDefault();
     if (!glide) {
       stopGlide();
-      if (snap) {
-        window.clearTimeout(precisionTimer);
-        precisionTimer = window.setTimeout(() => {
-          precisionTimer = 0;
-          snapToCurrent();
-        }, 140);
-        updateSnap();
-      }
+      schedulePrecisionSnap();
       node.scrollBy(horizontal ? { left: pixelDelta, behavior: 'instant' } : { top: pixelDelta, behavior: 'instant' });
       return;
     }
@@ -270,7 +279,22 @@ export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
     velocityX = 0;
   };
 
+  const onAnyScroll = () => {
+    if (activeGlide || dragging || thumbDragging) return;
+    const cur = getCurrent();
+    if (Math.abs(toDevicePx(cur) - cur) <= 1e-4) return;
+    if (typeof window.setTimeout !== 'function') return;
+    window.clearTimeout(precisionTimer);
+    precisionTimer = window.setTimeout(() => {
+      precisionTimer = 0;
+      const latest = getCurrent();
+      const aligned = toDevicePx(Math.max(0, Math.min(getMax(), latest)));
+      if (Math.abs(aligned - latest) > 1e-4) setCurrent(aligned);
+    }, 140);
+  };
+
   node.addEventListener('wheel', onWheel, { passive: false });
+  node.addEventListener('scroll', onAnyScroll, { passive: true });
   node.addEventListener('pointerdown', onPointerDown);
   window.addEventListener('pointermove', onPointerMove);
   window.addEventListener('pointerup', onPointerUp);
@@ -371,6 +395,7 @@ export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
     if (!thumbDragging) return;
     thumbDragging = false;
     thumb?.removeAttribute('data-dragging');
+    node.scrollTop = toDevicePx(node.scrollTop);
     revealThumb();
   };
 
@@ -410,6 +435,7 @@ export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
       node.removeAttribute('data-manual-scroll');
       if (fadeTimer) clearTimeout(fadeTimer);
       node.removeEventListener('wheel', onWheel);
+      node.removeEventListener('scroll', onAnyScroll);
       node.removeEventListener('pointerdown', onPointerDown);
       node.removeEventListener('scroll', onNodeScroll);
       node.removeEventListener('pointermove', onNodeMove);
