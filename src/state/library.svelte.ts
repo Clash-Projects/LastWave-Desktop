@@ -2,6 +2,12 @@ import { invoke } from '@tauri-apps/api/core';
 import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
 import type { PlaylistImportPreview } from '$src/ui/collections/playlistTransfer';
 import { settingsStore } from './settings.svelte';
+import {
+  downloadEntryKey,
+  isActiveDownload,
+  mapBackendDownloadEntry,
+  type BackendDownloadEntry,
+} from '$src/ui/collections/downloadsHelper';
 import { mergeTrackMetadata, prefetchTrackMetadata, trackMetadataCache } from './trackMetadata';
 import type {
   Album,
@@ -67,14 +73,7 @@ interface BackendSavedPlaylist {
   customCoverUri?: string;
 }
 
-interface BackendDownloadEntry {
-  videoId?: string;
-  trackKey?: string;
-  status?: string;
-  progress?: number;
-  sizeBytes?: number;
-  localPath?: string;
-}
+
 
 function ytEntityKind(raw: string | undefined): HomeEntityItem['kind'] {
   const kind = (raw || '').toLowerCase();
@@ -311,18 +310,8 @@ class LibraryStore {
 
     if (Array.isArray(downloads)) {
       this.downloads = downloads
-        .filter((d) => Boolean(d.videoId || d.trackKey))
-        .map((d) => ({
-          trackId: d.videoId || d.trackKey || '',
-          status:
-            d.status === 'completed' || d.status === 'downloading' || d.status === 'failed'
-              ? d.status
-              : 'queued',
-          progress: typeof d.progress === 'number' ? d.progress : 0,
-          sizeMb: typeof d.sizeBytes === 'number' ? d.sizeBytes / (1024 * 1024) : 0,
-          format: 'FLAC / OPUS',
-          localPath: d.localPath || '',
-        }));
+        .filter((d) => Boolean(d.key || d.videoId || d.trackKey))
+        .map(mapBackendDownloadEntry);
     }
   }
 
@@ -915,11 +904,26 @@ class LibraryStore {
     void ipcInvoke('library_search_history_clear');
   }
 
+  async refreshDownloads() {
+    if (!isTauriRuntime()) return;
+    const downloads = await ipcInvoke<BackendDownloadEntry[]>('library_downloads_all');
+    if (Array.isArray(downloads)) {
+      this.downloads = downloads
+        .filter((d) => Boolean(d.key || d.videoId || d.trackKey))
+        .map(mapBackendDownloadEntry);
+    }
+  }
+
   enqueueDownload(track: Track) {
-    if (this.downloads.some((d) => d.trackId === track.id)) return;
+    const key = downloadEntryKey(track.title, track.artist);
+    if (this.downloads.some((d) => d.trackId === track.id || (d.key && d.key === key))) return;
     this.downloads = [
       {
         trackId: track.id,
+        key,
+        title: track.title,
+        artist: track.artist,
+        artworkUrl: track.artworkUrl,
         status: 'queued',
         progress: 0,
         sizeMb: 0,
@@ -941,12 +945,51 @@ class LibraryStore {
         artworkUrl: track.artworkUrl,
         videoId: track.videoId,
       },
-    });
+    }).then(() => this.refreshDownloads());
   }
 
-  removeDownload(trackId: string) {
-    this.downloads = this.downloads.filter((d) => d.trackId !== trackId);
-    void ipcInvoke('library_downloads_delete', { key: trackId });
+  cancelDownload(itemOrKey: DownloadItem | string) {
+    const target = typeof itemOrKey === 'string'
+      ? this.downloads.find((d) => d.trackId === itemOrKey || d.key === itemOrKey)
+      : itemOrKey;
+    const key = target?.key || (typeof itemOrKey === 'string' ? itemOrKey : itemOrKey.trackId);
+    this.downloads = this.downloads.filter(
+      (d) => d.key !== key && d.trackId !== (target?.trackId ?? key),
+    );
+    void ipcInvoke('library_downloads_cancel', { key }).then(() => this.refreshDownloads());
+  }
+
+  cancelAllDownloads() {
+    this.downloads = this.downloads.filter((d) => !isActiveDownload(d));
+    void ipcInvoke('library_downloads_cancel_active').then(() => this.refreshDownloads());
+  }
+
+  retryDownload(item: DownloadItem) {
+    const track = this.trackById(item.trackId) ?? {
+      id: item.trackId,
+      videoId: '',
+      title: item.title || 'Unknown Title',
+      artist: item.artist || 'Unknown Artist',
+      artists: [item.artist || 'Unknown Artist'],
+      album: '',
+      durationSec: 0,
+      artworkUrl: item.artworkUrl || '',
+      accentColor: '#7c9bff',
+      qualityTier: 'high' as const,
+      sampleRateHz: 48000,
+      bitDepth: 16,
+      codec: 'FLAC',
+      bitrateKbps: 256,
+    };
+    this.downloads = this.downloads.filter((d) => d.trackId !== item.trackId && (!item.key || d.key !== item.key));
+    this.enqueueDownload(track);
+  }
+
+  removeDownload(trackIdOrKey: string) {
+    const match = this.downloads.find((d) => d.trackId === trackIdOrKey || d.key === trackIdOrKey);
+    const key = match?.key || trackIdOrKey;
+    this.downloads = this.downloads.filter((d) => d.trackId !== trackIdOrKey && d.key !== key);
+    void ipcInvoke('library_downloads_delete', { key });
   }
 
   toggleFollowArtist(artistId: string) {
