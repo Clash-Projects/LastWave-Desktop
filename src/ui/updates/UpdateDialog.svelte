@@ -40,12 +40,22 @@
 
   $effect(() => {
     if (!downloading) return;
+    let active = true;
     let unlisten: (() => void) | undefined;
     void ipcListen<{ received: number; total: number }>('updates:progress', (p) => {
       received = p.received;
       total = p.total;
-    }).then((u) => (unlisten = u ?? undefined));
-    return () => unlisten?.();
+    }).then((u) => {
+      if (!active) {
+        u?.();
+        return;
+      }
+      unlisten = u ?? undefined;
+    });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
   });
 
   let assetOptions = $derived(

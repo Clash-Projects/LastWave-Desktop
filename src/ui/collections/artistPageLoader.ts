@@ -1,4 +1,5 @@
 import { Channel } from '@tauri-apps/api/core';
+import { setBoundedMap } from '$src/lib/boundedCache';
 import { ipcInvoke } from '$src/lib/ipc';
 import type { mapYtArtist, mapYtTrack } from '$src/state/library.svelte';
 import type { ArtistReleaseShelf } from './artistReleases';
@@ -32,6 +33,7 @@ interface ArtistRequest {
 
 const CACHE_TTL = 5 * 60 * 1000;
 const CACHE_LIMIT = 24;
+const NAME_CACHE_LIMIT = 120;
 const cache = new Map<string, { page: ArtistPageResponse; expiresAt: number }>();
 const pending = new Map<string, ArtistRequest>();
 const nameCache = new Map<string, string>();
@@ -42,7 +44,11 @@ export async function resolveArtistBrowseId(name: string): Promise<string | null
   if (!clean) return null;
   const key = clean.toLowerCase();
   const cached = nameCache.get(key);
-  if (cached) return cached;
+  if (cached) {
+    nameCache.delete(key);
+    nameCache.set(key, cached);
+    return cached;
+  }
 
   const results = await ipcInvoke<YtArtistResult[]>('yt_search_artists', { query: clean, limit: 5 });
   if (!Array.isArray(results)) return null;
@@ -50,7 +56,7 @@ export async function resolveArtistBrowseId(name: string): Promise<string | null
   const exact = withId.find((entry) => entry.name?.trim().toLowerCase() === key);
   const match = exact ?? withId[0];
   if (!match?.browseId) return null;
-  nameCache.set(key, match.browseId);
+  setBoundedMap(nameCache, key, match.browseId, NAME_CACHE_LIMIT);
   return match.browseId;
 }
 

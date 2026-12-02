@@ -1,5 +1,6 @@
 import { untrack } from 'svelte';
 import { invoke } from '@tauri-apps/api/core';
+import { setBoundedKey, setBoundedMap, setBoundedRecord } from '$src/lib/boundedCache';
 import { ipcInvoke, ipcListen, isTauriRuntime } from '$src/lib/ipc';
 import { needsRomanization, withStanzaBreaks } from '$src/features/lyrics/lyricAdapter';
 import { playerStore } from './player.svelte';
@@ -275,7 +276,12 @@ class FeaturesStore {
   private loadedOffsets = new Set<string>();
   private translationMemory = new Map<string, Array<string | null>>();
   private romanizeMemory = new Map<string, Array<string | null>>();
+  private lyricsOrder = new Set<string>();
+  private lyricsDurationOrder = new Set<string>();
+  private lyricsErrorOrder = new Set<string>();
+  private lyricsReqOrder = new Set<string>();
   private unlistenPartial: (() => void) | null = null;
+  private unlistenPartialPending = false;
 
   selectedDevice = $derived<AudioDevice | undefined>(
     this.devices.find((d) => d.id === this.selectedDeviceId) ?? this.devices[0]
@@ -283,13 +289,15 @@ class FeaturesStore {
 
   async connectBackend() {
     if (!isTauriRuntime()) return;
-    if (!this.unlistenPartial) {
+    if (!this.unlistenPartial && !this.unlistenPartialPending) {
+      this.unlistenPartialPending = true;
       void ipcListen<BackendLyricsPartialEvent>('lyrics-partial', (ev) => {
         if (!ev?.trackId || !ev.result) return;
         if (ev.requestId && this.lyricsRequestIds[ev.trackId] !== ev.requestId) return;
         const effectiveProv = this.getEffectiveProviderId(ev.trackId);
         this.applyBackendLyricsResult(ev.trackId, ev.result, effectiveProv);
       }).then((fn) => {
+        this.unlistenPartialPending = false;
         this.unlistenPartial = fn ?? null;
       });
     }
@@ -560,17 +568,14 @@ class FeaturesStore {
     fallbackProvider: string
   ) {
     if (res.isInstrumental) {
-      this.lyricsByTrack = {
-        ...this.lyricsByTrack,
-        [trackId]: {
-          trackId,
-          provider: res.source || fallbackProvider,
-          synced: false,
-          wordSynced: false,
-          isInstrumental: true,
-          lines: [],
-        },
-      };
+      this.lyricsByTrack = setBoundedRecord(this.lyricsByTrack, trackId, {
+        trackId,
+        provider: res.source || fallbackProvider,
+        synced: false,
+        wordSynced: false,
+        isInstrumental: true,
+        lines: [],
+      }, 80, this.lyricsOrder);
       return;
     }
 
@@ -627,17 +632,14 @@ class FeaturesStore {
       });
     }
 
-    this.lyricsByTrack = {
-      ...this.lyricsByTrack,
-      [trackId]: {
-        trackId,
-        provider: res.source || fallbackProvider,
-        synced: Boolean(res.isSynced && rawLines.length > 0),
-        wordSynced: Boolean(res.isWordSynced),
-        isInstrumental: false,
-        lines: mappedLines,
-      },
-    };
+    this.lyricsByTrack = setBoundedRecord(this.lyricsByTrack, trackId, {
+      trackId,
+      provider: res.source || fallbackProvider,
+      synced: Boolean(res.isSynced && rawLines.length > 0),
+      wordSynced: Boolean(res.isWordSynced),
+      isInstrumental: false,
+      lines: mappedLines,
+    }, 80, this.lyricsOrder);
 
     if (mappedLines.length > 0) {
       void this.enrichLyricsForTrack(trackId);
@@ -665,7 +667,7 @@ class FeaturesStore {
         }).catch(() => null);
         if (Array.isArray(res) && res.length === lineTexts.length) {
           translated = res;
-          this.translationMemory.set(cacheKey, res);
+          setBoundedMap(this.translationMemory, cacheKey, res, 120);
         }
       }
       const latest = this.lyricsByTrack[trackId];
@@ -682,10 +684,7 @@ class FeaturesStore {
           ...l,
           translation: translated![idx] ?? undefined,
         }));
-        this.lyricsByTrack = {
-          ...this.lyricsByTrack,
-          [trackId]: { ...latest, lines: nextLines },
-        };
+        this.lyricsByTrack = setBoundedRecord(this.lyricsByTrack, trackId, { ...latest, lines: nextLines }, 80, this.lyricsOrder);
       }
     }
 
@@ -706,7 +705,7 @@ class FeaturesStore {
           }).catch(() => null);
           if (Array.isArray(res) && res.length === lineTexts.length) {
             romanized = res;
-            this.romanizeMemory.set(romKey, res);
+            setBoundedMap(this.romanizeMemory, romKey, res, 120);
           }
         }
         const latest = this.lyricsByTrack[trackId];
@@ -716,10 +715,7 @@ class FeaturesStore {
             ...l,
             romanized: l.romanized || romanized![idx] || undefined,
           }));
-          this.lyricsByTrack = {
-            ...this.lyricsByTrack,
-            [trackId]: { ...latest, lines: nextLines },
-          };
+          this.lyricsByTrack = setBoundedRecord(this.lyricsByTrack, trackId, { ...latest, lines: nextLines }, 80, this.lyricsOrder);
         }
       }
     }
@@ -753,15 +749,12 @@ class FeaturesStore {
       void this.loadLyricsOffset(track.id);
 
       const reqId = `${track.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      this.lyricsRequestIds[track.id] = reqId;
+      setBoundedKey(this.lyricsRequestIds, track.id, reqId, 120, this.lyricsReqOrder);
       this.lyricsInFlight.add(track.id);
       this.lyricsInFlightSig.set(track.id, inflightSig);
       this.lyricsLoading = true;
       if (durSec > 0 && this.lyricsFetchedDurationSec[track.id] !== durSec) {
-        this.lyricsFetchedDurationSec = {
-          ...this.lyricsFetchedDurationSec,
-          [track.id]: durSec,
-        };
+        this.lyricsFetchedDurationSec = setBoundedRecord(this.lyricsFetchedDurationSec, track.id, durSec, 80, this.lyricsDurationOrder);
       }
       if (track.id in this.lyricsErrorByTrack) {
         const nextErrs = { ...this.lyricsErrorByTrack };
@@ -789,19 +782,13 @@ class FeaturesStore {
       });
       if (this.lyricsRequestIds[track.id] !== reqId) return;
       if (this.lyricsFetchedDurationSec[track.id] !== durSec) {
-        this.lyricsFetchedDurationSec = {
-          ...this.lyricsFetchedDurationSec,
-          [track.id]: durSec,
-        };
+        this.lyricsFetchedDurationSec = setBoundedRecord(this.lyricsFetchedDurationSec, track.id, durSec, 80, this.lyricsDurationOrder);
       }
       if (!res) return;
       this.applyBackendLyricsResult(track.id, res, providerId);
     } catch (err) {
       if (this.lyricsRequestIds[track.id] === reqId) {
-        this.lyricsErrorByTrack = {
-          ...this.lyricsErrorByTrack,
-          [track.id]: err instanceof Error ? err.message : 'Lyrics unavailable',
-        };
+        this.lyricsErrorByTrack = setBoundedRecord(this.lyricsErrorByTrack, track.id, err instanceof Error ? err.message : 'Lyrics unavailable', 80, this.lyricsErrorOrder);
       }
     } finally {
       if (this.lyricsRequestIds[track.id] === reqId) {
@@ -926,13 +913,10 @@ class FeaturesStore {
     if (cur) {
       const doc = this.lyricsByTrack[cur.id];
       if (doc && prevLang !== lang) {
-        this.lyricsByTrack = {
-          ...this.lyricsByTrack,
-          [cur.id]: {
-            ...doc,
-            lines: doc.lines.map((l) => ({ ...l, translation: undefined })),
-          },
-        };
+        this.lyricsByTrack = setBoundedRecord(this.lyricsByTrack, cur.id, {
+          ...doc,
+          lines: doc.lines.map((l) => ({ ...l, translation: undefined })),
+        }, 80, this.lyricsOrder);
       }
       if (lang !== 'off') {
         void this.enrichLyricsForTrack(cur.id);
