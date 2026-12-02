@@ -158,6 +158,7 @@ pub fn prefs_get_all_settings(state: State<'_, AppState>) -> Value {
     m.insert("appFont".into(), Value::String(p.app_font()));
     m.insert("uiScale".into(), Value::from(p.ui_scale()));
     m.insert("nowPlayingStyle".into(), Value::String(p.now_playing_style()));
+    m.insert("nowPlayingLyricsVisible".into(), Value::Bool(p.now_playing_lyrics_visible()));
     m.insert(
         "nowPlayingAutoHideSec".into(),
         Value::from(p.now_playing_auto_hide_seconds()),

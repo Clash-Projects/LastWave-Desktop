@@ -62,6 +62,7 @@ class SettingsStore {
   performanceMode = $state(false);
   ambientStyle = $state<AmbientStyle>('apple');
   nowPlayingStyle = $state<NowPlayingStyle>('fullBleed');
+  nowPlayingLyricsVisible = $state(true);
   nowPlayingAutoHideSec = $state(3);
   miniPlayerStyle = $state<MiniPlayerStyle>('classic');
   closeToTray = $state(true);
@@ -254,6 +255,9 @@ class SettingsStore {
         if (nps === 'fullBleed' || nps === 'minimal' || nps === 'standard') {
           this.nowPlayingStyle = nps;
         }
+      }
+      if (typeof all.nowPlayingLyricsVisible === 'boolean') {
+        this.nowPlayingLyricsVisible = all.nowPlayingLyricsVisible;
       }
       if (typeof all.nowPlayingAutoHideSec === 'number') {
         this.nowPlayingAutoHideSec = all.nowPlayingAutoHideSec;

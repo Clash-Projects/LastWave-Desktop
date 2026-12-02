@@ -1015,6 +1015,11 @@
   :focus:not(:focus-visible) {
     outline: none;
   }
+  :root:not([data-keyboard-focus="true"]) :focus-visible,
+  :root:not([data-keyboard-focus="true"]) :focus-visible::before,
+  :root:not([data-keyboard-focus="true"]) :focus-visible::after {
+    outline: none !important;
+  }
   button, input, select {
     transition: background-color var(--lw-motion-fast), border-color var(--lw-motion-fast), color var(--lw-motion-fast);
   }

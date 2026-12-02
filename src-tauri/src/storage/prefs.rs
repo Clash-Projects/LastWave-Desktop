@@ -1209,6 +1209,10 @@ impl Prefs {
         self.set_string("lw_now_playing_style", chosen);
     }
 
+    pub fn now_playing_lyrics_visible(&self) -> bool {
+        self.get_bool("lw_now_playing_lyrics_visible").unwrap_or(true)
+    }
+
     pub fn now_playing_auto_hide_seconds(&self) -> i64 {
         let raw = self.get_int("lw_now_playing_autohide_sec").unwrap_or(3);
         if NOW_PLAYING_AUTO_HIDE_OPTIONS.contains(&raw) {

@@ -27,7 +27,7 @@
       (Boolean(doc?.isInstrumental) || doc!.lines.length === 0)
   );
 
-  let lyricsVisible = $state(true);
+  let lyricsVisible = $derived(settingsStore.nowPlayingLyricsVisible);
   let focusMode = $state(false);
   let ambientEnabled = $state(true);
   let loadedCover = $state<{ trackId: string; url: string } | null>(null);
@@ -44,7 +44,7 @@
   );
 
   let effectiveLyricsVisible = $derived(lyricsVisible && !lyricsMissing);
-  let effectiveFocusMode = $derived(focusMode && !lyricsMissing);
+  let effectiveFocusMode = $derived(effectiveLyricsVisible && focusMode);
 
   let animatedArtworkAllowed = $derived(settingsStore.canvasEnabled && !settingsStore.performanceMode);
   let musicVideoUrl = $derived(musicVideoStore.activeStream?.url ?? null);
@@ -103,8 +103,10 @@
 
   function toggleLyrics() {
     immersiveState.ping();
-    lyricsVisible = !lyricsVisible;
-    if (!lyricsVisible) focusMode = false;
+    const next = !settingsStore.nowPlayingLyricsVisible;
+    settingsStore.nowPlayingLyricsVisible = next;
+    settingsStore.saveBoolPref('lw_now_playing_lyrics_visible', next);
+    if (!next) focusMode = false;
   }
 
   function toggleFocus() {

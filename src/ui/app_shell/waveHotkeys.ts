@@ -73,6 +73,12 @@ export function attachWaveHotkeys(): () => void {
         break;
       case 'togglePlay':
         e.preventDefault();
+        if (!document.documentElement.hasAttribute('data-keyboard-focus')) {
+          const active = document.activeElement;
+          if (active instanceof HTMLElement && active.matches('button, [role="button"], a, summary')) {
+            active.blur();
+          }
+        }
         playerStore.togglePlay();
         break;
       case 'next':
@@ -129,10 +135,34 @@ export function attachWaveHotkeys(): () => void {
     }
   };
 
+  const onPointerDownCapture = () => {
+    document.documentElement.removeAttribute('data-keyboard-focus');
+  };
+
+  const onKeyDownCapture = (e: KeyboardEvent) => {
+    if (e.key === 'Tab') {
+      document.documentElement.setAttribute('data-keyboard-focus', 'true');
+    }
+  };
+
+  const onClickBlur = (e: MouseEvent) => {
+    if (e.detail <= 0) return;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active.matches('button, [role="button"], a, summary')) {
+      active.blur();
+    }
+  };
+
+  window.addEventListener('pointerdown', onPointerDownCapture, true);
+  window.addEventListener('keydown', onKeyDownCapture, true);
+  window.addEventListener('click', onClickBlur);
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('mousedown', onMouseDown);
   window.addEventListener('mouseup', onMouseUp);
   return () => {
+    window.removeEventListener('pointerdown', onPointerDownCapture, true);
+    window.removeEventListener('keydown', onKeyDownCapture, true);
+    window.removeEventListener('click', onClickBlur);
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('mousedown', onMouseDown);
     window.removeEventListener('mouseup', onMouseUp);
