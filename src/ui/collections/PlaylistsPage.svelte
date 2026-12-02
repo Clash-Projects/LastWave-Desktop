@@ -1,5 +1,6 @@
 <script lang="ts">
   import { router } from '$src/app/router.svelte';
+  import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
   import { libraryStore } from '$src/state/library.svelte';
   import { settingsStore } from '$src/state/settings.svelte';
   import type { Playlist } from '$src/state/types';
@@ -12,7 +13,7 @@
   import PlaylistDialogs from './PlaylistDialogs.svelte';
 
   const sources = [
-    { id: 'local', filterLabel: 'Local', title: 'Your playlists' },
+    { id: 'local', filterLabel: 'Local', title: 'Your library' },
     { id: 'youtube', filterLabel: 'YouTube Music', title: 'YouTube Music' },
     { id: 'spotify', filterLabel: 'Spotify', title: 'Spotify' },
   ] as const;
@@ -26,46 +27,92 @@
   let sourceFilter = $state<Filter>('all');
 
   function playlistSource(playlist: Playlist) {
-    if (playlist.id === 'pl-liked') return 'local';
-    if (playlist.id === 'pl-yt-liked') return 'youtube';
+    // Both Liked Songs lead "Your library": local first, then YouTube Music's.
+    if (playlist.id === 'pl-liked' || playlist.id === 'pl-yt-liked') return 'local';
     return playlist.source;
   }
 
-  let playlists = $derived.by(() => {
-    const base = libraryStore.playlists.filter((playlist) => playlistSource(playlist) !== 'generated');
-    if (!settingsStore.ytConnected) return base;
+  // Account playlists straight from YouTube Music (cached by the backend, all of them) and Spotify.
+  interface YtPlaylistSummary { id: string; title: string; author?: string; trackCountText?: string; artworkUrl?: string }
+  interface SpotifyPlaylistSummary { id: string; name: string; description?: string; artworkUrl?: string; trackCount?: number; owner?: string }
+  let ytRemote = $state<Playlist[] | null>(null);
+  let spotifyRemote = $state<Playlist[] | null>(null);
 
-    const result = [...base];
-    if (!result.some((p) => p.id === 'pl-liked')) {
-      result.unshift({
-        id: 'pl-liked',
-        name: 'Liked Songs',
-        description: 'Saved locally on this device',
-        artworkUrl: '',
-        accentColor: '#7ca7db',
-        trackIds: libraryStore.likedIds,
-        source: 'local',
-        owner: 'You',
-        updatedAt: '',
-        pinned: true,
-      });
+  const remote = (id: string, name: string, source: 'youtube' | 'spotify', owner: string, artworkUrl: string, meta: string): Playlist => ({
+    id, name, description: meta, artworkUrl, accentColor: '#7ca7db', trackIds: [], source, owner, updatedAt: '',
+  });
+
+  $effect(() => {
+    if (!settingsStore.ytConnected || !isTauriRuntime()) {
+      ytRemote = null;
+      return;
     }
+    let cancelled = false;
+    void ipcInvoke<YtPlaylistSummary[]>('yt_swr_account_playlists').then((rows) => {
+      if (cancelled || !rows) return;
+      ytRemote = rows
+        .filter((r) => r.id)
+        .map((r) => remote(r.id, r.title || 'Playlist', 'youtube', r.author || 'YouTube Music', r.artworkUrl || '', r.trackCountText || ''));
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  });
 
-    const ytLikedEntry: Playlist = {
-      id: 'pl-yt-liked',
+  $effect(() => {
+    if (!settingsStore.spotifyConnected || !isTauriRuntime()) {
+      spotifyRemote = null;
+      return;
+    }
+    let cancelled = false;
+    void ipcInvoke<SpotifyPlaylistSummary[]>('spotify_user_playlists').then((rows) => {
+      if (cancelled || !rows) return;
+      const count = (n?: number) => (n ? `${n} ${n === 1 ? 'track' : 'tracks'}` : '');
+      spotifyRemote = [
+        remote('liked', 'Liked Songs', 'spotify', 'You', '', 'Spotify'),
+        ...rows
+          .filter((r) => r.id && r.id !== 'liked')
+          .map((r) => remote(r.id, r.name || 'Playlist', 'spotify', r.owner || 'Spotify', r.artworkUrl || '', count(r.trackCount))),
+      ];
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  /** Your library (Liked local, Liked YouTube Music, your playlists), then YouTube Music, then Spotify. */
+  let playlists = $derived.by(() => {
+    const stored = libraryStore.playlists.filter((playlist) => playlistSource(playlist) !== 'generated');
+    const storedLiked = stored.find((p) => p.id === 'pl-liked');
+    const liked: Playlist = storedLiked ?? {
+      id: 'pl-liked',
       name: 'Liked Songs',
-      description: 'Synced from YouTube Music',
+      description: 'Saved locally on this device',
       artworkUrl: '',
       accentColor: '#7ca7db',
-      trackIds: libraryStore.ytLikedIds,
-      source: 'youtube',
-      owner: settingsStore.ytAccountName || 'YouTube Music',
+      trackIds: libraryStore.likedIds,
+      source: 'local',
+      owner: 'You',
       updatedAt: '',
-      pinned: true,
     };
-    const localLikedIdx = result.findIndex((p) => p.id === 'pl-liked');
-    result.splice(localLikedIdx >= 0 ? localLikedIdx + 1 : 0, 0, ytLikedEntry);
-    return result;
+    const ytLiked: Playlist[] = settingsStore.ytConnected
+      ? [{
+          id: 'pl-yt-liked',
+          name: 'Liked Songs',
+          description: 'Synced from YouTube Music',
+          artworkUrl: '',
+          accentColor: '#7ca7db',
+          trackIds: libraryStore.ytLikedIds,
+          source: 'youtube',
+          owner: settingsStore.ytAccountName || 'YouTube Music',
+          updatedAt: '',
+        }]
+      : [];
+    const local = stored.filter((p) => p.id !== 'pl-liked' && p.source === 'local');
+    // With the live account list loaded, its full playlists replace the synced copies.
+    const youtube = ytRemote ?? stored.filter((p) => p.source === 'youtube' && p.id !== 'pl-yt-liked');
+    const spotify = spotifyRemote ?? stored.filter((p) => p.source === 'spotify');
+    return [liked, ...ytLiked, ...local, ...youtube, ...spotify];
   });
   let availableSources = $derived(sources.filter((source) => playlists.some((playlist) => playlistSource(playlist) === source.id)));
   let selectedSource = $derived(availableSources.some((source) => source.id === sourceFilter) ? sourceFilter : 'all');
@@ -79,7 +126,8 @@
     ...availableSources.map((source) => ({
       id: source.id,
       title: source.title,
-      playlists: visible.filter((playlist) => !playlist.pinned && playlistSource(playlist) === source.id),
+      // Pinned playlists stay in their own section too; the Pinned row is a shortcut, not a move.
+      playlists: visible.filter((playlist) => playlistSource(playlist) === source.id),
     })),
   ].filter((section) => section.playlists.length));
 
@@ -187,7 +235,7 @@
                           class="h-full w-full"
                         />
                       {:else}
-                        <WaveIcon name={isLiked ? 'heart' : 'playlists'} size={section.id === 'pinned' ? 23 : 36} />
+                        <WaveIcon name={isLiked || playlist.id === 'liked' ? 'heart' : 'playlists'} size={section.id === 'pinned' ? 23 : 36} />
                       {/if}
                     </div>
                     <span class="playlist-label">
@@ -202,6 +250,8 @@
                         <span class="playlist-meta">{countLabel} · Local</span>
                       {:else if source === 'local' || playlist.trackIds.length}
                         <span class="playlist-meta">{countLabel}</span>
+                      {:else if playlist.description && section.id !== 'pinned'}
+                        <span class="playlist-meta">{playlist.description}</span>
                       {:else if section.id === 'pinned'}
                         <span class="playlist-meta">{sources.find((entry) => entry.id === source)?.title}</span>
                       {/if}

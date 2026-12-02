@@ -719,7 +719,8 @@ class LibraryStore {
     const pl = this.playlists.find((p) => p.id === id);
     if (pl) {
       pl.pinned = !pl.pinned;
-      const numericId = Number(id.replace(/^pl-/, ''));
+      // dbId covers the local Liked Songs row too ('pl-liked' has no number in its id).
+      const numericId = pl.dbId ?? Number(id.replace(/^pl-/, ''));
       if (Number.isFinite(numericId)) {
         void ipcInvoke('library_playlists_set_pinned', { id: numericId, pinned: pl.pinned });
       }
