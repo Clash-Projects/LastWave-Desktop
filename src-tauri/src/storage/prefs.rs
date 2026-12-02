@@ -339,6 +339,17 @@ impl Prefs {
         }
     }
 
+    fn persist_locked(&self, inner: &PrefsInner) {
+        let Some(ref path) = inner.file_path else {
+            return;
+        };
+        if let Some(ref worker) = self.worker {
+            worker.enqueue(path.clone(), inner.data.clone());
+        } else {
+            Self::write_prefs_atomic(path, &inner.data, None);
+        }
+    }
+
     pub fn file_path(&self) -> Option<PathBuf> {
         self.inner.read().ok()?.file_path.clone()
     }
@@ -489,7 +500,7 @@ impl Prefs {
                 "lw_lastfm_api_secret".to_string(),
                 Value::String(api_secret.to_string()),
             );
-            Self::persist_locked(&guard);
+            self.persist_locked(&guard);
         }
     }
 
@@ -498,7 +509,7 @@ impl Prefs {
             let a = guard.data.remove("lw_lastfm_api_key").is_some();
             let b = guard.data.remove("lw_lastfm_api_secret").is_some();
             if a || b {
-                Self::persist_locked(&guard);
+                self.persist_locked(&guard);
             }
         }
     }
@@ -537,7 +548,7 @@ impl Prefs {
             );
             // Drop any legacy guest flag from older builds.
             guard.data.remove("lw_guest_mode");
-            Self::persist_locked(&guard);
+            self.persist_locked(&guard);
         }
     }
 
@@ -547,7 +558,7 @@ impl Prefs {
             let b = guard.data.remove("lw_username").is_some();
             let c = guard.data.remove("lw_guest_mode").is_some();
             if a || b || c {
-                Self::persist_locked(&guard);
+                self.persist_locked(&guard);
             }
         }
     }
@@ -661,7 +672,7 @@ impl Prefs {
                     Value::Number(sec.clamp(3, 12).into()),
                 );
             }
-            Self::persist_locked(&guard);
+            self.persist_locked(&guard);
         }
     }
 
@@ -752,7 +763,7 @@ impl Prefs {
                     .data
                     .insert("lw_crossfade_enabled".to_string(), Value::Bool(false));
             }
-            Self::persist_locked(&guard);
+            self.persist_locked(&guard);
         }
     }
 
@@ -988,7 +999,7 @@ impl Prefs {
             guard
                 .data
                 .insert("lw_accent_mode".to_string(), Value::String(v.to_string()));
-            Self::persist_locked(&guard);
+            self.persist_locked(&guard);
         }
     }
 
@@ -1037,7 +1048,7 @@ impl Prefs {
                 "lw_lb_server".to_string(),
                 Value::String(server.to_string()),
             );
-            Self::persist_locked(&guard);
+            self.persist_locked(&guard);
         }
     }
 
@@ -1067,7 +1078,7 @@ impl Prefs {
                 "lw_librefm_server".to_string(),
                 Value::String(server.to_string()),
             );
-            Self::persist_locked(&guard);
+            self.persist_locked(&guard);
         }
     }
 
@@ -1117,7 +1128,7 @@ impl Prefs {
                 changed = true;
             }
             if changed {
-                Self::persist_locked(&guard);
+                self.persist_locked(&guard);
             }
         }
     }
