@@ -22,7 +22,6 @@ export const LYRICS_PROVIDERS: ReadonlyArray<{ id: string; label: string; subtit
   { id: 'better_lyrics_portato', label: 'QQ Karaoke', subtitle: 'QQ Music karaoke word timings first' },
   { id: 'kugou', label: 'Kugou', subtitle: 'KRC word-synced lyrics first' },
   { id: 'bini_lyrics', label: 'Syllable-Sync', subtitle: 'Recording-matched syllable lyrics first' },
-  { id: 'musixmatch', label: 'Catalog', subtitle: 'Largest catalogue line-sync first' },
   { id: 'lrclib', label: 'LRCLIB', subtitle: 'Line-synced community lyrics first' },
   { id: 'lyrics_plus', label: 'LyricsPlus', subtitle: 'Syllable-synced on community mirrors first' },
   { id: 'unison', label: 'Unison', subtitle: 'Community-submitted synced lyrics first' },
@@ -82,7 +81,6 @@ export function lyricsSourceToProviderId(source: string): string | null {
   if (s.startsWith('betterlyrics')) return 'better_lyrics';
   if (s.startsWith('kugou')) return 'kugou';
   if (s.startsWith('syllable-sync') || s.startsWith('bini')) return 'bini_lyrics';
-  if (s.startsWith('catalog') || s.startsWith('musixmatch')) return 'musixmatch';
   if (s.includes('lrclib')) return 'lrclib';
   if (s.startsWith('lyricsplus')) return 'lyrics_plus';
   if (s.startsWith('unison')) return 'unison';

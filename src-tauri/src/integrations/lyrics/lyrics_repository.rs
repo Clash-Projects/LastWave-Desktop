@@ -29,8 +29,8 @@ use crate::storage::lyrics_snapshot::{
 
 use super::lyrics_providers::{
     fetch_better_lyrics, fetch_bini_lyrics, fetch_genius_lyrics, fetch_kugou, fetch_lrc_red,
-    fetch_lyrics_plus, fetch_megalobiz_lyrics, fetch_musixmatch, fetch_portato_lyrics,
-    fetch_unison_lyrics, lyrics_source_to_provider_id, LyricsProviderId,
+    fetch_lyrics_plus, fetch_megalobiz_lyrics, fetch_portato_lyrics, fetch_unison_lyrics,
+    lyrics_source_to_provider_id, LyricsProviderId,
 };
 
 const DESKTOP_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
@@ -882,7 +882,7 @@ impl LyricsRepository {
             }
         }
 
-        for extra_id in ["musixmatch", "megalobiz"] {
+        for extra_id in ["megalobiz"] {
             if let Some(res) = normalize_res(
                 self.attempt_provider(
                     extra_id,
@@ -1119,7 +1119,6 @@ impl LyricsRepository {
                     source: "YouTube Music".to_string(),
                 })
             }
-            "musixmatch" => fetch_musixmatch(&self.http, title, artist, duration_seconds).await,
             "megalobiz" => {
                 fetch_megalobiz_lyrics(&self.http, title, artist, duration_seconds).await
             }

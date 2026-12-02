@@ -1,18 +1,15 @@
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine;
-use chrono::{DateTime, Utc};
 use flate2::read::ZlibDecoder;
-use hmac::{Hmac, Mac};
 use regex::Regex;
 use reqwest::header::{ACCEPT, USER_AGENT};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::Sha256;
 use unicode_normalization::UnicodeNormalization;
 use url::Url;
 
@@ -22,8 +19,6 @@ use crate::models::lyrics_models::{
     lyrics_same_version, lyrics_titles_match_strict, parse_enhanced_lrc, parse_lrc, parse_ttml,
     strip_leading_artist_prefix, strip_lyric_credit_lines, LyricLine, LyricSyllable, LyricsResult,
 };
-
-type HmacSha256 = Hmac<Sha256>;
 
 const LASTWAVE_UA: &str =
     "LastWave-Desktop/1.0 (https://github.com/clash-projects/lastwave-desktop)";
@@ -78,8 +73,6 @@ static BR_TAG_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)<br\s*/?>").expect("br tag"));
 static HTML_TAG_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]+>").expect("html tag"));
 
-static MXM_TOKEN: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| Mutex::new(None));
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LyricsProviderId {
@@ -90,7 +83,6 @@ pub enum LyricsProviderId {
     BetterLyricsPortato,
     Kugou,
     BiniLyrics,
-    Musixmatch,
     Lrclib,
     LyricsPlus,
     Unison,
@@ -109,7 +101,6 @@ impl LyricsProviderId {
         Self::BetterLyricsPortato,
         Self::Kugou,
         Self::BiniLyrics,
-        Self::Musixmatch,
         Self::Lrclib,
         Self::LyricsPlus,
         Self::Unison,
@@ -128,7 +119,6 @@ impl LyricsProviderId {
             Self::BetterLyricsPortato => "better_lyrics_portato",
             Self::Kugou => "kugou",
             Self::BiniLyrics => "bini_lyrics",
-            Self::Musixmatch => "musixmatch",
             Self::Lrclib => "lrclib",
             Self::LyricsPlus => "lyrics_plus",
             Self::Unison => "unison",
@@ -148,7 +138,6 @@ impl LyricsProviderId {
             Self::BetterLyricsPortato => "QQ Karaoke",
             Self::Kugou => "Kugou",
             Self::BiniLyrics => "Syllable-Sync",
-            Self::Musixmatch => "Catalog",
             Self::Lrclib => "LRCLIB",
             Self::LyricsPlus => "LyricsPlus",
             Self::Unison => "Unison",
@@ -168,7 +157,6 @@ impl LyricsProviderId {
             Self::BetterLyricsPortato => "QQ Music karaoke word timings first",
             Self::Kugou => "KRC word-synced lyrics first",
             Self::BiniLyrics => "Recording-matched syllable lyrics first",
-            Self::Musixmatch => "Largest catalogue line-sync first",
             Self::Lrclib => "Line-synced community lyrics first",
             Self::LyricsPlus => "Syllable-synced on community mirrors first",
             Self::Unison => "Community-submitted synced lyrics first",
@@ -186,7 +174,6 @@ impl LyricsProviderId {
             self,
             Self::Auto
                 | Self::Lrclib
-                | Self::Musixmatch
                 | Self::Megalobiz
                 | Self::Genius
                 | Self::YoutubeMusic
@@ -224,11 +211,8 @@ pub fn lyrics_source_to_provider_id(source: &str) -> Option<&'static str> {
     if s.starts_with("kugou") {
         return Some(LyricsProviderId::Kugou.id());
     }
-    if s.starts_with("syllable-sync") || s.starts_with("bini") {
+    if s.starts_with("syllable-sync") || s.startsWith("bini") {
         return Some(LyricsProviderId::BiniLyrics.id());
-    }
-    if s.starts_with("catalog") || s.starts_with("musixmatch") {
-        return Some(LyricsProviderId::Musixmatch.id());
     }
     if s.contains("lrclib") {
         return Some(LyricsProviderId::Lrclib.id());
@@ -1349,269 +1333,6 @@ pub async fn fetch_kugou(
     None
 }
 
-// -- Musixmatch (apic.musixmatch.com) ----------------------------------------
-
-const MXM_BASE: &str = "https://apic.musixmatch.com/ws/1.1";
-const MXM_APP_ID: &str = "web-desktop-app-v1.0";
-const MXM_SIGNING_SECRET: &str = "RJDefUswhwjkZDeM";
-
-pub fn musixmatch_sign(url: &str, now: Option<DateTime<Utc>>) -> String {
-    let date = now.unwrap_or_else(Utc::now);
-    let stamp = date.format("%Y%m%d").to_string();
-    let mut mac =
-        HmacSha256::new_from_slice(MXM_SIGNING_SECRET.as_bytes()).expect("hmac accepts any key");
-    mac.update(format!("{url}{stamp}").as_bytes());
-    let signature = BASE64_STANDARD.encode(mac.finalize().into_bytes());
-    let encoded = form_encode_component(&signature);
-    format!("{url}&signature={encoded}&signature_protocol=sha256")
-}
-
-pub fn musixmatch_score(
-    track_name: &str,
-    artist_name: &str,
-    track_length: Option<i64>,
-    title: &str,
-    artist: &str,
-    seconds: i64,
-) -> f64 {
-    let mut score = 0.0;
-    let name = track_name.trim().to_ascii_lowercase();
-    let target_title = title.trim().to_ascii_lowercase();
-    if name == target_title {
-        score += 80.0;
-    } else if name.contains(&target_title) || target_title.contains(&name) {
-        score += 40.0;
-    }
-    if artist_name
-        .trim()
-        .to_ascii_lowercase()
-        .contains(&artist.trim().to_ascii_lowercase())
-    {
-        score += 40.0;
-    }
-    if let Some(len) = track_length {
-        if seconds > 0 {
-            let diff = (len - seconds).abs();
-            if diff <= 2 {
-                score += 30.0;
-            } else if diff <= 5 {
-                score += 15.0;
-            } else if diff <= 10 {
-                score += 5.0;
-            } else {
-                score -= 20.0;
-            }
-        }
-    }
-    score
-}
-
-pub fn musixmatch_subtitle_to_lrc(subtitle_body: &str) -> String {
-    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(subtitle_body) else {
-        return String::new();
-    };
-    let mut out = String::new();
-    for item in items {
-        let Some(obj) = item.as_object() else {
-            continue;
-        };
-        let text = obj.get("text").map(val_to_str).unwrap_or_default();
-        if text.trim().is_empty() {
-            continue;
-        }
-        let total = obj
-            .get("time")
-            .and_then(|t| t.get("total"))
-            .and_then(Value::as_f64)
-            .unwrap_or(0.0);
-        let total_ms = (total * 1000.0) as i64;
-        let minutes = total_ms / 60_000;
-        let seconds = (total_ms / 1000) % 60;
-        let millis = total_ms % 1000;
-        out.push_str(&format!("[{minutes:02}:{seconds:02}.{millis:03}]{text}\n"));
-    }
-    out.trim().to_string()
-}
-
-async fn mxm_get(client: &Client, url: &str) -> Option<String> {
-    client
-        .get(url)
-        .header(ACCEPT, "application/json")
-        .send()
-        .await
-        .ok()?
-        .text()
-        .await
-        .ok()
-}
-
-fn mxm_unauthorized(body: &str) -> bool {
-    let Ok(val) = serde_json::from_str::<Value>(body) else {
-        return false;
-    };
-    let status = val
-        .get("message")
-        .and_then(|m| m.get("header"))
-        .and_then(|h| h.get("status_code"))
-        .and_then(Value::as_i64);
-    matches!(status, Some(401 | 402))
-}
-
-async fn mxm_token_for(client: &Client) -> Option<String> {
-    if let Ok(guard) = MXM_TOKEN.lock() {
-        if let Some(ref tok) = *guard {
-            return Some(tok.clone());
-        }
-    }
-    let url = musixmatch_sign(&format!("{MXM_BASE}/token.get?app_id={MXM_APP_ID}"), None);
-    let body = mxm_get(client, &url).await?;
-    let val: Value = serde_json::from_str(&body).ok()?;
-    let token = val
-        .get("message")?
-        .get("body")?
-        .get("user_token")?
-        .as_str()?
-        .to_string();
-    if token.is_empty() {
-        return None;
-    }
-    if let Ok(mut guard) = MXM_TOKEN.lock() {
-        *guard = Some(token.clone());
-    }
-    Some(token)
-}
-
-async fn mxm_signed_get(client: &Client, unsigned_url: &str) -> Option<String> {
-    let token = mxm_token_for(client).await?;
-    let first = mxm_get(
-        client,
-        &musixmatch_sign(&format!("{unsigned_url}&usertoken={token}"), None),
-    )
-    .await;
-    if let Some(ref body) = first {
-        if !mxm_unauthorized(body) {
-            return first;
-        }
-    }
-    if let Ok(mut guard) = MXM_TOKEN.lock() {
-        *guard = None;
-    }
-    let fresh = mxm_token_for(client).await?;
-    mxm_get(
-        client,
-        &musixmatch_sign(&format!("{unsigned_url}&usertoken={fresh}"), None),
-    )
-    .await
-}
-
-pub async fn fetch_musixmatch(
-    client: &Client,
-    title: &str,
-    artist: &str,
-    duration_seconds: Option<i64>,
-) -> Option<LyricsResult> {
-    if title.trim().is_empty() || artist.trim().is_empty() {
-        return None;
-    }
-    let seconds = duration_seconds.unwrap_or(0);
-    let query = format!(
-        "{MXM_BASE}/track.search?app_id={MXM_APP_ID}&q_track={}&q_artist={}&f_has_lyrics=1&s_track_rating=desc&quorum_factor=1&page_size=10&page=1",
-        form_encode_component(title),
-        form_encode_component(artist),
-    );
-    let body = mxm_signed_get(client, &query).await?;
-    let val: Value = serde_json::from_str(&body).ok()?;
-    let tracks = val
-        .get("message")?
-        .get("body")?
-        .get("track_list")?
-        .as_array()?;
-    if tracks.is_empty() {
-        return None;
-    }
-
-    let mut best: Option<&Value> = None;
-    let mut best_score = 0.0f64;
-    for wrapper in tracks {
-        let Some(track) = wrapper.get("track") else {
-            continue;
-        };
-        let track_name = track
-            .get("track_name")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let artist_name = track
-            .get("artist_name")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        if !lyrics_same_version(title, track_name) {
-            continue;
-        }
-        if !artist.trim().is_empty()
-            && !artist_name
-                .to_ascii_lowercase()
-                .contains(&artist.trim().to_ascii_lowercase())
-        {
-            continue;
-        }
-        let score = musixmatch_score(
-            track_name,
-            artist_name,
-            track.get("track_length").and_then(Value::as_i64),
-            title,
-            artist,
-            seconds,
-        );
-        if score < 80.0 || score <= best_score {
-            continue;
-        }
-        best_score = score;
-        best = Some(track);
-    }
-
-    let best = best?;
-    if best.get("has_subtitles").and_then(Value::as_i64) != Some(1) {
-        return None;
-    }
-    let track_id = best.get("track_id").map(val_to_str)?;
-    let sub_url = format!(
-        "{MXM_BASE}/track.subtitle.get?app_id={MXM_APP_ID}&track_id={}&subtitle_format=mxm",
-        form_encode_component(&track_id)
-    );
-    let sub_body = mxm_signed_get(client, &sub_url).await?;
-    let sub_val: Value = serde_json::from_str(&sub_body).ok()?;
-    let subtitle = sub_val
-        .get("message")?
-        .get("body")?
-        .get("subtitle")?
-        .get("subtitle_body")?
-        .as_str()?;
-    if subtitle.is_empty() {
-        return None;
-    }
-    let lrc = musixmatch_subtitle_to_lrc(subtitle);
-    if lrc.is_empty() {
-        return None;
-    }
-    let lines = parse_lrc(&lrc);
-    if lines.is_empty() || !lyrics_plausible_duration(&lines, duration_seconds) {
-        return None;
-    }
-    let plain_lyrics = lines
-        .iter()
-        .map(|l| l.text.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    Some(LyricsResult {
-        lines,
-        is_synced: true,
-        is_word_synced: false,
-        plain_lyrics,
-        is_instrumental: false,
-        source: "Catalog (Line-Sync)".to_string(),
-    })
-}
-
 // -- QQ Karaoke / Portato -----------------------------------------------------
 
 pub async fn fetch_portato_lyrics(
@@ -2345,7 +2066,6 @@ pub fn provider_map() -> HashMap<&'static str, LyricsProviderId> {
 mod tests {
     use super::*;
     use base64::engine::general_purpose::STANDARD;
-    use chrono::TimeZone;
     use flate2::write::ZlibEncoder;
     use flate2::Compression;
     use std::io::Write;
@@ -2403,19 +2123,6 @@ mod tests {
             "[ti:Song (Mixed)]\n[1000,2000]hi",
             "Song"
         ));
-    }
-
-    #[test]
-    fn musixmatch_sign_and_subtitle_to_lrc() {
-        let dt = Utc.with_ymd_and_hms(2026, 10, 6, 12, 0, 0).unwrap();
-        let signed = musixmatch_sign("https://apic.musixmatch.com/ws/1.1/token.get?app_id=x", Some(dt));
-        assert!(signed.contains("&signature="));
-        assert!(signed.ends_with("&signature_protocol=sha256"));
-
-        let lrc = musixmatch_subtitle_to_lrc(
-            r#"[{"text":"Line one","time":{"total":12.345}},{"text":"  ","time":{"total":15.0}}]"#,
-        );
-        assert_eq!(lrc, "[00:12.345]Line one");
     }
 
     #[test]
