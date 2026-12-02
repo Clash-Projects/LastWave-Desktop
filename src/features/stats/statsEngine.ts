@@ -676,8 +676,14 @@ export function tracksByPlays(log: PlayLog): number[] {
 
 function genreTotals(idx: IndexedLog, lo: number, hi: number, genres: ReadonlyArray<string | null | undefined>) {
   const map = new Map<string, { plays: number; seconds: number; tracks: Map<number, number>; artists: Map<string, number> }>();
+  let pending = 0;
   for (let i = lo; i < hi; i++) {
     const t = idx.log.track[i];
+    // Not looked up yet is not "Other": leave it out until Apple has answered.
+    if (genres[t] == null) {
+      pending++;
+      continue;
+    }
     const g = genres[t] || OTHER_GENRE;
     let agg = map.get(g);
     if (!agg) map.set(g, (agg = { plays: 0, seconds: 0, tracks: new Map(), artists: new Map() }));
@@ -686,7 +692,7 @@ function genreTotals(idx: IndexedLog, lo: number, hi: number, genres: ReadonlyAr
     agg.tracks.set(t, (agg.tracks.get(t) ?? 0) + 1);
     for (const a of idx.trackArtists[t] ?? []) agg.artists.set(a, (agg.artists.get(a) ?? 0) + 1);
   }
-  return map;
+  return { map, pending };
 }
 
 /** Real genres by plays, "Other" always last so it never reads as a favourite. */
@@ -694,31 +700,33 @@ const genreOrder = ([ga, a]: [string, { plays: number; seconds: number }], [gb, 
   Number(ga === OTHER_GENRE) - Number(gb === OTHER_GENRE) || b.plays - a.plays || b.seconds - a.seconds || ga.localeCompare(gb);
 
 /**
- * Listening by Apple Music genre for a period. `genres[i]` is the genre of `log.tracks[i]`
- * ('' or missing = Other). `covered` is the share of plays that have a real genre.
+ * Listening by Apple Music genre for a period. `genres[i]` is the genre of `log.tracks[i]`:
+ * '' = Apple has none (Other), null/undefined = not looked up yet (counted in `pendingPlays`,
+ * left out of the shares). `covered` is the share of looked-up plays that have a real genre.
  */
 export function genreStats(
   idx: IndexedLog,
   period: PeriodId,
   genres: ReadonlyArray<string | null | undefined>,
-): { items: GenreStat[]; totalPlays: number; covered: number } {
+): { items: GenreStat[]; totalPlays: number; pendingPlays: number; covered: number } {
   const { range, prev } = periodRange(idx, period);
   const [lo, hi] = indicesIn(idx, range);
-  const cur = genreTotals(idx, lo, hi, genres);
+  const { map: cur, pending: pendingPlays } = genreTotals(idx, lo, hi, genres);
   let prevRanks: Map<string, number> | null = null;
   if (prev) {
     const [plo, phi] = indicesIn(idx, prev);
     prevRanks = new Map();
-    [...genreTotals(idx, plo, phi, genres).entries()].sort(genreOrder).forEach(([g], i) => prevRanks!.set(g, i + 1));
+    [...genreTotals(idx, plo, phi, genres).map.entries()].sort(genreOrder).forEach(([g], i) => prevRanks!.set(g, i + 1));
   }
   const totalPlays = hi - lo;
+  const known = totalPlays - pendingPlays;
   const items = [...cur.entries()].sort(genreOrder).map(([genre, a], i) => {
     const tracks = [...a.tracks.entries()].sort((x, y) => y[1] - x[1]);
     return {
       genre,
       plays: a.plays,
       seconds: a.seconds,
-      share: totalPlays ? a.plays / totalPlays : 0,
+      share: known ? a.plays / known : 0,
       rank: i + 1,
       prevRank: prevRanks?.get(genre) ?? null,
       tracks: a.tracks.size,
@@ -727,5 +735,5 @@ export function genreStats(
     };
   });
   const other = cur.get(OTHER_GENRE)?.plays ?? 0;
-  return { items, totalPlays, covered: totalPlays ? (totalPlays - other) / totalPlays : 0 };
+  return { items, totalPlays, pendingPlays, covered: known ? (known - other) / known : 0 };
 }

@@ -144,16 +144,18 @@ test('listening persona reads traits off the stats, strongest first', () => {
   assert.equal(listeningPersona({ ...base, totals: { ...base.totals, plays: 5 } }).length, 0);
 });
 
-test('genres: Apple genre per song, unknown and missing fold into Other, Other ranks last', () => {
+test('genres: Apple genre per song, Apple-less songs are Other (last), not-yet-looked-up are pending', () => {
   // log.tracks order: Old Song, Song A, Duet, Song B, Song C
   const genres = ['Pop', 'Hip-Hop/Rap', '', 'Pop', null];
   const g = genreStats(idx, '7d', genres);
   assert.equal(g.totalPlays, 7);
-  assert.deepEqual(g.items.map((i) => [i.genre, i.plays]), [['Hip-Hop/Rap', 4], ['Pop', 1], [OTHER_GENRE, 2]]);
+  assert.equal(g.pendingPlays, 1); // Song C: not looked up yet, so not Other
+  assert.deepEqual(g.items.map((i) => [i.genre, i.plays]), [['Hip-Hop/Rap', 4], ['Pop', 1], [OTHER_GENRE, 1]]);
+  assert.equal(g.items[0].share, 4 / 6); // shares are of looked-up plays
   assert.equal(g.items[0].rank, 1);
   assert.deepEqual(g.items[0].topArtists, ['Artist One']);
   assert.equal(log.tracks[g.items[0].topTrack][0], 'Song A');
-  assert.equal(Math.round(g.covered * 7), 5);
+  assert.equal(Math.round(g.covered * 6), 5);
   assert.equal(g.items[0].prevRank, null); // nothing played in the 7 days before
 });
 

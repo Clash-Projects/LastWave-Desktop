@@ -1028,7 +1028,7 @@
       {@render card('Top artists', 'artist', SCOPE[period], artistsPreview, seeArtists)}
     </div>
 
-    {#if genreData && genreData.totalPlays > 0}
+    {#if genreData && genreData.items.length > 0}
       {#snippet genresPreview()}
         {#if genreData}
           {@const max = Math.max(1, ...genreData.items.map((g) => g.plays))}
@@ -1100,6 +1100,20 @@
       <div class="rounded-[14px] bg-[var(--lw-surface)] px-6 py-12 text-center text-[13px] text-[var(--lw-text-secondary)]">
         No plays {SCOPE[period]}. Pick a longer period to see your genres.
       </div>
+    {:else if genreData.items.length === 0}
+      <!-- Nothing answered yet: say so, instead of showing every song as Other. -->
+      {@const known = log ? log.tracks.length - genresPending : 0}
+      <section class="genre-hero" aria-live="polite">
+        <span class="genre-mosaic grid h-[72px] w-[72px] place-items-center"><WaveIcon name="genres" size={30} /></span>
+        <div class="min-w-0 flex-1">
+          <div class="hl-label">Genres · from Apple Music</div>
+          <h2 class="genre-hero-name">Finding your genres…</h2>
+          <p class="mt-1 text-[13px] text-[var(--lw-text-secondary)] tabular-nums">
+            {nf.format(known)} of {nf.format(log?.tracks.length ?? 0)} songs looked up. This fills in on its own in the background, most-played first.
+          </p>
+          <div class="genre-track mt-3" style:max-width="360px"><span class="genre-fill" style:width="{Math.max(2, (known / Math.max(1, log?.tracks.length ?? 1)) * 100)}%"></span></div>
+        </div>
+      </section>
     {:else}
       {@const real = genreData.items.filter((g) => g.genre !== OTHER_GENRE)}
       {@const lead = real[0]}
