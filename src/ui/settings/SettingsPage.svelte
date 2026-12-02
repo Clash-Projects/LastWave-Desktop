@@ -2,7 +2,7 @@
   import { tick } from 'svelte';
   import { dismissDialogOnBackdrop } from '$src/app/accessibility';
   import { windowState } from '$src/app/window.svelte';
-  import { getPlatformAudioCopy } from '$src/features/audio_output/platformAudio';
+  import { describeOutputPath, getPlatformAudioCopy } from '$src/features/audio_output/platformAudio';
   import EqualizerPanel from '$src/features/equalizer/EqualizerPanel.svelte';
   import { resolveAccent } from '$src/features/settings/accent.svelte';
   import { artworkPalette } from '$src/features/settings/artworkPalette.svelte';
@@ -355,11 +355,31 @@
   }
 
   function toggleExclusive(enabled: boolean) {
-    settingsStore.exclusiveMode = enabled;
-    settingsStore.bitPerfectEnabled = enabled;
-    void ipcInvoke('audio_output_set_exclusive', { exclusive: enabled });
-    void ipcInvoke('audio_output_set_bit_perfect', { enabled });
+    featuresStore.setExclusiveMode(enabled);
   }
+
+  let audioPathView = $derived(
+    describeOutputPath(settingsStore.platform, {
+      reason: featuresStore.outputPath?.reason,
+      error: featuresStore.outputPath?.error,
+      exclusiveRequested: featuresStore.outputPath?.exclusiveRequested,
+      exclusiveActive: featuresStore.outputPath?.exclusiveActive,
+      softwareVolume: featuresStore.outputPath?.softwareVolume,
+      hardwareVolume: featuresStore.outputPath?.hardwareVolume,
+      peqActive: featuresStore.outputPath?.peqActive,
+      dspActive: featuresStore.outputPath?.dspActive,
+      crossfade: featuresStore.outputPath?.crossfade,
+      speed: featuresStore.outputPath?.speed,
+      resampling: featuresStore.outputPath?.resampling,
+      bitPerfectEnabled: settingsStore.bitPerfectEnabled,
+      exclusiveMode: settingsStore.exclusiveMode,
+      eqEnabled: featuresStore.eqEnabled,
+      supportsExclusive: featuresStore.selectedDevice
+        ? featuresStore.selectedDevice.supportsExclusive
+        : true,
+      volumeRatio: playerStore.muted ? 0 : playerStore.volume,
+    })
+  );
 
   async function pickDownloadDir() {
     if (!isTauriRuntime()) return;
@@ -871,9 +891,7 @@
       <div id="settings-group-audio.output" class="lw-settings-group" data-spotlight={highlightId === 'audio.output'}>
         {@render groupHeader(
           'Audio output',
-          settingsStore.platform === 'windows'
-            ? 'WASAPI Exclusive bypasses the Windows mixer'
-            : 'System audio output'
+          audioCopy.exclusiveDescription
         )}
         <div class="lw-settings-group-body space-y-3">
           <div>
@@ -889,7 +907,7 @@
                 ...featuresStore.devices.map((d) => ({
                   value: d.id,
                   label: d.name,
-                  hint: d.isDefault ? 'default' : undefined,
+                  hint: d.isDefault ? `${d.driver} · default` : d.driver,
                 })),
               ]}
               onchange={(id) => featuresStore.selectDevice(id)}
@@ -900,11 +918,7 @@
             <div class="min-w-0 flex-1">
               <div class="text-[13.5px] font-semibold">{audioCopy.exclusiveTitle}</div>
               <div class="text-[12px] text-[var(--lw-text-secondary)]">
-                {settingsStore.exclusiveMode && !featuresStore.eqEnabled
-                  ? 'Mixer bypassed · bit-perfect when the DAC matches the source'
-                  : settingsStore.exclusiveMode && featuresStore.eqEnabled
-                    ? 'DSP EQ active — disable EQ for bit-perfect pass-through'
-                    : 'Shared mode — mixer may resample'}
+                {audioPathView.detail ?? 'Mixer bypassed · bit-perfect when the DAC matches the source'}
               </div>
             </div>
             <Switch
@@ -927,11 +941,11 @@
             <div class="flex flex-wrap items-center justify-between gap-2">
               <span class="font-semibold text-[var(--lw-text-primary)]">Signal path</span>
               <span
-                class="rounded-full px-2 py-0.5 text-[10.5px] font-semibold {settingsStore.exclusiveMode && !featuresStore.eqEnabled
+                class="rounded-full px-2 py-0.5 text-[10.5px] font-semibold {audioPathView.bitPerfect
                   ? 'bg-[var(--lw-success)]/15 text-[var(--lw-success)]'
                   : 'bg-[var(--lw-surface-overlay)] text-[var(--lw-text-secondary)]'}"
               >
-                {settingsStore.exclusiveMode && !featuresStore.eqEnabled ? 'Bit-Perfect' : 'Shared / Mixer'}
+                {audioPathView.badge}
               </span>
             </div>
             <div class="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11.5px] text-[var(--lw-text-secondary)] tabular-nums">
@@ -947,6 +961,14 @@
               </span>
               <span>→</span>
               <span>{featuresStore.eqEnabled ? '15-Band EQ' : 'Direct PCM'}</span>
+              <span>→</span>
+              <span>
+                {featuresStore.outputPath?.hardwareVolume
+                  ? 'HW Vol'
+                  : Math.round((playerStore.muted ? 0 : playerStore.volume) * 100) >= 100
+                    ? '100% Unity'
+                    : `SW Vol ${Math.round((playerStore.muted ? 0 : playerStore.volume) * 100)}%`}
+              </span>
               <span>→</span>
               <span>{featuresStore.selectedDevice?.name ?? 'System Default'}</span>
             </div>
@@ -2037,12 +2059,6 @@
               Discord
             </Buttons>
           </div>
-        </div>
-
-        <!-- Credits -->
-        <div class="flex flex-wrap gap-x-3 gap-y-1 border-t border-[var(--lw-divider)] pt-3 text-[11.5px] text-[var(--lw-text-tertiary)]">
-          <span>Lyrics renderer · am-lyrics 1.9.2 by binimum</span>
-          <a class="underline hover:text-[var(--lw-accent-ink)]" href="/licenses/am-lyrics.txt" target="_blank" rel="noopener noreferrer">MPL-2.0 license</a>
         </div>
       </div>
     </div>
