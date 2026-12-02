@@ -99,9 +99,20 @@
     if (!url) return;
     let cancelled = false;
     const img = new Image();
+    img.crossOrigin = 'anonymous';
     img.decoding = 'async';
     img.onload = () => {
       if (!cancelled) textures = bakeAuraTextures(img);
+    };
+    img.onerror = () => {
+      if (cancelled) return;
+      // Retry without crossOrigin for hosts/schemes without CORS headers (uses drawImage blur fallback).
+      const retry = new Image();
+      retry.decoding = 'async';
+      retry.onload = () => {
+        if (!cancelled) textures = bakeAuraTextures(retry);
+      };
+      retry.src = url;
     };
     img.src = url;
     return () => {
