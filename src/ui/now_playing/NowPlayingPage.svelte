@@ -167,16 +167,6 @@
     >
       <div class="now-label"><WaveIcon name="headphones" size={17} /> Now playing</div>
       <div class="now-actions">
-        <button
-          type="button"
-          aria-pressed={lyricsVisible}
-          onclick={toggleLyrics}
-        >
-          <WaveIcon name="lyrics" size={15} /> Lyrics
-        </button>
-        {#if effectiveLyricsVisible}
-          <button type="button" aria-pressed={focusMode} onclick={toggleFocus}>Focus lyrics</button>
-        {/if}
         <NowPlayingOverflowMenu
           showAmbientToggle={true}
           {ambientEnabled}
@@ -246,21 +236,6 @@
   .now-header { position: relative; z-index: 20; display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 17px clamp(18px, 3vw, 39px) 0; }
   .now-label { display: flex; align-items: center; gap: 8px; color: var(--lw-text-secondary); font-size: 12px; font-weight: 700; }
   .now-actions { display: flex; align-items: center; gap: 6px; }
-  .now-actions > button {
-    display: inline-flex;
-    min-height: 32px;
-    align-items: center;
-    gap: 6px;
-    padding-inline: 9px;
-    border: 1px solid transparent;
-    border-radius: 6px;
-    color: var(--lw-text-secondary);
-    cursor: pointer;
-    font-size: 12px;
-    font-weight: 650;
-    transition: background-color var(--lw-motion-fast), color var(--lw-motion-fast);
-  }
-  .now-actions > button[aria-pressed="true"] { border-color: var(--lw-outline); background: var(--lw-surface); color: var(--lw-accent-ink); }
   .now-body { position: relative; z-index: 10; display: grid; min-height: 0; flex: 1; }
   .now-stage {
     display: grid;
@@ -299,10 +274,6 @@
   .now-empty h1 { font-size: clamp(29px, 4vw, 46px); font-weight: 700; }
   .now-empty p { color: var(--lw-text-secondary); font-size: 14px; }
   .now-empty button { display: inline-flex; min-height: 38px; align-items: center; gap: 7px; margin-top: 17px; padding-inline: 13px; border-radius: 9px; background: var(--lw-accent); color: var(--lw-on-accent); cursor: pointer; font-weight: 700; }
-
-  @media (hover: hover) and (pointer: fine) {
-    .now-actions > button:hover { background: var(--lw-wash-hover); color: var(--lw-text-primary); }
-  }
 
   @media (max-height: 650px) {
     .now-track { width: min(100%, 38vh); }
