@@ -264,7 +264,10 @@ impl MprisService {
                         self.on_snapshot(snap);
                     }
                 }
-                Err(_) => {
+                Err(err) => {
+                    crate::storage::diagnostics_log::DiagnosticsLog::info(&format!(
+                        "MPRIS session bus connection failed: {err}"
+                    ));
                     self.shutdown().await;
                 }
             }

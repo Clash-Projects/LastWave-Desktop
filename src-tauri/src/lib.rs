@@ -332,6 +332,10 @@ fn shutdown_audio_and_resources(app: &tauri::AppHandle) {
     let state = app.state::<AppState>();
     let _ = std::fs::remove_file(instance_port_path(&state.app_support_dir));
     state.spectrum.unsubscribe(None);
+    #[cfg(target_os = "linux")]
+    if let Some(mpris) = app.try_state::<Arc<crate::audio::mpris_service::MprisService>>() {
+        mpris.dispose();
+    }
     if let Some(tb) = app.try_state::<Arc<crate::audio::taskbar_controls::TaskbarControlsService>>() {
         tb.dispose();
     }
@@ -490,6 +494,29 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             smtc.startup(0, None);
             app.manage(Arc::clone(&smtc));
+
+            #[cfg(target_os = "linux")]
+            {
+                let mpris = Arc::new(crate::audio::mpris_service::MprisService::new());
+                let raise_handle = handle.clone();
+                mpris.set_handler(Arc::new(
+                    crate::audio::playback_service::PlaybackServiceMprisHandler {
+                        service: Arc::clone(&state.playback),
+                        on_raise: Some(Arc::new(move || {
+                            let handle = raise_handle.clone();
+                            let _ = raise_handle.run_on_main_thread(move || {
+                                show_or_recreate_main_window(&handle);
+                            });
+                        })),
+                    },
+                ));
+                state.playback.attach_mpris(Arc::clone(&mpris));
+                let initial = state.playback.snapshot();
+                app.manage(Arc::clone(&mpris));
+                tauri::async_runtime::spawn(async move {
+                    mpris.startup(Some(initial)).await;
+                });
+            }
 
             let taskbar_controls = Arc::new(crate::audio::taskbar_controls::TaskbarControlsService::new());
             {
