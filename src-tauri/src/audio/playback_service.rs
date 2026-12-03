@@ -7618,23 +7618,23 @@ mod tests {
 
         let (svc, _, dir) = test_service();
         // Default scrobble_percent is now 0 (instant).
-        assert_eq!(svc.scrobble_percent(), 0);
+        assert_eq!(svc.prefs.scrobble_percent(), 0);
         let t1 = PlayableTrack::new("Instant Track", "Artist X");
         svc.begin_scrobble_window(&t1);
-        assert_eq!(svc.sessions.load_play_log().tracks.len(), 1);
+        assert_eq!(svc.sessions.db.load_play_log().tracks.len(), 1);
 
         // Simulate switching to a non-zero threshold (50%): local history waits just like scrobbler.
-        svc.prefs.set_scrobbler(None, None, Some(50));
+        svc.prefs.raw_prefs().set_scrobbler(None, None, Some(50));
         let t2 = PlayableTrack::new("Gated Track", "Artist Y");
         svc.begin_scrobble_window(&t2);
-        assert_eq!(svc.sessions.load_play_log().tracks.len(), 1);
+        assert_eq!(svc.sessions.db.load_play_log().tracks.len(), 1);
         // Quick skip at 2s should NOT record t2 at 50%.
         {
             let mut d = svc.data.lock().unwrap();
             d.accumulated_seconds = 2.0;
         }
         svc.flush_scrobble(false);
-        assert_eq!(svc.sessions.load_play_log().tracks.len(), 1);
+        assert_eq!(svc.sessions.db.load_play_log().tracks.len(), 1);
 
         svc.dispose_player().await;
         let _ = std::fs::remove_dir_all(&dir);
