@@ -107,3 +107,5 @@ souvlaki = { version = "0.8", default-features = false }
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = "5"
 libc = "0.2"
+gtk = "0.19"
+webkit2gtk = { version = "3", features = ["v2_38"] }

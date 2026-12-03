@@ -269,14 +269,25 @@ fn start_instance_wake_listener(app: tauri::AppHandle, port_path: PathBuf) {
     });
 }
 
-fn apply_low_memory_mode(window: &tauri::Window) {
+fn apply_low_memory_mode(window: &tauri::Window, purge_webkit_cache: bool) {
     if let Some(wv) = window.app_handle().get_webview_window("main") {
         crate::audio::windows_memory::set_webview_memory_usage_low(&wv, true);
+        if purge_webkit_cache {
+            crate::audio::allocator_tuning::clear_linux_webview_cache(&wv);
+        }
     }
     crate::audio::windows_memory::trim_windows_working_set();
-    tauri::async_runtime::spawn(async {
+    if purge_webkit_cache {
+        crate::audio::allocator_tuning::trim_linux_heap();
+    } else {
+        crate::audio::allocator_tuning::trim_linux_heap_default();
+    }
+    tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_millis(500)).await;
         crate::audio::windows_memory::trim_windows_working_set();
+        if purge_webkit_cache {
+            crate::audio::allocator_tuning::trim_linux_heap();
+        }
     });
 }
 
@@ -291,6 +302,7 @@ fn show_or_recreate_main_window(app: &tauri::AppHandle) {
     if let Some(cfg) = app.config().app.windows.first() {
         match WebviewWindowBuilder::from_config(app, cfg).and_then(|b| b.build()) {
             Ok(win) => {
+                crate::audio::allocator_tuning::tune_linux_webview(&win);
                 let _ = win.set_always_on_top(false);
                 let snap = app.state::<AppState>().playback.snapshot();
                 let _ = win.set_title(&crate::audio::taskbar_controls::format_window_title(&snap));
@@ -362,6 +374,7 @@ fn quit_application(app: &tauri::AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    crate::audio::allocator_tuning::apply_allocator_tuning();
     let support_dir = AppState::default_app_support_dir();
     crate::audio::app_identity::install(&support_dir);
     let app_state = AppState::new(support_dir.clone());
@@ -375,6 +388,7 @@ pub fn run() {
         DiagnosticsLog::mark_clean_exit();
         return;
     };
+    crate::audio::allocator_tuning::install_webkit_memory_pressure();
 
     let wake_port_path = instance_port_path(&support_dir);
 
@@ -478,6 +492,9 @@ pub fn run() {
                 }));
             }
             app.manage(Arc::clone(&taskbar_controls));
+            if let Some(win) = app.get_webview_window("main") {
+                crate::audio::allocator_tuning::tune_linux_webview(&win);
+            }
             #[cfg(windows)]
             if let Some(win) = app.get_webview_window("main") {
                 // Dark Mica from the first frame; the theme retints it via set_window_material.
@@ -713,6 +730,7 @@ pub fn run() {
                 loop {
                     interval.tick().await;
                     crate::audio::windows_memory::trim_windows_working_set_default();
+                    crate::audio::allocator_tuning::trim_linux_heap_default();
                 }
             });
             DiagnosticsLog::info("tauri setup complete");
@@ -730,18 +748,18 @@ pub fn run() {
                     if close_to_tray && TRAY_READY.load(Ordering::SeqCst) {
                         api.prevent_close();
                         let _ = window.hide();
-                        apply_low_memory_mode(window);
+                        apply_low_memory_mode(window, true);
                     } else {
                         quit_application(app);
                     }
                 }
                 tauri::WindowEvent::Resized(_) => {
                     if window.is_minimized().unwrap_or(false) {
-                        apply_low_memory_mode(window);
+                        apply_low_memory_mode(window, true);
                     }
                 }
                 tauri::WindowEvent::Focused(false) => {
-                    apply_low_memory_mode(window);
+                    apply_low_memory_mode(window, false);
                 }
                 tauri::WindowEvent::Focused(true) => {
                     if !window.is_minimized().unwrap_or(false) {

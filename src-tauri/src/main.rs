@@ -14,5 +14,18 @@ fn main() {
             "--disable-gpu-rasterization --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,SkiaGraphite,DelegatedCompositing",
         );
     }
+    #[cfg(target_os = "linux")]
+    {
+        // Cap glibc per-thread arenas across host + WebKit child processes so Tokio,
+        // libmpv, and WebKitWebProcess do not fragment freed buffers across dozens of arenas.
+        if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
+            std::env::set_var("MALLOC_ARENA_MAX", "2");
+        }
+        // Route GLib small-block allocations on older GLib (<2.76) straight to malloc
+        // so periodic malloc_trim(0) can return idle UI-host pages to Linux.
+        if std::env::var_os("G_SLICE").is_none() {
+            std::env::set_var("G_SLICE", "always-malloc");
+        }
+    }
     lastwave_lib::run();
 }

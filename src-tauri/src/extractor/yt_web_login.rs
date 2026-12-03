@@ -120,6 +120,9 @@ pub trait LoginWebviewSession: Send + Sync {
     fn bring_to_foreground(&self) -> BoxFuture<'_, Result<(), String>>;
     fn unpark_centered(&self) -> BoxFuture<'_, Result<(), String>>;
     fn is_closed(&self) -> bool;
+    fn release_hidden(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
 }
 
 /// Factory managing the single reusable login WebView window.
@@ -229,6 +232,7 @@ impl TauriLoginWebviewSession {
         let window = builder
             .build()
             .map_err(|e| format!("create sign-in webview: {e}"))?;
+        crate::audio::allocator_tuning::tune_linux_webview(&window);
 
         let closed_clone = Arc::clone(&closed);
         let win_clone = window.clone();
@@ -242,6 +246,10 @@ impl TauriLoginWebviewSession {
                 } else {
                     let _ = win_clone.hide();
                 }
+                if let Ok(blank) = Url::parse("about:blank") {
+                    let _ = win_clone.navigate(blank);
+                }
+                crate::audio::allocator_tuning::clear_linux_webview_cache(&win_clone);
             } else if let WindowEvent::Destroyed = event {
                 closed_clone.store(true, Ordering::Release);
             }
@@ -382,6 +390,16 @@ impl LoginWebviewSession for TauriLoginWebviewSession {
 
     fn is_closed(&self) -> bool {
         self.closed.load(Ordering::Acquire)
+    }
+
+    fn release_hidden(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            if let Ok(blank) = Url::parse("about:blank") {
+                let _ = self.window.navigate(blank);
+            }
+            crate::audio::allocator_tuning::clear_linux_webview_cache(&self.window);
+            crate::audio::allocator_tuning::trim_linux_heap_default();
+        })
     }
 }
 
@@ -652,6 +670,7 @@ impl YtWebLogin {
             let r = tokio::time::timeout(timeout, self.wait_for_login(&w, true))
                 .await
                 .unwrap_or((None, YtSignInFailure::Timeout));
+            w.release_hidden().await;
             r.0
         }
         .await;
@@ -717,6 +736,7 @@ impl YtWebLogin {
 
         self.expect_visible.store(false, Ordering::Release);
         let _ = w.set_visible(false).await;
+        w.release_hidden().await;
         header
     }
 
