@@ -154,6 +154,25 @@ export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
     const rawDelta = horizontal ? e.deltaX || e.deltaY : e.deltaY;
     if (rawDelta === 0) return;
 
+    // Let nested scrollable elements (e.g. Select popovers, submenus) handle wheel events first.
+    if (typeof e.composedPath === 'function' && typeof getComputedStyle === 'function' && typeof Element !== 'undefined') {
+      for (const target of e.composedPath()) {
+        if (target === node) break;
+        if (!(target instanceof Element)) continue;
+        const style = getComputedStyle(target);
+        const overflow = horizontal ? style.overflowX : style.overflowY;
+        if (overflow !== 'auto' && overflow !== 'scroll' && overflow !== 'overlay') continue;
+        const maxScroll = horizontal
+          ? target.scrollWidth - target.clientWidth
+          : target.scrollHeight - target.clientHeight;
+        if (maxScroll <= 1) continue;
+        const overscroll = horizontal ? style.overscrollBehaviorX : style.overscrollBehaviorY;
+        if (overscroll === 'contain' || overscroll === 'none') return;
+        const pos = horizontal ? target.scrollLeft : target.scrollTop;
+        if ((rawDelta < 0 && pos > 0.5) || (rawDelta > 0 && pos < maxScroll - 0.5)) return;
+      }
+    }
+
     // Native diagonal scrolling can move both a shelf and its parent at once.
     const lockAxis = e.deltaX !== 0 && e.deltaY !== 0 && (
       axis === 'x' ||

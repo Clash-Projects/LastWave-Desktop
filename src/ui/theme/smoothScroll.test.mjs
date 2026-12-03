@@ -107,3 +107,41 @@ test('destroy cancels pending animation frames', () => {
   scroll.action.destroy();
   assert.equal(scroll.frames.size, 0);
 });
+
+test('nested scrollable element with overscroll-behavior contain prevents outer glide', () => {
+  const frames = new Map();
+  const events = new Map();
+  let frameId = 0;
+  let prevented = false;
+  const node = {
+    scrollLeft: 0, scrollHeight: 2000, clientHeight: 400, scrollWidth: 2000, clientWidth: 400,
+    scrollTop: 0,
+    classList: { contains: () => false },
+    toggleAttribute() {},
+    removeAttribute() {},
+    addEventListener(name, callback) { events.set(name, callback); },
+    removeEventListener(name) { events.delete(name); },
+    scrollBy() {},
+  };
+  const nestedMenu = {
+    scrollTop: 0, scrollHeight: 520, clientHeight: 380, scrollLeft: 0, scrollWidth: 220, clientWidth: 220,
+  };
+  const action = runInNewContext(source + '\nwaveSmoothScroll', {
+    document: { documentElement: { hasAttribute: () => false } },
+    window: { devicePixelRatio: 1, matchMedia: () => ({ matches: false }),
+      addEventListener() {}, removeEventListener() {}, clearTimeout() {} },
+    getComputedStyle: (el) => el === nestedMenu
+      ? { overflowY: 'auto', overflowX: 'visible', overscrollBehaviorY: 'contain', overscrollBehaviorX: 'auto' }
+      : { overflowY: 'visible', overflowX: 'visible', overscrollBehaviorY: 'auto', overscrollBehaviorX: 'auto' },
+    requestAnimationFrame(callback) { frames.set(++frameId, callback); return frameId; },
+    cancelAnimationFrame(id) { frames.delete(id); },
+  })(node, {});
+  events.get('wheel')({
+    cancelable: true, defaultPrevented: false, deltaX: 0, deltaY: 120, deltaMode: 0,
+    composedPath: () => [nestedMenu, node],
+    preventDefault() { prevented = true; },
+  });
+  assert.equal(prevented, false);
+  assert.equal(frames.size, 0);
+  action.destroy();
+});

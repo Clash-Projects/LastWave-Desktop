@@ -9,6 +9,7 @@
 
 <script lang="ts" generics="T extends string | number = string">
   import { tick } from 'svelte';
+  import { waveSmoothScroll } from '$src/ui/theme/smoothScroll';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
 
   interface Props {
@@ -242,6 +243,7 @@
 {#if menuMounted}
   <div
     bind:this={menuEl}
+    use:waveSmoothScroll
     popover="manual"
     role="listbox"
     aria-label={label}

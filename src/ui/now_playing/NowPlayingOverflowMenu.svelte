@@ -202,7 +202,7 @@
       id="lw-now-playing-options"
       data-open={open}
       inert={!open}
-      class="lw-popover lw-has-cascade now-playing-flyout absolute top-9 right-0 z-40 w-[300px]"
+      class="lw-popover lw-has-cascade lw-flyout-surface now-playing-flyout absolute top-9 right-0 z-40 w-[300px]"
     >
       <!-- 1. Timing Offset Row (stays open while tapping) -->
       {#if track}
@@ -274,7 +274,7 @@
             onpointerleave={scheduleCloseSubmenu}
             class="absolute top-[-4px] right-full z-50 w-[240px] pr-2.5"
           >
-            <div class="now-playing-flyout">
+            <div class="lw-flyout-surface now-playing-flyout">
               <div class="flyout-scroll max-h-[352px] overflow-y-auto">
                 {#each LYRICS_PROVIDERS as p (p.id)}
                   {@const active = effectiveProviderId === p.id}
@@ -332,7 +332,7 @@
             onpointerleave={scheduleCloseSubmenu}
             class="absolute top-[-4px] right-full z-50 w-[184px] pr-2.5"
           >
-            <div class="now-playing-flyout">
+            <div class="lw-flyout-surface now-playing-flyout">
               <button
                 type="button"
                 onclick={() => {
@@ -392,7 +392,7 @@
             onpointerleave={scheduleCloseSubmenu}
             class="absolute top-[-4px] right-full z-50 w-[208px] pr-2.5"
           >
-            <div class="now-playing-flyout">
+            <div class="lw-flyout-surface now-playing-flyout">
               <div class="flyout-scroll max-h-[332px] overflow-y-auto">
                 {#each LYRICS_TRANSLATION_OPTIONS as opt (opt.id)}
                   <button
@@ -443,7 +443,7 @@
             onpointerleave={scheduleCloseSubmenu}
             class="absolute top-[-4px] right-full z-50 w-[196px] pr-2.5"
           >
-            <div class="now-playing-flyout">
+            <div class="lw-flyout-surface now-playing-flyout">
               {#each LYRICS_TEXT_SCALES as item (item.scale)}
                 <button
                   type="button"
@@ -492,7 +492,7 @@
             onpointerleave={scheduleCloseSubmenu}
             class="absolute top-[-4px] right-full z-50 w-[216px] pr-2.5"
           >
-            <div class="now-playing-flyout max-h-[340px] overflow-y-auto">
+            <div class="lw-flyout-surface now-playing-flyout max-h-[340px] overflow-y-auto">
               {#each LYRICS_ANIMATION_OPTIONS as anim (anim.id)}
                 <button
                   type="button"
@@ -620,7 +620,7 @@
             onpointerleave={scheduleCloseSubmenu}
             class="absolute top-[-4px] right-full z-50 w-[224px] pr-2.5"
           >
-            <div class="now-playing-flyout">
+            <div class="lw-flyout-surface now-playing-flyout">
               <div class="flyout-scroll max-h-[340px] overflow-y-auto">
                 {#if musicVideoStore.hasVideo}
                   <button
@@ -795,15 +795,6 @@
     color: var(--lw-text-primary);
   }
 
-  .now-playing-flyout {
-    box-sizing: border-box;
-    border-radius: var(--lw-radius-menu, 8px);
-    padding: 4px;
-    border: 1px solid transparent;
-    color: var(--lw-text-primary);
-    scrollbar-width: none;
-  }
-
   .now-playing-flyout :global(.lw-menu-row) {
     min-height: 27px;
     padding: 4px 10px 4px 11px;
@@ -813,41 +804,11 @@
     margin: 3px 0;
   }
 
-  .now-playing-flyout:not(.lw-has-cascade) {
-    background: rgba(18, 18, 22, 0.94);
-    border-color: rgba(255, 255, 255, 0.14);
-    box-shadow: var(--lw-shadow-flyout);
-    backdrop-filter: blur(30px) saturate(1.2);
-    -webkit-backdrop-filter: blur(30px) saturate(1.2);
-  }
-
-  /* Paint the root flyout's blur on ::before so it doesn't create a backdrop root that blocks nested submenus. */
-  .now-playing-flyout.lw-has-cascade::before {
-    content: "";
-    position: absolute;
-    inset: -1px;
-    z-index: -1;
-    border-radius: inherit;
-    pointer-events: none;
-    background: rgba(18, 18, 22, 0.94);
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    box-shadow: var(--lw-shadow-flyout);
-    backdrop-filter: blur(30px) saturate(1.2);
-    -webkit-backdrop-filter: blur(30px) saturate(1.2);
-  }
-
-  .now-playing-flyout::-webkit-scrollbar,
   .flyout-scroll::-webkit-scrollbar {
     display: none;
   }
 
   .flyout-scroll {
     scrollbar-width: none;
-  }
-
-  :global(:root[data-theme="light"]) .now-playing-flyout:not(.lw-has-cascade),
-  :global(:root[data-theme="light"]) .now-playing-flyout.lw-has-cascade::before {
-    background: rgba(246, 246, 249, 0.95);
-    border-color: rgba(0, 0, 0, 0.10);
   }
 </style>
