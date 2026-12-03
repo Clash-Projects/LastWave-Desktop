@@ -184,6 +184,14 @@
     if (searchFocused && !isInsideSearch(event.target)) closeSearch();
   }
 
+  function focusSearchButton(event: MouseEvent) {
+    if (event.button !== 0) return;
+    // WebKit on macOS doesn't focus clicked buttons. Keep focus inside search so
+    // focusout doesn't make the dropdown inert before the click can select a result.
+    event.preventDefault();
+    (event.currentTarget as HTMLButtonElement).focus();
+  }
+
   function openSearchTrackMenu(event: MouseEvent, track: Track) {
     submitRevision += 1;
     contextMenu.showForTrack(event, track);
@@ -389,6 +397,7 @@
             <button
               type="button"
               data-search-result={hit.kind}
+              onmousedown={focusSearchButton}
               onclick={hit.onSelect}
               oncontextmenu={(e) => track && openSearchTrackMenu(e, track)}
               class="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-[4px] px-1.5 py-1.5 text-left"
@@ -413,6 +422,7 @@
                 aria-label={`Options for ${track.title}`}
                 aria-haspopup="menu"
                 use:waveTooltip={'Track options'}
+                onmousedown={focusSearchButton}
                 onclick={(e) => openSearchTrackMenu(e, track)}
                 oncontextmenu={(e) => openSearchTrackMenu(e, track)}
                 class="bar-btn title-search-result-options"
