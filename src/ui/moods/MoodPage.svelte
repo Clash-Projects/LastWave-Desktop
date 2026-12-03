@@ -30,7 +30,7 @@
   let allSongs = $derived((shelves ?? []).flatMap((s) => [...s.tracks, ...s.trackCards]));
 </script>
 
-<div class="mx-auto w-full max-w-[1440px] space-y-7 px-6 py-6 pb-12 md:px-8">
+<div class="w-full space-y-7 px-6 py-6 pb-12 md:px-8">
   <header class="mood-hero" style:--mood-tint={moodTint(index)}>
     <p class="text-[11px] font-bold tracking-[1px] text-white/70 uppercase">Mood</p>
     <h1 class="text-[34px] leading-tight font-bold tracking-[-0.6px] text-white">{title}</h1>

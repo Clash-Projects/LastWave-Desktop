@@ -14,7 +14,7 @@
   });
 </script>
 
-<div class="mx-auto max-w-[1280px] space-y-5 px-6 py-4 pb-10">
+<div class="w-full space-y-5 px-6 py-4 pb-10 md:px-8">
   <CommandBar title="Artists" subtitle="{libraryStore.artists.length} followed & library artists" />
   {#if libraryStore.artists.length > 0}
     <div class="flex max-w-[360px] items-center gap-3">

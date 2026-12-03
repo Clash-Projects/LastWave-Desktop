@@ -283,8 +283,6 @@
   .playlists-page {
     box-sizing: border-box;
     width: 100%;
-    max-width: 1500px;
-    margin-inline: auto;
     padding: clamp(24px, 3.5vw, 54px) clamp(20px, 3.6vw, 56px) 56px;
     container: playlists / inline-size;
   }

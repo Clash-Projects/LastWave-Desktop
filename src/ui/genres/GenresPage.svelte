@@ -4,7 +4,7 @@
   import { goGenre } from '$src/ui/navigation/waveNav';
 </script>
 
-<div class="mx-auto max-w-[1280px] space-y-5 px-6 py-4 pb-10">
+<div class="w-full space-y-5 px-6 py-4 pb-10 md:px-8">
   <CommandBar title="Moods & Genres" subtitle="Browse curated radio stations and soundscapes" />
   <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
     {#each libraryStore.genres as genre (genre.id)}

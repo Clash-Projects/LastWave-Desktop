@@ -25,7 +25,7 @@
   });
 </script>
 
-<div class="mx-auto max-w-[1280px] space-y-5 px-6 py-4 pb-10">
+<div class="w-full space-y-5 px-6 py-4 pb-10 md:px-8">
   <CommandBar title="Offline Downloads" subtitle="Lossless tracks with embedded cover art & .lrc lyrics">
     {#snippet actions()}
       {#if hasActive}

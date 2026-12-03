@@ -202,7 +202,7 @@
   </div>
 {/snippet}
 
-<div class="mx-auto w-full max-w-[1440px] space-y-6 px-6 py-6 pb-12 md:px-8">
+<div class="w-full space-y-6 px-6 py-6 pb-12 md:px-8">
   {#if !q}
     <h1 class="text-[22px] font-bold tracking-[-0.4px] leading-tight">Search</h1>
   {/if}

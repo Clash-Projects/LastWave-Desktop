@@ -342,11 +342,10 @@
 
   .home-page {
     display: grid;
-    max-width: 1440px;
+    width: 100%;
     grid-template-columns: minmax(0, 1fr);
     grid-auto-rows: max-content;
     gap: 22px;
-    margin-inline: auto;
     padding: 20px clamp(18px, 2.5vw, 32px) 44px;
     container-type: inline-size;
   }

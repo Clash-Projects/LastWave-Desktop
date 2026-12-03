@@ -5,7 +5,7 @@
   let shortcutMod = $derived(settingsStore.platform === 'macos' ? 'Cmd' : 'Ctrl');
 </script>
 
-<div class="mx-auto max-w-[820px] space-y-4 px-6 py-4">
+<div class="w-full space-y-4 px-6 py-4 md:px-8">
   <CommandBar title="Help & Support" subtitle="Keyboard shortcuts and community links" />
   <div class="rounded-[12px] border border-[var(--lw-outline)] bg-[var(--lw-surface)] p-5 text-[13px] text-[var(--lw-text-secondary)]">
     <ul class="space-y-2">
