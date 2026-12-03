@@ -176,51 +176,37 @@ function withSaturation(src: HTMLCanvasElement, saturation: number): HTMLCanvasE
   return out;
 }
 
-/** Crops `pad = 2 * blur` around `img` so blur fringes never darken canvas edges. */
-function bakeBlurredCanvas(
-  img: CanvasImageSource,
-  size: number,
-  blur: number,
-  fallbackScale: number,
-  preSaturation = 1,
-): HTMLCanvasElement {
-  const base = makeCanvas(size);
-  const baseCtx = base.getContext('2d')!;
-  const pad = blur * 2;
-
-  if (supportsCtxFilter(baseCtx)) {
-    const big = makeCanvas(size + pad * 2);
-    const bctx = big.getContext('2d')!;
-    bctx.filter = preSaturation === 1 ? `blur(${blur}px)` : `saturate(${preSaturation}) blur(${blur}px)`;
-    bctx.drawImage(img, 0, 0, big.width, big.height);
-    baseCtx.drawImage(big, pad, pad, size, size, 0, 0, size, size);
-    return base;
-  }
-
-  // WebKit (WKWebView / WebKitGTK) ignores ctx.filter; bake via downscaled ImageData blur.
-  const smallSize = Math.max(16, Math.round((size + pad * 2) / fallbackScale));
-  const smallPad = Math.round(pad / fallbackScale);
-  const smallCrop = Math.max(1, smallSize - smallPad * 2);
-  const small = makeCanvas(smallSize);
-  const sctx = small.getContext('2d')!;
-  sctx.imageSmoothingEnabled = true;
-  sctx.drawImage(img, 0, 0, smallSize, smallSize);
-  try {
-    const imgData = sctx.getImageData(0, 0, smallSize, smallSize);
-    if (preSaturation !== 1) saturatePixels(imgData.data, preSaturation);
-    gaussianBlurPixels(imgData.data, smallSize, smallSize, blur / fallbackScale);
-    sctx.putImageData(imgData, 0, 0);
-    baseCtx.imageSmoothingEnabled = true;
-    baseCtx.drawImage(small, smallPad, smallPad, smallCrop, smallCrop, 0, 0, size, size);
-  } catch {
-    drawDownscaleBlur(img, base);
-  }
-  return base;
-}
-
 /** Flutter auraTexturesProvider: saturated sigma-64 blur, plus a radially feathered sprite. */
 export function bakeAuraTextures(img: CanvasImageSource): AuraTextures {
-  const base = bakeBlurredCanvas(img, SIZE, BLUR, FALLBACK_SCALE, 1.5);
+  const base = makeCanvas(SIZE);
+  const baseCtx = base.getContext('2d')!;
+
+  if (supportsCtxFilter(baseCtx)) {
+    const big = makeCanvas(SIZE + PAD * 2);
+    const bctx = big.getContext('2d')!;
+    bctx.filter = `saturate(1.5) blur(${BLUR}px)`;
+    bctx.drawImage(img, 0, 0, big.width, big.height);
+    baseCtx.drawImage(big, PAD, PAD, SIZE, SIZE, 0, 0, SIZE, SIZE);
+  } else {
+    // WebKit (WKWebView / WebKitGTK) ignores ctx.filter; bake via 4× downscaled ImageData blur.
+    const smallSize = (SIZE + PAD * 2) / FALLBACK_SCALE;
+    const smallPad = PAD / FALLBACK_SCALE;
+    const smallCrop = SIZE / FALLBACK_SCALE;
+    const small = makeCanvas(smallSize);
+    const sctx = small.getContext('2d')!;
+    sctx.imageSmoothingEnabled = true;
+    sctx.drawImage(img, 0, 0, smallSize, smallSize);
+    try {
+      const imgData = sctx.getImageData(0, 0, smallSize, smallSize);
+      saturatePixels(imgData.data, 1.5);
+      gaussianBlurPixels(imgData.data, smallSize, smallSize, BLUR / FALLBACK_SCALE);
+      sctx.putImageData(imgData, 0, 0);
+      baseCtx.imageSmoothingEnabled = true;
+      baseCtx.drawImage(small, smallPad, smallPad, smallCrop, smallCrop, 0, 0, SIZE, SIZE);
+    } catch {
+      drawDownscaleBlur(img, base);
+    }
+  }
 
   const sprite = makeCanvas(SIZE);
   const sctx = sprite.getContext('2d')!;
@@ -398,126 +384,4 @@ export function paintAura(
   ctx.fillStyle = lin;
   ctx.fillRect(0, 0, w, h);
   vignette(ctx, w, h, 1.1, 0.62, 0.3);
-}
-
-let cachedNoiseTile: HTMLCanvasElement | null = null;
-function getNoiseTile(): HTMLCanvasElement {
-  if (cachedNoiseTile) return cachedNoiseTile;
-  const tile = makeCanvas(128);
-  const tctx = tile.getContext('2d')!;
-  const imgData = tctx.createImageData(128, 128);
-  const d = imgData.data;
-  let seed = 0x9e3779b9;
-  for (let i = 0; i < d.length; i += 4) {
-    seed ^= seed << 13;
-    seed ^= seed >>> 17;
-    seed ^= seed << 5;
-    const v = seed & 255;
-    d[i] = v;
-    d[i + 1] = v;
-    d[i + 2] = v;
-    d[i + 3] = 255;
-  }
-  tctx.putImageData(imgData, 0, 0);
-  cachedNoiseTile = tile;
-  return tile;
-}
-
-export interface GlassPaintOptions {
-  coverTex: HTMLCanvasElement | null;
-  light: boolean;
-  saturation: number;
-  dim: number;
-  tint: number;
-  sheen: number;
-  veil: string;
-  glow: string;
-}
-
-/** Bakes a padded blurred square cover texture once per track for GlassStage. */
-export function bakeGlassCover(img: CanvasImageSource): HTMLCanvasElement {
-  return bakeBlurredCanvas(img, 256, 40, 2, 1);
-}
-
-/** Paints the full GlassStage backdrop (cover wash, veil, shade, sheen, dither) into one 2D canvas. */
-export function paintGlassStage(
-  ctx: CanvasRenderingContext2D,
-  w: number,
-  h: number,
-  opts: GlassPaintOptions,
-) {
-  ctx.clearRect(0, 0, w, h);
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.fillStyle = opts.veil;
-  ctx.fillRect(0, 0, w, h);
-
-  if (opts.coverTex) {
-    const scale = Math.max(w / opts.coverTex.width, h / opts.coverTex.height) * 1.6;
-    const dw = opts.coverTex.width * scale;
-    const dh = opts.coverTex.height * scale;
-    const dx = (w - dw) / 2;
-    const dy = (h - dh) / 2;
-    ctx.save();
-    const hasFilter = supportsCtxFilter(ctx);
-    if (hasFilter) {
-      ctx.filter = `saturate(${opts.saturation}) brightness(${opts.dim})`;
-    }
-    ctx.drawImage(opts.coverTex, dx, dy, dw, dh);
-    ctx.restore();
-    if (!hasFilter && opts.dim < 1) {
-      ctx.fillStyle = `rgba(0,0,0,${Math.max(0, Math.min(1, 1 - opts.dim))})`;
-      ctx.fillRect(0, 0, w, h);
-    }
-
-    if (opts.tint > 0) {
-      ctx.save();
-      ctx.globalAlpha = opts.tint;
-      ctx.fillStyle = opts.veil;
-      ctx.fillRect(0, 0, w, h);
-      ctx.restore();
-    }
-  } else {
-    const g = ctx.createLinearGradient(0, 0, 0, h);
-    g.addColorStop(0, opts.veil.startsWith('#') && opts.glow.startsWith('#') ? mixHex(opts.veil, opts.glow, 0.78) : opts.glow);
-    g.addColorStop(1, opts.veil);
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, w, h);
-  }
-
-  if (!opts.light) {
-    const lin = ctx.createLinearGradient(0, 0, 0, h);
-    lin.addColorStop(0, 'rgba(0,0,0,0.06)');
-    lin.addColorStop(1, 'rgba(0,0,0,0.4)');
-    ctx.fillStyle = lin;
-    ctx.fillRect(0, 0, w, h);
-
-    const rad = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, Math.hypot(w / 2, h / 2) * 1.34);
-    rad.addColorStop(0, 'rgba(0,0,0,0)');
-    rad.addColorStop(0.35, 'rgba(0,0,0,0)');
-    rad.addColorStop(1, 'rgba(0,0,0,0.18)');
-    ctx.fillStyle = rad;
-    ctx.fillRect(0, 0, w, h);
-  }
-
-  if (opts.sheen > 0) {
-    const sheenG = ctx.createLinearGradient(0, 0, w, h);
-    sheenG.addColorStop(0, `rgba(255,255,255,${opts.sheen})`);
-    sheenG.addColorStop(0.15, `rgba(255,255,255,${opts.sheen * 0.5625})`);
-    sheenG.addColorStop(0.3, `rgba(255,255,255,${opts.sheen * 0.25})`);
-    sheenG.addColorStop(0.45, `rgba(255,255,255,${opts.sheen * 0.0625})`);
-    sheenG.addColorStop(0.6, 'rgba(255,255,255,0)');
-    ctx.fillStyle = sheenG;
-    ctx.fillRect(0, 0, w, h);
-  }
-
-  const pat = ctx.createPattern(getNoiseTile(), 'repeat');
-  if (pat) {
-    ctx.save();
-    ctx.globalAlpha = 0.035;
-    ctx.globalCompositeOperation = 'overlay';
-    ctx.fillStyle = pat;
-    ctx.fillRect(0, 0, w, h);
-    ctx.restore();
-  }
 }

@@ -1446,6 +1446,10 @@
               onchange={(v) => {
                 settingsStore.glassmorphism = v;
                 settingsStore.saveBoolPref('lw_glassmorphism', v);
+                if (v && settingsStore.hazeMaterial === 'solid') {
+                  settingsStore.hazeMaterial = 'automatic';
+                  settingsStore.saveStringPref('lw_haze_material', 'automatic');
+                }
                 syncThemeDocument();
               }}
             />
@@ -1673,24 +1677,28 @@
           'Haze material',
           settingsStore.performanceMode
             ? 'Solid mode active · Managed by Performance Mode'
-            : 'Automatic uses Haze L1–L3 as designed · Solid disables blur'
+            : settingsStore.glassmorphism
+              ? 'Frosted haze active · Managed by Glassmorphism'
+              : 'Automatic uses Haze L1–L3 as designed · Solid disables blur'
         )}
         <div class="lw-settings-group-body space-y-3 {settingsStore.performanceMode ? 'pointer-events-none opacity-45' : ''}">
-          <Select
-            expanded
-            label="Haze material"
-            value={settingsStore.performanceMode ? 'solid' : settingsStore.hazeMaterial}
-            options={[
-              { value: 'automatic', label: 'Automatic' },
-              { value: 'haze', label: 'Haze' },
-              { value: 'solid', label: 'Solid' },
-            ]}
-            onchange={(v) => {
-              settingsStore.hazeMaterial = v as typeof settingsStore.hazeMaterial;
-              settingsStore.saveStringPref('lw_haze_material', v);
-              syncThemeDocument();
-            }}
-          />
+          <div class={!settingsStore.performanceMode && settingsStore.glassmorphism ? 'pointer-events-none opacity-45' : ''}>
+            <Select
+              expanded
+              label="Haze material"
+              value={settingsStore.performanceMode ? 'solid' : settingsStore.glassmorphism ? 'haze' : settingsStore.hazeMaterial}
+              options={[
+                { value: 'automatic', label: 'Automatic' },
+                { value: 'haze', label: 'Haze' },
+                { value: 'solid', label: 'Solid' },
+              ]}
+              onchange={(v) => {
+                settingsStore.hazeMaterial = v as typeof settingsStore.hazeMaterial;
+                settingsStore.saveStringPref('lw_haze_material', v);
+                syncThemeDocument();
+              }}
+            />
+          </div>
           <div class="text-[13.5px] font-semibold">Haze intensity</div>
           <div class="flex gap-1.5">
             {#each ['low', 'medium', 'high'] as const as opt (opt)}

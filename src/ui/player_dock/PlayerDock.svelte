@@ -21,7 +21,7 @@
 
   let track = $derived(playerStore.currentTrack);
   let liked = $derived(track ? libraryStore.isLiked(track.id, track) : false);
-  let glass = $derived(settingsStore.glassmorphism);
+  let glass = $derived(!settingsStore.performanceMode && settingsStore.glassmorphism);
 
   let seekDragging = $state(false);
   let seekDragSec = $state<number | null>(null);

@@ -13,8 +13,10 @@ export const lwHazeSpecs: Record<LwHazeLevel, { blurSigma: number; darkAlpha: nu
 export function resolveHazeBlur(level: LwHazeLevel, enableBlur = true): number {
   if (!enableBlur || level === 'l0') return 0;
   if (!pluginManager.safeMode && !pluginManager.allDisabled && pluginManager.activeThemeId) return 0;
-  if (settingsStore.performanceMode || settingsStore.hazeMaterial === 'solid') return 0;
-  if (level === 'l1' && settingsStore.hazeIntensity === 'low') return 0;
+  if (settingsStore.performanceMode) return 0;
+  // Glassmorphism always uses frosted glass blur over the cover stage unless Performance Mode disables glass.
+  if (!settingsStore.glassmorphism && settingsStore.hazeMaterial === 'solid') return 0;
+  if (level === 'l1' && settingsStore.hazeIntensity === 'low' && !settingsStore.glassmorphism && settingsStore.hazeMaterial !== 'haze') return 0;
   const intensityScale =
     settingsStore.hazeIntensity === 'low' ? 0.6 : settingsStore.hazeIntensity === 'high' ? 1.25 : 1.0;
   return Math.round(lwHazeSpecs[level].blurSigma * intensityScale);

@@ -66,7 +66,9 @@
       Boolean(playerStore.currentTrack) &&
       ['apple', 'aurora', 'mesh'].includes(settingsStore.ambientStyle)
   );
-  let floatDock = $derived(!pluginThemeActive && settingsStore.glassmorphism && !isImmersive);
+  let floatDock = $derived(
+    !pluginThemeActive && !settingsStore.performanceMode && settingsStore.glassmorphism && !isImmersive
+  );
   let hasOpenedMiniPlayer = $state(false);
   let keepNowPlaying = $state(false);
   let lastBranchRoute = $state('/home');
