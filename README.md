@@ -4,7 +4,7 @@
 
 <h1>LastWave</h1>
 
-**Audiophile YouTube Music client built with Rust & Tauri v2 — infinite customization via community plugins.**
+**YouTube Client built with Rust & Tauri — infinite customization via community plugins.**
 
 <p align="center">
   <img src="https://img.shields.io/badge/Rust-000000?style=for-the-badge&logo=rust&logoColor=white" alt="Rust" />
@@ -28,7 +28,7 @@
 
 ## Overview
 
-LastWave Desktop is a fast, native desktop YouTube Music client built with **Rust**, **Tauri v2**, and **Svelte** for Windows, Linux, and macOS. It delivers high-fidelity audio playback and a fluid interface that adapts to your music.
+LastWave Desktop is a fast, native desktop YouTube Music client built with **Rust**, **Tauri v2**, and **Svelte** for Windows, Linux, and macOS. It delivers high-fidelity audio playback, native YouTube video playback up to **4K**, and a fluid interface that adapts to your music.
 
 For audio lovers, LastWave Desktop packs Bit-Perfect audio output, Lossless FLAC addon support, 15-band parametric equalizer, smooth Automix transitions, Spotify Canvas & integration, and real-time synchronized lyrics, all in a lightweight desktop application.
 
@@ -42,6 +42,7 @@ For audio lovers, LastWave Desktop packs Bit-Perfect audio output, Lossless FLAC
 
 #### Playback
 - Stream any track or video from YouTube Music
+- Native YouTube video playback up to 4K
 - Background audio playback & system media controls
 - High-res audio downloads with embedded metadata & `.lrc` lyrics
 - Download & cache for offline listening
