@@ -122,6 +122,14 @@ jobs:
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
 
+      - name: Download Windows ARM64 libmpv
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path src-tauri/resources/libmpv | Out-Null
+          curl.exe -sSL "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261111/mpv-dev-aarch64-20261111-git-bcde6b93cc.7z" -o mpv-dev-aarch64.7z
+          7z e mpv-dev-aarch64.7z "libmpv-2.dll" -osrc-tauri/resources/libmpv -r -y
+          Remove-Item mpv-dev-aarch64.7z
+
       - name: Build Tauri app (portable)
         if: "!startsWith(github.ref, 'refs/tags/v')"
         run: bun run tauri build --no-bundle
@@ -202,6 +210,14 @@ jobs:
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
 
+      - name: Download Windows ARM64 libmpv
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path src-tauri/resources/libmpv | Out-Null
+          curl.exe -sSL "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261111/mpv-dev-aarch64-20261111-git-bcde6b93cc.7z" -o mpv-dev-aarch64.7z
+          7z e mpv-dev-aarch64.7z "libmpv-2.dll" -osrc-tauri/resources/libmpv -r -y
+          Remove-Item mpv-dev-aarch64.7z
+
       - name: Build Tauri app (portable)
         if: "!startsWith(github.ref, 'refs/tags/v')"
         run: bun run tauri build --target aarch64-pc-windows-msvc --no-bundle
@@ -226,6 +242,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path portable/lastwave | Out-Null
           Copy-Item target/aarch64-pc-windows-msvc/release/lastwave.exe portable/lastwave/
           Copy-Item -Recurse src-tauri/assets portable/lastwave/assets
+          Copy-Item -Recurse src-tauri/resources/libmpv portable/lastwave/libmpv
 
       - name: Upload Windows ARM64 Artifact
         uses: actions/upload-artifact@v4
@@ -292,6 +309,14 @@ jobs:
 
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
+
+      - name: Download Windows ARM64 libmpv
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path src-tauri/resources/libmpv | Out-Null
+          curl.exe -sSL "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261111/mpv-dev-aarch64-20261111-git-bcde6b93cc.7z" -o mpv-dev-aarch64.7z
+          7z e mpv-dev-aarch64.7z "libmpv-2.dll" -osrc-tauri/resources/libmpv -r -y
+          Remove-Item mpv-dev-aarch64.7z
 
       - name: Build Tauri app (portable)
         if: "!startsWith(github.ref, 'refs/tags/v')"
@@ -411,6 +436,14 @@ jobs:
 
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
+
+      - name: Download Windows ARM64 libmpv
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path src-tauri/resources/libmpv | Out-Null
+          curl.exe -sSL "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261111/mpv-dev-aarch64-20261111-git-bcde6b93cc.7z" -o mpv-dev-aarch64.7z
+          7z e mpv-dev-aarch64.7z "libmpv-2.dll" -osrc-tauri/resources/libmpv -r -y
+          Remove-Item mpv-dev-aarch64.7z
 
       - name: Build Tauri app (portable)
         if: "!startsWith(github.ref, 'refs/tags/v')"
