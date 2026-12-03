@@ -4,7 +4,7 @@
 
 <h1>LastWave</h1>
 
-**Simple Desktop YouTube Music client built with Rust & Tauri v2, featuring Bit-Perfect playback, Automix, Lossless addons & advanced audiophile features.**
+**Audiophile YouTube Music client built with Rust & Tauri v2 — infinite customization via community plugins.**
 
 <p align="center">
   <img src="https://img.shields.io/badge/Rust-000000?style=for-the-badge&logo=rust&logoColor=white" alt="Rust" />
