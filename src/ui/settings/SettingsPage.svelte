@@ -62,6 +62,7 @@
   import DownloadLayoutSettings from './DownloadLayoutSettings.svelte';
   import LibrarySettings from './LibrarySettings.svelte';
   import ScrobblerSettings from './ScrobblerSettings.svelte';
+  import StatsDataSettings from './StatsDataSettings.svelte';
   import {
     searchSettings,
     sectionDisplayLabel,
@@ -78,6 +79,7 @@
 
   // Exact 12 canonical sections matching waveSettingsSections in settings_page.dart
   let perfDetailsOpen = $state(false);
+  let statsRefreshNonce = $state(0);
   const PERFORMANCE_ITEMS = [
     {
       title: 'Glass Blur & Shaders',
@@ -684,9 +686,17 @@
 
       <!-- Backup -->
       <div id="settings-group-general.backup" class="lw-settings-group" data-spotlight={highlightId === 'general.backup'}>
-        {@render groupHeader('Backup', 'Move your playlists and settings to another device')}
+        {@render groupHeader('Backup', 'Move your playlists, stats, music history and settings to another device')}
         <div class="lw-settings-group-body">
-          <BackupSettings />
+          <BackupSettings onRestored={() => (statsRefreshNonce += 1)} />
+        </div>
+      </div>
+
+      <!-- Listening stats -->
+      <div id="settings-group-general.stats" class="lw-settings-group" data-spotlight={highlightId === 'general.stats'}>
+        {@render groupHeader('Listening stats', 'On-device play log and local statistics')}
+        <div class="lw-settings-group-body">
+          <StatsDataSettings refreshKey={statsRefreshNonce} />
         </div>
       </div>
 
@@ -1884,7 +1894,7 @@
     <div class="space-y-3">
       <!-- Scrobbler rules -->
       <div id="settings-group-lastfm.scrobbling" class="lw-settings-group" data-spotlight={highlightId === 'lastfm.scrobbling'}>
-        {@render groupHeader('Scrobbler rules', 'Thresholds apply across all connected scrobblers')}
+        {@render groupHeader('Scrobbler rules', 'Thresholds apply to local history and all connected scrobblers')}
         <div class="lw-settings-group-body space-y-3">
           <div class="flex items-center justify-between gap-3 py-1">
             <div class="min-w-0 flex-1">
@@ -1918,20 +1928,40 @@
           </div>
 
           <div class="flex items-center justify-between gap-4 pt-1">
-            <span class="min-w-0 flex-1 text-[13.5px] font-semibold tabular-nums">
-              Scrobble at {settingsStore.scrobblePercent}% of track
-            </span>
-            <div class="w-[180px] shrink-0">
-              <WaveSlider
-                min={25}
-                max={90}
-                step={1}
-                label="Scrobble threshold"
-                valuetext={`${settingsStore.scrobblePercent}%`}
-                value={settingsStore.scrobblePercent}
-                oninput={(v) => (settingsStore.scrobblePercent = Math.round(v))}
-                onchange={(v) => settingsStore.saveIntPref('lw_scrobble_percent', Math.round(v))}
-              />
+            <div class="min-w-0 flex-1">
+              <span class="block text-[13.5px] font-semibold tabular-nums">
+                {settingsStore.scrobblePercent === 0
+                  ? 'Record & scrobble at 0% (instant on play)'
+                  : `Record & scrobble at ${settingsStore.scrobblePercent}% of track`}
+              </span>
+              <div class="text-[12px] text-[var(--lw-text-secondary)]">
+                0% records plays right away, even if skipped after a few seconds
+              </div>
+            </div>
+            <div class="flex shrink-0 items-center gap-2">
+              <Buttons
+                variant="toggle"
+                size="sm"
+                active={settingsStore.scrobblePercent === 0}
+                onclick={() => {
+                  settingsStore.scrobblePercent = 0;
+                  settingsStore.saveIntPref('lw_scrobble_percent', 0);
+                }}
+              >
+                0%
+              </Buttons>
+              <div class="w-[180px] shrink-0">
+                <WaveSlider
+                  min={0}
+                  max={90}
+                  step={1}
+                  label="Scrobble threshold"
+                  valuetext={`${settingsStore.scrobblePercent}%`}
+                  value={settingsStore.scrobblePercent}
+                  oninput={(v) => (settingsStore.scrobblePercent = Math.round(v))}
+                  onchange={(v) => settingsStore.saveIntPref('lw_scrobble_percent', Math.round(v))}
+                />
+              </div>
             </div>
           </div>
         </div>

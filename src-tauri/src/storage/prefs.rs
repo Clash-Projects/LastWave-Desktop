@@ -1096,8 +1096,8 @@ impl Prefs {
 
     pub fn scrobble_percent(&self) -> i64 {
         self.get_int("lw_scrobble_percent")
-            .unwrap_or(50)
-            .clamp(25, 90)
+            .unwrap_or(0)
+            .clamp(0, 90)
     }
 
     pub fn set_scrobbler(
@@ -1123,7 +1123,7 @@ impl Prefs {
             if let Some(p) = percent {
                 guard.data.insert(
                     "lw_scrobble_percent".to_string(),
-                    Value::Number(p.clamp(25, 90).into()),
+                    Value::Number(p.clamp(0, 90).into()),
                 );
                 changed = true;
             }

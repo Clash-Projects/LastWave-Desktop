@@ -1033,7 +1033,9 @@ struct PlaybackData {
     now_playing_sent: bool,
     scrobble_track: Option<PlayableTrack>,
     scrobble_duration_sec: i64,
+    local_history_dur_ms: i64,
     scrobbled_this_window: bool,
+    local_recorded_this_window: bool,
     yt_history_pushed: bool,
 
     endless_radio: bool,
@@ -1145,7 +1147,9 @@ impl Default for PlaybackData {
             now_playing_sent: false,
             scrobble_track: None,
             scrobble_duration_sec: 0,
+            local_history_dur_ms: 0,
             scrobbled_this_window: false,
+            local_recorded_this_window: false,
             yt_history_pushed: false,
             endless_radio: false,
             spotify_radio: None,
@@ -6552,6 +6556,21 @@ impl PlaybackService {
         }
     }
 
+    fn scrobble_threshold_secs(duration_sec: i64, percent: i64) -> f64 {
+        let p = percent.clamp(0, 90);
+        if p == 0 {
+            return 0.0;
+        }
+        if duration_sec > 0 {
+            let min_floor = if p < 25 { 1 } else { 30 };
+            ((duration_sec as f64 * p as f64 / 100.0).round() as i64).clamp(min_floor, 240) as f64
+        } else if p < 25 {
+            ((30.0 * p as f64 / 25.0).round() as i64).clamp(1, 29) as f64
+        } else {
+            30.0
+        }
+    }
+
     fn begin_scrobble_window(self: &Arc<Self>, track: &PlayableTrack) {
         let known_dur_ms = {
             let d = self.data.lock().expect("playback lock poisoned");
@@ -6568,21 +6587,26 @@ impl PlaybackService {
                 0
             }
         };
-        self.sessions.record_local_play(
-            &track.title,
-            &track.artist,
-            &track.album,
-            known_dur_ms,
-            &track.artwork_url,
-        );
+        let instant = self.prefs.scrobble_percent().clamp(0, 90) == 0;
+        if instant {
+            self.sessions.record_local_play(
+                &track.title,
+                &track.artist,
+                &track.album,
+                known_dur_ms,
+                &track.artwork_url,
+            );
+        }
         self.flush_scrobble(false);
         {
             let mut d = self.data.lock().expect("playback lock poisoned");
             d.scrobble_track = Some(track.clone());
             d.scrobble_duration_sec = d.snapshot.duration().as_secs() as i64;
+            d.local_history_dur_ms = known_dur_ms;
             d.scrobble_start_epoch = ms_epoch_now();
             d.accumulated_seconds = 0.0;
             d.scrobbled_this_window = false;
+            d.local_recorded_this_window = instant;
             d.yt_history_pushed = false;
             d.now_playing_sent = false;
             d.last_tick = Some(Instant::now());
@@ -6604,8 +6628,8 @@ impl PlaybackService {
     }
 
     pub fn tick_scrobble(self: &Arc<Self>, _position: Duration) {
-        let mut history_ping = None;
-        let scrobble_ping = {
+        let percent = self.prefs.scrobble_percent().clamp(0, 90);
+        let (history_ping, local_ping, scrobble_ping) = {
             let mut d = self.data.lock().expect("playback lock poisoned");
             let now = Instant::now();
             if let Some(last) = d.last_tick {
@@ -6615,12 +6639,21 @@ impl PlaybackService {
             }
             d.last_tick = Some(now);
 
-            // YouTube Music history is filed once per play after 20s of real listening
-            // (Desktop parity), not at the Last.fm threshold, so short listens still sync.
+            let duration_sec = if d.scrobble_duration_sec > 0 {
+                d.scrobble_duration_sec
+            } else {
+                d.snapshot.duration().as_secs() as i64
+            };
+            let threshold = Self::scrobble_threshold_secs(duration_sec, percent);
+
+            // YouTube Music watch history uses `0s` when threshold is `0%`, else caps at 20s so
+            // short listens still sync when threshold is higher.
+            let mut history_ping = None;
+            let yt_threshold = if percent == 0 { 0.0 } else { threshold.min(20.0) };
             if d.scrobble_start_epoch != 0
                 && !d.yt_history_pushed
                 && d.snapshot.is_playing
-                && d.accumulated_seconds >= 20.0
+                && d.accumulated_seconds >= yt_threshold
             {
                 let vid = d.scrobble_track.as_ref().map(|t| t.video_id.clone()).unwrap_or_default();
                 if !vid.is_empty() {
@@ -6634,31 +6667,39 @@ impl PlaybackService {
                 }
             }
 
+            let mut local_ping = None;
             let mut scrobble_ping = None;
-            if d.scrobble_start_epoch != 0 && !d.scrobbled_this_window && d.snapshot.is_playing {
+            if d.scrobble_start_epoch != 0 && d.snapshot.is_playing && d.accumulated_seconds >= threshold {
                 if let Some(t) = d.scrobble_track.clone() {
-                    let duration_sec = if d.scrobble_duration_sec > 0 {
-                        d.scrobble_duration_sec
-                    } else {
-                        d.snapshot.duration().as_secs() as i64
-                    };
-                    if duration_sec > 0 {
-                        let percent = self.prefs.scrobble_percent().clamp(25, 90);
-                        let threshold = ((duration_sec as f64 * percent as f64 / 100.0).round()
-                            as i64)
-                            .clamp(30, 240);
-                        if d.accumulated_seconds >= threshold as f64 {
-                            d.scrobbled_this_window = true;
-                            scrobble_ping = Some((t, d.scrobble_start_epoch));
-                        }
-                    } else if d.accumulated_seconds >= 30.0 {
+                    if !d.local_recorded_this_window {
+                        d.local_recorded_this_window = true;
+                        let dur_ms = if d.local_history_dur_ms > 0 {
+                            d.local_history_dur_ms
+                        } else if !t.duration().is_zero() {
+                            t.duration().as_millis() as i64
+                        } else {
+                            d.snapshot.duration_ms as i64
+                        };
+                        local_ping = Some((t.clone(), dur_ms));
+                    }
+                    if !d.scrobbled_this_window {
                         d.scrobbled_this_window = true;
                         scrobble_ping = Some((t, d.scrobble_start_epoch));
                     }
                 }
             }
-            scrobble_ping
+            (history_ping, local_ping, scrobble_ping)
         };
+
+        if let Some((t, dur_ms)) = local_ping {
+            self.sessions.record_local_play(
+                &t.title,
+                &t.artist,
+                &t.album,
+                dur_ms,
+                &t.artwork_url,
+            );
+        }
 
         // shortcut: one attempt per play, no retry (Desktop retried once at flush); tracks without a YouTube id are skipped.
         if let Some((vid, watched, dur)) = history_ping {
@@ -6683,7 +6724,8 @@ impl PlaybackService {
     }
 
     pub fn flush_scrobble(self: &Arc<Self>, completed: bool) {
-        let scrobble_ping = {
+        let percent = self.prefs.scrobble_percent().clamp(0, 90);
+        let (local_ping, scrobble_ping) = {
             let mut d = self.data.lock().expect("playback lock poisoned");
             let Some(track) = d.scrobble_track.clone().or_else(|| d.snapshot.current.clone())
             else {
@@ -6692,35 +6734,57 @@ impl PlaybackService {
             if d.scrobble_start_epoch == 0 {
                 return;
             }
-            let res = if !d.scrobbled_this_window {
-                let duration_sec = if d.scrobble_duration_sec > 0 {
-                    d.scrobble_duration_sec
+            let duration_sec = if d.scrobble_duration_sec > 0 {
+                d.scrobble_duration_sec
+            } else {
+                d.snapshot.duration().as_secs() as i64
+            };
+            let threshold = Self::scrobble_threshold_secs(duration_sec, percent);
+            let has_started_playback =
+                d.accumulated_seconds > 0.0 || d.snapshot.position_ms > 0 || completed;
+            let played_enough = if threshold == 0.0 {
+                has_started_playback
+            } else {
+                d.accumulated_seconds >= threshold || (completed && d.accumulated_seconds >= 30.0)
+            };
+
+            let local_ping = if played_enough && !d.local_recorded_this_window {
+                let dur_ms = if d.local_history_dur_ms > 0 {
+                    d.local_history_dur_ms
+                } else if !track.duration().is_zero() {
+                    track.duration().as_millis() as i64
                 } else {
-                    d.snapshot.duration().as_secs() as i64
+                    d.snapshot.duration_ms as i64
                 };
-                let percent = self.prefs.scrobble_percent().clamp(25, 90);
-                let threshold = if duration_sec > 0 {
-                    ((duration_sec as f64 * percent as f64 / 100.0).round() as i64).clamp(30, 240)
-                } else {
-                    30
-                };
-                let played_enough = d.accumulated_seconds >= threshold as f64
-                    || (completed && d.accumulated_seconds >= 30.0);
-                if played_enough {
-                    Some((track, d.scrobble_start_epoch))
-                } else {
-                    None
-                }
+                Some((track.clone(), dur_ms))
             } else {
                 None
             };
+            let scrobble_ping = if played_enough && !d.scrobbled_this_window {
+                Some((track, d.scrobble_start_epoch))
+            } else {
+                None
+            };
+
             d.scrobble_start_epoch = 0;
             d.accumulated_seconds = 0.0;
             d.scrobble_track = None;
             d.scrobble_duration_sec = 0;
+            d.local_history_dur_ms = 0;
             d.scrobbled_this_window = false;
-            res
+            d.local_recorded_this_window = false;
+            (local_ping, scrobble_ping)
         };
+
+        if let Some((track, dur_ms)) = local_ping {
+            self.sessions.record_local_play(
+                &track.title,
+                &track.artist,
+                &track.album,
+                dur_ms,
+                &track.artwork_url,
+            );
+        }
 
         if let Some((track, epoch)) = scrobble_ping {
             let scrobbler = Arc::clone(&self.scrobbler);
@@ -7534,6 +7598,37 @@ mod tests {
             ..Default::default()
         };
         assert!(PlaybackService::is_radio_duplicate(&candidate, &q));
+
+        svc.dispose_player().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn zero_scrobble_threshold_records_local_and_fires_immediately_even_on_quick_skip() {
+        assert_eq!(PlaybackService::scrobble_threshold_secs(200, 0), 0.0);
+        assert_eq!(PlaybackService::scrobble_threshold_secs(0, 0), 0.0);
+        assert_eq!(PlaybackService::scrobble_threshold_secs(200, 10), 20.0);
+        assert_eq!(PlaybackService::scrobble_threshold_secs(200, 50), 100.0);
+
+        let (svc, _, dir) = test_service();
+        // Default scrobble_percent is now 0 (instant).
+        assert_eq!(svc.scrobble_percent(), 0);
+        let t1 = PlayableTrack::new("Instant Track", "Artist X");
+        svc.begin_scrobble_window(&t1);
+        assert_eq!(svc.sessions.load_play_log().tracks.len(), 1);
+
+        // Simulate switching to a non-zero threshold (50%): local history waits just like scrobbler.
+        svc.prefs.set_scrobbler(None, None, Some(50));
+        let t2 = PlayableTrack::new("Gated Track", "Artist Y");
+        svc.begin_scrobble_window(&t2);
+        assert_eq!(svc.sessions.load_play_log().tracks.len(), 1);
+        // Quick skip at 2s should NOT record t2 at 50%.
+        {
+            let mut d = svc.data.lock().unwrap();
+            d.accumulated_seconds = 2.0;
+        }
+        svc.flush_scrobble(false);
+        assert_eq!(svc.sessions.load_play_log().tracks.len(), 1);
 
         svc.dispose_player().await;
         let _ = std::fs::remove_dir_all(&dir);

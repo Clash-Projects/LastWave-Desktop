@@ -97,7 +97,7 @@ class SettingsStore {
   smtcEnabled = $state(true);
   scrobbleEnabled = $state(true);
   scrobbleNowPlaying = $state(true);
-  scrobblePercent = $state(50);
+  scrobblePercent = $state(0);
   primaryScrobbler = $state('');
   lastfmConfigured = $state(false);
   listenBrainzConnected = $state(false);

@@ -145,6 +145,34 @@ pub struct RecentPlayEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupPlayEntry {
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub artist: String,
+    #[serde(default)]
+    pub album: String,
+    #[serde(default)]
+    pub duration_ms: i64,
+    #[serde(default)]
+    pub artwork_url: String,
+    #[serde(default)]
+    pub played_at_millis: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupStatGenreEntry {
+    #[serde(default)]
+    pub cache_key: String,
+    #[serde(default)]
+    pub genre: String,
+    #[serde(default)]
+    pub timestamp_millis: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StreamCacheRow {
     pub video_id: String,
     pub client_profile: String,
@@ -1425,6 +1453,193 @@ impl AppDatabase {
             rows.filter_map(Result::ok)
                 .filter(|p| !p.title.is_empty())
                 .collect()
+        })
+    }
+
+    pub fn export_local_plays(&self) -> Vec<BackupPlayEntry> {
+        self.with_conn(|conn| {
+            let Ok(mut stmt) = conn.prepare(
+                "SELECT title, artist, album, duration_ms, artwork_url, played_at_millis \
+                 FROM local_plays WHERE title != '' ORDER BY played_at_millis ASC, id ASC;",
+            ) else {
+                return Vec::new();
+            };
+            let Ok(rows) = stmt.query_map([], |r| {
+                Ok(BackupPlayEntry {
+                    title: r.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                    artist: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    album: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                    duration_ms: r.get::<_, Option<i64>>(3)?.unwrap_or(0).max(0),
+                    artwork_url: r.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                    played_at_millis: r.get::<_, Option<i64>>(5)?.unwrap_or(0),
+                })
+            }) else {
+                return Vec::new();
+            };
+            rows.filter_map(Result::ok)
+                .filter(|p| !p.title.trim().is_empty() && !p.artist.trim().is_empty())
+                .collect()
+        })
+    }
+
+    pub fn restore_local_plays(&self, entries: &[BackupPlayEntry]) -> usize {
+        if entries.is_empty() {
+            return 0;
+        }
+        self.with_conn(|conn| {
+            let mut seen: HashSet<(String, String, i64)> = HashSet::new();
+            if let Ok(mut stmt) =
+                conn.prepare("SELECT title, artist, played_at_millis FROM local_plays;")
+            {
+                if let Ok(rows) = stmt.query_map([], |r| {
+                    Ok((
+                        r.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                        r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                        r.get::<_, Option<i64>>(2)?.unwrap_or(0),
+                    ))
+                }) {
+                    for (t, a, ts) in rows.flatten() {
+                        seen.insert((t.trim().to_lowercase(), a.trim().to_lowercase(), ts));
+                    }
+                }
+            }
+
+            let Ok(tx) = conn.unchecked_transaction() else {
+                return 0;
+            };
+            let mut inserted = 0usize;
+            {
+                let Ok(mut insert_stmt) = tx.prepare_cached(
+                    "INSERT INTO local_plays \
+                     (title, artist, album, duration_ms, artwork_url, played_at_millis) \
+                     VALUES (?, ?, ?, ?, ?, ?);",
+                ) else {
+                    return 0;
+                };
+                for e in entries {
+                    let t = e.title.trim();
+                    let a = e.artist.trim();
+                    if t.is_empty() || a.is_empty() {
+                        continue;
+                    }
+                    let key = (t.to_lowercase(), a.to_lowercase(), e.played_at_millis);
+                    if !seen.insert(key) {
+                        continue;
+                    }
+                    if insert_stmt
+                        .execute(params![
+                            t,
+                            a,
+                            e.album.trim(),
+                            e.duration_ms.max(0),
+                            e.artwork_url.trim(),
+                            e.played_at_millis,
+                        ])
+                        .is_ok()
+                    {
+                        inserted += 1;
+                    }
+                }
+            }
+            if inserted > 0 {
+                let _ = tx.execute(
+                    "DELETE FROM local_plays WHERE id <= (\
+                     SELECT id FROM local_plays ORDER BY id DESC LIMIT 1 OFFSET ?);",
+                    [LOCAL_PLAYS_CAP],
+                );
+            }
+            if tx.commit().is_ok() {
+                inserted
+            } else {
+                0
+            }
+        })
+    }
+
+    pub fn local_plays_count(&self) -> i64 {
+        self.with_conn(|conn| {
+            conn.query_row("SELECT COUNT(*) FROM local_plays;", [], |r| r.get(0))
+                .unwrap_or(0)
+        })
+    }
+
+    pub fn clear_local_stats(&self) -> usize {
+        self.with_conn(|conn| {
+            let Ok(tx) = conn.unchecked_transaction() else {
+                return 0;
+            };
+            let deleted = tx.execute("DELETE FROM local_plays;", []).unwrap_or(0);
+            let _ = tx.execute(
+                "DELETE FROM artwork_cache WHERE provider = 'apple-genre';",
+                [],
+            );
+            if tx.commit().is_ok() {
+                deleted
+            } else {
+                0
+            }
+        })
+    }
+
+    pub fn export_stats_genres(&self) -> Vec<BackupStatGenreEntry> {
+        self.with_conn(|conn| {
+            let Ok(mut stmt) = conn.prepare(
+                "SELECT cache_key, url, timestamp_millis FROM artwork_cache \
+                 WHERE provider = 'apple-genre';",
+            ) else {
+                return Vec::new();
+            };
+            let Ok(rows) = stmt.query_map([], |r| {
+                Ok(BackupStatGenreEntry {
+                    cache_key: r.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                    genre: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    timestamp_millis: r.get::<_, Option<i64>>(2)?.unwrap_or(0),
+                })
+            }) else {
+                return Vec::new();
+            };
+            rows.filter_map(Result::ok)
+                .filter(|g| !g.cache_key.trim().is_empty())
+                .collect()
+        })
+    }
+
+    pub fn restore_stats_genres(&self, entries: &[BackupStatGenreEntry]) -> usize {
+        if entries.is_empty() {
+            return 0;
+        }
+        self.with_conn(|conn| {
+            let Ok(tx) = conn.unchecked_transaction() else {
+                return 0;
+            };
+            let mut inserted = 0usize;
+            {
+                let Ok(mut stmt) = tx.prepare_cached(
+                    "INSERT INTO artwork_cache(cache_key, url, provider, timestamp_millis) \
+                     VALUES(?, ?, 'apple-genre', ?) \
+                     ON CONFLICT(cache_key) DO NOTHING;",
+                ) else {
+                    return 0;
+                };
+                for e in entries {
+                    let key = e.cache_key.trim();
+                    if key.is_empty() {
+                        continue;
+                    }
+                    if stmt
+                        .execute(params![key, e.genre.trim(), e.timestamp_millis])
+                        .unwrap_or(0)
+                        > 0
+                    {
+                        inserted += 1;
+                    }
+                }
+            }
+            if tx.commit().is_ok() {
+                inserted
+            } else {
+                0
+            }
         })
     }
 

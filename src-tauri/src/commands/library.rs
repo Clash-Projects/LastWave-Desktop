@@ -56,6 +56,7 @@ pub struct BackupPreviewResponse {
     pub invalid_reason: Option<String>,
     pub playlist_count: usize,
     pub exclusion_count: usize,
+    pub history_count: usize,
     pub newer_local_titles: Vec<String>,
 }
 
@@ -555,6 +556,7 @@ pub fn library_backup_preview(
             invalid_reason: None,
             playlist_count: p.playlists.len(),
             exclusion_count: p.exclusion_count,
+            history_count: p.history_count,
             newer_local_titles: p.newer_local.into_iter().map(|pl| pl.title).collect(),
         },
         BackupRead::Invalid => BackupPreviewResponse {
@@ -562,6 +564,7 @@ pub fn library_backup_preview(
             invalid_reason: Some("That file is not a LastWave backup.".to_string()),
             playlist_count: 0,
             exclusion_count: 0,
+            history_count: 0,
             newer_local_titles: Vec::new(),
         },
         BackupRead::Unsupported => BackupPreviewResponse {
@@ -569,6 +572,7 @@ pub fn library_backup_preview(
             invalid_reason: Some("That backup was created by a newer version of LastWave.".to_string()),
             playlist_count: 0,
             exclusion_count: 0,
+            history_count: 0,
             newer_local_titles: Vec::new(),
         },
     }
@@ -582,4 +586,14 @@ pub fn library_backup_restore_file(
 ) -> Result<usize, String> {
     let repo = BackupRepository::new();
     repo.restore_file(&content, &state.prefs, &state.db, &state.playlists, overwrite_newer)
+}
+
+#[tauri::command]
+pub fn library_stats_count(state: State<'_, AppState>) -> i64 {
+    state.db.local_plays_count()
+}
+
+#[tauri::command]
+pub fn library_stats_clear(state: State<'_, AppState>) -> usize {
+    state.db.clear_local_stats()
 }

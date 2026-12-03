@@ -979,6 +979,8 @@ pub fn run() {
             commands::library::library_backup_export_file,
             commands::library::library_backup_preview,
             commands::library::library_backup_restore_file,
+            commands::library::library_stats_count,
+            commands::library::library_stats_clear,
             // commands::integrations
             commands::integrations::lyrics_fetch,
             commands::integrations::lyrics_fetch_provider,

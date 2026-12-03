@@ -32,8 +32,15 @@ export function getSettingsSearchIndex(platform: HostPlatform = 'windows'): Sett
       id: 'general.backup',
       section: 'general',
       title: 'Backup',
-      subtitle: 'Move your playlists and settings to another device',
-      keywords: 'export import json restore backup playlists migrate',
+      subtitle: 'Move your playlists, stats, music history and settings to another device',
+      keywords: 'export import json restore backup playlists stats history migrate',
+    },
+    {
+      id: 'general.stats',
+      section: 'general',
+      title: 'Listening stats',
+      subtitle: 'Manage and delete locally recorded plays and statistics',
+      keywords: 'delete clear reset stats statistics play log listening history',
     },
     {
       id: 'general.cache',

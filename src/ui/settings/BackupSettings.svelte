@@ -7,6 +7,12 @@
   import { settingsStore } from '$src/state/settings.svelte';
   import Buttons from '$src/ui/components/Buttons.svelte';
 
+  interface Props {
+    onRestored?: () => void;
+  }
+
+  let { onRestored }: Props = $props();
+
   let fileInput: HTMLInputElement | undefined = $state();
   let busy = $state(false);
   let status = $state('');
@@ -21,7 +27,15 @@
     try {
       const payload = isTauriRuntime()
         ? (await ipcInvoke<string>('library_backup_export')) ?? ''
-        : JSON.stringify({ playlists: libraryStore.playlists, likedIds: libraryStore.likedIds }, null, 2);
+        : JSON.stringify(
+            {
+              playlists: libraryStore.playlists,
+              likedIds: libraryStore.likedIds,
+              historyIds: libraryStore.historyIds,
+            },
+            null,
+            2
+          );
       if (!payload) {
         status = 'Backup export failed.';
         return;
@@ -54,6 +68,7 @@
         settingsStore.loadFromBackend(),
       ]);
       syncThemeDocument();
+      onRestored?.();
       status = overwriteNewer
         ? 'Backup restored, including newer local playlists.'
         : 'Backup merged. Newer local playlists were kept.';
@@ -79,6 +94,7 @@
         invalidReason?: string | null;
         playlistCount: number;
         exclusionCount: number;
+        historyCount?: number;
         newerLocalTitles?: string[];
       }>('library_backup_preview', { content });
       if (!preview?.valid) {
@@ -102,7 +118,7 @@
 <div>
   <div class="text-[13.5px] font-semibold text-[var(--lw-text-primary)]">Backup</div>
   <p class="mt-1 text-[12px] leading-relaxed text-[var(--lw-text-secondary)]">
-    Playlists, hidden recommendations, home layout and settings. Accounts, cookies and keys are never included.
+    Playlists, listening stats, music history, hidden recommendations, home layout and settings. Accounts, cookies and keys are never included.
   </p>
 
   <input

@@ -9,12 +9,12 @@ use serde_json::{json, Map, Value};
 
 use crate::models::app_info::APP_VERSION;
 
-use super::app_database::AppDatabase;
+use super::app_database::{AppDatabase, BackupPlayEntry, BackupStatGenreEntry};
 use super::playlists::{PlaylistRepository, SavedPlaylist};
 use super::prefs::Prefs;
 
 pub const BACKUP_TYPE: &str = "lastwave-backup";
-pub const BACKUP_SCHEMA: i64 = 8;
+pub const BACKUP_SCHEMA: i64 = 9;
 pub const HOME_SHELF_LAYOUT_KEY: &str = "home_shelf_layout";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,6 +82,7 @@ pub struct BackupPreview {
     pub playlists: Vec<BackupPlaylist>,
     pub newer_local: Vec<BackupPlaylist>,
     pub exclusion_count: usize,
+    pub history_count: usize,
     pub home_shelf_layout: Option<String>,
     pub prefs: Map<String, Value>,
 }
@@ -186,6 +187,9 @@ impl BackupRepository {
             })
             .collect();
 
+        let play_history = db.export_local_plays();
+        let stats_genres = db.export_stats_genres();
+
         let file = json!({
             "type": BACKUP_TYPE,
             "schemaVersion": BACKUP_SCHEMA,
@@ -200,6 +204,8 @@ impl BackupRepository {
             },
             "playlists": playlist_entries,
             "recommendationExclusions": exclusions,
+            "playHistory": play_history,
+            "statsGenres": stats_genres,
             "homeShelfLayout": db.kv_get(HOME_SHELF_LAYOUT_KEY).unwrap_or_default(),
         });
 
@@ -246,6 +252,12 @@ impl BackupRepository {
             .map(Vec::len)
             .unwrap_or(0);
 
+        let history_count = decoded
+            .get("playHistory")
+            .and_then(Value::as_array)
+            .map(Vec::len)
+            .unwrap_or(0);
+
         let home_shelf_layout = decoded
             .get("homeShelfLayout")
             .and_then(|v| (!v.is_null()).then(|| val_to_string(Some(v))));
@@ -260,6 +272,7 @@ impl BackupRepository {
             playlists,
             newer_local,
             exclusion_count,
+            history_count,
             home_shelf_layout,
             prefs,
         })
@@ -352,6 +365,20 @@ impl BackupRepository {
                 }
             });
         }
+        if let Some(Value::Array(raw_history)) = decoded.get("playHistory") {
+            let entries: Vec<BackupPlayEntry> = raw_history
+                .iter()
+                .filter_map(|v| serde_json::from_value::<BackupPlayEntry>(v.clone()).ok())
+                .collect();
+            db.restore_local_plays(&entries);
+        }
+        if let Some(Value::Array(raw_genres)) = decoded.get("statsGenres") {
+            let genres: Vec<BackupStatGenreEntry> = raw_genres
+                .iter()
+                .filter_map(|v| serde_json::from_value::<BackupStatGenreEntry>(v.clone()).ok())
+                .collect();
+            db.restore_stats_genres(&genres);
+        }
         Ok(applied)
     }
 
@@ -414,6 +441,8 @@ mod tests {
         prefs.set_amoled(true);
         prefs.save_session("secret-token", "alice");
         db.add_exclusion("Track X", "Artist Y");
+        db.record_local_play("Played Song", "Played Artist", "Album P", 215_000, "https://img/p.jpg");
+        db.save_artwork_entry("genre1|played artist|played song", "Pop", "apple-genre");
         db.kv_set(HOME_SHELF_LAYOUT_KEY, "{\"order\":[\"mixes\"]}");
 
         let playlists = PlaylistRepository::new(Arc::clone(&db));
@@ -430,10 +459,17 @@ mod tests {
         let repo = BackupRepository::new();
         let json_str = repo.build(&prefs, &db, &playlists.all());
         assert!(!json_str.contains("secret-token"));
+        assert!(json_str.contains("Played Song"));
+        assert!(json_str.contains("statsGenres"));
 
         let db2 = Arc::new(AppDatabase::in_memory());
         let prefs2 = Prefs::in_memory();
         let playlists2 = PlaylistRepository::new(Arc::clone(&db2));
+        let BackupRead::Ok(preview) = repo.read(&json_str, &playlists2.all()) else {
+            panic!("expected valid backup");
+        };
+        assert_eq!(preview.history_count, 1);
+
         let applied = repo
             .restore_file(&json_str, &prefs2, &db2, &playlists2, true)
             .unwrap();
@@ -442,6 +478,20 @@ mod tests {
         assert_eq!(playlists2.all().len(), 1);
         assert_eq!(playlists2.all()[0].title, "My Mix");
         assert!(db2.load_exclusion_keys().contains("track x|artist y"));
+        let log2 = db2.load_play_log();
+        assert_eq!(log2.tracks.len(), 1);
+        assert_eq!(log2.tracks[0], ["Played Song", "Played Artist", "Album P"]);
+        assert_eq!(log2.dur, vec![215]);
+        assert_eq!(
+            db2.load_artwork_entry("genre1|played artist|played song")
+                .map(|e| e.url),
+            Some("Pop".to_string())
+        );
+        // Re-importing the same backup must not duplicate history rows.
+        repo.restore_file(&json_str, &prefs2, &db2, &playlists2, true).unwrap();
+        assert_eq!(db2.load_play_log().track.len(), 1);
+        assert_eq!(db2.clear_local_stats(), 1);
+        assert_eq!(db2.local_plays_count(), 0);
         assert_eq!(
             db2.kv_get(HOME_SHELF_LAYOUT_KEY).as_deref(),
             Some("{\"order\":[\"mixes\"]}")
