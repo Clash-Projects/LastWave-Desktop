@@ -169,7 +169,10 @@ mod tests {
 
         let empty_json = encode_lyrics(&LyricsResult::empty());
         assert_eq!(decode_lyrics(&empty_json), None);
-        assert_eq!(decode_lyrics(&encoded.replacen("\"v\":3", "\"v\":2", 1)), None);
+        assert_eq!(
+            decode_lyrics(&encoded.replacen(&format!("\"v\":{VERSION}"), "\"v\":2", 1)),
+            None
+        );
         assert_eq!(decode_lyrics("not json"), None);
     }
 }
