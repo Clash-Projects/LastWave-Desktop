@@ -374,6 +374,13 @@ fn quit_application(app: &tauri::AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    {
+        gtk::init().expect("failed to initialize GTK");
+        unsafe {
+            libc::setlocale(libc::LC_NUMERIC, b"C\0".as_ptr().cast());
+        }
+    }
     crate::audio::allocator_tuning::apply_allocator_tuning();
     let support_dir = AppState::default_app_support_dir();
     crate::audio::app_identity::install(&support_dir);
