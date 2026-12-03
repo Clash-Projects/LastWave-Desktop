@@ -156,6 +156,86 @@ jobs:
             target/**/release/bundle/msi/*.msi
             target/**/release/bundle/nsis/*.exe
 
+  build-windows-arm64:
+    name: Build Windows (ARM64)
+    runs-on: windows-latest
+    env:
+      ADDON_CLIENT_SECRET: ${{ secrets.ADDON_CLIENT_SECRET }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: Windows-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            Windows-bun-
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-pc-windows-msvc
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: tauri-build-windows-arm64
+          cache-on-failure: true
+
+      - name: Install frontend dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build Tauri app (portable)
+        if: "!startsWith(github.ref, 'refs/tags/v')"
+        run: bun run tauri build --target aarch64-pc-windows-msvc --no-bundle
+
+      - name: Build Tauri app (release installers)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tauriScript: bun run tauri
+          args: --target aarch64-pc-windows-msvc
+          tagName: ${{ github.ref_name }}
+          releaseName: LastWave ${{ github.ref_name }}
+          releaseBody: 'See the assets to download and install this version.'
+          releaseDraft: true
+          prerelease: false
+
+      - name: Prepare Windows ARM64 portable bundle
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path portable/lastwave | Out-Null
+          Copy-Item target/aarch64-pc-windows-msvc/release/lastwave.exe portable/lastwave/
+          Copy-Item -Recurse src-tauri/assets portable/lastwave/assets
+
+      - name: Upload Windows ARM64 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LastWave-Desktop-Windows-ARM64
+          if-no-files-found: error
+          retention-days: 14
+          path: portable/lastwave/
+
+      - name: Upload Windows ARM64 Installers (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: LastWave-Windows-ARM64-Installer
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            target/aarch64-pc-windows-msvc/release/bundle/msi/*.msi
+            target/aarch64-pc-windows-msvc/release/bundle/nsis/*.exe
+
   build-linux:
     name: Build Linux (x64)
     runs-on: ubuntu-22.04
@@ -275,6 +355,122 @@ jobs:
           retention-days: 14
           path: target/**/release/bundle/appimage/*.AppImage
 
+  build-linux-arm64:
+    name: Build Linux (ARM64)
+    runs-on: ubuntu-24.04-arm
+    env:
+      ADDON_CLIENT_SECRET: ${{ secrets.ADDON_CLIENT_SECRET }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: Linux-arm64-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            Linux-arm64-bun-
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: tauri-build-linux-arm64
+          cache-on-failure: true
+
+      - name: Install Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libmpv-dev \
+            libxdo-dev \
+            libssl-dev \
+            libdbus-1-dev
+
+      - name: Install frontend dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build Tauri app (portable)
+        if: "!startsWith(github.ref, 'refs/tags/v')"
+        run: bun run tauri build --no-bundle
+
+      - name: Build Tauri app (release installers)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tauriScript: bun run tauri
+          tagName: ${{ github.ref_name }}
+          releaseName: LastWave ${{ github.ref_name }}
+          releaseBody: 'See the assets to download and install this version.'
+          releaseDraft: true
+          prerelease: false
+
+      - name: Stage libmpv for Linux portable and AppImage builds
+        run: bash scripts/prepare-libmpv-linux.sh
+
+      - name: Build Tauri AppImage (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tauriScript: bun run tauri
+          args: --bundles appimage --config src-tauri/tauri.appimage.conf.json
+          tagName: ${{ github.ref_name }}
+          releaseName: LastWave ${{ github.ref_name }}
+          releaseBody: 'See the assets to download and install this version.'
+          releaseDraft: true
+          prerelease: false
+
+      - name: Prepare Linux ARM64 portable bundle
+        run: |
+          mkdir -p portable/lastwave
+          cp target/release/lastwave portable/lastwave/
+          cp -r src-tauri/assets portable/lastwave/assets
+          cp -r src-tauri/resources/libmpv portable/lastwave/libmpv
+
+      - name: Upload Linux ARM64 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LastWave-Desktop-Linux-arm64
+          if-no-files-found: error
+          retention-days: 14
+          path: portable/lastwave/
+
+      - name: Upload Linux ARM64 Packages (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: LastWave-Linux-Packages-arm64
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            target/**/release/bundle/deb/*.deb
+            target/**/release/bundle/rpm/*.rpm
+
+      - name: Upload Linux ARM64 AppImage (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: LastWave-Linux-AppImage-arm64
+          if-no-files-found: warn
+          retention-days: 14
+          path: target/**/release/bundle/appimage/*.AppImage
+
   build-macos:
     name: Build macOS (Apple Silicon)
     runs-on: macos-latest
@@ -300,12 +496,12 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
         with:
-          shared-key: tauri-build-macos-arm64
+          shared-key: tauri-build-macos-universal
           cache-on-failure: true
 
       - name: Install frontend dependencies
@@ -313,7 +509,7 @@ jobs:
 
       - name: Build Tauri app (portable .app)
         if: "!startsWith(github.ref, 'refs/tags/v')"
-        run: bun run tauri build --target aarch64-apple-darwin --bundles app
+        run: bun run tauri build --target universal-apple-darwin --bundles app
 
       - name: Build Tauri app (release installers)
         if: startsWith(github.ref, 'refs/tags/v')
@@ -322,7 +518,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tauriScript: bun run tauri
-          args: --target aarch64-apple-darwin
+          args: --target universal-apple-darwin
           tagName: ${{ github.ref_name }}
           releaseName: LastWave ${{ github.ref_name }}
           releaseBody: 'See the assets to download and install this version.'
@@ -333,8 +529,8 @@ jobs:
         run: |
           mkdir -p portable
           ditto -c -k --keepParent \
-            "target/aarch64-apple-darwin/release/bundle/macos/LastWave.app" \
-            "portable/lastwave-macos-arm64.zip"
+            "target/universal-apple-darwin/release/bundle/macos/LastWave.app" \
+            "portable/lastwave-macos-universal.zip"
 
       - name: Upload macOS Artifact
         uses: actions/upload-artifact@v4
@@ -342,4 +538,36 @@ jobs:
           name: LastWave-Desktop-macOS
           if-no-files-found: error
           retention-days: 14
-          path: portable/lastwave-macos-arm64.zip
+          path: portable/lastwave-macos-universal.zip
+
+  publish-pkgbuild:
+    name: Publish PKGBUILD (tags only)
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-linux]
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Generate and upload PKGBUILD
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION="${TAG#v}"
+          cat <<EOF > PKGBUILD
+          pkgname=lastwave-desktop-bin
+          pkgver=${VERSION}
+          pkgrel=1
+          pkgdesc="Simple Desktop YouTube Music client with Bit-Perfect playback, Automix, Lossless addons & advanced audiophile features"
+          arch=('x86_64' 'aarch64')
+          url="https://github.com/Clash-Projects/LastWave-Desktop"
+          license=('MIT')
+          depends=('webkit2gtk-4.1' 'mpv' 'libappindicator-gtk3')
+          source_x86_64=("https://github.com/Clash-Projects/LastWave-Desktop/releases/download/v\${pkgver}/lastwave_\${pkgver}_amd64.deb")
+          source_aarch64=("https://github.com/Clash-Projects/LastWave-Desktop/releases/download/v\${pkgver}/lastwave_\${pkgver}_arm64.deb")
+          sha256sums_x86_64=('SKIP')
+          sha256sums_aarch64=('SKIP')
+
+          package() {
+            tar -xf data.tar.* -C "\${pkgdir}"
+          }
+          EOF
+          gh release upload "${TAG}" PKGBUILD --clobber
