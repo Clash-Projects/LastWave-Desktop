@@ -2,16 +2,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    // At fractional scaling (150%), WebView2's GPU tile rasterizer (GaneshGL) rounds
-    // content tiles differently across composited panes and hovers, causing 1-2px frame
-    // jitter on panes and text. Disabling GPU rasterization moves 2D tile rasterization to
-    // CPU workers while keeping DirectComposition, hardware video decode, and backdrop blur.
-    // Preserves wry's own --disable-features defaults because this is a standalone flag.
+    // At fractional scaling (150%), WebView2's GPU tile rasterizer (GaneshGL), Skia Graphite,
+    // and DirectComposition DelegatedCompositing snap panes and translucent UI components
+    // differently when neighboring surfaces tick or hover. Disable all three together while
+    // keeping hardware DComp compositing, video decode, and backdrop-filter active, and
+    // preserve wry's own --disable-features entries (only one --disable-features survives).
     #[cfg(windows)]
     if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
         std::env::set_var(
             "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-            "--disable-gpu-rasterization",
+            "--disable-gpu-rasterization --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,SkiaGraphite,DelegatedCompositing",
         );
     }
     lastwave_lib::run();

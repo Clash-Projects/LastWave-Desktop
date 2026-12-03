@@ -205,6 +205,7 @@ struct MusicVideoCandidate {
     from_ytm: bool,
     rank: usize,
     is_omv: bool,
+    meta_hint: String,
 }
 
 impl SongAlbumCandidate for YouTubeMusicTrack {
@@ -5847,7 +5848,7 @@ impl InnerTubeMusicApi {
             }
             if Self::similarity(&c.artist, candidate_a) >= 30
                 || norm_c_artist.contains(&norm_w)
-                || norm_w.contains(&norm_c_artist)
+                || (!norm_c_artist.is_empty() && norm_w.contains(&norm_c_artist))
                 || norm_c_title.contains(&norm_w)
             {
                 return true;
@@ -6638,6 +6639,7 @@ impl InnerTubeMusicApi {
                 from_ytm: false,
                 rank: idx,
                 is_omv: false,
+                meta_hint: String::new(),
             });
             if out.len() >= limit {
                 break;
@@ -6646,42 +6648,114 @@ impl InnerTubeMusicApi {
         out
     }
 
-    async fn fetch_video_player_meta(&self, video_id: &str) -> Option<(String, String, bool, bool)> {
+    async fn fetch_video_player_meta(
+        &self,
+        video_id: &str,
+    ) -> Option<(String, String, bool, bool, String)> {
         let (api_key, client_ver, visitor) = self.current_web_config();
-        let url = format!("{MUSIC_API}/player?key={api_key}&prettyPrint=false");
-        let body = json!({
+        let yt_url = format!("{YOUTUBE_API}/player?key={api_key}&prettyPrint=false");
+        let mut yt_client = json!({
+            "clientName": "WEB",
+            "clientVersion": "2.20250101.00.00",
+            "hl": "en",
+            "gl": "US",
+        });
+        if let Some(v) = visitor.as_deref().filter(|s| !s.is_empty()) {
+            yt_client["visitorData"] = json!(v);
+        }
+        let yt_body = json!({
+            "context": { "client": yt_client },
+            "videoId": video_id,
+        });
+        let ytm_url = format!("{MUSIC_API}/player?key={api_key}&prettyPrint=false");
+        let ytm_body = json!({
             "context": self.web_context(&client_ver, visitor.as_deref()),
             "videoId": video_id,
         });
-        let root = tokio::time::timeout(
-            Duration::from_secs(3),
-            self.post_json(
-                &url,
-                &body,
-                "WEB_REMIX",
-                &client_ver,
-                WEB_USER_AGENT,
-                false,
-                Some(MUSIC_ORIGIN),
-                Some(&format!("{MUSIC_ORIGIN}/")),
-                visitor.as_deref(),
-                1,
-                None,
-                None,
+        let yt_ref = format!("{YOUTUBE_ORIGIN}/");
+        let ytm_ref = format!("{MUSIC_ORIGIN}/");
+
+        let (yt_res, ytm_res) = tokio::join!(
+            tokio::time::timeout(
+                Duration::from_secs(3),
+                self.post_json(
+                    &yt_url,
+                    &yt_body,
+                    "WEB",
+                    "2.20250101.00.00",
+                    WEB_USER_AGENT,
+                    false,
+                    Some(YOUTUBE_ORIGIN),
+                    Some(&yt_ref),
+                    visitor.as_deref(),
+                    1,
+                    None,
+                    None,
+                ),
             ),
-        )
-        .await
-        .ok()?
-        .ok()?;
-        let details = root.get("videoDetails")?;
-        let title = val_str(details.get("title"));
-        let author = val_str(details.get("author"));
-        let mvt = details.get("musicVideoType").and_then(Value::as_str).unwrap_or("");
+            tokio::time::timeout(
+                Duration::from_secs(3),
+                self.post_json(
+                    &ytm_url,
+                    &ytm_body,
+                    "WEB_REMIX",
+                    &client_ver,
+                    WEB_USER_AGENT,
+                    false,
+                    Some(MUSIC_ORIGIN),
+                    Some(&ytm_ref),
+                    visitor.as_deref(),
+                    1,
+                    None,
+                    None,
+                ),
+            ),
+        );
+
+        let yt_root = yt_res.ok().and_then(Result::ok);
+        let ytm_root = ytm_res.ok().and_then(Result::ok);
+        if yt_root.is_none() && ytm_root.is_none() {
+            return None;
+        }
+        let yt_details = yt_root.as_ref().and_then(|r| r.get("videoDetails"));
+        let ytm_details = ytm_root.as_ref().and_then(|r| r.get("videoDetails"));
+
+        // Prefer YouTube WEB player metadata: WEB_REMIX strips uploader/artist & "Full Video Song"
+        // qualifiers from many label MVs (e.g. T-Series uploads) and replaces author with playlist names.
+        let yt_title = yt_details.map(|d| val_str(d.get("title"))).unwrap_or_default();
+        let ytm_title = ytm_details.map(|d| val_str(d.get("title"))).unwrap_or_default();
+        let title = if !yt_title.is_empty() { yt_title } else { ytm_title };
+
+        let yt_author = yt_details.map(|d| val_str(d.get("author"))).unwrap_or_default();
+        let ytm_author = ytm_details.map(|d| val_str(d.get("author"))).unwrap_or_default();
+        let author = if !yt_author.is_empty() { yt_author } else { ytm_author };
+
+        let mvt = ytm_details
+            .and_then(|d| d.get("musicVideoType"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let mut meta_parts: Vec<String> = Vec::new();
+        if let Some(d) = yt_details {
+            if let Some(kw) = d.get("keywords").and_then(Value::as_array) {
+                for item in kw.iter().take(20) {
+                    if let Some(s) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                        meta_parts.push(s.to_string());
+                    }
+                }
+            }
+            if let Some(desc) = d.get("shortDescription").and_then(Value::as_str) {
+                let snippet: String = desc.chars().take(800).collect();
+                if !snippet.trim().is_empty() {
+                    meta_parts.push(snippet);
+                }
+            }
+        }
         Some((
             title,
             author,
             mvt == "MUSIC_VIDEO_TYPE_ATV",
             mvt == "MUSIC_VIDEO_TYPE_OMV",
+            meta_parts.join(" "),
         ))
     }
 
@@ -6711,11 +6785,28 @@ impl InnerTubeMusicApi {
         }
         let mut cand_all_tokens = cand_title_tokens.clone();
         cand_all_tokens.extend(cand_artist_tokens.iter().cloned());
-        let artist_ok = !known_artist
+        let meta_tokens = if c.meta_hint.is_empty() {
+            HashSet::new()
+        } else {
+            Self::tokens(&c.meta_hint)
+        };
+        let meta_shares_artist = known_artist
+            && !artist_tokens.is_empty()
+            && artist_tokens.intersection(&meta_tokens).next().is_some();
+        let artist_matched = !known_artist
             || Self::candidate_shares_artist(&c.track, artist)
             || (!artist_tokens.is_empty()
-                && artist_tokens.intersection(&cand_all_tokens).next().is_some());
-        if !artist_ok {
+                && artist_tokens.intersection(&cand_all_tokens).next().is_some())
+            || meta_shares_artist;
+        let duration_close = duration_sec <= 0
+            || c.track.duration_seconds <= 0
+            || (c.track.duration_seconds - duration_sec).abs() <= 45;
+        let strong_official_uncredited = (c.is_omv || (c.verified && c.view_count >= 500_000))
+            && duration_close
+            && title_tokens.len() >= 2
+            && ((!norm_title.is_empty() && cand_norm.contains(norm_title))
+                || title_overlap == title_tokens.len());
+        if !artist_matched && !strong_official_uncredited {
             return None;
         }
         if duration_sec > 0 && c.track.duration_seconds > 0 {
@@ -6733,44 +6824,8 @@ impl InnerTubeMusicApi {
         let title_lower = c.track.title.to_ascii_lowercase();
         let artist_lower = c.track.artist.to_ascii_lowercase();
 
-        let mut score = (title_overlap as i32) * 20 - (c.rank as i32) * 5;
-        if c.from_ytm && !norm_title.is_empty() && cand_norm == norm_title {
-            // Canonical YouTube Music video entries use the bare track title with no reupload spam.
-            score += 40;
-        }
-        if Self::candidate_shares_artist(&c.track, artist) {
-            score += 25;
-        }
-        if c.is_omv {
-            score += 35;
-        }
-        if c.verified {
-            score += 22;
-        }
-        if c.view_count >= 10_000_000 {
-            score += 45;
-        } else if c.view_count >= 1_000_000 {
-            score += 30;
-        } else if c.view_count >= 100_000 {
-            score += 16;
-        } else if !c.from_ytm && c.view_count > 0 && c.view_count < 10_000 {
-            score -= 30;
-        } else if c.from_ytm && c.verified {
-            score += 15;
-        }
-
-        if title_lower.contains("official music video")
-            || title_lower.contains("official video")
-            || title_lower.contains("full video song")
-            || title_lower.contains("video song")
-        {
-            score += 40;
-        } else if cand_title_tokens.contains("mv") || title_lower.contains("music video") {
-            score += 20;
-        }
-
-        // Penalize derivative/fan-edit/lyric/audio-only tokens in BOTH title and uploader channel,
-        // unless the original track title itself asked for that modifier (e.g. an official Remix).
+        // Detect derivative/fan-edit/lyric/audio-only tokens first so lyric videos (even when
+        // titled "Full Song with Lyrics") never earn the official MV bonus.
         const HARD_SPAM_TOKENS: &[&str] = &[
             "8d", "slowed", "reverb", "lofi", "status", "whatsapp", "karaoke",
             "ringtone", "nightcore", "jukebox", "fanmade",
@@ -6791,7 +6846,6 @@ impl InnerTubeMusicApi {
             if !orig_tokens.contains(*tok)
                 && (cand_title_tokens.contains(*tok) || cand_artist_tokens.contains(*tok))
             {
-                score -= 110;
                 spam_hit = true;
                 break;
             }
@@ -6801,19 +6855,17 @@ impl InnerTubeMusicApi {
                 if !orig_lower.contains(*phrase)
                     && (title_lower.contains(*phrase) || artist_lower.contains(*phrase))
                 {
-                    score -= 110;
                     spam_hit = true;
                     break;
                 }
             }
         }
+        let mut secondary_hit = false;
         if !spam_hit {
-            let mut secondary_hit = false;
             for tok in SECONDARY_NON_MV_TOKENS {
                 if !orig_tokens.contains(*tok)
                     && (cand_title_tokens.contains(*tok) || cand_artist_tokens.contains(*tok))
                 {
-                    score -= 65;
                     secondary_hit = true;
                     break;
                 }
@@ -6821,14 +6873,66 @@ impl InnerTubeMusicApi {
             if !secondary_hit {
                 for phrase in SECONDARY_NON_MV_PHRASES {
                     if !orig_lower.contains(*phrase) && title_lower.contains(*phrase) {
-                        score -= 65;
+                        secondary_hit = true;
                         break;
                     }
                 }
             }
         }
-        // Treat explicit "audio" in video title (not channel) as non-MV unless track title has "audio".
-        if !orig_tokens.contains("audio") && cand_title_tokens.contains("audio") {
+        let has_audio_only = !orig_tokens.contains("audio") && cand_title_tokens.contains("audio");
+
+        let mut score = (title_overlap as i32) * 20 - (c.rank as i32) * 5;
+        if c.from_ytm && !norm_title.is_empty() && cand_norm == norm_title {
+            // Canonical YouTube Music video entries use the bare track title with no reupload spam.
+            score += 40;
+        }
+        if artist_matched {
+            if Self::candidate_shares_artist(&c.track, artist) || meta_shares_artist {
+                score += 25;
+            } else {
+                score += 15;
+            }
+        } else {
+            score -= 20;
+        }
+        if c.is_omv {
+            score += 35;
+        }
+        if c.verified {
+            score += 22;
+        }
+        if c.view_count >= 10_000_000 {
+            score += 45;
+        } else if c.view_count >= 1_000_000 {
+            score += 30;
+        } else if c.view_count >= 100_000 {
+            score += 16;
+        } else if !c.from_ytm && c.view_count > 0 && c.view_count < 10_000 {
+            score -= 30;
+        } else if c.from_ytm && c.verified {
+            score += 15;
+        }
+
+        if !spam_hit && !secondary_hit && !has_audio_only {
+            if title_lower.contains("official music video")
+                || title_lower.contains("official video")
+                || title_lower.contains("full video song")
+                || title_lower.contains("full video")
+                || title_lower.contains("video song")
+                || title_lower.contains("full song")
+            {
+                score += 40;
+            } else if cand_title_tokens.contains("mv") || title_lower.contains("music video") {
+                score += 20;
+            }
+        }
+
+        if spam_hit {
+            score -= 110;
+        } else if secondary_hit {
+            score -= 95;
+        }
+        if has_audio_only {
             score -= 40;
         }
         let _ = q_title;
@@ -6876,6 +6980,7 @@ impl InnerTubeMusicApi {
 
         let mut merged: Vec<MusicVideoCandidate> = Vec::new();
         let mut by_id: HashMap<String, usize> = HashMap::new();
+        let mut yt_ids: HashSet<String> = HashSet::new();
         for (idx, t) in ytm_list.into_iter().enumerate() {
             if t.video_id.is_empty() || t.video_id == exclude_video_id {
                 continue;
@@ -6889,6 +6994,7 @@ impl InnerTubeMusicApi {
                     from_ytm: true,
                     rank: idx,
                     is_omv: false,
+                    meta_hint: String::new(),
                 });
             }
         }
@@ -6896,6 +7002,7 @@ impl InnerTubeMusicApi {
             if c.track.video_id.is_empty() || c.track.video_id == exclude_video_id {
                 continue;
             }
+            yt_ids.insert(c.track.video_id.clone());
             if let Some(&pos) = by_id.get(&c.track.video_id) {
                 let existing = &mut merged[pos];
                 existing.view_count = existing.view_count.max(c.view_count);
@@ -6910,43 +7017,68 @@ impl InnerTubeMusicApi {
         }
 
         let title_tokens = Self::tokens(q_title);
-        let artist_tokens = Self::tokens(q_artist);
-        let norm_title = Self::normalize(q_title);
         let known_artist = Self::has_known_artist(artist);
+        let artist_tokens: HashSet<String> = if known_artist {
+            const NOISE: &[&str] = &["the", "and", "feat", "ft", "featuring", "with"];
+            let full: HashSet<String> = Self::tokens(artist)
+                .into_iter()
+                .filter(|t| t.chars().count() >= 2 && !NOISE.contains(&t.as_str()))
+                .collect();
+            if full.is_empty() {
+                Self::tokens(q_artist)
+            } else {
+                full
+            }
+        } else {
+            HashSet::new()
+        };
+        let norm_title = Self::normalize(q_title);
         let query_is_ascii = !Self::contains_non_latin_alpha(q_title);
 
-        // When YouTube localizes a result title (e.g. Hindi script "आज फिर..." for an English/Roman
-        // query "Aaj Phir"), resolve canonical videoDetails metadata for up to top 2 strong hits.
-        let mut localize_indices: Vec<usize> = merged
+        // Fetch canonical YouTube WEB + WEB_REMIX player metadata concurrently for top verified /
+        // high-view / localized YT hits: search results frequently come back localized or stripped
+        // on WEB_REMIX (e.g. omitting singer/composer names & "Full Video Song" that live in WEB).
+        let meta_indices: Vec<usize> = merged
             .iter()
             .enumerate()
             .filter(|(_, c)| {
-                !c.from_ytm
-                    && query_is_ascii
+                let localized = query_is_ascii
                     && Self::contains_non_latin_alpha(&c.track.title)
-                    && (c.verified || c.view_count >= 100_000)
                     && title_tokens
                         .intersection(&Self::tokens(&c.track.title))
                         .next()
-                        .is_none()
+                        .is_none();
+                yt_ids.contains(&c.track.video_id)
+                    && (localized || c.verified || c.view_count >= 100_000)
             })
             .map(|(i, _)| i)
-            .take(2)
+            .take(4)
             .collect();
-        for idx in localize_indices.drain(..) {
-            let vid = merged[idx].track.video_id.clone();
-            if let Some((canon_title, author, is_atv, is_omv)) = self.fetch_video_player_meta(&vid).await {
-                if is_atv {
-                    merged[idx].track.video_id.clear();
-                    continue;
+        if !meta_indices.is_empty() {
+            let meta_results = futures_util::future::join_all(
+                meta_indices
+                    .iter()
+                    .map(|&idx| self.fetch_video_player_meta(&merged[idx].track.video_id)),
+            )
+            .await;
+            for (idx, meta) in meta_indices.into_iter().zip(meta_results) {
+                if let Some((canon_title, author, is_atv, is_omv, meta_hint)) = meta {
+                    if is_atv {
+                        merged[idx].track.video_id.clear();
+                        continue;
+                    }
+                    if !canon_title.is_empty() {
+                        merged[idx].track.title = canon_title;
+                    }
+                    if !author.is_empty()
+                        && (merged[idx].track.artist.is_empty()
+                            || Self::contains_non_latin_alpha(&merged[idx].track.artist))
+                    {
+                        merged[idx].track.artist = author;
+                    }
+                    merged[idx].is_omv = merged[idx].is_omv || is_omv;
+                    merged[idx].meta_hint = meta_hint;
                 }
-                if !canon_title.is_empty() {
-                    merged[idx].track.title = canon_title;
-                }
-                if merged[idx].track.artist.is_empty() && !author.is_empty() {
-                    merged[idx].track.artist = author;
-                }
-                merged[idx].is_omv = is_omv;
             }
         }
 
@@ -10312,6 +10444,7 @@ mod tests {
             from_ytm: true,
             rank: 5,
             is_omv: false,
+            meta_hint: String::new(),
         };
         let short_cut = MusicVideoCandidate {
             track: YouTubeMusicTrack {
@@ -10326,6 +10459,7 @@ mod tests {
             from_ytm: false,
             rank: 1,
             is_omv: true,
+            meta_hint: String::new(),
         };
         let official_full = MusicVideoCandidate {
             track: YouTubeMusicTrack {
@@ -10340,6 +10474,7 @@ mod tests {
             from_ytm: false,
             rank: 0,
             is_omv: true,
+            meta_hint: String::new(),
         };
 
         let s_8d = InnerTubeMusicApi::score_music_video_candidate(
@@ -10355,5 +10490,140 @@ mod tests {
         assert!(s_8d < 0, "channel 8d spam must score negative, got {s_8d}");
         assert!(s_official > s_short, "full official ({s_official}) must beat short cut ({s_short})");
         assert!(s_official > s_8d);
+    }
+
+    #[test]
+    fn score_music_video_keeps_label_omv_without_artist_in_title_and_beats_lyrics_uploads() {
+        // Simulates WEB_REMIX stripped metadata or actor-only Bollywood label uploads where
+        // the singer/composer lives in keywords/description (`meta_hint`) or label OMV alone.
+        let t_aaj = InnerTubeMusicApi::tokens("AAJ PHIR");
+        let a_aaj = InnerTubeMusicApi::tokens("ARIJIT SINGH");
+        let n_aaj = InnerTubeMusicApi::normalize("AAJ PHIR");
+
+        let ytm_stripped_omv = MusicVideoCandidate {
+            track: YouTubeMusicTrack {
+                video_id: "LWna8JKjfiQ".to_string(),
+                title: "Aaj Phir (From \"Hate Story 2\")".to_string(),
+                artist: "T-Series".to_string(),
+                duration_seconds: 257,
+                ..Default::default()
+            },
+            view_count: 275_331_450,
+            verified: true,
+            from_ytm: false,
+            rank: 0,
+            is_omv: true,
+            meta_hint: String::new(),
+        };
+        let fan_lyrics = MusicVideoCandidate {
+            track: YouTubeMusicTrack {
+                video_id: "oosS1BkcO7w".to_string(),
+                title: "Aaj Phir (LYRICS) - Arijit Singh, Samira Koppikar".to_string(),
+                artist: "Superhit Music".to_string(),
+                duration_seconds: 262,
+                ..Default::default()
+            },
+            view_count: 5_695_962,
+            verified: true,
+            from_ytm: false,
+            rank: 2,
+            is_omv: false,
+            meta_hint: String::new(),
+        };
+        let label_lyrical = MusicVideoCandidate {
+            track: YouTubeMusicTrack {
+                video_id: "43-iAj5PMNo".to_string(),
+                title: "Lyrical: Aaj Phir Full Song with Lyrics | Hate Story 2 | Arijit Singh".to_string(),
+                artist: "T-Series".to_string(),
+                duration_seconds: 277,
+                ..Default::default()
+            },
+            view_count: 16_522_126,
+            verified: true,
+            from_ytm: false,
+            rank: 5,
+            is_omv: false,
+            meta_hint: String::new(),
+        };
+
+        let s_omv = InnerTubeMusicApi::score_music_video_candidate(
+            &ytm_stripped_omv, "AAJ PHIR", "AAJ PHIR", "ARIJIT SINGH, ", &t_aaj, &a_aaj, &n_aaj, true, 261,
+        ).expect("verified label OMV must not be dropped when artist is omitted in title");
+        let s_lyrics = InnerTubeMusicApi::score_music_video_candidate(
+            &fan_lyrics, "AAJ PHIR", "AAJ PHIR", "ARIJIT SINGH, ", &t_aaj, &a_aaj, &n_aaj, true, 261,
+        ).unwrap();
+        let s_label_lyrical = InnerTubeMusicApi::score_music_video_candidate(
+            &label_lyrical, "AAJ PHIR", "AAJ PHIR", "ARIJIT SINGH, ", &t_aaj, &a_aaj, &n_aaj, true, 261,
+        ).unwrap();
+        assert!(s_omv > s_lyrics, "label OMV ({s_omv}) must beat fan lyrics ({s_lyrics})");
+        assert!(s_omv > s_label_lyrical, "label OMV ({s_omv}) must beat lyrical video ({s_label_lyrical})");
+
+        // Badtameez Dil: WEB title credits PRITAM and "Full Song HD" over T-Series, plus keywords.
+        let t_bd = InnerTubeMusicApi::tokens("Badtameez Dil");
+        let a_bd = InnerTubeMusicApi::tokens("Pritam Benny Dayal");
+        let n_bd = InnerTubeMusicApi::normalize("Badtameez Dil");
+        let badtameez_official = MusicVideoCandidate {
+            track: YouTubeMusicTrack {
+                video_id: "II2EO3Nw4m0".to_string(),
+                title: "Badtameez Dil Full Song HD Yeh Jawaani Hai Deewani | PRITAM | Ranbir Kapoor, Deepika Padukone".to_string(),
+                artist: "T-Series".to_string(),
+                duration_seconds: 271,
+                ..Default::default()
+            },
+            view_count: 571_221_451,
+            verified: true,
+            from_ytm: false,
+            rank: 0,
+            is_omv: true,
+            meta_hint: "Singer: Benny Dayal Music: Pritam".to_string(),
+        };
+        let badtameez_lyrics = MusicVideoCandidate {
+            track: YouTubeMusicTrack {
+                video_id: "B9CGEsexO24".to_string(),
+                title: "Badtameez Dil Lyrics - Yeh Jawaani Hai Deewani | Pritam, Benny Dayal".to_string(),
+                artist: "Vibe Bird".to_string(),
+                duration_seconds: 253,
+                ..Default::default()
+            },
+            view_count: 1_979_086,
+            verified: false,
+            from_ytm: false,
+            rank: 5,
+            is_omv: false,
+            meta_hint: String::new(),
+        };
+        let s_bd_official = InnerTubeMusicApi::score_music_video_candidate(
+            &badtameez_official, "Badtameez Dil", "Badtameez Dil", "Pritam, Benny Dayal", &t_bd, &a_bd, &n_bd, true, 253,
+        ).unwrap();
+        let s_bd_lyrics = InnerTubeMusicApi::score_music_video_candidate(
+            &badtameez_lyrics, "Badtameez Dil", "Badtameez Dil", "Pritam, Benny Dayal", &t_bd, &a_bd, &n_bd, true, 253,
+        ).unwrap();
+        assert!(s_bd_official > s_bd_lyrics, "Badtameez official ({s_bd_official}) must beat lyrics ({s_bd_lyrics})");
+
+        // Ambiguous 1-word title with mismatched artist must still be rejected.
+        let t_hello = InnerTubeMusicApi::tokens("Hello");
+        let a_adele = InnerTubeMusicApi::tokens("Adele");
+        let n_hello = InnerTubeMusicApi::normalize("Hello");
+        let wrong_artist_hello = MusicVideoCandidate {
+            track: YouTubeMusicTrack {
+                video_id: "other123".to_string(),
+                title: "Hello (Official Music Video)".to_string(),
+                artist: "Lionel Richie".to_string(),
+                duration_seconds: 295,
+                ..Default::default()
+            },
+            view_count: 100_000_000,
+            verified: true,
+            from_ytm: false,
+            rank: 0,
+            is_omv: true,
+            meta_hint: String::new(),
+        };
+        assert!(
+            InnerTubeMusicApi::score_music_video_candidate(
+                &wrong_artist_hello, "Hello", "Hello", "Adele", &t_hello, &a_adele, &n_hello, true, 295,
+            ).is_none(),
+            "single-word title from another artist must still be rejected"
+        );
     }
 }

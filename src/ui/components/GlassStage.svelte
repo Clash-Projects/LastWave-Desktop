@@ -85,6 +85,8 @@
     background: var(--lw-glass-veil);
     isolation: isolate;
     contain: strict;
+    transform: translateZ(0);
+    backface-visibility: hidden;
   }
 
   .layer {

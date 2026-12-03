@@ -333,7 +333,8 @@
 
     <div
       bind:this={searchRoot}
-      class="relative ml-2 w-[clamp(140px,28vw,300px)]"
+      class="relative ml-2"
+      style:width="round(nearest, clamp(140px, 28vw, 300px), var(--lw-px-step, 1px))"
       role="search"
       onfocusin={() => (searchFocused = true)}
       onfocusout={(event) => {
@@ -747,7 +748,7 @@
   .title-search-input {
     width: 100%;
     height: 30px;
-    padding: 0 28px 1px 33px;
+    padding: 0 28px 0 32px;
     border-radius: 8px;
     font-size: 13px;
   }
