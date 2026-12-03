@@ -159,7 +159,7 @@
   }
 </script>
 
-<div class="flex items-center gap-1.5" onmousedown={(e) => { if ((e.target as HTMLElement | null)?.closest('button')) e.preventDefault(); }}>
+<div class="flex items-center gap-1.5">
   {#if musicVideoStore.hasVideo}
     <button
       type="button"
@@ -218,7 +218,7 @@
             <button
               type="button"
               onclick={() => featuresStore.adjustLyricsOffset(track.id, -500)}
-              class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-[7px] text-[var(--lw-text-secondary)] hover:bg-[var(--lw-wash-hover)] hover:text-[var(--lw-text-primary)]"
+              class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[7px] text-[var(--lw-text-secondary)] hover:bg-[var(--lw-wash-hover)] hover:text-[var(--lw-text-primary)]"
               use:waveTooltip={'-0.5s'}
             ><WaveIcon name="remove" size={11} /></button>
             <span class="min-w-[42px] text-center text-[12px] font-semibold {offsetMs !== 0 ? 'text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-primary)]'}">
@@ -227,7 +227,7 @@
             <button
               type="button"
               onclick={() => featuresStore.adjustLyricsOffset(track.id, 500)}
-              class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-[7px] text-[var(--lw-text-secondary)] hover:bg-[var(--lw-wash-hover)] hover:text-[var(--lw-text-primary)]"
+              class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[7px] text-[var(--lw-text-secondary)] hover:bg-[var(--lw-wash-hover)] hover:text-[var(--lw-text-primary)]"
               use:waveTooltip={'+0.5s'}
             ><WaveIcon name="plus" size={11} /></button>
             {#if offsetMs !== 0}
@@ -753,8 +753,6 @@
     background: rgba(255, 255, 255, 0.06);
     color: var(--lw-text-secondary);
     cursor: pointer;
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
     transition:
       background-color 110ms var(--ease-native),
       border-color 110ms var(--ease-native),
@@ -783,8 +781,6 @@
     background: rgba(255, 255, 255, 0.08);
     color: var(--lw-text-secondary);
     cursor: pointer;
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
     transition:
       background-color 110ms var(--ease-native),
       color 110ms var(--ease-native);
