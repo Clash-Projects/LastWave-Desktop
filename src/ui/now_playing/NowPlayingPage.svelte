@@ -18,6 +18,8 @@
   import NowPlayingMinimalView from './NowPlayingMinimalView.svelte';
   import NowPlayingOverflowMenu from './NowPlayingOverflowMenu.svelte';
 
+  let { active = true }: { active?: boolean } = $props();
+
   let track = $derived(playerStore.currentTrack);
   let nextTrack = $derived(playerStore.queue[playerStore.currentIndex + 1] ?? null);
   let doc = $derived(track ? featuresStore.getLyrics(track.id) : null);
@@ -118,6 +120,17 @@
     if (track) loadedCover = { trackId: track.id, url };
   }
 
+  $effect(() => {
+    if (active) {
+      immersiveState.ping();
+      return;
+    }
+    if (immersiveState.isImmersive) {
+      void immersiveState.setImmersive(false);
+    }
+    immersiveState.reset();
+  });
+
   onMount(() => {
     immersiveState.ping();
     return () => {
@@ -125,7 +138,6 @@
         void immersiveState.setImmersive(false);
       }
       immersiveState.reset();
-      musicVideoStore.clearPlaybackVisual();
     };
   });
 </script>
@@ -135,7 +147,7 @@
   data-lw="now-playing"
   class="now-playing"
   class:lw-dark-stage={track && !settingsStore.performanceMode && ['apple', 'aurora', 'mesh'].includes(settingsStore.ambientStyle)}
-  use:waveModeTransition={`${settingsStore.nowPlayingStyle}:${immersiveState.isImmersive}`}
+  use:waveModeTransition={settingsStore.nowPlayingStyle}
   style:cursor={immersiveState.controlsIdle ? 'none' : 'default'}
   onpointermove={(e) => immersiveState.pingPointerMove(e)}
   onpointerdown={() => immersiveState.ping()}
@@ -151,6 +163,7 @@
     </div>
   {:else if settingsStore.nowPlayingStyle === 'fullBleed'}
     <NowPlayingFullBleedView
+      {active}
       {lyricsVisible}
       videoUrls={fullBleedVideoUrls}
       {ambientArtworkUrl}
@@ -159,6 +172,7 @@
     />
   {:else if settingsStore.nowPlayingStyle === 'minimal'}
     <NowPlayingMinimalView
+      {active}
       {lyricsVisible}
       videoUrls={albumVideoUrls}
       {ambientArtworkUrl}
@@ -167,7 +181,7 @@
       onClose={close}
     />
   {:else}
-    {#if ambientEnabled}
+    {#if ambientEnabled && active}
       <AmbientStage artworkUrl={ambientArtworkUrl} />
     {/if}
 
@@ -201,6 +215,7 @@
             >
               <div class="now-cover">
                 <AnimatedArtworkVideo
+                  {active}
                   posterUrl={track.artworkUrl}
                   title={track.title}
                   artist={track.artist}
@@ -229,7 +244,7 @@
 
         {#if effectiveLyricsVisible}
           <div class="now-lyrics lw-route-enter">
-            <KaraokeLyricsView fontSize={36} showHeaderControls={false} />
+            <KaraokeLyricsView fontSize={36} showHeaderControls={false} {active} />
           </div>
         {/if}
       </div>

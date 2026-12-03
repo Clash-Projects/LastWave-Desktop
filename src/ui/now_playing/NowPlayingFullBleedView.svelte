@@ -12,6 +12,7 @@
   import NowPlayingOverflowMenu from './NowPlayingOverflowMenu.svelte';
 
   interface Props {
+    active?: boolean;
     lyricsVisible?: boolean;
     videoUrls: readonly string[];
     ambientArtworkUrl: string;
@@ -19,7 +20,7 @@
     onToggleLyrics?: () => void;
   }
 
-  let { lyricsVisible = true, videoUrls, ambientArtworkUrl, onArtworkLoad, onToggleLyrics }: Props = $props();
+  let { active = true, lyricsVisible = true, videoUrls, ambientArtworkUrl, onArtworkLoad, onToggleLyrics }: Props = $props();
 
   let track = $derived(playerStore.currentTrack);
   let doc = $derived(track ? featuresStore.getLyrics(track.id) : null);
@@ -33,7 +34,7 @@
   let hideLyricsPane = $derived(!lyricsVisible || lyricsMissing);
 
   let videoScrimGradient = $derived.by(() => {
-    if (!fullscreenVideo || hideLyricsPane) return null;
+    if (hideLyricsPane) return null;
     switch (settingsStore.videoLyricsScrim) {
       case 'off':
         return null;
@@ -51,18 +52,19 @@
 {#if track}
   <div class="relative h-full w-full overflow-hidden" class:lw-dark-stage={fullscreenVideo}>
     <!-- 0. Full-Stage Color-Adaptive Ambient Backdrop -->
-    <AmbientStage artworkUrl={ambientArtworkUrl} />
+    {#if active}
+      <AmbientStage artworkUrl={ambientArtworkUrl} />
+    {/if}
 
-    <!-- 1. Left Full-Bleed Canvas / Hi-Res Cover with Wide Smoothstep Feather (or Full-Stage video when music video plays).
-         Sizes are rounded to whole device pixels: a half-pixel edge made the cover stretch and the
-         lyrics shake 1-2px whenever a new frame was drawn (lyrics, cursor movement). -->
+    <!-- 1. Cover Art / Canvas Layer (keeps its feathered mask or centered card shape intact and cleanly
+         dissolves out when music video dissolves in, never snapping aspect-ratio or mask-image). -->
     <div
-      class="pointer-events-none absolute overflow-hidden transition-[width,left,top,border-radius,box-shadow] duration-[420ms] ease-[cubic-bezier(0.4,0,0.2,1)]"
-      style={fullscreenVideo
-        ? 'top: 0; right: 0; bottom: 0; left: 0; width: 100%;'
-        : hideLyricsPane
-          ? 'top: 50%; left: 50%; width: min(68vh, 68vw); aspect-ratio: 1 / 1; transform: translate(-50%, -50%); border-radius: 14px; box-shadow: var(--lw-shadow-artwork);'
-          : `
+      class="pointer-events-none absolute overflow-hidden transition-[opacity,width,left,top,border-radius,box-shadow] duration-[460ms] ease-[cubic-bezier(0.22,1,0.36,1)] {fullscreenVideo
+        ? 'opacity-0'
+        : 'opacity-100'}"
+      style={hideLyricsPane
+        ? 'top: 50%; left: 50%; width: min(68vh, 68vw); aspect-ratio: 1 / 1; transform: translate(-50%, -50%); border-radius: 14px; box-shadow: var(--lw-shadow-artwork);'
+        : `
         top: 0;
         bottom: 0;
         left: 0;
@@ -95,26 +97,55 @@
     >
       {#key track.id}
         <AnimatedArtworkVideo
+          active={active && !fullscreenVideo}
           posterUrl={track.artworkUrl}
           title={track.title}
           artist={track.artist}
           album={track.album}
           {onArtworkLoad}
           {videoUrls}
-          {musicVideoUrl}
+          musicVideoUrl={null}
           fit="cover"
           radius={0}
           cover
           class="h-full w-full"
         />
       {/key}
-      {#if videoScrimGradient}
-        <div
-          class="pointer-events-none absolute inset-0"
-          style:background={videoScrimGradient}
-        ></div>
-      {/if}
     </div>
+
+    <!-- 1b. Full-Bleed Music Video Layer (fixed inset-0 without width/mask transitions so both
+         cover->video dissolve and video->fullscreen window resize stay silky and tear-free). -->
+    {#if musicVideoUrl}
+      <div
+        class="pointer-events-none absolute inset-0 overflow-hidden bg-black transition-opacity duration-[460ms] ease-[cubic-bezier(0.22,1,0.36,1)] {fullscreenVideo
+          ? 'opacity-100'
+          : 'opacity-0'}"
+      >
+        {#key track.id}
+          <AnimatedArtworkVideo
+            {active}
+            posterUrl={undefined}
+            title={track.title}
+            artist={track.artist}
+            album={track.album}
+            {videoUrls}
+            {musicVideoUrl}
+            fit="cover"
+            radius={0}
+            cover
+            class="h-full w-full"
+          />
+        {/key}
+        {#if videoScrimGradient}
+          <div
+            class="pointer-events-none absolute inset-0 transition-opacity duration-[460ms] ease-[cubic-bezier(0.22,1,0.36,1)] {fullscreenVideo
+              ? 'opacity-100'
+              : 'opacity-0'}"
+            style:background={videoScrimGradient}
+          ></div>
+        {/if}
+      </div>
+    {/if}
 
     <!-- 2. Lyrics Overlay (right pane over fullscreen video, or right column beside cover art) -->
     {#if !hideLyricsPane}
@@ -123,7 +154,7 @@
         style="left: round(nearest, min(44%, clamp(240px, max(44%, 96vh), 52%) * 0.90), var(--lw-px-step, 1px));"
       >
         <div class="h-full min-h-0 flex-1 overflow-hidden">
-          <KaraokeLyricsView fontSize={34} showHeaderControls={false} overVideo={fullscreenVideo} />
+          <KaraokeLyricsView fontSize={34} showHeaderControls={false} overVideo={fullscreenVideo} {active} />
         </div>
       </div>
     {:else if !fullscreenVideo && lyricsVisible && lyricsMissing}

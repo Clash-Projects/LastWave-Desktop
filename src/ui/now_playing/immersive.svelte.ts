@@ -7,6 +7,7 @@ class ImmersiveState {
   menuOpen = $state(false);
   isImmersive = $state(false);
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private transitionSeq = 0;
   private defaultIdleDurationMs = 3500;
   private lastPointerX = Number.NaN;
   private lastPointerY = Number.NaN;
@@ -47,9 +48,7 @@ class ImmersiveState {
     }
 
   async setImmersive(next: boolean) {
-    this.isImmersive = next;
-    windowState.isFullscreen = next;
-    this.ping();
+    const seq = ++this.transitionSeq;
     if (isTauriRuntime()) {
       try {
         const { getCurrentWindow } = await import('@tauri-apps/api/window');
@@ -57,7 +56,17 @@ class ImmersiveState {
       } catch {
         // Ignore if window fullscreen is unavailable
       }
-    } else if (typeof document !== 'undefined') {
+      if (seq !== this.transitionSeq) return;
+      this.isImmersive = next;
+      windowState.isFullscreen = next;
+      this.ping();
+      return;
+    }
+
+    this.isImmersive = next;
+    windowState.isFullscreen = next;
+    this.ping();
+    if (typeof document !== 'undefined') {
       try {
         if (next && !document.fullscreenElement) {
           await document.documentElement.requestFullscreen();

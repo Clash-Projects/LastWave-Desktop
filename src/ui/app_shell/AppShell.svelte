@@ -68,12 +68,23 @@
   );
   let floatDock = $derived(!pluginThemeActive && settingsStore.glassmorphism && !isImmersive);
   let hasOpenedMiniPlayer = $state(false);
+  let keepNowPlaying = $state(false);
+  let lastBranchRoute = $state('/home');
+  let showPersistentNowPlaying = $derived(isNowPlaying && !uiSlots.nowPlayingOverride);
   let openPanels = $derived(
     windowState.activeRightPanel === 'none' ? [] : [windowState.activeRightPanel]
   );
 
   $effect(() => {
     if (windowState.isMiniPlayer) hasOpenedMiniPlayer = true;
+  });
+
+  $effect.pre(() => {
+    if (showPersistentNowPlaying) {
+      keepNowPlaying = true;
+    } else if (!isNowPlaying) {
+      lastBranchRoute = router.path;
+    }
   });
 
   // Auto-update (Flutter `_checkUpdatesOnLaunch`): a quiet check 3s after launch, once the first
@@ -138,21 +149,25 @@
         {/if}
 
         <main data-lw="main-stage" class="relative min-w-0 flex-1 overflow-hidden">
-          <BranchSwitcher
-            routeKey={router.path}
-            hasDockSpacer={floatDock}
-            fillHeight={isNowPlaying || isSettings}
-            enterAnimation={isNowPlaying ? 'player' : 'route'}
+          <div
+            class="h-full w-full"
+            class:hidden={showPersistentNowPlaying}
+            hidden={showPersistentNowPlaying}
+            inert={showPersistentNowPlaying}
           >
-            {#if customApp}
-              <CustomAppHost app={customApp} />
-            {:else if router.path === '/now-playing'}
-              {#if uiSlots.nowPlayingOverride}
-                <CustomAppHost app={uiSlots.nowPlayingOverride} />
-              {:else}
-                <NowPlayingPage />
-              {/if}
-            {:else if router.matches('/search')}
+            <BranchSwitcher
+              routeKey={showPersistentNowPlaying ? lastBranchRoute : router.path}
+              hasDockSpacer={floatDock}
+              fillHeight={isSettings || (isNowPlaying && Boolean(uiSlots.nowPlayingOverride))}
+              enterAnimation={isNowPlaying ? 'player' : 'route'}
+            >
+              {#if customApp}
+                <CustomAppHost app={customApp} />
+              {:else if router.path === '/now-playing'}
+                {#if uiSlots.nowPlayingOverride}
+                  <CustomAppHost app={uiSlots.nowPlayingOverride} />
+                {/if}
+              {:else if router.matches('/search')}
               <SearchPage initialQuery={decodeURIComponent(router.segment(1))} />
             {:else if router.matches('/mood')}
               <MoodPage
@@ -205,10 +220,23 @@
               <SettingsPage initialSection={router.segment(1) || 'general'} />
             {:else if router.path === '/support'}
               <SupportPages />
-            {:else}
+            {:else if !showPersistentNowPlaying}
               <HomePage />
             {/if}
           </BranchSwitcher>
+          </div>
+
+          {#if keepNowPlaying && !uiSlots.nowPlayingOverride}
+            <div
+              class="absolute inset-0 z-10 overflow-hidden"
+              class:hidden={!showPersistentNowPlaying}
+              hidden={!showPersistentNowPlaying}
+              inert={!showPersistentNowPlaying}
+              style:padding-bottom={floatDock ? 'var(--lw-dock-h, 68px)' : undefined}
+            >
+              <NowPlayingPage active={showPersistentNowPlaying} />
+            </div>
+          {/if}
 
           <!-- Overlay drawers slide over content without squeezing main-stage width -->
           <div class="shell-panels" style:bottom={floatDock ? 'var(--lw-dock-h, 68px)' : '0'}>

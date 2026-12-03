@@ -18,6 +18,7 @@
     radius?: number;
     class?: string;
     cover?: boolean;
+    active?: boolean;
     onArtworkLoad?: (url: string) => void;
   }
 
@@ -34,6 +35,7 @@
     radius = 12,
     class: className = '',
     cover = false,
+    active = true,
     onArtworkLoad,
   }: Props = $props();
   let failedUrls = $state<string[]>([]);
@@ -43,8 +45,11 @@
   let boxH = $state(0);
   let lastSeekRevision = -1;
   let docHidden = $state(typeof document !== 'undefined' ? document.hidden : false);
-  let canvasAllowed = $derived(settingsStore.canvasEnabled && !settingsStore.performanceMode && !docHidden);
-  let isSyncedVideo = $derived(Boolean(musicVideoUrl) && !docHidden);
+  let playbackActive = $derived(active && !docHidden);
+  let lastPlaybackActive = true;
+  let pendingSeekTimer: ReturnType<typeof setTimeout> | null = null;
+  let canvasAllowed = $derived(settingsStore.canvasEnabled && !settingsStore.performanceMode && playbackActive);
+  let isSyncedVideo = $derived(Boolean(musicVideoUrl));
   let activeUrl = $derived(
     isSyncedVideo
       ? musicVideoUrl!
@@ -136,9 +141,13 @@
         clearInterval(timer);
       }
     };
-    const timer = setInterval(runProbe, 750);
+    const quickTimer = setTimeout(runProbe, 120);
+    const timer = setInterval(runProbe, 500);
     runProbe();
-    return () => clearInterval(timer);
+    return () => {
+      clearTimeout(quickTimer);
+      clearInterval(timer);
+    };
   });
 
   onMount(() => {
@@ -146,8 +155,34 @@
       docHidden = document.hidden;
     };
     document.addEventListener('visibilitychange', onVisibility);
-    return () => document.removeEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (pendingSeekTimer) clearTimeout(pendingSeekTimer);
+    };
   });
+
+  function clearPendingReveal() {
+    if (pendingSeekTimer) {
+      clearTimeout(pendingSeekTimer);
+      pendingSeekTimer = null;
+    }
+  }
+
+  function revealSyncedVideo(el: HTMLVideoElement, url: string, force = false) {
+    if (!url || activeUrl !== url || !isSyncedVideo) return;
+    if (el.readyState < 2) return;
+    if (el.seeking && !force) {
+      clearPendingReveal();
+      pendingSeekTimer = setTimeout(() => {
+        pendingSeekTimer = null;
+        if (videoEl === el) revealSyncedVideo(el, url, true);
+      }, 320);
+      return;
+    }
+    clearPendingReveal();
+    playingUrl = url;
+    musicVideoStore.markPlaying(url, el.videoWidth, el.videoHeight);
+  }
 
   function syncVideoWithPlayer(el: HTMLVideoElement, forceSeek = false) {
     if (!isSyncedVideo) return;
@@ -171,7 +206,7 @@
       }
     }
 
-    const shouldPlay = playerStore.isPlaying && !playerStore.isBuffering && !docHidden && !pastEnd;
+    const shouldPlay = playbackActive && playerStore.isPlaying && !playerStore.isBuffering && !pastEnd;
     if (shouldPlay) {
       if (el.paused) {
         void el.play().catch(() => {});
@@ -190,14 +225,15 @@
     const speed = playerStore.speed;
     const pos = playerStore.positionSec;
     const seekRev = playerStore.seekRevision;
-    const hidden = docHidden;
+    const activeNow = playbackActive;
     void playing;
     void buffering;
     void speed;
     void pos;
-    void hidden;
+    const resumed = activeNow && !lastPlaybackActive;
+    lastPlaybackActive = activeNow;
     if (!el || !synced || !url) return;
-    const forceSeek = seekRev !== lastSeekRevision;
+    const forceSeek = seekRev !== lastSeekRevision || resumed;
     lastSeekRevision = seekRev;
     untrack(() => syncVideoWithPlayer(el, forceSeek));
   });
@@ -250,12 +286,15 @@
         use:releaseVideo
         src={activeUrl}
         crossorigin={isSyncedVideo ? 'anonymous' : undefined}
-        autoplay={!isSyncedVideo || (playerStore.isPlaying && !playerStore.isBuffering)}
+        autoplay={!isSyncedVideo || (playbackActive && playerStore.isPlaying && !playerStore.isBuffering)}
         loop={!isSyncedVideo}
         muted
         playsinline
         preload="auto"
-        onloadstart={() => { playingUrl = ''; }}
+        onloadstart={() => {
+          clearPendingReveal();
+          playingUrl = '';
+        }}
         onloadedmetadata={({ currentTarget }) => {
           const url = currentTarget.getAttribute('src') ?? '';
           if (isSyncedVideo) {
@@ -267,23 +306,28 @@
           const url = currentTarget.getAttribute('src') ?? '';
           if (isSyncedVideo) {
             syncVideoWithPlayer(currentTarget, false);
-            if (currentTarget.readyState >= 2) {
-              playingUrl = url;
-              musicVideoStore.markPlaying(url, currentTarget.videoWidth, currentTarget.videoHeight);
-            }
-          } else if (currentTarget.paused) {
+            revealSyncedVideo(currentTarget, url);
+          } else if (playbackActive && currentTarget.paused) {
             void currentTarget.play().catch(() => {});
+          }
+        }}
+        onseeked={({ currentTarget }) => {
+          const url = currentTarget.getAttribute('src') ?? '';
+          if (isSyncedVideo) {
+            revealSyncedVideo(currentTarget, url);
           }
         }}
         onplaying={(event) => {
           const el = event.currentTarget;
           const url = el.getAttribute('src') ?? '';
-          playingUrl = url;
           if (isSyncedVideo) {
-            musicVideoStore.markPlaying(url, el.videoWidth, el.videoHeight);
+            revealSyncedVideo(el, url);
+          } else {
+            playingUrl = url;
           }
         }}
         onerror={(event) => {
+          clearPendingReveal();
           const failed = event.currentTarget.getAttribute('src');
           if (!failed) return;
           if (isSyncedVideo) {
@@ -292,7 +336,7 @@
             failedUrls = [...failedUrls, failed];
           }
         }}
-        class="absolute {cover ? '-inset-[1px] h-[calc(100%+2px)] w-[calc(100%+2px)] max-w-none' : 'inset-0 h-full w-full'} transition-[opacity,transform] duration-300 {fit === 'contain'
+        class="absolute {cover ? '-inset-[1px] h-[calc(100%+2px)] w-[calc(100%+2px)] max-w-none' : 'inset-0 h-full w-full'} transition-[opacity,transform] duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] {fit === 'contain'
           ? 'bg-black object-contain'
           : 'object-cover'}"
         style:transform={barFillScale > 1.005 ? `scale(${barFillScale.toFixed(3)})` : undefined}

@@ -12,6 +12,7 @@
   import NowPlayingOverflowMenu from './NowPlayingOverflowMenu.svelte';
 
   interface Props {
+    active?: boolean;
     lyricsVisible?: boolean;
     videoUrls: readonly string[];
     ambientArtworkUrl: string;
@@ -20,7 +21,7 @@
     onClose?: () => void;
   }
 
-  let { lyricsVisible = true, videoUrls, ambientArtworkUrl, onArtworkLoad, onToggleLyrics, onClose }: Props = $props();
+  let { active = true, lyricsVisible = true, videoUrls, ambientArtworkUrl, onArtworkLoad, onToggleLyrics, onClose }: Props = $props();
 
   let track = $derived(playerStore.currentTrack);
   let doc = $derived(track ? featuresStore.getLyrics(track.id) : null);
@@ -38,7 +39,7 @@
 {#if track}
   <div class="relative h-full w-full overflow-hidden">
     <!-- 1. Backdrop -->
-    {#if ambientEnabled}
+    {#if ambientEnabled && active}
       <AmbientStage artworkUrl={ambientArtworkUrl} />
     {/if}
 
@@ -71,6 +72,7 @@
           >
             {#key track.id}
               <AnimatedArtworkVideo
+                {active}
                 posterUrl={track.artworkUrl}
                 title={track.title}
                 artist={track.artist}
@@ -102,7 +104,7 @@
           class:pointer-events-none={!showLyrics}
         >
           <div class="h-full min-h-0 min-w-[320px] overflow-hidden">
-            <KaraokeLyricsView fontSize={34} showHeaderControls={false} active={showLyrics} />
+            <KaraokeLyricsView fontSize={34} showHeaderControls={false} active={active && showLyrics} />
           </div>
         </div>
       </div>

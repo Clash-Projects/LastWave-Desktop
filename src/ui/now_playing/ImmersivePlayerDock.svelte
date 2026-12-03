@@ -220,6 +220,12 @@
     backdrop-filter: blur(28px) saturate(1.25);
     -webkit-backdrop-filter: blur(28px) saturate(1.25);
     color: var(--lw-text-primary);
+    animation: immersive-dock-in var(--lw-motion-normal) var(--ease-wave) backwards;
+  }
+
+  @keyframes immersive-dock-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
   }
 
   :global(:root[data-theme="light"]) .immersive-dock {
@@ -284,7 +290,7 @@
     transition:
       background-color var(--lw-motion-fast),
       color var(--lw-motion-fast),
-      transform var(--lw-motion-fast);
+      opacity var(--lw-motion-fast);
   }
 
   .immersive-glyph:hover {
@@ -293,7 +299,7 @@
   }
 
   .immersive-glyph:active {
-    transform: scale(0.94);
+    opacity: 0.78;
   }
 
   .immersive-glyph[aria-pressed="true"] {
@@ -311,9 +317,7 @@
     border-radius: 9999px;
     background: #ffffff;
     color: #141418;
-    transition:
-      transform var(--lw-motion-fast),
-      opacity var(--lw-motion-fast);
+    transition: opacity var(--lw-motion-fast);
   }
 
   :global(:root[data-theme="light"]) :global(:not(.lw-dark-stage)) .immersive-dock .immersive-play {
@@ -326,7 +330,7 @@
   }
 
   .immersive-play:active {
-    transform: scale(0.94);
+    opacity: 0.8;
   }
 
   .immersive-spinner {
