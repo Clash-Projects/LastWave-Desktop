@@ -113,8 +113,7 @@ pub fn install_webkit_memory_pressure() {
     }
 }
 
-/// Configures a Linux WebKitGTK WebView for single-page desktop app memory usage
-/// (`DocumentViewer` cache model, disabling wry's default back/forward page cache).
+/// Enables resource caching on Linux while disabling the back/forward page cache.
 /// No-op elsewhere.
 pub fn tune_linux_webview(window: &tauri::WebviewWindow) {
     #[cfg(target_os = "linux")]
@@ -123,7 +122,7 @@ pub fn tune_linux_webview(window: &tauri::WebviewWindow) {
             use webkit2gtk::{CacheModel, SettingsExt, WebContextExt, WebViewExt};
             let view = wv.inner();
             if let Some(ctx) = view.context() {
-                ctx.set_cache_model(CacheModel::DocumentViewer);
+                ctx.set_cache_model(CacheModel::WebBrowser);
             }
             if let Some(settings) = WebViewExt::settings(&view) {
                 settings.set_enable_page_cache(false);
