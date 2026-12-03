@@ -1,69 +1,205 @@
-# LastWave Desktop
+<div align="center">
 
-Desktop YouTube Music client built with **Rust** and **Tauri v2** for Windows, Linux, and macOS — featuring Bit-Perfect playback, Automix, Lossless addons, and advanced audiophile features.
+<img src="LastWave_Desktop_v7_1440p.png" alt="LastWave Desktop Banner" width="100%" style="border-radius: 16px;" />
 
-## Structure
+<h1>LastWave</h1>
 
-- [`crates/firebird-models/`](crates/firebird-models) — Pure Rust domain models (`firebird-models` crate)
-- [`src-tauri/`](src-tauri) — Tauri v2 backend (`storage`, `extractor`, `audio`, `integrations`, `commands`)
-- [`docs/architecture.md`](docs/architecture.md) — Module & workspace overview
-- [`scripts/`](scripts) — Workspace check & test scripts
-- [`.github/workflows/ci.yml`](.github/workflows/ci.yml) — Cross-platform CI checks
+**Simple Desktop YouTube Music client built with Rust & Tauri v2, featuring Bit-Perfect playback, Automix, Lossless addons & advanced audiophile features.**
 
-## Development
+<br/>
 
-```powershell
-# Check & run all workspace unit tests
-.\scripts\check.ps1
+<p align="center">
+  <a href="https://t.me/clashprojects" target="_blank"><img src="docs/badges/btn_telegram_support.svg" alt="Telegram Support" height="42" /></a>
+  <a href="https://t.me/MaterialYouApp" target="_blank"><img src="docs/badges/btn_telegram_channel.svg" alt="Telegram Channel" height="42" /></a>
+  <a href="https://discord.gg/DmyM2p2fMe" target="_blank"><img src="docs/badges/btn_discord.svg" alt="Discord Community" height="42" /></a>
+</p>
+
+</div>
+
+---
+
+## Overview
+
+LastWave Desktop is a fast, native desktop YouTube Music client built with **Rust**, **Tauri v2**, and **Svelte** for Windows, Linux, and macOS. It delivers high-fidelity audio playback and a fluid interface that adapts to your music.
+
+For audio lovers, LastWave Desktop packs Bit-Perfect audio output, Lossless FLAC addon support, 15-band parametric equalizer, smooth Automix transitions, Spotify Canvas & integration, and real-time synchronized lyrics, all in a lightweight desktop application.
+
+---
+
+## Features
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+
+#### Playback
+- Stream any track or video from YouTube Music
+- Background audio playback & system media controls
+- High-res audio downloads with embedded metadata & `.lrc` lyrics
+- Download & cache for offline listening
+- Skip silence & sleep timer
+
+</td>
+    <td width="50%" valign="top">
+
+#### Audio
+- Bit-Perfect audio output (direct hardware bypass)
+- Lossless FLAC addon support (up to 24-bit Hi-Res)
+- 15-band Parametric Equalizer & AutoEQ presets
+- Smart Automix transitions & smooth crossfade
+- Audio normalization (ReplayGain / LUFS)
+- Real-time tempo & pitch control
+
+</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+
+#### Lyrics & Discovery
+- Live millisecond-synchronized lyrics (LRCLIB)
+- Lyrics romanization for non-Latin scripts (Japanese, Korean, etc.)
+- Multi-language lyrics translation
+- Spotify Canvas & animated video backgrounds
+- Personalized quick picks, mood radios & genre discovery
+- Search songs, albums, artists, videos, and playlists
+
+</td>
+    <td width="50%" valign="top">
+
+#### Library & Account
+- Full library management & offline cached library
+- Spotify Integration (Account login, Liked Songs sync & deep links)
+- Import public playlists from Spotify & Apple Music
+- YouTube Music account login & bidirectional sync
+- Local & cloud playlists with custom reordering
+- Custom audio tag editing & cover art selection
+
+</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+
+#### Social
+- Listen together with friends in real-time
+- Built-in Last.fm scrobbler with background tracking
+- Safe Discord Rich Presence with live album art
+- Export and share lyrics as aesthetic quote cards
+
+</td>
+    <td width="50%" valign="top">
+
+#### Interface
+- Clean WinUI & Fluent design interface
+- Real-time acrylic blur and backdrop refraction
+- Dynamic color theming + preset palettes
+- Light, Dark, and Pure Black modes
+- Global media hotkeys & mini-player
+
+</td>
+  </tr>
+</table>
+
+---
+
+## Getting Started
+
+### Installation
+
+| Channel | Source | Compatibility |
+|:---|:---|:---|
+| **Windows** | [GitHub Releases](https://github.com/Clash-Projects/LastWave-Desktop/releases) | Windows 10 & 11 (.exe / .msix installer) |
+| **Linux** | [GitHub Releases](https://github.com/Clash-Projects/LastWave-Desktop/releases) | AppImage / Flatpak / deb packages |
+| **macOS** | [GitHub Releases](https://github.com/Clash-Projects/LastWave-Desktop/releases) | Apple Silicon & Intel — Universal (.zip) |
+| **Android App** | [LastWave-Native](https://github.com/Clash-Projects/LastWave-Native) | Official mobile client for Android devices |
+
+### Quick Setup
+
+1. Download and run the installer for your operating system.
+2. *(Optional)* Navigate to **Settings → Audio** to configure:
+   - **Bit-Perfect Output:** Enable exclusive output mode for bit-perfect audio.
+   - **Equalizer Presets:** Apply parametric EQ curves or headphone correction.
+   - **Lossless Addons:** Enable the modular addon service for Hi-Res FLAC playback.
+3. Start streaming music, exploring smart radios, and enjoying synced lyrics!
+
+---
+
+## Building from Source
+
+### Prerequisites
+- **Rust:** Stable toolchain via [rustup](https://rustup.rs/)
+- **Bun:** Latest version via [bun.sh](https://bun.sh/)
+- **System Dependencies:** Visual Studio C++ Build Tools (Windows), `libwebkit2gtk-4.1-dev` & `libmpv-dev` (Linux), or Xcode Command Line Tools (macOS)
+
+### Build Instructions
+
+```bash
+# Clone the repository
+git clone https://github.com/Clash-Projects/LastWave-Desktop.git
+cd LastWave-Desktop
+
+# Install frontend dependencies
+bun install --frozen-lockfile
+
+# Build release bundle for your platform
+bun run tauri build
 ```
 
-## libmpv runtime
+> [!TIP]
+> For local development with hot reload, run `bun run tauri dev`.
 
-Windows x64 builds automatically download and verify a pinned, self-contained
-[libmpv audio DLL](https://github.com/media-kit/libmpv-win32-audio-build/releases/tag/2023-09-24).
-The first build requires internet access and Windows' built-in `curl` and `tar`.
-For offline builds or other Windows architectures, place a compatible
-`libmpv-2.dll` (and any dependent DLLs) in `src-tauri/resources/libmpv/` first.
+---
 
-Linux development and Deb/RPM packages use the system libmpv. Package dependencies
-install it automatically (`libmpv2 | libmpv1` on Debian/Ubuntu, `mpv-libs` on Fedora).
-For development, install the runtime matching your distribution:
+## Support the Project
 
-```sh
-sudo apt-get install libmpv2 # Ubuntu 22.04: libmpv1
-# Fedora: sudo dnf install mpv-libs
-```
+If LastWave has been useful to you, consider supporting its development.
 
-Linux builds produce Deb/RPM packages by default; these contain no bundled libmpv.
-AppImage and portable builds explicitly stage libmpv and its dependencies:
+<div align="left">
+  <table style="margin: 0 auto; border-collapse: collapse; border: none;">
+    <tr>
+      <td align="center" style="padding: 15px; border: none;">
+        <a href="https://buymeacoffee.com/ajisth" target="_blank" style="text-decoration:none;"><img src="docs/badges/bmac.png" alt="Buy Me A Coffee" width="140" style="border-radius: 12px; box-shadow: 0 8px 16px rgba(0,0,0,0.2);"/></a>
+      </td>
+      <td align="center" style="padding: 15px; border: none;">
+        <a href="https://buymeachai.ezee.li/ajisth69" target="_blank" style="text-decoration:none;"><img src="docs/badges/upi.png" alt="UPI (Buy Me A Chai)" width="140" style="border-radius: 12px; box-shadow: 0 8px 16px rgba(0,0,0,0.2);"/></a>
+      </td>
+      <td align="center" style="padding: 15px; border: none;">
+        <a href="https://github.com/sponsors/ajisth69" target="_blank" style="text-decoration:none;"><img src="docs/badges/github_sponsors.svg" alt="GitHub Sponsors" width="140" style="border-radius: 12px; box-shadow: 0 8px 16px rgba(0,0,0,0.2);"/></a>
+      </td>
+    </tr>
+  </table>
+</div>
 
-```sh
-sudo apt-get install libmpv-dev pkg-config patchelf
-# Fedora: sudo dnf install mpv-devel pkgconf-pkg-config patchelf
-bash scripts/prepare-libmpv-linux.sh
-bun run tauri build --bundles appimage --config src-tauri/tauri.appimage.conf.json
-```
+---
 
-The staging script writes `src-tauri/resources/libmpv/` with relative library search
-paths. Only the AppImage config and CI portable artifacts include this directory.
-Use the oldest supported distribution when staging portable libraries (CI uses
-Ubuntu 22.04); glibc and graphics drivers come from the target system. Run the staging
-script again to refresh the libraries after upgrading libmpv.
+## Acknowledgements
 
-When distributing a bare executable manually, copy the staged directory beside it
-as `libmpv/`. Linux development always uses system libmpv; Windows development also
-searches the source resources directory.
-Installed builds use Tauri's resource directory, including inside an AppImage.
-The player and audio analyzer share the same library loader. If loading fails,
-the in-app playback notification includes the native loader's diagnostic details.
+LastWave Desktop is made possible thanks to these open-source projects:
 
-### Native Linux plugin dialog layout check
+- **[media_kit](https://github.com/media-kit/media-kit)** — Audio playback engine powered by libmpv
+- **[Limusic](https://github.com/chenyandian/Limusic)** — InnerTube client registry & stream resolution fast path
+- **[ytm-rs](https://github.com/grapedjuice/ytm-rs)** — QuickJS stream cipher & n-challenge resolver architecture
+- **[LRCLIB](https://lrclib.net/)** — Real-time millisecond-synchronized lyrics database
+- **[NewPipe](https://github.com/TeamNewPipe/NewPipeExtractor)** — Signature decipher patterns & extraction logic
+- **[Tauri](https://v2.tauri.app/)** — Rust-powered cross-platform desktop framework
 
-```sh
-node scripts/test-plugin-dialog-layout.mjs
-```
+---
 
-Requires Python 3 with PyGObject, GTK 3, WebKit2 4.1 introspection bindings,
-and a graphical display (or `xvfb-run`). The check renders the actual Svelte
-detail modal in WebKitGTK and verifies content height, viewport fit, scrolling,
-and header position with short/long READMEs, theme overrides, and UI scaling.
+## Contributors
+
+LastWave wouldn't be possible without our incredible community of contributors. Thank you for making it better every day!
+
+<p align="center">
+  <a href="https://github.com/Clash-Projects/LastWave-Desktop/graphs/contributors">
+    <img src="https://contrib.rocks/image?repo=Clash-Projects/LastWave-Desktop" alt="Contributors" />
+  </a>
+</p>
+
+---
+
+## Disclaimer
+
+LastWave is an open-source, non-commercial application developed strictly for educational and research purposes.
+
+- **No Affiliation:** This project is not affiliated with, funded, authorized, endorsed by, or in any way associated with Google LLC, YouTube, YouTube Music, Spotify, Apple Inc., Last.fm, or any of their subsidiaries.
+- **Content Delivery:** LastWave does not host, store on private servers, or distribute copyrighted media. All playback streams and metadata are resolved directly from public endpoints.
+- **Trademarks:** All product names, logos, trademarks, and registered trademarks belong to their respective owners.
