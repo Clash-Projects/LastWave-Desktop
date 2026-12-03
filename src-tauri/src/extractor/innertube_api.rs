@@ -6391,47 +6391,81 @@ impl InnerTubeMusicApi {
         duration_sec: Option<i64>,
     ) -> Vec<MusicVideoStream> {
         let _ = tokio::time::timeout(Duration::from_secs(4), self.ensure_config()).await;
-        let has_title = title.map(str::trim).is_some_and(|t| !t.is_empty());
+        let clean_title = title.map(str::trim).filter(|t| !t.is_empty());
         let mut was_atv = false;
+        let mut direct_attempted = false;
         if !video_id.is_empty() {
-            if has_title && self.is_atv_video_id(video_id).await {
-                was_atv = true;
+            let mvt = if clean_title.is_some() {
+                self.fetch_music_video_type(video_id).await
             } else {
-                let (streams, is_atv) = self.resolve_video_id_streams(video_id).await;
-                if !streams.is_empty() {
-                    DiagnosticsLog::info(&format!(
-                        "music-video resolved direct video_id={video_id} streams={}",
-                        streams.len()
-                    ));
-                    return streams;
+                None
+            };
+            match mvt.as_deref() {
+                Some("MUSIC_VIDEO_TYPE_ATV") => {
+                    was_atv = true;
                 }
-                was_atv = is_atv;
-            }
-        }
-        if video_id.is_empty() || was_atv {
-            if let Some(title) = title.map(str::trim).filter(|t| !t.is_empty()) {
-                let candidates = self
-                    .find_music_video_candidates(
-                        title,
-                        artist.unwrap_or(""),
-                        duration_sec.unwrap_or(0),
-                        video_id,
-                    )
-                    .await;
-                if candidates.is_empty() {
-                    DiagnosticsLog::info(&format!(
-                        "music-video none found src_id={video_id} was_atv={was_atv} title=\"{title}\""
-                    ));
-                } else {
-                    for mv_id in candidates.into_iter().take(3) {
-                        let (streams, is_atv) = self.resolve_video_id_streams(&mv_id).await;
+                Some("MUSIC_VIDEO_TYPE_OMV") => {
+                    direct_attempted = true;
+                    let (streams, is_atv) = self.resolve_video_id_streams(video_id).await;
+                    if !streams.is_empty() {
                         DiagnosticsLog::info(&format!(
-                            "music-video search src_id={video_id} was_atv={was_atv} mv_id={mv_id} is_atv={is_atv} streams={}",
+                            "music-video resolved direct video_id={video_id} streams={}",
                             streams.len()
                         ));
-                        if !is_atv && !streams.is_empty() {
-                            return streams;
-                        }
+                        return streams;
+                    }
+                    was_atv = is_atv;
+                }
+                _ if clean_title.is_none() => {
+                    let (streams, _is_atv) = self.resolve_video_id_streams(video_id).await;
+                    if !streams.is_empty() {
+                        DiagnosticsLog::info(&format!(
+                            "music-video resolved direct video_id={video_id} streams={}",
+                            streams.len()
+                        ));
+                        return streams;
+                    }
+                    return Vec::new();
+                }
+                _ => {}
+            }
+        }
+        if let Some(title) = clean_title {
+            let exclude = if was_atv || direct_attempted {
+                video_id
+            } else {
+                ""
+            };
+            let candidates = self
+                .find_music_video_candidates(
+                    title,
+                    artist.unwrap_or(""),
+                    duration_sec.unwrap_or(0),
+                    exclude,
+                )
+                .await;
+            if candidates.is_empty() {
+                DiagnosticsLog::info(&format!(
+                    "music-video none found src_id={video_id} was_atv={was_atv} title=\"{title}\""
+                ));
+            } else {
+                for (mv_id, meta_checked) in candidates.into_iter().take(3) {
+                    if !meta_checked
+                        && self.fetch_music_video_type(&mv_id).await.as_deref()
+                            == Some("MUSIC_VIDEO_TYPE_ATV")
+                    {
+                        DiagnosticsLog::info(&format!(
+                            "music-video skip atv src_id={video_id} mv_id={mv_id}"
+                        ));
+                        continue;
+                    }
+                    let (streams, is_atv) = self.resolve_video_id_streams(&mv_id).await;
+                    DiagnosticsLog::info(&format!(
+                        "music-video search src_id={video_id} was_atv={was_atv} mv_id={mv_id} is_atv={is_atv} streams={}",
+                        streams.len()
+                    ));
+                    if !is_atv && !streams.is_empty() {
+                        return streams;
                     }
                 }
             }
@@ -6439,14 +6473,14 @@ impl InnerTubeMusicApi {
         Vec::new()
     }
 
-    async fn is_atv_video_id(&self, video_id: &str) -> bool {
+    async fn fetch_music_video_type(&self, video_id: &str) -> Option<String> {
         let (api_key, client_ver, visitor) = self.current_web_config();
         let url = format!("{MUSIC_API}/player?key={api_key}&prettyPrint=false");
         let body = json!({
             "context": self.web_context(&client_ver, visitor.as_deref()),
             "videoId": video_id,
         });
-        let Ok(Ok(root)) = tokio::time::timeout(
+        let root = tokio::time::timeout(
             Duration::from_secs(3),
             self.post_json(
                 &url,
@@ -6464,12 +6498,11 @@ impl InnerTubeMusicApi {
             ),
         )
         .await
-        else {
-            return false;
-        };
+        .ok()?
+        .ok()?;
         root.pointer("/videoDetails/musicVideoType")
             .and_then(Value::as_str)
-            == Some("MUSIC_VIDEO_TYPE_ATV")
+            .map(str::to_string)
     }
 
     async fn resolve_video_id_streams(&self, video_id: &str) -> (Vec<MusicVideoStream>, bool) {
@@ -6651,7 +6684,7 @@ impl InnerTubeMusicApi {
     async fn fetch_video_player_meta(
         &self,
         video_id: &str,
-    ) -> Option<(String, String, bool, bool, String)> {
+    ) -> Option<(String, String, bool, bool, u64, String)> {
         let (api_key, client_ver, visitor) = self.current_web_config();
         let yt_url = format!("{YOUTUBE_API}/player?key={api_key}&prettyPrint=false");
         let mut yt_client = json!({
@@ -6734,6 +6767,15 @@ impl InnerTubeMusicApi {
             .and_then(|d| d.get("musicVideoType"))
             .and_then(Value::as_str)
             .unwrap_or("");
+        let parse_vc = |d: &Value| -> Option<u64> {
+            let v = d.get("viewCount")?;
+            v.as_u64()
+                .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
+        };
+        let view_count = yt_details
+            .and_then(parse_vc)
+            .or_else(|| ytm_details.and_then(parse_vc))
+            .unwrap_or(0);
         let mut meta_parts: Vec<String> = Vec::new();
         if let Some(d) = yt_details {
             if let Some(kw) = d.get("keywords").and_then(Value::as_array) {
@@ -6755,6 +6797,7 @@ impl InnerTubeMusicApi {
             author,
             mvt == "MUSIC_VIDEO_TYPE_ATV",
             mvt == "MUSIC_VIDEO_TYPE_OMV",
+            view_count,
             meta_parts.join(" "),
         ))
     }
@@ -6763,6 +6806,87 @@ impl InnerTubeMusicApi {
         s.chars().any(|c| c.is_alphabetic() && !c.is_ascii_alphabetic())
     }
 
+    fn raw_word_tokens(value: &str) -> HashSet<String> {
+        Self::normalize(value)
+            .split(' ')
+            .filter(|t| !t.is_empty())
+            .map(str::to_string)
+            .collect()
+    }
+
+    fn mv_query_title(title: &str, artist: &str) -> String {
+        static RE_MV_PARENS: OnceLock<Regex> = OnceLock::new();
+        static RE_MV_TAIL: OnceLock<Regex> = OnceLock::new();
+
+        let base = Self::core_song_title(title, artist);
+        let src = if base.is_empty() { title } else { base.as_str() };
+        let s1 = RE_MV_PARENS
+            .get_or_init(|| {
+                Regex::new(r"(?i)[\(\[]\s*(?:from\s+[^\)\]]+|with\s+[^\)\]]+|(?:multilingual|film|movie|soundtrack|album|single|radio|original|extended|deluxe|bonus|clean|explicit)(?:\s+(?:version|edit|edition|mix|track))?)\s*[\)\]]").unwrap()
+            })
+            .replace_all(src, " ");
+        let s2 = RE_MV_TAIL
+            .get_or_init(|| {
+                Regex::new(r#"(?i)\s+[-–—]\s+(?:from\s+["'].*|multilingual\s+version|film\s+version|soundtrack\s+version|radio\s+edit|remix)\s*$"#).unwrap()
+            })
+            .replace_all(&s1, " ");
+        let cleaned = s2.split_whitespace().collect::<Vec<_>>().join(" ");
+        if cleaned.is_empty() {
+            src.to_string()
+        } else {
+            cleaned
+        }
+    }
+
+    fn short_title_diluted(
+        cand_title: &str,
+        norm_title: &str,
+        title_tokens: &HashSet<String>,
+        artist_tokens: &HashSet<String>,
+    ) -> bool {
+        if title_tokens.len() > 2 || norm_title.is_empty() {
+            return false;
+        }
+        static RE_SEGS: OnceLock<Regex> = OnceLock::new();
+        static RE_BRACKETS: OnceLock<Regex> = OnceLock::new();
+        const FRAMING: &[&str] = &[
+            "full", "song", "new", "latest", "original", "mv", "remix", "version", "ft", "feat",
+            "with",
+        ];
+
+        let re_segs = RE_SEGS.get_or_init(|| Regex::new(r"\||//|:|\s[-–—]\s").unwrap());
+        let re_brackets = RE_BRACKETS.get_or_init(|| Regex::new(r"[\(\[][^\)\]]*[\)\]]").unwrap());
+
+        let mut best_extra: Option<usize> = None;
+        for raw_seg in re_segs.split(cand_title) {
+            let seg_clean = re_brackets.replace_all(raw_seg, " ");
+            let seg_norm = Self::normalize(&seg_clean);
+            if seg_norm.is_empty() {
+                continue;
+            }
+            let seg_toks = Self::tokens(&seg_clean);
+            let seg_matches = seg_norm.contains(norm_title)
+                || (!title_tokens.is_empty() && title_tokens.is_subset(&seg_toks));
+            if !seg_matches {
+                continue;
+            }
+            if seg_norm.starts_with(norm_title) {
+                return false;
+            }
+            let extra = seg_toks
+                .iter()
+                .filter(|t| {
+                    !title_tokens.contains(*t)
+                        && !artist_tokens.contains(*t)
+                        && !FRAMING.contains(&t.as_str())
+                })
+                .count();
+            best_extra = Some(best_extra.map_or(extra, |prev| prev.min(extra)));
+        }
+        best_extra.is_some_and(|extra| extra > 3)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn score_music_video_candidate(
         c: &MusicVideoCandidate,
         raw_track_title: &str,
@@ -6819,32 +6943,38 @@ impl InnerTubeMusicApi {
             }
         }
 
-        let orig_tokens = Self::tokens(raw_track_title);
+        // Check unfiltered word tokens so MATCH_NOISE_WORDS ("lyric", "lyrics", "audio")
+        // are not stripped before penalty detection.
+        let orig_raw_tokens = Self::raw_word_tokens(raw_track_title);
+        let cand_raw_title_tokens = Self::raw_word_tokens(&c.track.title);
+        let cand_raw_artist_tokens = Self::raw_word_tokens(&c.track.artist);
         let orig_lower = raw_track_title.to_ascii_lowercase();
         let title_lower = c.track.title.to_ascii_lowercase();
         let artist_lower = c.track.artist.to_ascii_lowercase();
 
-        // Detect derivative/fan-edit/lyric/audio-only tokens first so lyric videos (even when
-        // titled "Full Song with Lyrics") never earn the official MV bonus.
         const HARD_SPAM_TOKENS: &[&str] = &[
-            "8d", "slowed", "reverb", "lofi", "status", "whatsapp", "karaoke",
-            "ringtone", "nightcore", "jukebox", "fanmade",
+            "8d", "16d", "3d", "slowed", "reverb", "reverbs", "lofi", "status", "whatsapp",
+            "karaoke", "ringtone", "nightcore", "jukebox", "fanmade", "mashup", "sped",
+            "instrumental", "bgm", "shorts", "amv",
         ];
         const HARD_SPAM_PHRASES: &[&str] = &[
-            "lo-fi", "sped up", "bass boosted", "fan made", "8d audio",
+            "lo-fi", "sped up", "speed up", "bass boosted", "fan made", "8d audio", "16d audio",
+            "3d audio", "edit audio", "audio edit",
         ];
         const SECONDARY_NON_MV_TOKENS: &[&str] = &[
-            "lyric", "lyrics", "lyrical", "cover", "unplugged", "remix",
-            "live", "concert", "teaser", "trailer", "reaction", "tribute",
+            "lyric", "lyrics", "lyrical", "cover", "unplugged", "remix", "live", "concert",
+            "teaser", "trailer", "reaction", "tribute", "choreography", "dance", "zumba",
+            "tutorial", "acoustic", "parody", "making", "bts", "interview", "dialogue", "promo",
         ];
         const SECONDARY_NON_MV_PHRASES: &[&str] = &[
-            "full audio", "audio song", "official audio", "lyric video", "with lyrics",
+            "full audio", "audio song", "official audio", "lyric video", "lyrics video",
+            "with lyrics",
         ];
 
         let mut spam_hit = false;
         for tok in HARD_SPAM_TOKENS {
-            if !orig_tokens.contains(*tok)
-                && (cand_title_tokens.contains(*tok) || cand_artist_tokens.contains(*tok))
+            if !orig_raw_tokens.contains(*tok)
+                && (cand_raw_title_tokens.contains(*tok) || cand_raw_artist_tokens.contains(*tok))
             {
                 spam_hit = true;
                 break;
@@ -6863,8 +6993,9 @@ impl InnerTubeMusicApi {
         let mut secondary_hit = false;
         if !spam_hit {
             for tok in SECONDARY_NON_MV_TOKENS {
-                if !orig_tokens.contains(*tok)
-                    && (cand_title_tokens.contains(*tok) || cand_artist_tokens.contains(*tok))
+                if !orig_raw_tokens.contains(*tok)
+                    && (cand_raw_title_tokens.contains(*tok)
+                        || cand_raw_artist_tokens.contains(*tok))
                 {
                     secondary_hit = true;
                     break;
@@ -6878,13 +7009,30 @@ impl InnerTubeMusicApi {
                     }
                 }
             }
+            if !secondary_hit {
+                for lang in MatchVocab::language_tokens() {
+                    if orig_raw_tokens.contains(*lang) {
+                        continue;
+                    }
+                    if title_lower.contains(&format!("{lang} version"))
+                        || title_lower.contains(&format!("{lang} dub"))
+                    {
+                        secondary_hit = true;
+                        break;
+                    }
+                }
+            }
         }
-        let has_audio_only = !orig_tokens.contains("audio") && cand_title_tokens.contains("audio");
+        let has_audio_only =
+            !orig_raw_tokens.contains("audio") && cand_raw_title_tokens.contains("audio");
 
         let mut score = (title_overlap as i32) * 20 - (c.rank as i32) * 5;
         if c.from_ytm && !norm_title.is_empty() && cand_norm == norm_title {
             // Canonical YouTube Music video entries use the bare track title with no reupload spam.
             score += 40;
+        }
+        if Self::short_title_diluted(&c.track.title, norm_title, title_tokens, artist_tokens) {
+            score -= 75;
         }
         if artist_matched {
             if Self::candidate_shares_artist(&c.track, artist) || meta_shares_artist {
@@ -6907,9 +7055,12 @@ impl InnerTubeMusicApi {
             score += 30;
         } else if c.view_count >= 100_000 {
             score += 16;
-        } else if !c.from_ytm && c.view_count > 0 && c.view_count < 10_000 {
+        } else if c.view_count > 0 && c.view_count < 1_000 && !c.is_omv && !c.verified {
+            score -= 60;
+        } else if c.view_count > 0 && c.view_count < 10_000 && !c.is_omv {
             score -= 30;
-        } else if c.from_ytm && c.verified {
+        }
+        if c.from_ytm && c.verified {
             score += 15;
         }
 
@@ -6922,9 +7073,12 @@ impl InnerTubeMusicApi {
                 || title_lower.contains("full song")
             {
                 score += 40;
-            } else if cand_title_tokens.contains("mv") || title_lower.contains("music video") {
+            } else if cand_raw_title_tokens.contains("mv") || title_lower.contains("music video") {
                 score += 20;
             }
+        }
+        if orig_raw_tokens.contains("remix") && cand_raw_title_tokens.contains("remix") {
+            score += 15;
         }
 
         if spam_hit {
@@ -6956,9 +7110,9 @@ impl InnerTubeMusicApi {
         artist: &str,
         duration_sec: i64,
         exclude_video_id: &str,
-    ) -> Vec<String> {
-        let core = Self::core_song_title(title, artist);
-        let q_title = if core.is_empty() { title } else { core.as_str() };
+    ) -> Vec<(String, bool)> {
+        let q_title_owned = Self::mv_query_title(title, artist);
+        let q_title = q_title_owned.as_str();
         let primary_artist = Self::primary_artist_for_match(artist);
         let q_artist = if primary_artist.is_empty() {
             artist.trim()
@@ -7005,10 +7159,18 @@ impl InnerTubeMusicApi {
             yt_ids.insert(c.track.video_id.clone());
             if let Some(&pos) = by_id.get(&c.track.video_id) {
                 let existing = &mut merged[pos];
+                existing.rank = existing.rank.min(c.rank);
                 existing.view_count = existing.view_count.max(c.view_count);
                 existing.verified = existing.verified || c.verified;
                 if existing.track.duration_seconds == 0 && c.track.duration_seconds > 0 {
                     existing.track.duration_seconds = c.track.duration_seconds;
+                }
+                if (existing.track.artist.is_empty()
+                    || existing.track.artist.eq_ignore_ascii_case("Unknown artist")
+                    || Self::contains_non_latin_alpha(&existing.track.artist))
+                    && !c.track.artist.is_empty()
+                {
+                    existing.track.artist = c.track.artist;
                 }
             } else {
                 by_id.insert(c.track.video_id.clone(), merged.len());
@@ -7035,25 +7197,63 @@ impl InnerTubeMusicApi {
         let norm_title = Self::normalize(q_title);
         let query_is_ascii = !Self::contains_non_latin_alpha(q_title);
 
-        // Fetch canonical YouTube WEB + WEB_REMIX player metadata concurrently for top verified /
-        // high-view / localized YT hits: search results frequently come back localized or stripped
-        // on WEB_REMIX (e.g. omitting singer/composer names & "Full Video Song" that live in WEB).
-        let meta_indices: Vec<usize> = merged
-            .iter()
-            .enumerate()
-            .filter(|(_, c)| {
-                let localized = query_is_ascii
+        // Fetch canonical YouTube WEB + WEB_REMIX player metadata concurrently without letting
+        // YTM-first ordering starve localized or top-ranked YT MVs, while also inspecting top YTM-only hits.
+        let mut meta_indices: Vec<usize> = Vec::new();
+        let mut meta_seen: HashSet<usize> = HashSet::new();
+        if query_is_ascii {
+            for (i, c) in merged.iter().enumerate() {
+                let localized = yt_ids.contains(&c.track.video_id)
                     && Self::contains_non_latin_alpha(&c.track.title)
                     && title_tokens
                         .intersection(&Self::tokens(&c.track.title))
                         .next()
                         .is_none();
-                yt_ids.contains(&c.track.video_id)
-                    && (localized || c.verified || c.view_count >= 100_000)
+                if localized && meta_seen.insert(i) {
+                    meta_indices.push(i);
+                    if meta_indices.len() >= 3 {
+                        break;
+                    }
+                }
+            }
+        }
+        let mut yt_ranked: Vec<usize> = merged
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| {
+                yt_ids.contains(&c.track.video_id) && (c.verified || c.view_count >= 100_000)
             })
             .map(|(i, _)| i)
-            .take(4)
             .collect();
+        yt_ranked.sort_by(|&a, &b| {
+            merged[a]
+                .rank
+                .cmp(&merged[b].rank)
+                .then_with(|| merged[b].view_count.cmp(&merged[a].view_count))
+        });
+        for i in yt_ranked {
+            if meta_indices.len() >= 6 {
+                break;
+            }
+            if meta_seen.insert(i) {
+                meta_indices.push(i);
+            }
+        }
+        let mut ytm_only_count = 0usize;
+        for (i, c) in merged.iter().enumerate() {
+            if yt_ids.contains(&c.track.video_id) {
+                continue;
+            }
+            if meta_indices.len() >= 8 || ytm_only_count >= 2 {
+                break;
+            }
+            if meta_seen.insert(i) {
+                meta_indices.push(i);
+                ytm_only_count += 1;
+            }
+        }
+
+        let mut meta_checked = vec![false; merged.len()];
         if !meta_indices.is_empty() {
             let meta_results = futures_util::future::join_all(
                 meta_indices
@@ -7062,7 +7262,8 @@ impl InnerTubeMusicApi {
             )
             .await;
             for (idx, meta) in meta_indices.into_iter().zip(meta_results) {
-                if let Some((canon_title, author, is_atv, is_omv, meta_hint)) = meta {
+                if let Some((canon_title, author, is_atv, is_omv, meta_views, meta_hint)) = meta {
+                    meta_checked[idx] = true;
                     if is_atv {
                         merged[idx].track.video_id.clear();
                         continue;
@@ -7072,20 +7273,24 @@ impl InnerTubeMusicApi {
                     }
                     if !author.is_empty()
                         && (merged[idx].track.artist.is_empty()
+                            || merged[idx].track.artist.eq_ignore_ascii_case("Unknown artist")
                             || Self::contains_non_latin_alpha(&merged[idx].track.artist))
                     {
                         merged[idx].track.artist = author;
                     }
                     merged[idx].is_omv = merged[idx].is_omv || is_omv;
+                    merged[idx].view_count = merged[idx].view_count.max(meta_views);
                     merged[idx].meta_hint = meta_hint;
                 }
             }
         }
 
-        let mut scored: Vec<(i32, String)> = merged
+        const MIN_MUSIC_VIDEO_SCORE: i32 = 60;
+        let mut scored: Vec<(i32, String, bool)> = merged
             .into_iter()
-            .filter(|c| !c.track.video_id.is_empty())
-            .filter_map(|c| {
+            .zip(meta_checked)
+            .filter(|(c, _)| !c.track.video_id.is_empty())
+            .filter_map(|(c, checked)| {
                 let s = Self::score_music_video_candidate(
                     &c,
                     title,
@@ -7097,11 +7302,14 @@ impl InnerTubeMusicApi {
                     known_artist,
                     duration_sec,
                 )?;
-                Some((s, c.track.video_id))
+                if s < MIN_MUSIC_VIDEO_SCORE {
+                    return None;
+                }
+                Some((s, c.track.video_id, checked))
             })
             .collect();
         scored.sort_by(|a, b| b.0.cmp(&a.0));
-        scored.into_iter().map(|(_, id)| id).collect()
+        scored.into_iter().map(|(_, id, checked)| (id, checked)).collect()
     }
 
     async fn music_video_options(
@@ -10624,6 +10832,67 @@ mod tests {
                 &wrong_artist_hello, "Hello", "Hello", "Adele", &t_hello, &a_adele, &n_hello, true, 295,
             ).is_none(),
             "single-word title from another artist must still be rejected"
+        );
+
+        // Regression: "LYRICS" / "Audio" must trigger penalties even though they are in MATCH_NOISE_WORDS.
+        assert!(
+            s_lyrics < 60,
+            "bare LYRICS upload must be penalized below MV threshold, got {s_lyrics}"
+        );
+        assert!(
+            s_bd_lyrics < 60,
+            "Lyrics upload must be penalized below MV threshold, got {s_bd_lyrics}"
+        );
+
+        // Regression: unrelated 14-view YTM upload containing a 1-word title in a lyric line must score < 60.
+        let t_dua = InnerTubeMusicApi::tokens("Dua");
+        let a_dhvani = InnerTubeMusicApi::tokens("Dhvani Bhanushali");
+        let n_dua = InnerTubeMusicApi::normalize("Dua");
+        let dua_spam = MusicVideoCandidate {
+            track: YouTubeMusicTrack {
+                video_id: "XAtblTnrK1Q".to_string(),
+                title: "Vaaste jaa bhi du me dua na bhi du//Dhvani Bhanushali,//".to_string(),
+                artist: "STAR WAR".to_string(),
+                duration_seconds: 198,
+                ..Default::default()
+            },
+            view_count: 14,
+            verified: false,
+            from_ytm: true,
+            rank: 1,
+            is_omv: false,
+            meta_hint: String::new(),
+        };
+        let s_dua = InnerTubeMusicApi::score_music_video_candidate(
+            &dua_spam, "Dua", "Dua", "Dhvani Bhanushali", &t_dua, &a_dhvani, &n_dua, true, 177,
+        )
+        .unwrap_or(-999);
+        assert!(
+            s_dua < 60,
+            "14-view wrong-song spam must not pass MV score floor, got {s_dua}"
+        );
+
+        // Regression: mv_query_title strips soundtrack/feat/edition suffixes for MV lookup.
+        assert_eq!(
+            InnerTubeMusicApi::mv_query_title(
+                "KALYANI (with Shreya Ghoshal) - Remix",
+                "ARJN, KDS"
+            ),
+            "KALYANI"
+        );
+        assert_eq!(
+            InnerTubeMusicApi::mv_query_title(
+                "Afghan Jalebi (Multilingual Version)",
+                "Pritam"
+            ),
+            "Afghan Jalebi"
+        );
+        assert_eq!(
+            InnerTubeMusicApi::mv_query_title(
+                "Vaari Jaavan (From \"Dhurandhar The Revenge\") (feat. Reble)",
+                "Shashwat Sachdev"
+            ),
+            "Vaari Jaavan"
         );
     }
 }
