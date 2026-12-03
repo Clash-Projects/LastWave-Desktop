@@ -589,4 +589,4 @@ jobs:
             tar -xf data.tar.* -C "\${pkgdir}"
           }
           EOF
-          gh release upload "${TAG}" PKGBUILD --clobber
+          gh release upload "${TAG}" PKGBUILD -R "${{ github.repository }}" --clobber
