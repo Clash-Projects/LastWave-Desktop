@@ -460,7 +460,8 @@ class _RecentlySearched extends StatelessWidget {
       children: [
         Row(
           children: [
-            Text(context.l10n.tr('desktop_search_recently_searched'), style: WaveType.sectionTitle),
+            Text(context.l10n.tr('desktop_search_recently_searched'),
+                style: WaveType.sectionTitle),
             const Spacer(),
             WaveLink(
               onPressed: onClear,
@@ -525,9 +526,13 @@ class _RecentSearchCardState extends ConsumerState<_RecentSearchCard> {
       case SearchTab.artists:
         return context.l10n.tr('pd_sort_artist');
       case SearchTab.tracks:
-        return hit.artist.isEmpty ? context.l10n.tr('lyshare_mode_song') : context.l10n.tr('desktop_search_song_1_s',[hit.artist]);
+        return hit.artist.isEmpty
+            ? context.l10n.tr('lyshare_mode_song')
+            : context.l10n.tr('desktop_search_song_1_s', [hit.artist]);
       case SearchTab.albums:
-        return hit.artist.isEmpty ? context.l10n.tr('art_type_album') : context.l10n.tr('desktop_search_album_1_s',[hit.artist]);
+        return hit.artist.isEmpty
+            ? context.l10n.tr('art_type_album')
+            : context.l10n.tr('desktop_search_album_1_s', [hit.artist]);
       case SearchTab.playlists:
         return context.l10n.tr('desktop_search_playlist');
     }
@@ -646,7 +651,8 @@ class _BrowseCategories extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(context.l10n.tr('desktop_search_browse_categories'), style: WaveType.sectionTitle),
+        Text(context.l10n.tr('desktop_search_browse_categories'),
+            style: WaveType.sectionTitle),
         const SizedBox(height: 12),
         LayoutBuilder(builder: (context, c) {
           final cols = c.maxWidth < 560
@@ -1001,7 +1007,9 @@ class _CombinedResultsState extends ConsumerState<_CombinedResults> {
         padding: const EdgeInsets.only(top: 20),
         child: WaveEmpty(
           icon: anyError ? FluentIcons.error : WaveIcons.search,
-          title: anyError ? context.l10n.tr('desktop_search_search_failed') : context.l10n.tr('desktop_search_no_results'),
+          title: anyError
+              ? context.l10n.tr('desktop_search_search_failed')
+              : context.l10n.tr('desktop_search_no_results'),
           subtitle: anyError
               ? context.l10n.tr('desktop_search_check_your_connection_and_try_again')
               : context.l10n.tr('desktop_search_try_a_different_artist_album_or_track'),
@@ -1035,7 +1043,8 @@ class _CombinedResultsState extends ConsumerState<_CombinedResults> {
             index: slot(),
             rise: 8,
             child:
-                Text(context.l10n.tr('desktop_search_top_result'), style: WaveType.sectionTitle),
+                Text(context.l10n.tr('desktop_search_top_result'),
+                    style: WaveType.sectionTitle),
           ),
           const SizedBox(height: 10),
           if (_songs.isEmpty &&
@@ -1457,7 +1466,12 @@ class _TopResult extends StatelessWidget {
                       borderRadius: BorderRadius.circular(999),
                     ),
                     child: Text(
-                      switch (hero.tab) { SearchTab.tracks => context.l10n.tr('lyshare_mode_song'), SearchTab.albums => context.l10n.tr('art_type_album'), SearchTab.artists => context.l10n.tr('pd_sort_artist'), SearchTab.playlists => context.l10n.tr('desktop_search_playlist') },
+                      switch (hero.tab) {
+                        SearchTab.tracks => context.l10n.tr('lyshare_mode_song'),
+                        SearchTab.albums => context.l10n.tr('art_type_album'),
+                        SearchTab.artists => context.l10n.tr('pd_sort_artist'),
+                        SearchTab.playlists => context.l10n.tr('desktop_search_playlist'),
+                      },
                       style: WaveType.overline.copyWith(fontSize: 9),
                     ),
                   ),
@@ -1592,5 +1606,3 @@ class _CoverCard extends StatelessWidget {
     ));
   }
 }
-
-

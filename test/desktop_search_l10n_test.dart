@@ -5,15 +5,16 @@ import 'package:lastwave_desktop/core/l10n/translations.dart';
 
 void main() {
   test('Desktop search resources have Chinese and English fallback', () {
-    final keys = appTranslations['en']!.keys
-        .where((key) => key.startsWith('desktop_search_'));
+    final keys = appTranslations['en']!.keys.where(
+      (key) => key.startsWith('desktop_search_'),
+    );
     expect(keys, isNotEmpty);
     for (final key in keys) {
       expect(appTranslations['zh-CN']![key], isNotEmpty, reason: key);
       for (final language in AppLanguage.values) {
         if (language == AppLanguage.system) continue;
-        final expected = appTranslations[language.tag]?[key] ??
-            appTranslations['en']![key];
+        final expected =
+            appTranslations[language.tag]?[key] ?? appTranslations['en']![key];
         expect(resolveTranslation(language.tag, key), expected, reason: key);
       }
     }
