@@ -22,6 +22,7 @@ export interface Track {
   isLocal?: boolean;
   localPath?: string;
   isDownloaded?: boolean;
+  isPodcast?: boolean;
   bpm?: number;
   key?: string;
   canvasUrl?: string;

@@ -45,6 +45,8 @@
     void settingsStore.glassmorphism;
     void settingsStore.hazeMaterial;
     void settingsStore.hazeIntensity;
+    void settingsStore.performanceMode;
+    void settingsStore.platform;
     void settingsStore.appFont;
     void settingsStore.uiScale;
     void artworkPalette.accent;

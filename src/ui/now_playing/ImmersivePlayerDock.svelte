@@ -233,6 +233,23 @@
     border-color: rgba(0, 0, 0, 0.1);
   }
 
+  :global(:root:is([data-platform="linux"], [data-performance="true"], [data-haze-material="solid"]:not([data-glass="true"]))) .immersive-dock {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: rgba(24, 24, 28, 0.96);
+    border-color: rgba(255, 255, 255, 0.14);
+  }
+
+  :global(:root[data-theme="light"]:is([data-platform="linux"], [data-performance="true"], [data-haze-material="solid"]:not([data-glass="true"]))) .immersive-dock {
+    background: rgba(245, 245, 247, 0.96);
+    border-color: rgba(0, 0, 0, 0.12);
+  }
+
+  :global(:root[data-theme="light"]:is([data-platform="linux"], [data-performance="true"], [data-haze-material="solid"]:not([data-glass="true"]))) :global(.lw-dark-stage) .immersive-dock {
+    background: rgba(24, 24, 28, 0.96);
+    border-color: rgba(255, 255, 255, 0.14);
+  }
+
   .immersive-dock-left {
     display: flex;
     width: 196px;

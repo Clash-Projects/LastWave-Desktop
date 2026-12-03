@@ -49,7 +49,7 @@
         type="button"
         onclick={onArtworkClick}
         aria-label={artworkActionLabel}
-        class="group relative shrink-0 cursor-pointer rounded-[12px] text-left focus-visible:outline-2"
+        class="hero-art group relative shrink-0 cursor-pointer rounded-[12px] text-left focus-visible:outline-2"
       >
         <Artwork
           src={artworkUrl}
@@ -74,23 +74,25 @@
         </span>
       </button>
     {:else}
-      <Artwork
-        src={artworkUrl}
-        label={artLabel}
-        kind={artKind}
-        artist={artArtist}
-        album={artAlbum}
-        preserveAspect={!circleArt}
-        alt={title}
-        size={168}
-        radius={12}
-        circle={circleArt}
-        shadow="artwork"
-        class={!circleArt ? 'max-w-[260px]' : ''}
-      />
+      <div class="hero-art shrink-0">
+        <Artwork
+          src={artworkUrl}
+          label={artLabel}
+          kind={artKind}
+          artist={artArtist}
+          album={artAlbum}
+          preserveAspect={!circleArt}
+          alt={title}
+          size={168}
+          radius={12}
+          circle={circleArt}
+          shadow="artwork"
+          class={!circleArt ? 'max-w-[260px]' : ''}
+        />
+      </div>
     {/if}
   {/if}
-  <div class="min-w-0 flex-1">
+  <div class="hero-copy min-w-0 flex-1">
     {#if overline}
       <div class="text-[10.5px] font-bold tracking-[1px] text-[var(--lw-accent-ink)] uppercase">
         {overline}
@@ -106,9 +108,50 @@
       <div class="mt-1 text-[12px] text-[var(--lw-text-secondary)]">{meta}</div>
     {/if}
     {#if actions}
-      <div class="mt-3 flex flex-wrap items-center gap-2">
+      <div class="hero-actions mt-3 flex flex-wrap items-center gap-2">
         {@render actions()}
       </div>
     {/if}
   </div>
 </header>
+
+<style>
+  @keyframes hero-art-in {
+    from {
+      opacity: 0;
+      transform: translate3d(0, calc(8px * var(--lw-motion-factor, 1)), 0) scale(calc(1 - 0.04 * var(--lw-motion-factor, 1)));
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  .hero-art {
+    animation: hero-art-in var(--lw-motion-slow) var(--ease-wave) backwards;
+  }
+
+  .hero-copy {
+    animation: lw-entrance var(--lw-motion-slow) var(--ease-wave) 35ms backwards;
+    --lw-rise: 10px;
+  }
+
+  .hero-actions {
+    animation: lw-entrance var(--lw-motion-normal) var(--ease-wave) 75ms backwards;
+    --lw-rise: 6px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .hero-art,
+    .hero-copy,
+    .hero-actions {
+      animation: none;
+    }
+  }
+
+  :global(:root[data-reduced-motion]) .hero-art,
+  :global(:root[data-reduced-motion]) .hero-copy,
+  :global(:root[data-reduced-motion]) .hero-actions {
+    animation: none;
+  }
+</style>

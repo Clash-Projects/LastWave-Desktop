@@ -281,7 +281,9 @@
   --lw-text-tertiary: #8a8880;
   --lw-wash-hover: rgba(255, 255, 255, 0.07);
   --lw-wash-pressed: rgba(255, 255, 255, 0.12);
+  --lw-glass-veil: #0e0e0e;
   --lw-surface: rgba(255, 255, 255, 0.06);
+  --lw-surface-raised: #1e1e1e;
   --lw-surface-overlay: rgba(255, 255, 255, 0.09);
   --lw-outline: rgba(255, 255, 255, 0.16);
   --lw-outline-soft: rgba(255, 255, 255, 0.08);
@@ -290,6 +292,11 @@
   --lw-dock-translucent: rgba(0, 0, 0, 0.36);
   --lw-panel-translucent: rgba(0, 0, 0, 0.22);
   color: var(--lw-text-primary);
+}
+
+:root[data-theme="light"]:is([data-haze-material="solid"]:not([data-glass="true"]), [data-performance="true"], [data-platform="linux"]) .lw-dark-stage {
+  --lw-panel-translucent: var(--lw-surface-raised);
+  --lw-dock-translucent: #161616;
 }
 
 :root[data-theme="light"][data-glass="true"] {
@@ -303,13 +310,15 @@
 }
 
 :root[data-haze-material="solid"]:not([data-glass="true"]),
-:root[data-performance="true"] {
+:root[data-performance="true"],
+:root[data-platform="linux"]:not([data-glass="true"]) {
   --lw-panel-translucent: var(--lw-surface-raised);
   --lw-dock-translucent: var(--lw-surface);
   --lw-rail-translucent: var(--lw-bg);
 }
 
-:root[data-glass="true"][data-performance="true"] {
+:root[data-glass="true"][data-performance="true"],
+:root[data-glass="true"][data-platform="linux"] {
   --lw-panel-translucent: var(--lw-surface-raised);
   --lw-dock-translucent: var(--lw-glass-veil);
   --lw-rail-translucent: var(--lw-bg);
@@ -540,11 +549,18 @@
       border-radius: var(--lw-radius-menu, 8px);
       padding: 4px;
       background: var(--lw-surface-raised);
-      border: 1px solid var(--lw-divider);
+      background-clip: padding-box;
+      background-origin: padding-box;
+      border: 1px solid var(--lw-outline);
       box-shadow: var(--lw-shadow-flyout);
       color: var(--lw-text-primary);
       scrollbar-width: none;
     -ms-overflow-style: none;
+  }
+
+  .lw-flyout-surface:focus,
+  .lw-popover:focus {
+    outline: none;
   }
   
   .lw-flyout-surface::-webkit-scrollbar {
@@ -553,9 +569,11 @@
     height: 0;
   }
 
-  :root:not([data-performance="true"]):not([data-haze-material="solid"]) .lw-flyout-surface:not(.lw-has-cascade),
-  :root[data-glass="true"]:not([data-performance="true"]) .lw-flyout-surface:not(.lw-has-cascade) {
+  :root:not([data-performance="true"]):not([data-haze-material="solid"]):not([data-platform="linux"]) .lw-flyout-surface:not(.lw-has-cascade),
+  :root[data-glass="true"]:not([data-performance="true"]):not([data-platform="linux"]) .lw-flyout-surface:not(.lw-has-cascade) {
     background: var(--lw-acrylic-sheen), var(--lw-acrylic-tint);
+    background-clip: padding-box;
+    background-origin: padding-box;
     border-color: var(--lw-acrylic-edge);
     -webkit-backdrop-filter: var(--lw-acrylic-filter);
     backdrop-filter: var(--lw-acrylic-filter);
@@ -578,13 +596,17 @@
     border-radius: inherit;
     pointer-events: none;
     background: var(--lw-surface-raised);
-    border: 1px solid var(--lw-divider);
+    background-clip: padding-box;
+    background-origin: padding-box;
+    border: 1px solid var(--lw-outline);
     box-shadow: var(--lw-shadow-flyout);
   }
 
-  :root:not([data-performance="true"]):not([data-haze-material="solid"]) .lw-flyout-surface.lw-has-cascade::before,
-  :root[data-glass="true"]:not([data-performance="true"]) .lw-flyout-surface.lw-has-cascade::before {
+  :root:not([data-performance="true"]):not([data-haze-material="solid"]):not([data-platform="linux"]) .lw-flyout-surface.lw-has-cascade::before,
+  :root[data-glass="true"]:not([data-performance="true"]):not([data-platform="linux"]) .lw-flyout-surface.lw-has-cascade::before {
     background: var(--lw-acrylic-sheen), var(--lw-acrylic-tint);
+    background-clip: padding-box;
+    background-origin: padding-box;
     border-color: var(--lw-acrylic-edge);
     -webkit-backdrop-filter: var(--lw-acrylic-filter);
     backdrop-filter: var(--lw-acrylic-filter);
@@ -632,7 +654,7 @@
     height: 1px;
     margin: 5px 0;
     border: 0;
-    background: var(--lw-divider);
+    background: color-mix(in srgb, var(--lw-text-primary) 10%, transparent);
   }
 
   .lw-menu-hint {
@@ -920,11 +942,11 @@
   @keyframes lw-entrance {
     from {
       opacity: 0;
-      transform: translateY(var(--lw-rise, 8px));
+      transform: translate3d(0, calc(var(--lw-rise, 10px) * var(--lw-motion-factor, 1)), 0);
     }
     to {
       opacity: 1;
-      transform: translateY(0);
+      transform: none;
     }
   }
 
@@ -933,9 +955,42 @@
     animation-delay: var(--lw-delay, 0ms);
   }
 
-  /* .lw-route-enter / .lw-player-enter (page and section switches) deliberately don't animate:
-     the fade lifted the whole page into a temporary GPU layer, and at 125%/150% scaling it was
-     sometimes merged back 2px off, leaving the page jumping until the next page switch. */
+  @keyframes lw-route-in {
+    from {
+      opacity: 0;
+      transform: translate3d(0, calc(12px * var(--lw-motion-factor, 1)), 0);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  @keyframes lw-player-in {
+    from {
+      opacity: 0;
+      transform: translate3d(0, calc(16px * var(--lw-motion-factor, 1)), 0) scale(0.992);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  /* Fill mode backwards tears down the temporary compositor layer immediately on completion
+     so fractional DPI scaling (125%/150%) settles back onto crisp pixel alignment. */
+  .lw-route-enter {
+    animation: lw-route-in var(--lw-motion-slow) var(--ease-wave) backwards;
+  }
+
+  .lw-player-enter {
+    animation: lw-player-in var(--lw-motion-slow) var(--ease-wave) backwards;
+  }
+
+  .lw-row-enter {
+    animation: lw-entrance 200ms var(--ease-wave) backwards;
+    animation-delay: var(--lw-delay, 0ms);
+  }
 
   .lw-player-controls {
     transition: opacity var(--lw-motion-normal) var(--ease-wave);
@@ -960,19 +1015,33 @@
     to { transform: translateX(100%); }
   }
 
+  @keyframes lw-skeleton-pulse {
+    0%, 100% { opacity: 0.72; }
+    50% { opacity: 1; }
+  }
+
   .lw-skeleton {
     position: relative;
     overflow: hidden;
     background: var(--lw-surface-overlay);
+    animation: lw-skeleton-pulse 1.6s ease-in-out infinite;
+    animation-delay: var(--lw-shimmer-delay, 0ms);
   }
 
   .lw-skeleton::after {
     position: absolute;
     inset: 0;
-    background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--lw-text-primary) 9%, transparent), transparent);
+    background: linear-gradient(
+      100deg,
+      transparent 10%,
+      color-mix(in srgb, var(--lw-text-primary) 13%, transparent) 48%,
+      color-mix(in srgb, var(--lw-text-primary) 7%, transparent) 62%,
+      transparent 90%
+    );
     pointer-events: none;
     content: '';
-    animation: lw-shimmer 1.4s linear infinite;
+    animation: lw-shimmer 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    animation-delay: var(--lw-shimmer-delay, 0ms);
   }
 
   :root[data-reduced-motion] {
@@ -983,7 +1052,7 @@
     --lw-scroll-behavior: auto;
   }
 
-  :root[data-reduced-motion] :is(.lw-enter, .lw-route-enter, .lw-player-enter, .lw-eq-bars span, .animate-spin),
+  :root[data-reduced-motion] :is(.lw-enter, .lw-route-enter, .lw-player-enter, .lw-row-enter, .lw-skeleton, .lw-eq-bars span, .animate-spin),
   :root[data-reduced-motion] .lw-skeleton::after {
     animation: none;
   }
@@ -997,7 +1066,7 @@
       --lw-scroll-behavior: auto;
     }
     
-    :is(.lw-enter, .lw-route-enter, .lw-player-enter, .animate-spin), .lw-skeleton::after {
+    :is(.lw-enter, .lw-route-enter, .lw-player-enter, .lw-row-enter, .lw-skeleton, .animate-spin), .lw-skeleton::after {
       animation: none;
     }
   }
@@ -1094,4 +1163,22 @@
       scrollbar-color: var(--lw-scrollbar-thumb) transparent;
     }
   }
+}
+
+/* WebKitGTK's backdrop-filter compositor produces horizontal scanline corruption on
+   menus, popovers, and translucent haze panels; disable backdrop-filter on Linux
+   while keeping clean elevated surfaces and GlassStage blur intact. */
+:root[data-platform="linux"] [data-haze-level] {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+:root:is([data-platform="linux"], [data-performance="true"], [data-haze-material="solid"]:not([data-glass="true"])) .artwork-mode-toggle {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: rgb(16 18 22 / 92%);
+}
+
+:root .artist-hero .still-backdrop {
+  transform: scale(1.24);
 }

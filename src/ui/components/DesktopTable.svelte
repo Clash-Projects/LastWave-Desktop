@@ -34,6 +34,7 @@
   let scrollEl = $state<HTMLDivElement | null>(null);
   let sortCol = $state<SortCol>('none');
   let sortDir = $state<SortDir>('asc');
+  let animateRows = $state(true);
   let focusedIndex = $state(-1);
   let anchorIndex = $state(-1);
   let selectedKeys = $state<Set<string>>(new Set());
@@ -68,6 +69,7 @@
   );
 
   function cycleSort(col: Exclude<SortCol, 'none'>) {
+    animateRows = false;
     if (sortCol !== col) {
       sortCol = col;
       sortDir = 'asc';
@@ -265,7 +267,12 @@
   {:else}
     <div bind:this={scrollEl} class="mt-1 space-y-0.5">
       {#each sortedEntries as entry, i (`${entry.track.id}-${i}`)}
-        <div data-row-index={i}>
+        <div
+          data-row-index={i}
+          class:lw-row-enter={animateRows && i < 14}
+          style:--lw-rise="6px"
+          style:--lw-delay={animateRows && i < 14 ? `${Math.min(i, 12) * 18}ms` : undefined}
+        >
           <TrackRow
             track={entry.track}
             index={i}

@@ -1,4 +1,5 @@
 import type { ThemeMode } from '$src/state/settings.svelte';
+import { detectHostPlatform, type HostPlatform } from '$src/features/audio_output/platformAudio';
 import { isLightBase, onAccentFor, surfacesFromCustomBase, WaveColors, withAlpha } from './tokens';
 
 export interface WaveThemeOptions {
@@ -14,6 +15,7 @@ export interface WaveThemeOptions {
   performanceMode?: boolean;
   pluginOverride?: boolean;
   pluginTheme?: boolean;
+  platform?: HostPlatform;
 }
 
 const CUSTOM_SURFACE_PROPS = [
@@ -49,7 +51,8 @@ function applySurfaces(
   root: HTMLElement,
   base: string | null,
   glass: boolean,
-  hazeMaterial: WaveThemeOptions['hazeMaterial']
+  hazeMaterial: WaveThemeOptions['hazeMaterial'],
+  forceSolid = false
 ) {
   for (const prop of CUSTOM_SURFACE_PROPS) {
     root.style.removeProperty(prop);
@@ -63,7 +66,7 @@ function applySurfaces(
     root.style.setProperty('--lw-surface-raised', s.surfaceRaised);
     return;
   }
-  const solid = hazeMaterial === 'solid';
+  const solid = forceSolid || hazeMaterial === 'solid';
   root.style.setProperty('--lw-bg', s.background);
   root.style.setProperty('--lw-surface', s.surface);
   root.style.setProperty('--lw-surface-raised', s.surfaceRaised);
@@ -78,11 +81,14 @@ function applySurfaces(
 
 export function applyWaveThemeToDocument(opts: WaveThemeOptions) {
   const root = document.documentElement;
+  const platform = opts.platform ?? detectHostPlatform();
+  root.dataset.platform = platform;
   const effectiveBase =
     opts.mode === 'artwork' && opts.artworkColor ? opts.artworkColor : opts.customBase;
   const isCustomOrArtwork = opts.mode === 'custom' || (opts.mode === 'artwork' && Boolean(opts.artworkColor));
   // Flutter `effectiveGlass`: performance mode drops glass entirely.
   const glass = opts.glass && !opts.performanceMode;
+  const forceSolidSurfaces = Boolean(opts.performanceMode || platform === 'linux');
   const effectiveLight =
     opts.mode === 'light' || (opts.mode === 'custom' && isLightBase(opts.customBase));
 
@@ -160,12 +166,12 @@ export function applyWaveThemeToDocument(opts: WaveThemeOptions) {
         const t = Math.min(1, (now - start) / ARTWORK_FADE_MS);
         const eased = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2; // easeInOut
         shownArtworkBase = mixHex(from, artworkBase, eased);
-        applySurfaces(root, shownArtworkBase, glass, opts.hazeMaterial);
+        applySurfaces(root, shownArtworkBase, glass, opts.hazeMaterial, forceSolidSurfaces);
         if (t < 1) fadeFrame = requestAnimationFrame(step);
       };
       step(start);
     } else {
-      applySurfaces(root, isCustomOrArtwork ? effectiveBase : null, glass, opts.hazeMaterial);
+      applySurfaces(root, isCustomOrArtwork ? effectiveBase : null, glass, opts.hazeMaterial, forceSolidSurfaces);
       shownArtworkBase = artworkBase;
     }
 

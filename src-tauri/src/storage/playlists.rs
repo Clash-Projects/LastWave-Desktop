@@ -71,6 +71,7 @@ impl StoredTrack {
             playback_url: self.playback_url.clone(),
             playback_mime_type: String::new(),
             duration_ms: self.duration_seconds.max(0) * 1000,
+            is_podcast: false,
         }
     }
 }

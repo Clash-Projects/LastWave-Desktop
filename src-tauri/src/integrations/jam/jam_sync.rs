@@ -315,6 +315,7 @@ impl JamSyncBridge {
                         playback_url: String::new(),
                         playback_mime_type: String::new(),
                         duration_ms: track.duration_ms.unwrap_or(0).max(0),
+                        is_podcast: false,
                     },
                     "LastWave Jam",
                     false,

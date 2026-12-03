@@ -8,6 +8,7 @@
   import DesktopTable from '$src/ui/components/DesktopTable.svelte';
   import HeroHeader from '$src/ui/components/HeroHeader.svelte';
   import Skeletons from '$src/ui/components/Skeletons.svelte';
+  import States from '$src/ui/components/States.svelte';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
 
   interface Props {
@@ -96,8 +97,8 @@
 </script>
 
 <div class="px-8 py-8 pb-10">
-  {#if album}
-    <div class="lw-enter" style:--lw-rise="4px">
+  {#key albumId}
+    {#if album}
       <HeroHeader
         overline={album.type}
         title={album.title}
@@ -117,18 +118,20 @@
           </Buttons>
         {/snippet}
       </HeroHeader>
-    </div>
-    {#if loading && tracks.length === 0}
-      <Skeletons variant="rows" rows={8} />
-    {:else}
-      <div class="lw-route-enter">
-        <DesktopTable {tracks} showAlbum={false} />
+      {#if loading && tracks.length === 0}
+        <Skeletons variant="rows" rows={8} />
+      {:else}
+        <div class="lw-enter" style:--lw-rise="8px">
+          <DesktopTable {tracks} showAlbum={false} />
+        </div>
+      {/if}
+    {:else if loading}
+      <Skeletons variant="feature" featureSize={168} />
+      <div class="mt-5">
+        <Skeletons variant="rows" rows={8} />
       </div>
+    {:else}
+      <States icon="album" title="Couldn't load this album" description="Check your connection and try again." />
     {/if}
-  {:else if loading}
-    <Skeletons variant="feature" featureSize={168} />
-    <div class="mt-5">
-      <Skeletons variant="rows" rows={8} />
-    </div>
-  {/if}
+  {/key}
 </div>

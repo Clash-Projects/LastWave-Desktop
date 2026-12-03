@@ -297,7 +297,7 @@
       onerror={handleError}
       class={preserveAspect ? 'block h-full w-auto max-w-none' : `h-full w-full ${cover ? 'object-cover' : 'object-fill'}`}
       style:opacity={skipFade || loaded ? 1 : 0}
-      style:transition={skipFade ? 'none' : 'opacity var(--lw-motion-fast) var(--ease-native)'}
+      style:transition={skipFade ? 'none' : 'opacity var(--lw-motion-normal) var(--ease-wave)'}
     />
   {:else}
     <div

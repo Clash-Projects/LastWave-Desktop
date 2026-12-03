@@ -9,6 +9,10 @@ import { ensureWebFontLoaded, fontFamilyFor, isWebFont } from './appFonts.svelte
 
 let windowMaterialDark: boolean | null = null;
 
+if (typeof document !== 'undefined') {
+  document.documentElement.dataset.platform = settingsStore.platform;
+}
+
 export function syncThemeDocument() {
   const accent = resolveAccent();
   const resolvedFont = settingsStore.appFont ? fontFamilyFor(settingsStore.appFont) : '';
@@ -31,6 +35,7 @@ export function syncThemeDocument() {
     performanceMode: settingsStore.performanceMode,
     pluginOverride,
     pluginTheme,
+    platform: settingsStore.platform,
   });
   // Native Mica follows the rendered brightness (Flutter applyWindowMaterial); only on change.
   const dark = document.documentElement.dataset.theme !== 'light';

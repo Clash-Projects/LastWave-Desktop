@@ -6,6 +6,8 @@
   import Buttons from '$src/ui/components/Buttons.svelte';
   import DesktopTable from '$src/ui/components/DesktopTable.svelte';
   import HeroHeader from '$src/ui/components/HeroHeader.svelte';
+  import Skeletons from '$src/ui/components/Skeletons.svelte';
+  import States from '$src/ui/components/States.svelte';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
 
   interface Props {
@@ -13,7 +15,7 @@
   }
 
   let { playlistId }: Props = $props();
-  let loading = $state(false);
+  let loading = $state(isTauriRuntime());
   let title = $state('');
   let author = $state('');
   let artworkUrl = $state('');
@@ -33,9 +35,18 @@
   $effect(() => {
     const id = playlistId;
     const forceFresh = revision > 0;
-    if (!id || !isTauriRuntime()) return;
+    if (!id || !isTauriRuntime()) {
+      loading = false;
+      return;
+    }
     let cancelled = false;
     loading = true;
+    if (!forceFresh) {
+      title = '';
+      author = '';
+      artworkUrl = '';
+      tracks = [];
+    }
     void ipcInvoke<{
       id: string;
       title: string;
@@ -63,32 +74,41 @@
 </script>
 
 <div class="px-8 py-8 pb-10">
-  {#if loading && tracks.length === 0}
-    <div class="py-12 text-center text-[13px] text-[var(--lw-text-secondary)]">Loading playlist...</div>
-  {:else}
-    <HeroHeader
-      overline="YouTube Music Playlist"
-      title={title || 'Playlist'}
-      subtitle={author}
-      meta="{tracks.length} tracks"
-      {artworkUrl}
-    >
-      {#snippet actions()}
-        <Buttons variant="primary" disabled={tracks.length === 0} onclick={() => tracks[0] && playTrackNow(tracks[0], tracks)}>
-          <WaveIcon name="play" size={15} filled /> Play
-        </Buttons>
-        <Buttons
-          variant="secondary"
-          disabled={tracks.length === 0}
-          onclick={() => {
-            const shuffled = [...tracks].sort(() => Math.random() - 0.5);
-            playTrackNow(shuffled[0], shuffled);
-          }}
-        >
-          <WaveIcon name="shuffle" size={14} /> Shuffle
-        </Buttons>
-      {/snippet}
-    </HeroHeader>
-    <DesktopTable {tracks} />
-  {/if}
+  {#key playlistId}
+    {#if loading && tracks.length === 0}
+      <Skeletons variant="feature" featureSize={168} />
+      <div class="mt-5">
+        <Skeletons variant="rows" rows={8} />
+      </div>
+    {:else if tracks.length === 0 && !title}
+      <States icon="playlists" title="Couldn't load this playlist" description="Check your connection and try again." />
+    {:else}
+      <HeroHeader
+        overline="YouTube Music Playlist"
+        title={title || 'Playlist'}
+        subtitle={author}
+        meta="{tracks.length} tracks"
+        {artworkUrl}
+      >
+        {#snippet actions()}
+          <Buttons variant="primary" disabled={tracks.length === 0} onclick={() => tracks[0] && playTrackNow(tracks[0], tracks)}>
+            <WaveIcon name="play" size={15} filled /> Play
+          </Buttons>
+          <Buttons
+            variant="secondary"
+            disabled={tracks.length === 0}
+            onclick={() => {
+              const shuffled = [...tracks].sort(() => Math.random() - 0.5);
+              playTrackNow(shuffled[0], shuffled);
+            }}
+          >
+            <WaveIcon name="shuffle" size={14} /> Shuffle
+          </Buttons>
+        {/snippet}
+      </HeroHeader>
+      <div class="lw-enter" style:--lw-rise="8px">
+        <DesktopTable {tracks} />
+      </div>
+    {/if}
+  {/key}
 </div>

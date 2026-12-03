@@ -807,7 +807,7 @@ class FeaturesStore {
     opts?: { forceRefresh?: boolean; providerId?: string; durationOverrideSec?: number }
   ) {
     const prep = untrack(() => {
-      if (!isTauriRuntime() || !track.id) return null;
+      if (!isTauriRuntime() || !track.id || track.isPodcast) return null;
       const force = Boolean(opts?.forceRefresh);
       const providerId = opts?.providerId ?? this.getEffectiveProviderId(track.id);
       const excludes = this.lyricsExcludedProviders[track.id] ?? [];

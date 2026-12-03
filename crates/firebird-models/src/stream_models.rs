@@ -90,6 +90,8 @@ pub struct PlayableTrack {
     /// Zero when unknown.
     #[serde(default)]
     pub duration_ms: i64,
+    #[serde(default)]
+    pub is_podcast: bool,
 }
 
 impl PlayableTrack {

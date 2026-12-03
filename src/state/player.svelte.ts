@@ -11,6 +11,7 @@ interface BackendPlayableTrack {
   playbackUrl: string;
   playbackMimeType: string;
   durationMs: number;
+  isPodcast?: boolean;
 }
 
 interface BackendPlayerSnapshot {
@@ -90,7 +91,8 @@ function toPlayableTrack(track: Track): BackendPlayableTrack {
     // backend only had title/artist and streamed a matching song from the internet instead.
     playbackUrl: track.localPath ?? '',
     playbackMimeType: '',
-    durationMs: Math.round(track.durationSec * 1000)
+    durationMs: Math.round(track.durationSec * 1000),
+    ...(track.isPodcast ? { isPodcast: true } : {}),
   };
 }
 
@@ -114,7 +116,8 @@ function fromPlayableTrack(item: BackendPlayableTrack, fallbackIdx: number): Tra
     codec: '',
     bitrateKbps: 0,
     isLocal: Boolean(item.playbackUrl),
-    localPath: item.playbackUrl || undefined
+    localPath: item.playbackUrl || undefined,
+    ...(item.isPodcast ? { isPodcast: true } : {}),
   };
 }
 

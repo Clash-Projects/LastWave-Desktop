@@ -54,11 +54,11 @@
   $effect(() => {
     const currentTrack = track;
     const mvEnabled = settingsStore.musicVideoEnabled;
-    musicVideoStore.resolveForTrack(mvEnabled ? currentTrack : null);
+    musicVideoStore.resolveForTrack(mvEnabled && !currentTrack?.isPodcast ? currentTrack : null);
   });
 
   $effect(() => {
-    if (!track || !animatedArtworkAllowed) {
+    if (!track || track.isPodcast || !animatedArtworkAllowed) {
       albumMotion = null;
       return;
     }
@@ -77,6 +77,7 @@
   $effect(() => {
     if (
       !track ||
+      track.isPodcast ||
       !animatedArtworkAllowed ||
       !settingsStore.spotifyCanvasEnabled ||
       settingsStore.nowPlayingStyle !== 'fullBleed'

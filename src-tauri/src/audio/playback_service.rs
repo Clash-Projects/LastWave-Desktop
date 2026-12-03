@@ -4998,6 +4998,9 @@ impl PlaybackService {
     }
 
     fn play_cache_key(&self, track: &PlayableTrack, force_youtube: bool) -> String {
+        if track.is_podcast {
+            return format!("{}|pod|{}", track.queue_key(), track.video_id);
+        }
         if force_youtube {
             format!("{}|yt|{}", track.queue_key(), self.prefs.prefer_lossless())
         } else {
@@ -5081,6 +5084,9 @@ impl PlaybackService {
     }
 
     fn would_try_lossless(&self, track: &PlayableTrack, force_youtube: bool) -> bool {
+        if track.is_podcast {
+            return false;
+        }
         let q = self.prefs.lossless_quality();
         let bypassed = self
             .data
@@ -5178,6 +5184,9 @@ impl PlaybackService {
             }
             self.tube.report_playback_failure(&track.video_id);
             excluded.insert(track.video_id.clone());
+        }
+        if track.is_podcast {
+            return None;
         }
 
         for attempt in 0..2 {
@@ -5340,7 +5349,9 @@ impl PlaybackService {
         let duration = Some(track.duration()).filter(|d| !d.is_zero());
         if let Some(local) = self.local_stream(&track) {
             self.request_loudness(&local, duration);
-            self.prefetch_artwork(&track);
+            if !track.is_podcast {
+                self.prefetch_artwork(&track);
+            }
             return;
         }
         let cache_key = self.play_cache_key(&track, false);
@@ -5353,7 +5364,9 @@ impl PlaybackService {
             self.request_loudness(s, duration);
         }
         if cached.is_some() {
-            self.prefetch_artwork(&track);
+            if !track.is_podcast {
+                self.prefetch_artwork(&track);
+            }
             if !track.video_id.is_empty() {
                 self.tube.prefetch_next_track(&track.video_id);
             }
@@ -5509,7 +5522,9 @@ impl PlaybackService {
             self.emit_snapshot(updated_snap);
         }
 
-        if OfficialArtworkService::is_official_artwork(&effective_track.artwork_url) {
+        if !effective_track.is_podcast
+            && OfficialArtworkService::is_official_artwork(&effective_track.artwork_url)
+        {
             self.artwork_service
                 .remember_track(
                     &effective_track.title,
@@ -5538,7 +5553,9 @@ impl PlaybackService {
         }
         self.emit_snapshot(self.snapshot());
 
-        if !OfficialArtworkService::is_official_artwork(&effective_track.artwork_url) {
+        if !effective_track.is_podcast
+            && !OfficialArtworkService::is_official_artwork(&effective_track.artwork_url)
+        {
             self.resolve_official_artwork_in_background(
                 effective_track.clone(),
                 wanted_key.to_string(),
@@ -6405,6 +6422,9 @@ impl PlaybackService {
             let Some(seed) = d.snapshot.current.clone() else {
                 return;
             };
+            if seed.is_podcast {
+                return;
+            }
             if !d.radio_seeds.insert(seed.media_id()) {
                 return;
             }

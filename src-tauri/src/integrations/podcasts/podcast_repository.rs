@@ -260,6 +260,7 @@ pub fn track_from_episode(episode: &PodcastEpisode) -> PlayableTrack {
         artwork_url: episode.artwork_url.clone(),
         video_id: episode.video_id.clone(),
         duration_ms: episode.duration_ms.max(0),
+        is_podcast: true,
         ..Default::default()
     }
 }

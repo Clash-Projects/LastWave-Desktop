@@ -150,6 +150,7 @@
       bitDepth: 16,
       codec: 'OPUS',
       bitrateKbps: 128,
+      isPodcast: true,
     };
   }
 
@@ -169,7 +170,8 @@
       });
     }
     const queue = (list && list.length > 0 ? list : [ep]).map(toTrack);
-    playTrackNow(toTrack(ep), queue);
+    const target = queue.find((t) => t.id === ep.id) ?? toTrack(ep);
+    playTrackNow(target, queue);
   }
 </script>
 
