@@ -6,6 +6,14 @@
 
 **Simple Desktop YouTube Music client built with Rust & Tauri v2, featuring Bit-Perfect playback, Automix, Lossless addons & advanced audiophile features.**
 
+<p align="center">
+  <img src="https://img.shields.io/badge/Rust-000000?style=for-the-badge&logo=rust&logoColor=white" alt="Rust" />
+  <img src="https://img.shields.io/badge/Tauri_v2-24C8D8?style=for-the-badge&logo=tauri&logoColor=white" alt="Tauri v2" />
+  <img src="https://img.shields.io/badge/Svelte-FF3E00?style=for-the-badge&logo=svelte&logoColor=white" alt="Svelte" />
+  <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-blueviolet?style=for-the-badge" alt="Platforms" />
+  <a href="https://github.com/Clash-Projects/LastWave-Desktop/releases"><img src="https://img.shields.io/github/v/release/Clash-Projects/LastWave-Desktop?style=for-the-badge&color=brightgreen" alt="Latest Release" /></a>
+</p>
+
 <br/>
 
 <p align="center">
@@ -120,6 +128,16 @@ For audio lovers, LastWave Desktop packs Bit-Perfect audio output, Lossless FLAC
    - **Equalizer Presets:** Apply parametric EQ curves or headphone correction.
    - **Lossless Addons:** Enable the modular addon service for Hi-Res FLAC playback.
 3. Start streaming music, exploring smart radios, and enjoying synced lyrics!
+
+---
+
+---
+
+## Plugins & Infinite Customization
+
+LastWave Desktop is built for **infinite customization** through its plugin and theme ecosystem. You can extend the player with custom themes, UI layouts, lyrics providers, scrobblers, and audiophile addons.
+
+- **Official Plugin & Theme Repository:** [Clash-Projects/lastwave-plugins](https://github.com/Clash-Projects/lastwave-plugins) — browse community plugins, install custom themes, or follow the guide to build your own.
 
 ---
 
