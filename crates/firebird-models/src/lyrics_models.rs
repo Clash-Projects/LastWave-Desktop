@@ -9,12 +9,8 @@ use quick_xml::{events::Event, Reader};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use unicode_normalization::UnicodeNormalization;
 
-fn diacritics_regex() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"\p{M}+").expect("valid diacritics regex"))
-}
+use crate::match_vocab::MatchVocab;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1284,9 +1280,17 @@ fn version_tags(raw_title: &str) -> HashSet<&'static str> {
 }
 
 /// True only when both titles describe the same recording version —
-/// a live/remix/cover tag on one side but not the other rejects.
+/// a live/remix/cover tag or explicit language tag on one side but not the other rejects.
 pub fn lyrics_same_version(request_title: &str, candidate_title: &str) -> bool {
-    version_tags(request_title) == version_tags(candidate_title)
+    if version_tags(request_title) != version_tags(candidate_title) {
+        return false;
+    }
+    let req_langs = MatchVocab::explicit_languages_of(request_title);
+    let cand_langs = MatchVocab::explicit_languages_of(candidate_title);
+    if !cand_langs.is_empty() && cand_langs.difference(&req_langs).next().is_some() {
+        return false;
+    }
+    true
 }
 
 /// Removes a leading `Artist - ` / `Artist – ` / `Artist: ` segment.
@@ -1323,8 +1327,7 @@ fn normalize_lyrics_symbol(s: &str) -> String {
     let v = apos.replace_all(s, "");
     let v = quote.replace_all(&v, " ");
     let v = dash.replace_all(&v, " ");
-    let nfd: String = v.to_lowercase().nfd().collect();
-    let v = diacritics_regex().replace_all(&nfd, "");
+    let v = MatchVocab::fold_latin_diacritics(&v);
     let v = dollar_digit.replace_all(&v, "$1");
     v.replace('$', "s")
 }

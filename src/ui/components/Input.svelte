@@ -38,6 +38,7 @@
   }
 
   function keydown(e: KeyboardEvent) {
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Escape' && clearable) {
       e.preventDefault();
       clear();

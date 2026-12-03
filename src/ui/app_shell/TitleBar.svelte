@@ -1,6 +1,7 @@
 <script lang="ts">
   import { dismissDialogOnBackdrop, dismissFlyout } from '$src/app/accessibility';
   import { router } from '$src/app/router.svelte';
+  import { t, tFmt } from '$src/core/l10n/appLocalizations.svelte';
   import { untrack } from 'svelte';
   import { windowState } from '$src/app/window.svelte';
   import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
@@ -42,6 +43,7 @@
   const DISCORD_URL = 'https://discord.com/invite/TMCEPSUNk2';
 
   let searchQuery = $state('');
+  let searchComposing = $state(false);
   let searchFocused = $state(false);
   let searchRoot = $state<HTMLDivElement>();
   let selectedKey = $state<string | null>(null);
@@ -76,7 +78,7 @@
 
   // Keep the box showing the query of the results page (genre tiles and history open it too).
   $effect(() => {
-    if (!router.matches('/search')) return;
+    if (!router.matches('/search') || searchComposing) return;
     const routed = decodeURIComponent(router.segment(1));
     if (routed && routed !== untrack(() => searchQuery.trim())) searchQuery = routed;
   });
@@ -84,7 +86,7 @@
   $effect(() => {
     const query = searchQuery.trim();
     selectedKey = null;
-    if (!query || !isTauriRuntime()) return;
+    if (searchComposing || !query || !isTauriRuntime()) return;
     const timer = setTimeout(() => void requestSearch(query), 250);
     return () => clearTimeout(timer);
   });
@@ -142,7 +144,7 @@
         key: item.key,
         kind: 'recent',
         label: item.query,
-        sub: 'Recent',
+        sub: t('searchRecentShort', 'Recent'),
         onSelect: () => {
           searchQuery = item.query;
           openSearch(item.query);
@@ -160,8 +162,8 @@
     hits.push({
       key: 'all',
       kind: 'seeAll',
-      label: `See all results for “${query}”`,
-      sub: 'Open Search page',
+      label: tFmt('searchSeeAllFor', { query }, `See all results for “${query}”`),
+      sub: t('searchOpenPage', 'Open Search page'),
       onSelect: () => openSearch(query),
     });
     return hits;
@@ -199,6 +201,7 @@
 
   function submitSearch(event: SubmitEvent) {
     event.preventDefault();
+    if (searchComposing) return;
     const selected = searchFocused && searchHits.find((hit) => hit.key === selectedKey);
     if (selected) {
       selected.onSelect();
@@ -211,6 +214,7 @@
   }
 
   function onSearchKeyDown(event: KeyboardEvent) {
+    if (searchComposing || event.isComposing || event.keyCode === 229) return;
     if (event.key === 'Escape') {
       closeSearch();
       (event.currentTarget as HTMLInputElement).blur();
@@ -357,20 +361,22 @@
           type="search"
           data-lw="title-search"
           bind:value={searchQuery}
+          oncompositionstart={() => (searchComposing = true)}
+          oncompositionend={() => (searchComposing = false)}
           oninput={() => {
             submitRevision += 1;
             searchFocused = true;
           }}
           onkeydown={onSearchKeyDown}
-          aria-label="Search songs, albums and artists"
-          placeholder="Search"
+          aria-label={t('searchBoxAria', 'Search songs, albums and artists')}
+          placeholder={t('searchShort', 'Search')}
           class="lw-text-field title-search-input"
         />
         {#if searchQuery}
           <button
             type="button"
             onclick={() => (searchQuery = '')}
-            aria-label="Clear search"
+            aria-label={t('searchClear', 'Clear search')}
             class="absolute right-1 flex h-5 w-5 cursor-pointer items-center justify-center rounded text-[var(--lw-text-tertiary)] hover:text-[var(--lw-text-primary)]"
           >
             <WaveIcon name="close" size={10} />

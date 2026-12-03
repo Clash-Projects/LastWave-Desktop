@@ -676,7 +676,10 @@
                 options={APP_LANGUAGES}
                 onchange={(v) => {
                   settingsStore.language = v;
-                  void ipcInvoke('language_set', { tag: v });
+                  const systemLocale = typeof navigator !== 'undefined' ? navigator.language : null;
+                  void ipcInvoke('language_set', { tag: v, systemLocale }).then(() => {
+                    void import('$src/ui/moods/moods').then((m) => m.clearMoodChipsCache());
+                  });
                 }}
               />
             </div>

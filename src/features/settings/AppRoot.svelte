@@ -133,6 +133,11 @@
       void settingsStore.loadFromBackend().then((all) => {
         featuresStore.hydrateFromPrefs(all);
         playerStore.hydrateFromPrefs(all);
+        const systemLocale = typeof navigator !== 'undefined' ? navigator.language : null;
+        void ipcInvoke('language_set', {
+          tag: settingsStore.language || 'system',
+          systemLocale,
+        }).catch(() => {});
       });
       void ipcInvoke<BackendYtConnection>('yt_get_connection').then((conn) => {
         applyYtConnection(conn);

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { fade } from 'svelte/transition';
+  import { translateBrowseCategory } from '$src/core/l10n/appLocalizations.svelte';
   import { fetchMoodShelves, moodArtwork, moodTint, type MoodChip } from './moods';
 
   let { chip, index, onclick }: { chip: MoodChip; index: number; onclick: () => void } = $props();
@@ -36,7 +37,7 @@
   {/if}
   <span class="mood-shade"></span>
   <span class="mood-gloss"></span>
-  <span class="mood-name">{chip.title}</span>
+  <span class="mood-name">{translateBrowseCategory(chip.title)}</span>
 </button>
 
 <style>

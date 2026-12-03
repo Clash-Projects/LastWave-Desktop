@@ -10,6 +10,7 @@ export interface HotkeyEventLike {
   shiftKey: boolean;
   defaultPrevented: boolean;
   repeat?: boolean;
+  isComposing?: boolean;
 }
 
 export type HotkeyCommand =
@@ -37,7 +38,7 @@ export function resolveHotkeyCommand(
   e: HotkeyEventLike,
   options: { isTyping: boolean; hasTrack: boolean; hasModalOpen: boolean },
 ): HotkeyCommand | null {
-  if (e.defaultPrevented) return null;
+  if (e.defaultPrevented || e.isComposing) return null;
 
   const lower = e.key.toLowerCase();
 

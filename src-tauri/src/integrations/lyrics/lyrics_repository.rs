@@ -13,7 +13,6 @@ use futures_util::stream::{FuturesUnordered, StreamExt};
 use regex::{Regex, RegexBuilder};
 use serde_json::Value;
 use tokio::sync::Mutex;
-use unicode_normalization::UnicodeNormalization;
 
 use crate::extractor::http_client::HttpClientFactory;
 use crate::extractor::innertube_api::InnerTubeMusicApi;
@@ -22,6 +21,7 @@ use crate::models::lyrics_models::{
     normalize_karaoke_timings, parse_enhanced_lrc, parse_lrc, parse_lyric_timestamp_ms,
     strip_leading_artist_prefix, strip_lyric_credit_lines, LyricLine, LyricSyllable, LyricsResult,
 };
+use crate::models::match_vocab::MatchVocab;
 use crate::storage::app_database::AppDatabase;
 use crate::storage::lyrics_snapshot::{
     decode_lyrics, encode_lyrics, LYRICS_CACHE_KEY_PREFIX, LYRICS_CACHE_MAX_AGE,
@@ -128,7 +128,7 @@ static EMPTY_PARENS_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\(\s*\)"
 static TRAILING_OPEN_PAREN_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[\(\[]\s*$").unwrap());
 static NON_WORD_PAREN_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"[^\w\s()&]").unwrap());
+    LazyLock::new(|| Regex::new(r"[^\w\s()&\p{M}]").unwrap());
 static MULTI_WS_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").unwrap());
 static PAREN_OR_BRACKET_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\s*[\(\[].*?[\)\]]").unwrap());
@@ -140,14 +140,12 @@ static PACKAGING_RE: LazyLock<Regex> = LazyLock::new(|| {
     .build()
     .unwrap()
 });
-static NON_WORD_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\w]").unwrap());
+static NON_WORD_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\w\p{M}]").unwrap());
 static GENERIC_TITLE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(intro|outro|interlude|untitled|instrumental)$").unwrap());
 
 fn strip_combining_marks(s: &str) -> String {
-    s.nfd()
-        .filter(|c| !unicode_normalization::char::is_combining_mark(*c))
-        .collect()
+    MatchVocab::fold_latin_diacritics(s)
 }
 
 pub fn clean_song_title(title: &str) -> String {

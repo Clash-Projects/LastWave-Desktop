@@ -21,6 +21,11 @@ export function moodTint(index: number): string {
 
 let chipsPromise: Promise<MoodChip[]> | null = null;
 
+export function clearMoodChipsCache(): void {
+  chipsPromise = null;
+  shelvesCache.clear();
+}
+
 export function fetchMoodChips(): Promise<MoodChip[]> {
   chipsPromise ??= ipcInvoke<MoodChip[]>('yt_mood_chips').then((chips) => {
     // YT puts a "Podcasts" chip first; it is not a mood and would push Focus off the grid.

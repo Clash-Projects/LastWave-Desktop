@@ -1,4 +1,5 @@
 import { playTrackRadio } from '$src/app/trackActions';
+import { t } from '$src/core/l10n/appLocalizations.svelte';
 import { ipcInvoke } from '$src/lib/ipc';
 import { libraryStore, mapYtAlbum, mapYtArtist, mapYtTrack } from '$src/state/library.svelte';
 import type { Album, Artist, SearchResult, Track } from '$src/state/types';
@@ -16,9 +17,10 @@ const exactNameScore = 4;
 const exactArtistScore = exactNameScore + 1;
 
 function searchText(value: string): string {
-  return value.normalize('NFKD')
+  // Fold Latin accents only; keep Indic matras, Hangul syllables, and Kana intact.
+  return value.normalize('NFKC')
+    .replace(/[\u00C0-\u024F\u1E00-\u1EFF]/gu, (ch) => ch.normalize('NFD').replace(/\p{M}+/gu, ''))
     .toLowerCase()
-    .replace(/(\p{Script=Latin})\p{M}+/gu, '$1')
     .replace(/['’]/g, '')
     .replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ')
     .trim();
@@ -147,10 +149,10 @@ export function rememberSearchResults(results: SearchResults) {
 
 export function searchResultDetails(result: SearchResult) {
   if (result.kind === 'artist') {
-    return { label: result.item.name, sub: 'Artist', art: result.item.artworkUrl };
+    return { label: result.item.name, sub: t('searchBadgeArtist', 'Artist'), art: result.item.artworkUrl };
   }
   const { title, artist, artworkUrl } = result.item;
-  const type = result.kind === 'track' ? 'Song' : 'Album';
+  const type = result.kind === 'track' ? t('searchBadgeSong', 'Song') : t('searchBadgeAlbum', 'Album');
   return { label: title, sub: artist ? `${type} · ${artist}` : type, art: artworkUrl };
 }
 

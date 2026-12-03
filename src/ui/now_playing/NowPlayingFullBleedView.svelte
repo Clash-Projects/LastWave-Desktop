@@ -56,15 +56,13 @@
       <AmbientStage artworkUrl={ambientArtworkUrl} />
     {/if}
 
-    <!-- 1. Cover Art / Canvas Layer (keeps its feathered mask or centered card shape intact and cleanly
-         dissolves out when music video dissolves in, never snapping aspect-ratio or mask-image). -->
+    <!-- 1. Cover Art / Canvas Layer (keeps its feathered mask intact even when lyrics are hidden,
+         dissolving out cleanly when music video dissolves in). -->
     <div
-      class="pointer-events-none absolute overflow-hidden transition-[opacity,width,left,top,border-radius,box-shadow] duration-[460ms] ease-[cubic-bezier(0.22,1,0.36,1)] {fullscreenVideo
+      class="pointer-events-none absolute overflow-hidden transition-[opacity] duration-[460ms] ease-[cubic-bezier(0.22,1,0.36,1)] {fullscreenVideo
         ? 'opacity-0'
         : 'opacity-100'}"
-      style={hideLyricsPane
-        ? 'top: 50%; left: 50%; width: min(68vh, 68vw); aspect-ratio: 1 / 1; transform: translate(-50%, -50%); border-radius: 14px; box-shadow: var(--lw-shadow-artwork);'
-        : `
+      style="
         top: 0;
         bottom: 0;
         left: 0;
@@ -93,7 +91,7 @@
           transparent 95%,
           transparent 100%
         );
-      `}
+      "
     >
       {#key track.id}
         <AnimatedArtworkVideo

@@ -182,6 +182,40 @@ impl AppLanguage {
         self.innertube_hl_for_locale(None)
     }
 
+    /// Best-effort ISO-3166-1 country (`gl`) for YouTube Music from an explicit or OS locale tag
+    /// (`en-IN` -> `"IN"`, `pt-BR` -> `"BR"`, `ja-JP` -> `"JP"`), falling back to `"US"` where
+    /// no region is provided or YouTube Music is unavailable (`CN` -> `"US"`).
+    pub fn innertube_gl_for_locale(self, os_locale: Option<&str>) -> String {
+        for raw in [os_locale, Some(self.tag())] {
+            let Some(tag) = raw.map(str::trim).filter(|s| !s.is_empty() && *s != "system") else {
+                continue;
+            };
+            let cleaned = tag.split('.').next().unwrap_or(tag).replace('_', "-");
+            let parts: Vec<&str> = cleaned.split('-').collect();
+            if let Some(region) = parts.iter().skip(1).find(|p| p.len() == 2 && p.chars().all(|c| c.is_ascii_alphabetic())) {
+                let upper = region.to_ascii_uppercase();
+                if upper == "CN" {
+                    return "US".to_string();
+                }
+                return upper;
+            }
+        }
+        match self.effective_language_for_locale(os_locale) {
+            Self::Turkish => "TR".to_string(),
+            Self::Russian => "RU".to_string(),
+            Self::PortugueseBrazil => "BR".to_string(),
+            Self::Indonesian => "ID".to_string(),
+            Self::Hindi => "IN".to_string(),
+            Self::German => "DE".to_string(),
+            Self::French => "FR".to_string(),
+            Self::Italian => "IT".to_string(),
+            Self::Japanese => "JP".to_string(),
+            Self::Korean => "KR".to_string(),
+            Self::Vietnamese => "VN".to_string(),
+            _ => "US".to_string(),
+        }
+    }
+
     /// Normalizes any tag to a supported [`AppLanguage`].
     pub fn from_tag(raw: Option<&str>) -> Self {
         let Some(raw) = raw else {

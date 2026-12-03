@@ -10,10 +10,10 @@ use serde_json::{json, Map, Value};
 
 use crate::models::lyrics_models::{LyricLine, LyricSyllable, LyricsResult};
 
-const VERSION: i64 = 3;
+const VERSION: i64 = 4;
 
 /// Bump both versions when the stored shape or timing normalization changes.
-pub const LYRICS_CACHE_KEY_PREFIX: &str = "lyr3|";
+pub const LYRICS_CACHE_KEY_PREFIX: &str = "lyr4|";
 
 /// How long a stored result is trusted before the race runs again (90 days).
 pub const LYRICS_CACHE_MAX_AGE: Duration = Duration::from_secs(90 * 24 * 60 * 60);

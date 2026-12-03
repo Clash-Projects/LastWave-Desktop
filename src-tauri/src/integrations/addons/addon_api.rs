@@ -271,7 +271,7 @@ static APOSTROPHE_RE: LazyLock<Regex> =
 static DOLLAR_DIGIT_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\$(\d)").expect("dollar digit regex"));
 static NON_ALNUM_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"[^\p{L}\p{N}]+").expect("non-alnum regex"));
+    LazyLock::new(|| Regex::new(r"[^\p{L}\p{N}\p{M}]+").expect("non-alnum regex"));
 static MULTI_WS_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\s+").expect("multi ws regex"));
 static FEAT_CLAUSE_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -287,11 +287,11 @@ static TRAILING_FEAT_LEAD_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^\s+(?:feat(?:uring)?|ft)\.?\s+").expect("trailing feat lead")
 });
 static VERSION_CLAUSE_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)[\(\[][^\)\]]*(?:live|remix|acoustic|demo|edit|remaster(?:ed)?|mono|stereo|explicit|clean|slowed|sped up|nightcore)[^\)\]]*[\)\]]")
+    Regex::new(r"(?i)[\(\[][^\)\]]*(?:live|unplugged|remix(?:es|ed)?|rmx|rework|refix|bootleg|acoustic|demo|edit|remaster(?:ed)?|mono|stereo|explicit|clean|slowed|reverb|spee?d up|nightcore|lo[\s-]?fi|instrumental|karaoke|mashup|medley|8d)[^\)\]]*[\)\]]")
         .expect("version clause regex")
 });
 static TRAILING_VERSION_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\s+(?:-\s+)?(?:explicit|clean|single version|single|radio edit|radio|edit|live|acoustic|demo|remaster(?:ed)?(?: \d{4})?|mono|stereo|slowed|sped up|nightcore)\s*$")
+    Regex::new(r"(?i)\s+(?:-\s+)?(?:explicit|clean|single version|single|radio edit|club mix|dub mix|extended mix|radio|edit|live|unplugged|acoustic|demo|remaster(?:ed)?(?: \d{4})?|mono|stereo|slowed|reverb|spee?d up|nightcore|lo[\s-]?fi|remix(?:es|ed)?|rmx|instrumental|karaoke|mashup)\s*$")
         .expect("trailing version regex")
 });
 static FROM_CLAUSE_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -363,8 +363,33 @@ static VARIANT_PATTERNS: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(||
         ("cover", Regex::new(r"\bcover\b").expect("cover")),
         ("slowed", Regex::new(r"\bslowed\b").expect("slowed")),
         ("reverb", Regex::new(r"\breverb\b").expect("reverb")),
-        ("sped-up", Regex::new(r"\bsped\s+up\b").expect("sped-up")),
+        ("sped-up", Regex::new(r"\bspee?d\s+up\b").expect("sped-up")),
         ("nightcore", Regex::new(r"\bnightcore\b").expect("nightcore")),
+        (
+            "remix",
+            Regex::new(
+                r"\bremix(?:es|ed)?\b|\brmx\b|\brefix\b|\brework\b|\bbootleg\b|\bflip\b|\bmegamix\b|\bclub\s+mix\b|\bdub\s+mix\b|\bextended\s+mix\b|\bvip\s+mix\b",
+            )
+            .expect("remix"),
+        ),
+        (
+            "live",
+            Regex::new(r"\blive\b|\bunplugged\b").expect("live"),
+        ),
+        (
+            "acoustic",
+            Regex::new(r"\bacoustic\b|\bunplugged\b").expect("acoustic"),
+        ),
+        ("lofi", Regex::new(r"\blo[\s-]?fi\b").expect("lofi")),
+        ("mashup", Regex::new(r"\bmashup\b|\bmedley\b").expect("mashup")),
+        (
+            "chopped",
+            Regex::new(r"\bchopped\b|\bscrewed\b").expect("chopped"),
+        ),
+        (
+            "alternate-edit",
+            Regex::new(r"\bradio\s+edit\b|\bclub\s+mix\b|\bdub\s+mix\b|\bmegamix\b|\bextended\s+mix\b").expect("alternate-edit"),
+        ),
     ]
 });
 
@@ -742,7 +767,7 @@ impl AddonApi {
     }
 
     pub fn clean(s: &str) -> String {
-        let lower = s.to_lowercase();
+        let lower = MatchVocab::fold_latin_diacritics(s);
         let v = APOSTROPHE_RE.replace_all(&lower, "");
         let v = DOLLAR_DIGIT_RE.replace_all(&v, "$1");
         let v = v.replace('$', "s");
@@ -983,6 +1008,9 @@ impl AddonApi {
         let langs_of_cand = |c: &AddonTrack| -> HashSet<String> {
             MatchVocab::languages_of(&format!("{} {}", c.title, c.album))
         };
+        let explicit_of_cand = |c: &AddonTrack| -> HashSet<String> {
+            MatchVocab::explicit_languages_of(&format!("{} {}", c.title, c.album))
+        };
 
         if !want.is_empty() {
             let matching: Vec<AddonTrack> = candidates
@@ -996,7 +1024,19 @@ impl AddonApi {
             if !want_explicit.is_empty() {
                 return Vec::new();
             }
-            return candidates;
+            return candidates
+                .into_iter()
+                .filter(|c| langs_of_cand(c).is_empty() && explicit_of_cand(c).is_empty())
+                .collect();
+        }
+
+        let clean: Vec<AddonTrack> = candidates
+            .iter()
+            .filter(|c| langs_of_cand(c).is_empty() && explicit_of_cand(c).is_empty())
+            .cloned()
+            .collect();
+        if !clean.is_empty() {
+            return clean;
         }
 
         let mut distinct_langs = HashSet::new();
@@ -1008,20 +1048,11 @@ impl AddonApi {
         }
         let has_explicit_album_lang = pool
             .iter()
-            .any(|c| !Self::explicit_language_tags(&format!("{} {}", c.title, c.album)).is_empty());
+            .any(|c| !explicit_of_cand(c).is_empty() || !Self::explicit_language_tags(&format!("{} {}", c.title, c.album)).is_empty());
         if has_explicit_album_lang {
             return Vec::new();
         }
-        let clean: Vec<AddonTrack> = candidates
-            .iter()
-            .filter(|c| langs_of_cand(c).is_empty())
-            .cloned()
-            .collect();
-        if !clean.is_empty() {
-            clean
-        } else {
-            candidates
-        }
+        candidates
     }
 
     pub fn is_faithful_version(
@@ -1039,7 +1070,9 @@ impl AddonApi {
             .map(|t| t.to_string())
             .collect();
         let album_langs = Self::explicit_language_tags(album);
-        let want_dists: Vec<HashSet<String>> = Self::title_forms(title)
+        let want_forms = Self::title_forms(title);
+        let composite_request = want_forms.len() > 1;
+        let want_dists: Vec<HashSet<String>> = want_forms
             .into_iter()
             .map(|f| {
                 let mut d = Self::distinguishing_tokens(&f, &artist_tokens);
@@ -1047,6 +1080,15 @@ impl AddonApi {
                 d
             })
             .collect();
+
+        let mut want_langs = MatchVocab::languages_of(&format!("{title} {album}"));
+        want_langs.extend(MatchVocab::explicit_languages_of(artist));
+        let cand_explicit_title_langs = MatchVocab::explicit_languages_of(candidate_title);
+        if !cand_explicit_title_langs.is_empty()
+            && cand_explicit_title_langs.difference(&want_langs).next().is_some()
+        {
+            return false;
+        }
 
         let mut want_variants = Self::variant_tags_of(title);
         for v in Self::variant_tags_of(album) {
@@ -1083,8 +1125,21 @@ impl AddonApi {
             })
             .collect();
 
-        for cf in Self::title_forms(candidate_title) {
-            let mut cd = Self::distinguishing_tokens(&cf, &artist_tokens);
+        let cand_forms = Self::title_forms(candidate_title);
+        for cf in &cand_forms {
+            // Only let a hyphen/colon half stand in for the whole title when
+            // the request is composite or the omitted half is non-Latin (bilingual title);
+            // otherwise "Song - Remix" / "Song - Hindi" would bypass variant checks.
+            if !composite_request
+                && cf.as_str() != candidate_title
+                && !cand_forms
+                    .iter()
+                    .filter(|h| h.as_str() != candidate_title && h.as_str() != cf.as_str())
+                    .all(|h| !LATIN_RE.is_match(h))
+            {
+                continue;
+            }
+            let mut cd = Self::distinguishing_tokens(cf, &artist_tokens);
             cd.extend(cand_album_extra.iter().cloned());
             for wd in &want_dists {
                 let mut diff = cd.difference(wd);
@@ -1317,6 +1372,17 @@ impl AddonApi {
         let mut scored: Vec<Scored> = Vec::new();
         let mut relaxed: Vec<Scored> = Vec::new();
         for c in candidates {
+            if !Self::is_faithful_version(
+                &c.title,
+                title,
+                artist,
+                &c.album,
+                &c.artist,
+                album,
+                true,
+            ) {
+                continue;
+            }
             let (raw_score, stripped_score, exact) = Self::title_score(&c.title, title);
             let title_score = raw_score.max(stripped_score);
             if !exact && title_score < 90 {
@@ -1944,7 +2010,7 @@ impl AddonApi {
 
     fn stream_cache_key(title: &str, artist: &str, tier: i64, album: &str) -> String {
         format!(
-            "addon:v4:{}|{}|{tier}|{}",
+            "addon:v5:{}|{}|{tier}|{}",
             Self::clean(title),
             Self::clean(artist),
             Self::clean(album)

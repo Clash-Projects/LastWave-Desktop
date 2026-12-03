@@ -27,6 +27,7 @@ export function attachWaveHotkeys(): () => void {
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
+    if (e.isComposing || e.keyCode === 229) return;
     const target = e.target instanceof HTMLElement ? e.target : null;
     const isTyping = Boolean(
       target && (target.matches('input, textarea, select') || target.isContentEditable),

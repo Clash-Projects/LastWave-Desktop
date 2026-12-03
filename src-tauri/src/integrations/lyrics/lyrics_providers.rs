@@ -10,7 +10,6 @@ use reqwest::header::{ACCEPT, USER_AGENT};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use unicode_normalization::UnicodeNormalization;
 use url::Url;
 
 use crate::models::lyrics_models::{
@@ -19,6 +18,7 @@ use crate::models::lyrics_models::{
     lyrics_same_version, lyrics_titles_match_strict, parse_enhanced_lrc, parse_lrc, parse_ttml,
     strip_leading_artist_prefix, strip_lyric_credit_lines, LyricLine, LyricSyllable, LyricsResult,
 };
+use crate::models::match_vocab::MatchVocab;
 
 const LASTWAVE_UA: &str =
     "LastWave-Desktop/1.0 (https://github.com/clash-projects/lastwave-desktop)";
@@ -633,14 +633,19 @@ fn lrc_red_titles_exact(a: &str, b: &str) -> bool {
     let na = strip_leading_artist_prefix(a);
     let nb = strip_leading_artist_prefix(b);
     let fold = |s: &str| -> String {
-        s.nfd()
-            .filter(|c| !unicode_normalization::char::is_combining_mark(*c))
-            .filter(|c| c.is_alphanumeric() || c.is_whitespace())
+        MatchVocab::fold_latin_diacritics(s)
+            .chars()
+            .map(|c| {
+                if c.is_alphanumeric() || (!c.is_ascii_punctuation() && !c.is_whitespace()) {
+                    c
+                } else {
+                    ' '
+                }
+            })
             .collect::<String>()
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
-            .to_lowercase()
     };
     let fa = fold(a);
     let fb = fold(b);
@@ -706,11 +711,18 @@ pub fn select_lrc_red_best(
     if hits.is_empty() {
         return None;
     }
+    let req_title = lyrics_for_search_title(title);
     let req_artist = lyrics_for_search_artist(artist);
     let mut scored: Vec<(LrcRedHit, i32)> = Vec::new();
     for hit in hits {
         let hit_title = hit.track_name.as_deref().unwrap_or("");
         if !lyrics_same_version(title, hit_title) {
+            continue;
+        }
+        let cand_title = lyrics_for_search_title(hit_title);
+        if !lrc_red_titles_exact(&cand_title, &req_title)
+            && !lyrics_titles_match_strict(&cand_title, &req_title)
+        {
             continue;
         }
         let cand_artist = lyrics_for_search_artist(hit.artist_name.as_deref().unwrap_or(""));
@@ -722,7 +734,7 @@ pub fn select_lrc_red_best(
             continue;
         }
         let score = score_lrc_red_hit(hit, title, artist, duration_seconds);
-        if score >= 5 {
+        if score >= 4 {
             scored.push((hit.clone(), score));
         }
     }
@@ -1143,6 +1155,7 @@ pub fn kugou_krc_matches_track(krc_text: &str, title: &str) -> bool {
     if title.trim().is_empty() || DJ_MIX_TAG_RE.is_match(title) {
         return true;
     }
+    let req_clean = lyrics_for_search_title(title);
     for raw in krc_text.split('\n') {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
@@ -1152,6 +1165,19 @@ pub fn kugou_krc_matches_track(krc_text: &str, title: &str) -> bool {
             let krc_title = caps.get(1).map_or("", |m| m.as_str()).trim();
             if DJ_MIX_TAG_RE.is_match(krc_title) {
                 return false;
+            }
+            if !krc_title.is_empty() {
+                if !lyrics_same_version(title, krc_title) {
+                    return false;
+                }
+                let cand_clean = lyrics_for_search_title(krc_title);
+                if !cand_clean.is_empty()
+                    && !req_clean.is_empty()
+                    && !lyrics_titles_match_strict(krc_title, title)
+                    && !lyrics_titles_match_strict(&cand_clean, &req_clean)
+                {
+                    return false;
+                }
             }
             continue;
         }
@@ -1468,6 +1494,8 @@ pub async fn fetch_bini_lyrics(
         return None;
     }
 
+    let req_t = lyrics_for_search_title(title);
+    let req_a = lyrics_for_search_artist(artist);
     let mut best: Option<&Value> = None;
     let mut best_score = -1;
     for hit in &hits {
@@ -1482,17 +1510,23 @@ pub async fn fetch_bini_lyrics(
         if !lyrics_same_version(title, track_name) {
             continue;
         }
-        let mut score = 0;
         let clean_t = lyrics_for_search_title(track_name);
-        let req_t = lyrics_for_search_title(title);
-        if clean_t.eq_ignore_ascii_case(&req_t) {
-            score += 3;
-        } else if lyrics_titles_match_strict(&clean_t, &req_t) {
-            score += 1;
+        if !lrc_red_titles_exact(&clean_t, &req_t)
+            && !lyrics_titles_match_strict(&clean_t, &req_t)
+        {
+            continue;
         }
         let clean_a = lyrics_for_search_artist(artist_name);
-        let req_a = lyrics_for_search_artist(artist);
-        if lyrics_artists_match_strict(&clean_a, &req_a) {
+        if !req_a.is_empty() && !lyrics_artists_match_strict(&clean_a, &req_a) {
+            continue;
+        }
+        let mut score = 0;
+        if lrc_red_titles_exact(&clean_t, &req_t) || clean_t.eq_ignore_ascii_case(&req_t) {
+            score += 3;
+        } else {
+            score += 1;
+        }
+        if !req_a.is_empty() && lyrics_artists_match_strict(&clean_a, &req_a) {
             score += 2;
         }
         if let (Some(req_d), Some(dur)) = (
@@ -1504,6 +1538,8 @@ pub async fn fetch_bini_lyrics(
                 score += 3;
             } else if diff <= 10 {
                 score += 1;
+            } else if diff > 25 {
+                score -= 3;
             }
         }
         if hit
@@ -1513,7 +1549,7 @@ pub async fn fetch_bini_lyrics(
         {
             score += 1;
         }
-        if score >= 5 && score > best_score {
+        if score >= 4 && score > best_score {
             best_score = score;
             best = Some(hit);
         }
@@ -1817,6 +1853,29 @@ pub async fn fetch_unison_lyrics(
         return None;
     }
     let entry = data.get("data")?.as_object()?;
+    let meta_title = entry
+        .get("trackName")
+        .or_else(|| entry.get("title"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if !meta_title.is_empty()
+        && (!lyrics_same_version(title, meta_title)
+            || (!lrc_red_titles_exact(&lyrics_for_search_title(meta_title), &lyrics_for_search_title(title))
+                && !lyrics_titles_match_strict(&lyrics_for_search_title(meta_title), &lyrics_for_search_title(title))))
+    {
+        return None;
+    }
+    let meta_artist = entry
+        .get("artistName")
+        .or_else(|| entry.get("artist"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if !meta_artist.is_empty()
+        && !artist.trim().is_empty()
+        && !lyrics_artists_match_strict(&lyrics_for_search_artist(meta_artist), &lyrics_for_search_artist(artist))
+    {
+        return None;
+    }
     let lyrics_text = entry.get("lyrics").and_then(Value::as_str).unwrap_or("");
     if lyrics_text.trim().is_empty() {
         return None;
@@ -1885,6 +1944,65 @@ pub async fn fetch_unison_lyrics(
 
 // -- Megalobiz (megalobiz.com) ------------------------------------------------
 
+fn megalobiz_slug_matches(path: &str, title: &str, artist: &str) -> bool {
+    let raw_slug = path
+        .rsplit('/')
+        .next()
+        .unwrap_or(path)
+        .split('.')
+        .next()
+        .unwrap_or("");
+    let slug = raw_slug.replace(['-', '_'], " ");
+    let slug_clean = lyrics_for_search_title(&slug);
+    let req_title = lyrics_for_search_title(title);
+    if req_title.is_empty() || slug_clean.is_empty() {
+        return false;
+    }
+    if !lyrics_same_version(title, &slug) {
+        return false;
+    }
+    let norm_slug = slug_clean.to_lowercase();
+    let norm_title = req_title.to_lowercase();
+    let title_ok = norm_slug.contains(&norm_title)
+        || lyrics_titles_match_strict(&slug_clean, &req_title);
+    if !title_ok {
+        return false;
+    }
+    let req_artist = lyrics_for_search_artist(artist);
+    if !req_artist.is_empty() {
+        let primary_artist = req_artist
+            .split([',', '&'])
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_lowercase();
+        if !primary_artist.is_empty()
+            && primary_artist.chars().count() >= 3
+            && !norm_slug.contains(&primary_artist)
+            && !lyrics_artists_match_strict(&slug, &req_artist)
+        {
+            return false;
+        }
+    }
+    true
+}
+
+fn lrc_tag_value<'a>(raw_lrc: &'a str, tag: &str) -> Option<&'a str> {
+    let prefix = format!("[{tag}:");
+    for line in raw_lrc.lines().take(12) {
+        let t = line.trim();
+        if let Some(rest) = t.strip_prefix(&prefix) {
+            if let Some(val) = rest.strip_suffix(']') {
+                let v = val.trim();
+                if !v.is_empty() {
+                    return Some(v);
+                }
+            }
+        }
+    }
+    None
+}
+
 pub async fn fetch_megalobiz_lyrics(
     client: &Client,
     title: &str,
@@ -1910,10 +2028,9 @@ pub async fn fetch_megalobiz_lyrics(
         .await
         .ok()?;
     let path = MEGALOBIZ_LINK_RE
-        .captures(&html)?
-        .get(1)?
-        .as_str()
-        .replace("&amp;", "&");
+        .captures_iter(&html)
+        .filter_map(|c| c.get(1).map(|m| m.as_str().replace("&amp;", "&")))
+        .find(|p| megalobiz_slug_matches(p, title, artist))?;
     let page_html = client
         .get(format!("https://www.megalobiz.com{path}"))
         .header(USER_AGENT, LASTWAVE_UA)
@@ -1927,6 +2044,24 @@ pub async fn fetch_megalobiz_lyrics(
     let with_newlines = BR_TAG_RE.replace_all(raw_lrc, "\n");
     let stripped = HTML_TAG_RE.replace_all(&with_newlines, "");
     let unescaped = unescape_html(&stripped);
+    if let Some(ti) = lrc_tag_value(&unescaped, "ti") {
+        let clean_ti = lyrics_for_search_title(ti);
+        let req_ti = lyrics_for_search_title(title);
+        if !lyrics_same_version(title, ti)
+            || (!lrc_red_titles_exact(&clean_ti, &req_ti)
+                && !lyrics_titles_match_strict(&clean_ti, &req_ti))
+        {
+            return None;
+        }
+    }
+    if let Some(ar) = lrc_tag_value(&unescaped, "ar") {
+        let req_ar = lyrics_for_search_artist(artist);
+        if !req_ar.is_empty()
+            && !lyrics_artists_match_strict(&lyrics_for_search_artist(ar), &req_ar)
+        {
+            return None;
+        }
+    }
     let lines = parse_lrc(&unescaped);
     if !lines.is_empty() && lyrics_plausible_duration(&lines, duration_seconds) {
         let plain_lyrics = lines
@@ -1980,10 +2115,58 @@ pub async fn fetch_genius_lyrics(
         .iter()
         .find(|s| s.get("type").and_then(Value::as_str) == Some("song"))?;
     let hits = song_section.get("hits")?.as_array()?;
-    let song_url = hits
-        .iter()
-        .filter_map(|h| h.get("result")?.get("url")?.as_str())
-        .find(|u| !u.is_empty())?;
+    let req_title = lyrics_for_search_title(title);
+    let req_artist = lyrics_for_search_artist(artist);
+    let title_lower = title.to_lowercase();
+    let song_url = hits.iter().find_map(|h| {
+        let res = h.get("result")?;
+        let url = res.get("url")?.as_str()?.trim();
+        if url.is_empty() {
+            return None;
+        }
+        let hit_title = res.get("title").and_then(Value::as_str).unwrap_or("");
+        let hit_full = res.get("full_title").and_then(Value::as_str).unwrap_or(hit_title);
+        let hit_lower = hit_title.to_lowercase();
+        if ["translation", "traduction", "traducción", "romanized", "romanization", "tracklist"]
+            .iter()
+            .any(|kw| hit_lower.contains(kw) && !title_lower.contains(kw))
+        {
+            return None;
+        }
+        if !lyrics_same_version(title, hit_title) {
+            return None;
+        }
+        let clean_hit = lyrics_for_search_title(hit_title);
+        if !lrc_red_titles_exact(&clean_hit, &req_title)
+            && !lyrics_titles_match_strict(&clean_hit, &req_title)
+        {
+            return None;
+        }
+        if !req_artist.is_empty() {
+            let hit_artist = res
+                .get("artist_names")
+                .and_then(Value::as_str)
+                .or_else(|| {
+                    res.get("primary_artist")
+                        .and_then(|p| p.get("name"))
+                        .and_then(Value::as_str)
+                })
+                .unwrap_or("");
+            let clean_a = lyrics_for_search_artist(hit_artist);
+            let combined_match = lyrics_artists_match_strict(&clean_a, &req_artist)
+                || (hit_full != hit_title
+                    && req_artist
+                        .split([',', '&'])
+                        .next()
+                        .map(str::trim)
+                        .filter(|p| p.chars().count() >= 3)
+                        .is_some_and(|p| hit_full.to_lowercase().contains(&p.to_lowercase())));
+            if !combined_match {
+                return None;
+            }
+        }
+        Some(url)
+    })?;
     let html = client
         .get(song_url)
         .header(USER_AGENT, GENIUS_UA)

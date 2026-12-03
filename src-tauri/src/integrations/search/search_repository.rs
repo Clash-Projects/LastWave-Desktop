@@ -66,7 +66,8 @@ static SUGGESTION_JUNK_RE: LazyLock<Regex> = LazyLock::new(|| {
     .build()
     .unwrap()
 });
-static WORD_SPLIT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\s\-_/&,+.]+").unwrap());
+static WORD_SPLIT_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[^\p{L}\p{N}\p{M}]+").unwrap());
 static MULTI_WS_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").unwrap());
 static PAREN_FEAT_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\s*[\(\[]\s*(feat\.?|ft\.?|featuring)\b[^\)\]]*[\)\]]").unwrap()
@@ -75,17 +76,27 @@ static TRAIL_FEAT_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\s+(feat\.?|ft\.?|featuring|with)\s+.+$").unwrap());
 
 pub fn suggestion_name_matches_query(name: &str, query: &str) -> bool {
-    let n = name.to_lowercase();
-    let n = n.trim();
-    let q = query.to_lowercase();
-    let q = q.trim();
-    if q.len() < 2 || n.is_empty() {
+    let n_folded = crate::models::match_vocab::MatchVocab::fold_latin_diacritics(name);
+    let n = n_folded.trim();
+    let q_folded = crate::models::match_vocab::MatchVocab::fold_latin_diacritics(query);
+    let q = q_folded.trim();
+    if q.is_empty() || n.is_empty() {
+        return false;
+    }
+    if q.is_ascii() && q.chars().count() < 2 {
         return false;
     }
     if n == q || n.starts_with(q) {
         return true;
     }
-    WORD_SPLIT_RE.split(n).any(|word| word.starts_with(q))
+    if WORD_SPLIT_RE
+        .split(n)
+        .filter(|w| !w.is_empty())
+        .any(|word| word.starts_with(q))
+    {
+        return true;
+    }
+    (!q.is_ascii() || q.chars().count() >= 3) && n.contains(q)
 }
 
 pub fn suggestion_looks_like_junk(title: &str) -> bool {
@@ -142,6 +153,11 @@ impl MemoCache {
             self.map.remove(&oldest);
         }
     }
+
+    fn clear(&mut self) {
+        self.map.clear();
+        self.order.clear();
+    }
 }
 
 pub struct SearchRepository {
@@ -159,12 +175,21 @@ impl SearchRepository {
         }
     }
 
+    pub async fn clear_memo(&self) {
+        self.memo.lock().await.clear();
+    }
+
     pub async fn get_suggestions(&self, query: &str) -> Vec<SearchSuggestion> {
         let q = query.trim();
-        if q.len() < 2 {
+        if q.is_empty() || (q.is_ascii() && q.chars().count() < 2) {
             return Vec::new();
         }
-        let key = format!("sug|{}", q.to_lowercase());
+        let key = format!(
+            "sug|{}|{}|{}",
+            self.tube.hl(),
+            self.tube.gl(),
+            q.to_lowercase()
+        );
         if let Some(MemoValue::Suggestions(cached)) = self.memo.lock().await.get(&key) {
             return cached;
         }
@@ -208,28 +233,15 @@ impl SearchRepository {
             }
         }
 
-        let artist_keys: Vec<String> = out
-            .iter()
-            .filter(|s| s.tab == SearchTab::Artists)
-            .map(|s| s.text.to_lowercase())
-            .collect();
-        let require_known_artist = !q.contains(' ') && !artist_keys.is_empty();
-
         let mut song_count = 0usize;
         for s in &songs {
-            if !suggestion_name_matches_query(&s.title, q) || suggestion_looks_like_junk(&s.title) {
+            if (!suggestion_name_matches_query(&s.title, q)
+                && !suggestion_name_matches_query(&s.artist, q))
+                || suggestion_looks_like_junk(&s.title)
+            {
                 continue;
             }
-            if require_known_artist {
-                let a = s.artist.to_lowercase();
-                let known = artist_keys
-                    .iter()
-                    .any(|n| a == *n || a.starts_with(n) || n.starts_with(&a) || a.contains(n));
-                if !known {
-                    continue;
-                }
-            }
-            let key = format!("tracks:{}", s.title.to_lowercase());
+            let key = format!("tracks:{}|{}", s.title.to_lowercase(), s.artist.to_lowercase());
             if seen.insert(key) {
                 out.push(SearchSuggestion {
                     text: s.title.clone(),
@@ -245,6 +257,39 @@ impl SearchRepository {
                 song_count += 1;
                 if song_count >= 4 {
                     break;
+                }
+            }
+        }
+
+        // Cross-script / romanized queries (e.g. Hindi/CJK/Japanese returned in native script):
+        // keep top non-junk YouTube hits when strict prefix/substring matching yields nothing.
+        if out.is_empty() {
+            for a in artists.iter().filter(|a| !suggestion_looks_like_junk(&a.name)).take(2) {
+                let key = format!("artists:{}", a.name.to_lowercase());
+                if seen.insert(key) {
+                    out.push(SearchSuggestion {
+                        text: a.name.clone(),
+                        tab: SearchTab::Artists,
+                        subtitle: "Artist".to_string(),
+                        artwork_url: a.artwork_url.clone(),
+                        artist: a.name.clone(),
+                    });
+                }
+            }
+            for s in songs.iter().filter(|s| !suggestion_looks_like_junk(&s.title)).take(4) {
+                let key = format!("tracks:{}|{}", s.title.to_lowercase(), s.artist.to_lowercase());
+                if seen.insert(key) {
+                    out.push(SearchSuggestion {
+                        text: s.title.clone(),
+                        tab: SearchTab::Tracks,
+                        subtitle: if s.artist.is_empty() {
+                            "Song".to_string()
+                        } else {
+                            s.artist.clone()
+                        },
+                        artwork_url: s.artwork_url.clone(),
+                        artist: s.artist.clone(),
+                    });
                 }
             }
         }

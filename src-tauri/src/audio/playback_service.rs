@@ -5184,9 +5184,10 @@ impl PlaybackService {
             let match_sw = Instant::now();
             let matched = tokio::time::timeout(
                 Duration::from_secs(20),
-                self.tube.find_best_effort_match_or_null(
+                self.tube.find_best_effort_match_with_album_or_null(
                     &track.title,
                     &track.artist,
+                    &track.album,
                     &excluded,
                 ),
             )
@@ -6437,7 +6438,12 @@ impl PlaybackService {
                 Some(seed.video_id.clone())
             } else {
                 this.tube
-                    .find_best_match_or_null(&seed.title, &seed.artist, &HashSet::new())
+                    .find_best_match_with_album_or_null(
+                        &seed.title,
+                        &seed.artist,
+                        &seed.album,
+                        &HashSet::new(),
+                    )
                     .await
                     .map(|m| m.video_id)
             };

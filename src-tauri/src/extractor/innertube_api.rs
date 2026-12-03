@@ -23,7 +23,6 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 use tokio::net::TcpListener;
 use tokio::sync::{watch, Mutex as AsyncMutex};
-use unicode_normalization::UnicodeNormalization;
 use url::Url;
 
 use crate::audio::play_diag::PlayDiag;
@@ -1121,6 +1120,7 @@ pub struct InnerTubeMusicApi {
     auth_retries: AtomicU32,
     on_auth_stale_changed: RwLock<Option<AuthStaleCallback>>,
     hl: RwLock<String>,
+    gl: RwLock<String>,
     account_caches: RwLock<HashMap<String, AccountCacheEntry>>,
     podcast_episode_filter: RwLock<Option<String>>,
     loopback_server: AsyncMutex<Option<Arc<LocalLoopbackStreamServer>>>,
@@ -1164,6 +1164,7 @@ impl InnerTubeMusicApi {
             auth_retries: AtomicU32::new(0),
             on_auth_stale_changed: RwLock::new(None),
             hl: RwLock::new("en".to_string()),
+            gl: RwLock::new("US".to_string()),
             account_caches: RwLock::new(HashMap::new()),
             podcast_episode_filter: RwLock::new(None),
             loopback_server: AsyncMutex::new(None),
@@ -1236,12 +1237,31 @@ impl InnerTubeMusicApi {
     }
 
     pub fn set_hl(&self, val: &str) {
-        if val.is_empty() {
+        let trimmed = val.trim();
+        if trimmed.is_empty() {
             return;
         }
         if let Ok(mut g) = self.hl.write() {
-            if *g != val {
-                *g = val.to_string();
+            if *g != trimmed {
+                *g = trimmed.to_string();
+            }
+        }
+    }
+
+    pub fn gl(&self) -> String {
+        self.gl
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| "US".to_string())
+    }
+
+    pub fn set_gl(&self, val: &str) {
+        let trimmed = val.trim().to_ascii_uppercase();
+        if trimmed.len() == 2 && trimmed.chars().all(|c| c.is_ascii_alphabetic()) {
+            if let Ok(mut g) = self.gl.write() {
+                if *g != trimmed {
+                    *g = trimmed;
+                }
             }
         }
     }
@@ -2167,7 +2187,7 @@ impl InnerTubeMusicApi {
         client_map.insert("clientName".to_string(), json!(name));
         client_map.insert("clientVersion".to_string(), json!(version));
         client_map.insert("hl".to_string(), json!(self.hl()));
-        client_map.insert("gl".to_string(), json!("US"));
+        client_map.insert("gl".to_string(), json!(self.gl()));
 
         if let Some(v) = visitor_data.filter(|s| !s.is_empty()) {
             client_map.insert("visitorData".to_string(), json!(v));
@@ -2482,6 +2502,8 @@ impl InnerTubeMusicApi {
                 let et = watched_secs.to_string();
                 let len = if duration_secs > 0 { duration_secs } else { watched_secs }.to_string();
                 let cl = rand::thread_rng().gen_range(100_000_000u32..1_000_000_000).to_string();
+                let hl_stat = self.hl().replace('-', "_");
+                let gl_stat = self.gl();
                 let Ok(u) = Url::parse_with_params(
                     &format!("{MUSIC_ORIGIN}/api/stats/watchtime"),
                     &[
@@ -2490,7 +2512,7 @@ impl InnerTubeMusicApi {
                         ("len", len.as_str()), ("docid", video_id), ("fmt", "0"), ("fs", "0"), ("cl", cl.as_str()),
                         ("volume", "100"), ("c", "WEB_REMIX"), ("cver", client_ver.as_str()),
                         ("cplayer", "UNIPLAYER"), ("cos", "Windows"), ("cosver", "10.0"),
-                        ("cplatform", "DESKTOP"), ("hl", "en_US"), ("cr", "US"), ("muted", "0"),
+                        ("cplatform", "DESKTOP"), ("hl", hl_stat.as_str()), ("cr", gl_stat.as_str()), ("muted", "0"),
                         ("referrer", watch_page.as_str()),
                     ],
                 ) else {
@@ -5313,7 +5335,6 @@ impl InnerTubeMusicApi {
         static RE_SINGLE_Q: OnceLock<Regex> = OnceLock::new();
         static RE_DOUBLE_Q: OnceLock<Regex> = OnceLock::new();
         static RE_DASHES: OnceLock<Regex> = OnceLock::new();
-        static RE_DIACRITICS: OnceLock<Regex> = OnceLock::new();
         static RE_DOLLAR_DIGIT: OnceLock<Regex> = OnceLock::new();
         static RE_NON_WORD: OnceLock<Regex> = OnceLock::new();
         static RE_MULTI_SPACE: OnceLock<Regex> = OnceLock::new();
@@ -5331,18 +5352,15 @@ impl InnerTubeMusicApi {
             .replace_all(&v, "-")
             .into_owned();
 
-        let nfd: String = v.to_lowercase().nfd().collect();
-        v = RE_DIACRITICS
-            .get_or_init(|| Regex::new(r"\p{M}+").unwrap())
-            .replace_all(&nfd, "")
-            .into_owned();
+        // Fold Latin accents only; keep Indic matras, Arabic marks, Japanese dakuten, and Hangul intact.
+        v = MatchVocab::fold_latin_diacritics(&v);
         v = RE_DOLLAR_DIGIT
             .get_or_init(|| Regex::new(r"\$\d").unwrap())
             .replace_all(&v, |caps: &regex::Captures<'_>| caps[0][1..].to_string())
             .into_owned();
         v = v.replace('$', "s");
         v = RE_NON_WORD
-            .get_or_init(|| Regex::new(r"[^\p{L}\p{N}]+").unwrap())
+            .get_or_init(|| Regex::new(r"[^\p{L}\p{N}\p{M}]+").unwrap())
             .replace_all(&v, " ")
             .into_owned();
         RE_MULTI_SPACE
@@ -5548,7 +5566,75 @@ impl InnerTubeMusicApi {
         }
     }
 
+    fn has_unrequested_hard_variant(candidate_title: &str, wanted_title: &str) -> bool {
+        const HARD_VARIANT_TOKENS: &[&str] = &[
+            "remix", "remixes", "remixed", "rmx", "rework", "refix", "bootleg", "flip",
+            "mashup", "medley", "megamix", "instrumental", "instrumentals", "karaoke",
+            "cover", "tribute", "parody", "acapella", "slowed", "reverb", "nightcore",
+            "8d", "lofi", "ringtone", "soundalike", "chopped", "screwed", "pitched",
+            "live", "acoustic", "unplugged",
+        ];
+        const HARD_VARIANT_PHRASES: &[&str] = &[
+            "lo fi", "sped up", "speed up", "a cappella", "backing track", "dub mix",
+            "club mix", "extended mix", "vip mix", "radio edit", "piano version",
+            "guitar version", "violin version", "type beat", "off vocal", "off vocals",
+            "minus one",
+        ];
+        let cand_norm = Self::normalize(candidate_title);
+        let want_norm = Self::normalize(wanted_title);
+        if cand_norm.is_empty() {
+            return false;
+        }
+        let cand_toks: HashSet<&str> = cand_norm.split(' ').filter(|t| !t.is_empty()).collect();
+        let want_toks: HashSet<&str> = want_norm.split(' ').filter(|t| !t.is_empty()).collect();
+        for tok in HARD_VARIANT_TOKENS {
+            if cand_toks.contains(tok) && !want_toks.contains(tok) {
+                return true;
+            }
+        }
+        let cand_pad = format!(" {cand_norm} ");
+        let want_pad = format!(" {want_norm} ");
+        for phrase in HARD_VARIANT_PHRASES {
+            let needle = format!(" {phrase} ");
+            if cand_pad.contains(&needle) && !want_pad.contains(&needle) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn language_gate_ok(
+        candidate_title: &str,
+        candidate_album: &str,
+        wanted_title: &str,
+        wanted_artist: &str,
+        wanted_album: &str,
+    ) -> bool {
+        let wanted_langs = MatchVocab::languages_of(&format!("{wanted_title} {wanted_album}"));
+        let mut wanted_all = wanted_langs.clone();
+        wanted_all.extend(MatchVocab::explicit_languages_of(wanted_artist));
+        let cand_langs = MatchVocab::languages_of(&format!("{candidate_title} {candidate_album}"));
+        if !wanted_langs.is_empty() && !cand_langs.is_empty() && wanted_langs.is_disjoint(&cand_langs)
+        {
+            return false;
+        }
+        let cand_explicit_title = MatchVocab::explicit_languages_of(candidate_title);
+        if !cand_explicit_title.is_empty() && cand_explicit_title.is_disjoint(&wanted_all) {
+            return false;
+        }
+        true
+    }
+
     pub fn match_score(candidate: &YouTubeMusicTrack, title: &str, artist: &str) -> i32 {
+        Self::match_score_with_album(candidate, title, artist, "")
+    }
+
+    pub fn match_score_with_album(
+        candidate: &YouTubeMusicTrack,
+        title: &str,
+        artist: &str,
+        album: &str,
+    ) -> i32 {
         let wanted_title = Self::normalize(title);
         let wanted_artist = Self::normalize(artist);
         let candidate_title = Self::normalize(&candidate.title);
@@ -5562,6 +5648,28 @@ impl InnerTubeMusicApi {
         }
         if !wanted_artist.is_empty() && candidate_artist == wanted_artist {
             score += 350;
+        }
+        if !album.trim().is_empty() && !candidate.album.trim().is_empty() {
+            let wanted_album = Self::normalize(album);
+            let cand_album = Self::normalize(&candidate.album);
+            let album_sim = Self::similarity(&candidate.album, album);
+            if (!wanted_album.is_empty() && cand_album == wanted_album) || album_sim >= 80 {
+                score += 350;
+            } else if album_sim >= 55 {
+                score += 150;
+            } else if album_sim < 25 {
+                score -= 100;
+            }
+        }
+        let wanted_langs = MatchVocab::languages_of(&format!("{title} {album}"));
+        if !wanted_langs.is_empty() {
+            let cand_langs =
+                MatchVocab::languages_of(&format!("{} {}", candidate.title, candidate.album));
+            if !cand_langs.is_empty() && !wanted_langs.is_disjoint(&cand_langs) {
+                score += 500;
+            } else if cand_langs.is_empty() {
+                score -= 250;
+            }
         }
         let variant = MatchVocab::version_words();
         let wanted_variants: HashSet<String> = Self::tokens(title)
@@ -5588,8 +5696,19 @@ impl InnerTubeMusicApi {
         score
     }
 
-    fn passes_gates(c: &YouTubeMusicTrack, title: &str, clean_artist: &str) -> bool {
+    fn passes_gates_with_album(
+        c: &YouTubeMusicTrack,
+        title: &str,
+        clean_artist: &str,
+        clean_album: &str,
+    ) -> bool {
         if !Self::is_safe_title_match(&c.title, title, clean_artist) {
+            return false;
+        }
+        if Self::has_unrequested_hard_variant(&c.title, title) {
+            return false;
+        }
+        if !Self::language_gate_ok(&c.title, &c.album, title, clean_artist, clean_album) {
             return false;
         }
         if clean_artist.trim().is_empty() {
@@ -5606,8 +5725,9 @@ impl InnerTubeMusicApi {
         cached: &YouTubeMusicTrack,
         title: &str,
         clean_artist: &str,
+        clean_album: &str,
     ) -> bool {
-        if !Self::passes_gates(cached, title, clean_artist) {
+        if !Self::passes_gates_with_album(cached, title, clean_artist, clean_album) {
             return false;
         }
         let variant = MatchVocab::version_words();
@@ -5632,6 +5752,17 @@ impl InnerTubeMusicApi {
         artist: &str,
         excluded_video_ids: &HashSet<String>,
     ) -> Result<YouTubeMusicTrack, InnerTubeError> {
+        self.find_best_match_with_album(title, artist, "", excluded_video_ids)
+            .await
+    }
+
+    pub async fn find_best_match_with_album(
+        &self,
+        title: &str,
+        artist: &str,
+        album: &str,
+        excluded_video_ids: &HashSet<String>,
+    ) -> Result<YouTubeMusicTrack, InnerTubeError> {
         let trimmed_a = artist.trim();
         let clean_artist = if trimmed_a.is_empty()
             || trimmed_a.eq_ignore_ascii_case("unknown artist")
@@ -5640,10 +5771,12 @@ impl InnerTubeMusicApi {
         } else {
             artist
         };
+        let clean_album = album.trim();
         let cache_key = format!(
-            "v2|{}|{}",
+            "v3|{}|{}|{}",
             Self::normalize(clean_artist),
-            Self::normalize(title)
+            Self::normalize(title),
+            Self::normalize(clean_album)
         );
 
         let mem_hit = self
@@ -5653,7 +5786,7 @@ impl InnerTubeMusicApi {
             .and_then(|g| g.get(&cache_key).cloned());
         if let Some(cached) = mem_hit {
             if !excluded_video_ids.contains(&cached.video_id) && cached.duration_seconds > 0 {
-                if Self::cached_row_still_faithful(&cached, title, clean_artist) {
+                if Self::cached_row_still_faithful(&cached, title, clean_artist, clean_album) {
                     if let Ok(mut g) = self.match_cache.write() {
                         g.insert_lru(cache_key, cached.clone(), MAX_MATCH_CACHE_ENTRIES);
                     }
@@ -5690,7 +5823,12 @@ impl InnerTubeMusicApi {
                             album_browse_id: String::new(),
                         };
                         if row.duration_seconds > 0
-                            && Self::cached_row_still_faithful(&track, title, clean_artist)
+                            && Self::cached_row_still_faithful(
+                                &track,
+                                title,
+                                clean_artist,
+                                clean_album,
+                            )
                         {
                             if let Ok(mut g) = self.match_cache.write() {
                                 g.insert_lru(cache_key, track.clone(), MAX_MATCH_CACHE_ENTRIES);
@@ -5704,7 +5842,19 @@ impl InnerTubeMusicApi {
             }
         }
 
-        let query = format!("{title} {artist}");
+        // Append explicit language hint from album if not already in title so YT surfaces the right dub/original.
+        let mut query = format!("{title} {artist}");
+        if !clean_album.is_empty() {
+            let title_langs = MatchVocab::explicit_languages_of(title);
+            let album_langs = MatchVocab::explicit_languages_of(clean_album);
+            let extra_langs: Vec<String> = album_langs
+                .into_iter()
+                .filter(|l| !title_langs.contains(l))
+                .collect();
+            if !extra_langs.is_empty() {
+                query = format!("{query} {}", extra_langs.join(" "));
+            }
+        }
         let results = self.search_songs(&query, 30).await?;
         let pool: Vec<YouTubeMusicTrack> = results
             .into_iter()
@@ -5726,7 +5876,7 @@ impl InnerTubeMusicApi {
                 .collect();
             if faithful
                 .iter()
-                .any(|c| Self::passes_gates(c, title, clean_artist))
+                .any(|c| Self::passes_gates_with_album(c, title, clean_artist, clean_album))
             {
                 faithful
             } else {
@@ -5739,10 +5889,10 @@ impl InnerTubeMusicApi {
         let mut best: Option<&YouTubeMusicTrack> = None;
         let mut best_score = i32::MIN;
         for c in preferred {
-            if !Self::passes_gates(c, title, clean_artist) {
+            if !Self::passes_gates_with_album(c, title, clean_artist, clean_album) {
                 continue;
             }
-            let score = Self::match_score(c, title, clean_artist);
+            let score = Self::match_score_with_album(c, title, clean_artist, clean_album);
             if score > best_score {
                 best_score = score;
                 best = Some(c);
@@ -5783,6 +5933,18 @@ impl InnerTubeMusicApi {
         excluded_video_ids: &HashSet<String>,
     ) -> Option<YouTubeMusicTrack> {
         self.find_best_match(title, artist, excluded_video_ids)
+            .await
+            .ok()
+    }
+
+    pub async fn find_best_match_with_album_or_null(
+        &self,
+        title: &str,
+        artist: &str,
+        album: &str,
+        excluded_video_ids: &HashSet<String>,
+    ) -> Option<YouTubeMusicTrack> {
+        self.find_best_match_with_album(title, artist, album, excluded_video_ids)
             .await
             .ok()
     }
@@ -5872,6 +6034,17 @@ impl InnerTubeMusicApi {
         artist: &str,
         excluded_video_ids: &HashSet<String>,
     ) -> Option<YouTubeMusicTrack> {
+        self.find_best_effort_match_with_album_or_null(title, artist, "", excluded_video_ids)
+            .await
+    }
+
+    pub async fn find_best_effort_match_with_album_or_null(
+        &self,
+        title: &str,
+        artist: &str,
+        album: &str,
+        excluded_video_ids: &HashSet<String>,
+    ) -> Option<YouTubeMusicTrack> {
         if title.trim().is_empty() {
             PlayDiag::log(&format!(
                 "match MISS all-tiers (empty title) artist=\"{artist}\""
@@ -5880,7 +6053,7 @@ impl InnerTubeMusicApi {
         }
         if let Ok(Ok(strict)) = tokio::time::timeout(
             Duration::from_secs(5),
-            self.find_best_match(title, artist, excluded_video_ids),
+            self.find_best_match_with_album(title, artist, album, excluded_video_ids),
         )
         .await
         {
@@ -5895,7 +6068,7 @@ impl InnerTubeMusicApi {
         if !primary.is_empty() && Self::normalize(&primary) != Self::normalize(artist) {
             if let Ok(Ok(m)) = tokio::time::timeout(
                 Duration::from_secs(5),
-                self.find_best_match(title, &primary, excluded_video_ids),
+                self.find_best_match_with_album(title, &primary, album, excluded_video_ids),
             )
             .await
             {
@@ -5914,7 +6087,7 @@ impl InnerTubeMusicApi {
         if !known_artist || excluded_video_ids.is_empty() {
             if let Ok(Ok(m)) = tokio::time::timeout(
                 Duration::from_secs(5),
-                self.find_best_match(title, "", excluded_video_ids),
+                self.find_best_match_with_album(title, "", album, excluded_video_ids),
             )
             .await
             {
@@ -5942,7 +6115,7 @@ impl InnerTubeMusicApi {
             for a in candidates {
                 if let Ok(Ok(m)) = tokio::time::timeout(
                     Duration::from_secs(5),
-                    self.find_best_match(&core, a, excluded_video_ids),
+                    self.find_best_match_with_album(&core, a, album, excluded_video_ids),
                 )
                 .await
                 {
@@ -5962,8 +6135,15 @@ impl InnerTubeMusicApi {
             {
                 let core_tokens = Self::tokens(&core);
                 let artist_tokens = Self::tokens(if !primary.is_empty() { &primary } else { artist });
+                let mut best_mixed: Option<(i32, YouTubeMusicTrack)> = None;
                 for c in pool {
                     if c.video_id.is_empty() || excluded_video_ids.contains(&c.video_id) {
+                        continue;
+                    }
+                    if Self::has_unrequested_hard_variant(&c.title, title)
+                        || !Self::language_gate_ok(&c.title, &c.album, title, artist, album)
+                        || !Self::candidate_shares_artist(&c, artist)
+                    {
                         continue;
                     }
                     let hay = Self::tokens(&format!("{} {}", c.title, c.artist));
@@ -5972,12 +6152,18 @@ impl InnerTubeMusicApi {
                         && (artist_tokens.is_empty()
                             || artist_tokens.intersection(&hay).next().is_some())
                     {
-                        PlayDiag::log(&format!(
-                            "match HIT mixed \"{core}\" — \"{}\" [{}]",
-                            c.title, c.video_id
-                        ));
-                        return Some(c);
+                        let s = Self::match_score_with_album(&c, title, artist, album);
+                        if best_mixed.as_ref().map_or(true, |(bs, _)| s > *bs) {
+                            best_mixed = Some((s, c));
+                        }
                     }
+                }
+                if let Some((_, c)) = best_mixed {
+                    PlayDiag::log(&format!(
+                        "match HIT mixed \"{core}\" — \"{}\" [{}]",
+                        c.title, c.video_id
+                    ));
+                    return Some(c);
                 }
             }
         }
@@ -8964,7 +9150,31 @@ impl InnerTubeMusicApi {
             .map(str::trim)
             .filter(|t| {
                 !t.is_empty()
-                    && !matches!(*t, "•" | "Artist" | "Album" | "EP" | "Single")
+                    && !matches!(
+                        *t,
+                        "•" | "·"
+                            | "Artist"
+                            | "Album"
+                            | "EP"
+                            | "Single"
+                            | "Artista"
+                            | "Álbum"
+                            | "Sencillo"
+                            | "Artiste"
+                            | "Künstler"
+                            | "歌手"
+                            | "艺人"
+                            | "专辑"
+                            | "单曲"
+                            | "アーティスト"
+                            | "アルバム"
+                            | "シングル"
+                            | "아티스트"
+                            | "앨범"
+                            | "싱글"
+                            | "कलाकार"
+                            | "एल्बम"
+                    )
             })
             .collect::<Vec<_>>()
             .join(" • ");
@@ -10054,7 +10264,40 @@ fn duration_from_renderer(r: &Map<String, Value>) -> i64 {
 
 fn is_useful_detail(value: &str) -> bool {
     let v = value.trim();
-    !v.is_empty() && !matches!(v, "•" | "·" | "Song" | "Video")
+    if v.is_empty() || matches!(v, "•" | "·") {
+        return false;
+    }
+    let lower = v.to_lowercase();
+    !matches!(
+        lower.as_str(),
+        "song"
+            | "video"
+            | "canción"
+            | "cancion"
+            | "vídeo"
+            | "chanson"
+            | "vidéo"
+            | "titel"
+            | "brano"
+            | "música"
+            | "musica"
+            | "canção"
+            | "cancao"
+            | "lagu"
+            | "bài hát"
+            | "песня"
+            | "видео"
+            | "şarkı"
+            | "歌曲"
+            | "视频"
+            | "曲"
+            | "動画"
+            | "노래"
+            | "동영상"
+            | "गीत"
+            | "वीडियो"
+            | "เพลง"
+    )
 }
 
 fn is_likely_artist_detail(value: &str) -> bool {
@@ -10063,7 +10306,10 @@ fn is_likely_artist_detail(value: &str) -> bool {
         return false;
     }
     let lower = v.to_lowercase();
-    if matches!(lower.as_str(), "album" | "single" | "ep" | "playlist") {
+    if matches!(
+        lower.as_str(),
+        "album" | "single" | "ep" | "playlist" | "álbum" | "sencillo" | "专辑" | "单曲" | "アルバム" | "シングル" | "앨범" | "싱글"
+    ) {
         return false;
     }
     if InnerTubeMusicApi::parse_duration(v).is_some() {

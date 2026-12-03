@@ -1,5 +1,6 @@
 <script lang="ts">
   import { router } from '$src/app/router.svelte';
+  import { resolveUiLanguage, t, tFmt } from '$src/core/l10n/appLocalizations.svelte';
   import { isTauriRuntime } from '$src/lib/ipc';
   import { libraryStore } from '$src/state/library.svelte';
   import type { Track } from '$src/state/types';
@@ -12,7 +13,7 @@
   import { goArtist, goPlaylist } from '$src/ui/navigation/waveNav';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
   import MoodTile from '$src/ui/moods/MoodTile.svelte';
-  import { fetchMoodChips, moodPath, MOOD_TILE_COUNT, type MoodChip } from '$src/ui/moods/moods';
+  import { clearMoodChipsCache, fetchMoodChips, moodPath, MOOD_TILE_COUNT, type MoodChip } from '$src/ui/moods/moods';
   import {
     fetchPlaylistResults,
     fetchSearchResults,
@@ -28,13 +29,13 @@
   } from './searchResults';
 
   type Filter = 'all' | 'songs' | 'albums' | 'artists' | 'playlists';
-  const FILTERS: ReadonlyArray<{ id: Filter; label: string }> = [
-    { id: 'all', label: 'All' },
-    { id: 'songs', label: 'Songs' },
-    { id: 'albums', label: 'Albums' },
-    { id: 'artists', label: 'Artists' },
-    { id: 'playlists', label: 'Playlists' },
-  ];
+  let filters = $derived<ReadonlyArray<{ id: Filter; label: string }>>([
+    { id: 'all', label: t('searchFilterAll', 'All') },
+    { id: 'songs', label: t('searchFilterSongs', 'Songs') },
+    { id: 'albums', label: t('searchFilterAlbums', 'Albums') },
+    { id: 'artists', label: t('searchFilterArtists', 'Artists') },
+    { id: 'playlists', label: t('searchFilterPlaylists', 'Playlists') },
+  ]);
 
   // The title-bar search box drives this page through the route (/search/<query>), like YT Music.
   let { initialQuery = '' }: { initialQuery?: string } = $props();
@@ -42,9 +43,10 @@
 
   // The page's own search box; it follows the route so the title bar and recent searches stay in sync.
   let draft = $state('');
+  let searchComposing = $state(false);
   let searchInput = $state<HTMLInputElement>();
   $effect(() => {
-    draft = query;
+    if (!searchComposing) draft = query;
   });
   $effect(() => {
     searchInput?.focus();
@@ -59,7 +61,14 @@
 
   // YT Music's own mood chips, each opening the page YT Music itself opens.
   let moods = $state<MoodChip[] | null>(null);
+  let moodsLang = $state('');
   $effect(() => {
+    const lang = resolveUiLanguage();
+    if (moodsLang && moodsLang !== lang) {
+      clearMoodChipsCache();
+      moods = null;
+    }
+    moodsLang = lang;
     if (q || moods) return;
     void fetchMoodChips().then((chips) => (moods = chips));
   });
@@ -149,19 +158,19 @@
     return `${m}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
   }
 
-  const topPrimaryLabel: Record<TopResult['kind'], string> = {
-    artist: 'View artist',
-    album: 'Open album',
-    playlist: 'Open playlist',
-    song: 'Play',
-    video: 'Play',
-  };
+  let topPrimaryLabel = $derived<Record<TopResult['kind'], string>>({
+    artist: t('searchActionViewArtist', 'View artist'),
+    album: t('searchActionOpenAlbum', 'Open album'),
+    playlist: t('searchActionOpenPlaylist', 'Open playlist'),
+    song: t('searchActionPlay', 'Play'),
+    video: t('searchActionPlay', 'Play'),
+  });
 </script>
 
 {#snippet seeAll(target: Filter, count: number)}
   {#if count > 0}
     <button type="button" class="cursor-pointer text-[12px] font-semibold text-[var(--lw-text-secondary)] hover:text-[var(--lw-text-primary)]" onclick={() => (filter = target)}>
-      Show all
+      {t('searchShowAll', 'Show all')}
     </button>
   {/if}
 {/snippet}
@@ -172,7 +181,7 @@
       <button type="button" onclick={() => openSearchResult({ kind: 'album', item: album }, q)} class="cursor-pointer rounded-[12px] p-1.5 text-left transition-colors hover:bg-[var(--lw-wash-hover)]">
         <Artwork src={album.artworkUrl} label={album.title} artist={album.artist} kind="album" radius={10} class="aspect-square w-full" />
         <div class="mt-2 truncate text-[13px] font-semibold">{album.title}</div>
-        <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">{album.artist || 'Album'}</div>
+        <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">{album.artist || t('searchBadgeAlbum', 'Album')}</div>
       </button>
     {/each}
   </div>
@@ -184,7 +193,7 @@
       <button type="button" onclick={() => openSearchResult({ kind: 'artist', item: artist }, q)} class="cursor-pointer rounded-[12px] p-2 text-center transition-colors hover:bg-[var(--lw-wash-hover)]">
         <Artwork src={artist.artworkUrl} label={artist.name} kind="artist" circle class="mx-auto aspect-square w-full max-w-[150px]" />
         <div class="mt-2 truncate text-[13px] font-semibold">{artist.name}</div>
-        <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">{artist.monthlyListeners || 'Artist'}</div>
+        <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">{artist.monthlyListeners || t('searchBadgeArtist', 'Artist')}</div>
       </button>
     {/each}
   </div>
@@ -196,7 +205,7 @@
       <button type="button" onclick={() => goPlaylist(pl.id, 'youtube')} class="cursor-pointer rounded-[12px] p-1.5 text-left transition-colors hover:bg-[var(--lw-wash-hover)]">
         <Artwork src={pl.artworkUrl} label={pl.title} kind="album" radius={10} class="aspect-square w-full" />
         <div class="mt-2 truncate text-[13px] font-semibold">{pl.title}</div>
-        <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">{[pl.author, pl.trackCountText].filter(Boolean).join(' • ') || 'Playlist'}</div>
+        <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">{[pl.author, pl.trackCountText].filter(Boolean).join(' • ') || t('searchBadgePlaylist', 'Playlist')}</div>
       </button>
     {/each}
   </div>
@@ -204,32 +213,34 @@
 
 <div class="w-full space-y-6 px-6 py-6 pb-12 md:px-8">
   {#if !q}
-    <h1 class="text-[22px] font-bold tracking-[-0.4px] leading-tight">Search</h1>
+    <h1 class="text-[22px] font-bold tracking-[-0.4px] leading-tight">{t('searchTitle', 'Search')}</h1>
   {/if}
-  <form class="page-search" role="search" onsubmit={(e) => (e.preventDefault(), searchFor(draft))}>
+  <form class="page-search" role="search" onsubmit={(e) => { e.preventDefault(); if (!searchComposing) searchFor(draft); }}>
     <WaveIcon name="search" size={18} />
     <input
       bind:this={searchInput}
       bind:value={draft}
       type="search"
-      placeholder="Search songs, albums, artists, playlists"
-      aria-label="Search"
+      placeholder={t('searchPlaceholder', 'Search songs, albums, artists, playlists')}
+      aria-label={t('searchShort', 'Search')}
       enterkeyhint="search"
+      oncompositionstart={() => (searchComposing = true)}
+      oncompositionend={() => (searchComposing = false)}
     />
     {#if draft}
-      <button type="button" class="page-search-clear" aria-label="Clear search" onclick={() => ((draft = ''), searchFor(''), searchInput?.focus())}>
+      <button type="button" class="page-search-clear" aria-label={t('searchClear', 'Clear search')} onclick={() => ((draft = ''), searchFor(''), searchInput?.focus())}>
         <WaveIcon name="close" size={13} />
       </button>
     {/if}
   </form>
   {#if q}
-    <div class="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Result type">
-      {#each FILTERS as f (f.id)}
+    <div class="flex flex-wrap items-center gap-1.5" role="tablist" aria-label={t('searchResultTypeLabel', 'Result type')}>
+      {#each filters as f (f.id)}
         <Buttons variant="chip" size="sm" active={filter === f.id} onclick={() => (filter = f.id)}>{f.label}</Buttons>
       {/each}
       {#if searching}
         <span class="ml-2 flex items-center gap-1.5 text-[12px] text-[var(--lw-text-tertiary)]" role="status">
-          <WaveIcon name="refresh" size={13} class="animate-spin" /> Searching
+          <WaveIcon name="refresh" size={13} class="animate-spin" /> {t('searchSearching', 'Searching')}
         </span>
       {/if}
     </div>
@@ -237,10 +248,10 @@
 
   {#if !q}
     {#if libraryStore.searchHistory.length > 0}
-      <Shelf title="Recent searches" actionLabel="Clear" onAction={() => libraryStore.clearSearchHistory()}>
-        <ul aria-label="Recent searches" class="recent-search-grid">
+      <Shelf title={t('searchRecent', 'Recent searches')} actionLabel={t('searchClearHistory', 'Clear')} onAction={() => libraryStore.clearSearchHistory()}>
+        <ul aria-label={t('searchRecent', 'Recent searches')} class="recent-search-grid">
           {#each libraryStore.searchHistory as entry (entry.key)}
-            {@const detail = entry.kind === 'query' ? { label: entry.query, sub: 'Search', art: '' } : searchResultDetails(entry)}
+            {@const detail = entry.kind === 'query' ? { label: entry.query, sub: t('searchShort', 'Search'), art: '' } : searchResultDetails(entry)}
             <li class="recent-search-row">
               <button
                 type="button"
@@ -260,7 +271,7 @@
               </button>
               <button
                 type="button"
-                aria-label={`Remove ${detail.label} from recent searches`}
+                aria-label={tFmt('searchRemoveRecent', { label: detail.label }, `Remove ${detail.label} from recent searches`)}
                 onclick={() => libraryStore.removeSearchHistory(entry)}
                 class="recent-search-remove"
               >
@@ -273,7 +284,7 @@
     {/if}
 
     {#if moods === null || moods.length}
-      <Shelf title="Moods & moments">
+      <Shelf title={t('searchMoodsMoments', 'Moods & moments')}>
         <div class="mood-grid">
           {#if moods === null}
             {#each Array(MOOD_TILE_COUNT) as _, i (i)}<div class="lw-skeleton mood-skeleton"></div>{/each}
@@ -286,22 +297,22 @@
       </Shelf>
     {/if}
   {:else if searching && empty}
-    <div class="grid gap-5 lg:grid-cols-[minmax(0,420px)_1fr]" role="status" aria-label={`Searching for ${q}`}>
+    <div class="grid gap-5 lg:grid-cols-[minmax(0,420px)_1fr]" role="status" aria-label={tFmt('searchSearchingFor', { query: q }, `Searching for ${q}`)}>
       <div class="lw-skeleton h-[200px] rounded-[16px]"></div>
       <div class="space-y-2">
         {#each Array(4) as _, i (i)}<div class="lw-skeleton h-[52px] rounded-[10px]"></div>{/each}
       </div>
     </div>
   {:else if empty}
-    <States icon="search" title="No results" description={`Nothing found for “${q}”. Check the spelling or try fewer words.`} />
+    <States icon="search" title={t('searchNoResults', 'No results')} description={tFmt('searchNoResultsDesc', { query: q }, `Nothing found for “${q}”. Check the spelling or try fewer words.`)} />
   {:else}
     <div class="space-y-7 transition-opacity" class:opacity-60={stale}>
       {#if filter === 'all'}
         {#if top || sideSongs.length}
           <div class="grid gap-5 lg:grid-cols-[minmax(0,440px)_1fr]">
             {#if top}
-              <section aria-label="Top result">
-                <h2 class="mb-2.5 text-[15px] font-bold">Top result</h2>
+              <section aria-label={t('searchTopResult', 'Top result')}>
+                <h2 class="mb-2.5 text-[15px] font-bold">{t('searchTopResult', 'Top result')}</h2>
                 <div
                   role="button"
                   tabindex="0"
@@ -343,9 +354,9 @@
             {/if}
 
             {#if sideSongs.length}
-              <section aria-label="Songs" class:lg:col-span-2={!top}>
+              <section aria-label={t('searchFilterSongs', 'Songs')} class:lg:col-span-2={!top}>
                 <div class="mb-2.5 flex items-center justify-between">
-                  <h2 class="text-[15px] font-bold">Songs</h2>
+                  <h2 class="text-[15px] font-bold">{t('searchFilterSongs', 'Songs')}</h2>
                   {@render seeAll('songs', tracks.length)}
                 </div>
                 <div class="space-y-0.5">
@@ -376,22 +387,22 @@
         {/if}
 
         {#if tracks.length > sideSongs.length + 1}
-          <Shelf title="More songs" actionLabel="Show all" onAction={() => (filter = 'songs')}>
+          <Shelf title={t('searchMoreSongs', 'More songs')} actionLabel={t('searchShowAll', 'Show all')} onAction={() => (filter = 'songs')}>
             <DesktopTable tracks={tracks.slice(4, 12)} showQuality={false} onPlay={(track) => playSong(track, tracks)} />
           </Shelf>
         {/if}
         {#if albums.length}
-          <Shelf title="Albums" actionLabel="Show all" onAction={() => (filter = 'albums')}>
+          <Shelf title={t('searchFilterAlbums', 'Albums')} actionLabel={t('searchShowAll', 'Show all')} onAction={() => (filter = 'albums')}>
             {@render albumGrid(6)}
           </Shelf>
         {/if}
         {#if artists.length}
-          <Shelf title="Artists" actionLabel="Show all" onAction={() => (filter = 'artists')}>
+          <Shelf title={t('searchFilterArtists', 'Artists')} actionLabel={t('searchShowAll', 'Show all')} onAction={() => (filter = 'artists')}>
             {@render artistGrid(6)}
           </Shelf>
         {/if}
         {#if playlists.length}
-          <Shelf title="Playlists" actionLabel="Show all" onAction={() => (filter = 'playlists')}>
+          <Shelf title={t('searchFilterPlaylists', 'Playlists')} actionLabel={t('searchShowAll', 'Show all')} onAction={() => (filter = 'playlists')}>
             {@render playlistGrid(6)}
           </Shelf>
         {/if}
@@ -399,16 +410,16 @@
         {#if tracks.length}
           <DesktopTable {tracks} showQuality={false} onPlay={(track) => playSong(track, tracks)} />
         {:else}
-          <States icon="search" title="No songs" description={`No songs match “${q}”.`} />
+          <States icon="search" title={t('searchNoSongs', 'No songs')} description={tFmt('searchNoSongsDesc', { query: q }, `No songs match “${q}”.`)} />
         {/if}
       {:else if filter === 'albums'}
-        {#if albums.length}{@render albumGrid(albums.length)}{:else}<States icon="search" title="No albums" description={`No albums match “${q}”.`} />{/if}
+        {#if albums.length}{@render albumGrid(albums.length)}{:else}<States icon="search" title={t('searchNoAlbums', 'No albums')} description={tFmt('searchNoAlbumsDesc', { query: q }, `No albums match “${q}”.`)} />{/if}
       {:else if filter === 'artists'}
-        {#if artists.length}{@render artistGrid(artists.length)}{:else}<States icon="search" title="No artists" description={`No artists match “${q}”.`} />{/if}
+        {#if artists.length}{@render artistGrid(artists.length)}{:else}<States icon="search" title={t('searchNoArtists', 'No artists')} description={tFmt('searchNoArtistsDesc', { query: q }, `No artists match “${q}”.`)} />{/if}
       {:else if playlists.length}
         {@render playlistGrid(playlists.length)}
       {:else}
-        <States icon="search" title="No playlists" description={`No playlists match “${q}”.`} />
+        <States icon="search" title={t('searchNoPlaylists', 'No playlists')} description={tFmt('searchNoPlaylistsDesc', { query: q }, `No playlists match “${q}”.`)} />
       {/if}
     </div>
   {/if}

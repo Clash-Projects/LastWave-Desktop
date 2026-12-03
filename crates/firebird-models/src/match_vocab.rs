@@ -32,12 +32,19 @@ impl MatchVocab {
         "sanskrit",
         "haryanvi",
         "rajasthani",
+        "maithili",
+        "tulu",
+        "konkani",
+        "sindhi",
+        "kashmiri",
+        "pahari",
         "nepali",
         "sinhala",
         "sinhalese",
         "english",
         "spanish",
         "espanol",
+        "castellano",
         "french",
         "francais",
         "german",
@@ -51,6 +58,8 @@ impl MatchVocab {
         "chinese",
         "mandarin",
         "cantonese",
+        "cantopop",
+        "mandopop",
         "arabic",
         "turkish",
         "persian",
@@ -201,6 +210,33 @@ impl MatchVocab {
         SET.get_or_init(|| Self::NEUTRAL_WORDS.iter().copied().collect())
     }
 
+    /// Normalizes Unicode compatibility forms (NFKC), lowercases, and folds
+    /// Latin combining diacritics (`É -> e`, `ñ -> n`) without stripping
+    /// non-Latin vowel signs/matras (Hindi, Tamil, Telugu, Arabic) or splitting
+    /// Korean Hangul syllables / Japanese dakuten.
+    pub fn fold_latin_diacritics(s: &str) -> String {
+        use unicode_normalization::UnicodeNormalization;
+        let mut out = String::with_capacity(s.len());
+        for ch in s.nfkc() {
+            if ch <= '\u{024F}' && !ch.is_ascii() {
+                for d in std::iter::once(ch).nfd() {
+                    if !matches!(d, '\u{0300}'..='\u{036F}') {
+                        for lc in d.to_lowercase() {
+                            out.push(lc);
+                        }
+                    }
+                }
+            } else if matches!(ch, '\u{0300}'..='\u{036F}') {
+                // Ignore combining diacritic marks on already-decomposed Latin bases.
+            } else {
+                for lc in ch.to_lowercase() {
+                    out.push(lc);
+                }
+            }
+        }
+        out
+    }
+
     /// Languages a title/album names, by script and by language word.
     /// Port of Native's `extractLanguages`.
     pub fn languages_of(raw: &str) -> HashSet<String> {
@@ -208,6 +244,8 @@ impl MatchVocab {
             return HashSet::new();
         }
         let mut out = HashSet::new();
+        let mut has_cjk_ideograph = false;
+        let mut has_kana = false;
 
         for ch in raw.chars() {
             match ch {
@@ -232,8 +270,17 @@ impl MatchVocab {
                 '\u{0A80}'..='\u{0AFF}' => {
                     out.insert("gujarati".to_string());
                 }
+                '\u{0B00}'..='\u{0B7F}' => {
+                    out.insert("odia".to_string());
+                }
                 '\u{0900}'..='\u{097F}' => {
                     out.insert("hindi".to_string());
+                }
+                '\u{0E00}'..='\u{0E7F}' => {
+                    out.insert("thai".to_string());
+                }
+                '\u{0400}'..='\u{04FF}' => {
+                    out.insert("russian".to_string());
                 }
                 '\u{AC00}'..='\u{D7AF}'
                 | '\u{1100}'..='\u{11FF}'
@@ -241,15 +288,35 @@ impl MatchVocab {
                     out.insert("korean".to_string());
                 }
                 '\u{3040}'..='\u{309F}' | '\u{30A0}'..='\u{30FF}' => {
+                    has_kana = true;
                     out.insert("japanese".to_string());
+                }
+                '\u{4E00}'..='\u{9FFF}' => {
+                    has_cjk_ideograph = true;
                 }
                 _ => {}
             }
         }
 
+        out.extend(Self::explicit_languages_of(raw));
+
+        if has_cjk_ideograph && !has_kana && !out.contains("japanese") && !out.contains("korean") {
+            out.insert("chinese".to_string());
+        }
+
+        out
+    }
+
+    /// Explicit language words/tags mentioned in a title or album (excluding
+    /// script inference so native-script originals aren't confused with dubs).
+    pub fn explicit_languages_of(raw: &str) -> HashSet<String> {
+        let mut out = HashSet::new();
+        if raw.trim().is_empty() {
+            return out;
+        }
         let tokens = Self::language_tokens();
-        let lower = raw.to_lowercase();
-        let sanitized: String = lower
+        let folded = Self::fold_latin_diacritics(raw);
+        let sanitized: String = folded
             .chars()
             .map(|c| {
                 if c.is_ascii_alphanumeric() || c.is_whitespace() {
@@ -271,7 +338,7 @@ impl MatchVocab {
                 "bangla" => {
                     out.insert("bengali".to_string());
                 }
-                "espanol" => {
+                "espanol" | "castellano" => {
                     out.insert("spanish".to_string());
                 }
                 "francais" => {
@@ -295,10 +362,12 @@ impl MatchVocab {
                 "filipino" => {
                     out.insert("tagalog".to_string());
                 }
+                "mandarin" | "cantonese" | "mandopop" | "cantopop" => {
+                    out.insert("chinese".to_string());
+                }
                 _ => {}
             }
         }
-
         out
     }
 }

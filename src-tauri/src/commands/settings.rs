@@ -261,9 +261,28 @@ pub fn language_get(state: State<'_, AppState>) -> AppLanguage {
 }
 
 #[tauri::command]
-pub fn language_set(state: State<'_, AppState>, tag: String) -> AppLanguage {
+pub fn language_set(
+    state: State<'_, AppState>,
+    tag: String,
+    system_locale: Option<String>,
+) -> AppLanguage {
     state.prefs.set_app_language_tag(&tag);
-    AppLanguage::from_tag(if tag.is_empty() { None } else { Some(tag.as_str()) })
+    let lang = AppLanguage::from_tag(if tag.is_empty() { None } else { Some(tag.as_str()) });
+    let env_locale = system_locale
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| std::env::var("LC_ALL").ok().filter(|v| !v.is_empty()))
+        .or_else(|| std::env::var("LANG").ok().filter(|v| !v.is_empty()));
+    state
+        .tube
+        .set_hl(lang.innertube_hl_for_locale(env_locale.as_deref()));
+    state
+        .tube
+        .set_gl(&lang.innertube_gl_for_locale(env_locale.as_deref()));
+    let repo = std::sync::Arc::clone(&state.search_repo);
+    tauri::async_runtime::spawn(async move {
+        repo.clear_memo().await;
+    });
+    lang
 }
 
 #[tauri::command]

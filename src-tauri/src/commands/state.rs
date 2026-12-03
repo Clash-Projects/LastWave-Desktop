@@ -158,6 +158,18 @@ impl AppState {
             Some(Arc::clone(&po_tokens)),
         ));
         tube.attach_disk_cache(Arc::clone(&db));
+        let lang_tag = prefs.app_language_tag();
+        let app_lang = crate::models::app_language::AppLanguage::from_tag(if lang_tag.is_empty() {
+            None
+        } else {
+            Some(lang_tag.as_str())
+        });
+        let env_locale = std::env::var("LC_ALL")
+            .ok()
+            .filter(|v| !v.is_empty())
+            .or_else(|| std::env::var("LANG").ok().filter(|v| !v.is_empty()));
+        tube.set_hl(app_lang.innertube_hl_for_locale(env_locale.as_deref()));
+        tube.set_gl(&app_lang.innertube_gl_for_locale(env_locale.as_deref()));
         let session_keeper = Arc::new(YtSessionKeeper::new());
 
         let rate_guard = Arc::new(LastFmRateGuard::new());
