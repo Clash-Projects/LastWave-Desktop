@@ -13,6 +13,7 @@ import '../theme/wave_icons.dart';
 import '../../app/track_actions.dart'
     show formatDuration, playGenerated;
 import '../../core/artwork/artwork_cache.dart';
+import '../../core/l10n/app_localizations.dart';
 import '../../core/audio/stream_models.dart';
 import '../../core/storage/prefs.dart';
 import '../../features/feed/feed_repository.dart';
@@ -73,22 +74,22 @@ final waveSearchPreviewProvider = FutureProvider.autoDispose
   return ref.watch(searchRepositoryProvider).previewForQuery(q.trim());
 });
 
-const _browseCategories = <({String name, Color tint, String query})>[
-  (name: 'Hip-Hop/Rap', tint: Color(0xFFC45C1A), query: 'hip hop'),
-  (name: 'Pop', tint: Color(0xFFC45A88), query: 'pop'),
-  (name: 'R&B', tint: Color(0xFF7A4FC4), query: 'r&b soul'),
-  (name: 'Electronic', tint: Color(0xFF1A8A8A), query: 'electronic'),
-  (name: 'Rock', tint: Color(0xFFB03A4A), query: 'rock'),
-  (name: 'Jazz', tint: Color(0xFF2E6B8A), query: 'jazz'),
-  (name: 'Indie', tint: Color(0xFF3D8A62), query: 'indie'),
-  (name: 'K-Pop', tint: Color(0xFFC44A7A), query: 'k-pop'),
-  (name: 'Latin', tint: Color(0xFFC46A2A), query: 'latin'),
-  (name: 'Classical', tint: Color(0xFF5A6A7A), query: 'classical'),
-  (name: 'Country', tint: Color(0xFF8A6A2E), query: 'country'),
-  (name: 'Afrobeats', tint: Color(0xFFC48A1A), query: 'afrobeats'),
-  (name: 'Charts', tint: Color(0xFF4A6AC4), query: 'top hits'),
-  (name: 'Chill', tint: Color(0xFF3A7A8A), query: 'chill'),
-  (name: 'Workout', tint: Color(0xFFC43A3A), query: 'workout'),
+const _browseCategories = <({String nameKey, Color tint, String query})>[
+  (nameKey: 'desktop_search_hip_hop_rap', tint: Color(0xFFC45C1A), query: 'hip hop'),
+  (nameKey: 'desktop_search_pop', tint: Color(0xFFC45A88), query: 'pop'),
+  (nameKey: 'desktop_search_r_b', tint: Color(0xFF7A4FC4), query: 'r&b soul'),
+  (nameKey: 'desktop_search_electronic', tint: Color(0xFF1A8A8A), query: 'electronic'),
+  (nameKey: 'desktop_search_rock', tint: Color(0xFFB03A4A), query: 'rock'),
+  (nameKey: 'desktop_search_jazz', tint: Color(0xFF2E6B8A), query: 'jazz'),
+  (nameKey: 'desktop_search_indie', tint: Color(0xFF3D8A62), query: 'indie'),
+  (nameKey: 'desktop_search_k_pop', tint: Color(0xFFC44A7A), query: 'k-pop'),
+  (nameKey: 'desktop_search_latin', tint: Color(0xFFC46A2A), query: 'latin'),
+  (nameKey: 'desktop_search_classical', tint: Color(0xFF5A6A7A), query: 'classical'),
+  (nameKey: 'desktop_search_country', tint: Color(0xFF8A6A2E), query: 'country'),
+  (nameKey: 'desktop_search_afrobeats', tint: Color(0xFFC48A1A), query: 'afrobeats'),
+  (nameKey: 'desktop_search_charts', tint: Color(0xFF4A6AC4), query: 'top hits'),
+  (nameKey: 'desktop_search_chill', tint: Color(0xFF3A7A8A), query: 'chill'),
+  (nameKey: 'desktop_search_workout', tint: Color(0xFFC43A3A), query: 'workout'),
 ];
 
 /// Search result → playable (queue key = title|artist, matching playback).
@@ -250,7 +251,7 @@ class _WaveSearchPageState extends ConsumerState<WaveSearchPage> {
         children: [
           WaveEntrance(
             rise: 10,
-            child: Text('Search',
+            child: Text(context.l10n.tr('navSearch'),
                 style: WaveType.pageTitle.copyWith(fontSize: 22)),
           ),
           const SizedBox(height: 12),
@@ -263,7 +264,7 @@ class _WaveSearchPageState extends ConsumerState<WaveSearchPage> {
                 controller: _controller,
                 focusNode: _focus,
                 autofocus: true,
-                placeholder: 'Songs, artists, albums, playlists…',
+                placeholder: context.l10n.tr('desktop_search_songs_artists_albums_playlists'),
                 prefix: Padding(
                   padding: const EdgeInsets.only(left: 8),
                   child: Icon(WaveIcons.search,
@@ -459,11 +460,11 @@ class _RecentlySearched extends StatelessWidget {
       children: [
         Row(
           children: [
-            Text('Recently Searched', style: WaveType.sectionTitle),
+            Text(context.l10n.tr('desktop_search_recently_searched'), style: WaveType.sectionTitle),
             const Spacer(),
             WaveLink(
               onPressed: onClear,
-              child: Text('Clear',
+              child: Text(context.l10n.tr('ytimport_clear_cd'),
                   style: WaveType.label.copyWith(color: waveAccent(context))),
             ),
           ],
@@ -519,16 +520,16 @@ class _RecentSearchCardState extends ConsumerState<_RecentSearchCard> {
   bool _pressed = false;
 
   String _kindLine(SearchResultItem? hit) {
-    if (hit == null) return 'Search';
+    if (hit == null) return context.l10n.tr('navSearch');
     switch (hit.tab) {
       case SearchTab.artists:
-        return 'Artist';
+        return context.l10n.tr('pd_sort_artist');
       case SearchTab.tracks:
-        return hit.artist.isEmpty ? 'Song' : 'Song · ${hit.artist}';
+        return hit.artist.isEmpty ? context.l10n.tr('lyshare_mode_song') : context.l10n.tr('desktop_search_song_1_s',[hit.artist]);
       case SearchTab.albums:
-        return hit.artist.isEmpty ? 'Album' : 'Album · ${hit.artist}';
+        return hit.artist.isEmpty ? context.l10n.tr('art_type_album') : context.l10n.tr('desktop_search_album_1_s',[hit.artist]);
       case SearchTab.playlists:
-        return 'Playlist';
+        return context.l10n.tr('desktop_search_playlist');
     }
   }
 
@@ -617,7 +618,7 @@ class _RecentSearchCardState extends ConsumerState<_RecentSearchCard> {
                 ),
                 if (_hover)
                   LWTooltip(
-                    message: 'Remove',
+                    message: context.l10n.tr('desktop_search_remove_recent'),
                     child: MouseRegion(
                       cursor: SystemMouseCursors.click,
                       child: IconButton(
@@ -645,7 +646,7 @@ class _BrowseCategories extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Browse Categories', style: WaveType.sectionTitle),
+        Text(context.l10n.tr('desktop_search_browse_categories'), style: WaveType.sectionTitle),
         const SizedBox(height: 12),
         LayoutBuilder(builder: (context, c) {
           final cols = c.maxWidth < 560
@@ -667,13 +668,13 @@ class _BrowseCategories extends ConsumerWidget {
                   width: width,
                   height: height,
                   child: _BrowseTile(
-                    name: _browseCategories[i].name,
+                    nameKey: _browseCategories[i].nameKey,
                     tint: _browseCategories[i].tint,
                     query: _browseCategories[i].query,
                     startIndex: i * 3,
                     onTap: () => context.go(
                       '/genre/${Uri.encodeComponent(_browseCategories[i].query)}'
-                      '?name=${Uri.encodeComponent(_browseCategories[i].name)}',
+                      '?name=${Uri.encodeComponent(context.l10n.tr(_browseCategories[i].nameKey))}',
                     ),
                   ),
                 ),
@@ -686,13 +687,13 @@ class _BrowseCategories extends ConsumerWidget {
 }
 
 class _BrowseTile extends ConsumerStatefulWidget {
-  final String name;
+  final String nameKey;
   final Color tint;
   final String query;
   final int startIndex;
   final VoidCallback onTap;
   const _BrowseTile({
-    required this.name,
+    required this.nameKey,
     required this.tint,
     required this.query,
     required this.startIndex,
@@ -805,7 +806,7 @@ class _BrowseTileState extends ConsumerState<_BrowseTile> {
                   right: 12,
                   bottom: 12,
                   child: Text(
-                    widget.name,
+                    context.l10n.tr(widget.nameKey),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: WaveType.trackTitle.copyWith(
@@ -831,12 +832,12 @@ class _ResultFilters extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const items = <(SearchTab?, String)>[
-      (null, 'All'),
-      (SearchTab.tracks, 'Songs'),
-      (SearchTab.albums, 'Albums'),
-      (SearchTab.artists, 'Artists'),
-      (SearchTab.playlists, 'Playlists'),
+    final items = <(SearchTab?, String)>[
+      (null, context.l10n.tr('dl_filter_all')),
+      (SearchTab.tracks, context.l10n.tr('local_tab_songs')),
+      (SearchTab.albums, context.l10n.tr('art_albums')),
+      (SearchTab.artists, context.l10n.tr('search_tab_artists')),
+      (SearchTab.playlists, context.l10n.tr('navPlaylists')),
     ];
     return Wrap(
       spacing: 8,
@@ -1000,10 +1001,10 @@ class _CombinedResultsState extends ConsumerState<_CombinedResults> {
         padding: const EdgeInsets.only(top: 20),
         child: WaveEmpty(
           icon: anyError ? FluentIcons.error : WaveIcons.search,
-          title: anyError ? 'Search failed' : 'No results',
+          title: anyError ? context.l10n.tr('desktop_search_search_failed') : context.l10n.tr('desktop_search_no_results'),
           subtitle: anyError
-              ? 'Check your connection and try again.'
-              : 'Try a different artist, album or track.',
+              ? context.l10n.tr('desktop_search_check_your_connection_and_try_again')
+              : context.l10n.tr('desktop_search_try_a_different_artist_album_or_track'),
         ),
       );
     }
@@ -1034,7 +1035,7 @@ class _CombinedResultsState extends ConsumerState<_CombinedResults> {
             index: slot(),
             rise: 8,
             child:
-                Text('Top Result', style: WaveType.sectionTitle),
+                Text(context.l10n.tr('desktop_search_top_result'), style: WaveType.sectionTitle),
           ),
           const SizedBox(height: 10),
           if (_songs.isEmpty &&
@@ -1063,7 +1064,7 @@ class _CombinedResultsState extends ConsumerState<_CombinedResults> {
             index: slot(),
             rise: 8,
             child: _SectionHead(
-                label: 'Songs', loading: songsAsync.isLoading),
+                label: context.l10n.tr('local_tab_songs'), loading: songsAsync.isLoading),
           ),
           const SizedBox(height: 4),
           if (_songs.isEmpty)
@@ -1082,7 +1083,7 @@ class _CombinedResultsState extends ConsumerState<_CombinedResults> {
             index: slot(),
             rise: 8,
             child: _SectionHead(
-                label: 'Albums',
+                label: context.l10n.tr('art_albums'),
                 loading: albumsAsync.isLoading),
           ),
           const SizedBox(height: 10),
@@ -1136,7 +1137,7 @@ class _CombinedResultsState extends ConsumerState<_CombinedResults> {
             index: slot(),
             rise: 8,
             child: _SectionHead(
-                label: 'Artists',
+                label: context.l10n.tr('search_tab_artists'),
                 loading: artistsAsync.isLoading),
           ),
           const SizedBox(height: 10),
@@ -1197,7 +1198,7 @@ class _CombinedResultsState extends ConsumerState<_CombinedResults> {
             index: slot(),
             rise: 8,
             child: _SectionHead(
-                label: 'Playlists',
+                label: context.l10n.tr('navPlaylists'),
                 loading: playlistsAsync.isLoading),
           ),
           const SizedBox(height: 10),
@@ -1237,7 +1238,7 @@ class _CombinedResultsState extends ConsumerState<_CombinedResults> {
             index: slot(),
             rise: 8,
             child: _SectionHead(
-              label: 'Episodes',
+              label: context.l10n.tr('podcast_episodes'),
               loading: podcastAsync.isLoading && episodes.isEmpty,
             ),
           ),
@@ -1456,7 +1457,7 @@ class _TopResult extends StatelessWidget {
                       borderRadius: BorderRadius.circular(999),
                     ),
                     child: Text(
-                      hero.tab.name.toUpperCase(),
+                      switch (hero.tab) { SearchTab.tracks => context.l10n.tr('lyshare_mode_song'), SearchTab.albums => context.l10n.tr('art_type_album'), SearchTab.artists => context.l10n.tr('pd_sort_artist'), SearchTab.playlists => context.l10n.tr('desktop_search_playlist') },
                       style: WaveType.overline.copyWith(fontSize: 9),
                     ),
                   ),
