@@ -919,6 +919,7 @@
     gap: 10px;
     padding-inline: 12px;
     border-top: 1px solid var(--lw-divider);
+    will-change: opacity;
   }
 
   /* Glass dock: no drawn line — a soft top highlight (from the backdrop sheen) marks the edge. */

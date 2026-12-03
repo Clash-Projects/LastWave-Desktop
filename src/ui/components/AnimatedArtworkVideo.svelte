@@ -223,19 +223,25 @@
   style:border-radius="{radius}px"
 >
   {#if posterUrl !== undefined}
-    <Artwork
-      src={posterUrl}
-      label={title || album}
-      kind={title ? 'track' : 'album'}
-      {artist}
-      {album}
-      {size}
-      {radius}
-      {onArtworkLoad}
-      highResolution
-      {cover}
-      class="h-full w-full"
-    />
+    <div
+      class="h-full w-full transition-opacity duration-150 {activeUrl && playingUrl === activeUrl
+        ? 'pointer-events-none opacity-0 delay-300'
+        : 'opacity-100'}"
+    >
+      <Artwork
+        src={posterUrl}
+        label={title || album}
+        kind={title ? 'track' : 'album'}
+        {artist}
+        {album}
+        {size}
+        {radius}
+        {onArtworkLoad}
+        highResolution
+        {cover}
+        class="h-full w-full"
+      />
+    </div>
   {/if}
   {#if activeUrl}
     {#key activeUrl}

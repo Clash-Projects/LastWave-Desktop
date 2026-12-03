@@ -52,7 +52,7 @@
   bind:this={scroller}
   onscroll={onScroll}
   use:waveSmoothScroll={{ axis: 'y', resetKey: routeKey }}
-  class="{fillHeight ? 'overflow-hidden' : 'lw-scroll'} stage-scroll relative z-10 h-full w-full"
+  class="{fillHeight ? 'overflow-hidden fill-height' : 'lw-scroll'} stage-scroll relative z-10 h-full w-full"
 >
   {#key routeKey}
     <div
@@ -68,5 +68,9 @@
   .stage-scroll {
     overscroll-behavior: contain;
     will-change: scroll-position;
+  }
+
+  .stage-scroll.fill-height {
+    will-change: opacity;
   }
 </style>

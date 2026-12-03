@@ -57,7 +57,7 @@
          Sizes are rounded to whole device pixels: a half-pixel edge made the cover stretch and the
          lyrics shake 1-2px whenever a new frame was drawn (lyrics, cursor movement). -->
     <div
-      class="pointer-events-none absolute overflow-hidden transition-all duration-[420ms] ease-[cubic-bezier(0.4,0,0.2,1)]"
+      class="pointer-events-none absolute overflow-hidden transition-[width,left,top,border-radius,box-shadow] duration-[420ms] ease-[cubic-bezier(0.4,0,0.2,1)]"
       style={fullscreenVideo
         ? 'top: 0; right: 0; bottom: 0; left: 0; width: 100%;'
         : hideLyricsPane

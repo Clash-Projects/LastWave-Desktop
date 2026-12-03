@@ -137,7 +137,7 @@ export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
 
     const delta = remaining * (1 - Math.exp(-dt / TAU_SEC));
     glidePosition = current + delta;
-    setCurrent(glidePosition);
+    setCurrent(toDevicePx(glidePosition));
     rafId = requestAnimationFrame(step);
   };
 

@@ -681,6 +681,10 @@
 </dialog>
 
 <style>
+  :global([data-lw="title-bar"]) {
+    will-change: opacity;
+  }
+
   .title-bar {
     display: flex;
     height: var(--lw-titlebar-h, 44px);

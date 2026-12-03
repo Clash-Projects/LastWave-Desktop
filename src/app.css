@@ -339,6 +339,7 @@
     overflow-y: auto;
     scrollbar-width: none;
     -ms-overflow-style: none;
+    will-change: scroll-position;
   }
 
   .lw-scroll::-webkit-scrollbar {

@@ -552,7 +552,9 @@
     // Snap to a device pixel: a fractional resting offset gets re-rounded whenever syllable
     // transforms promote/demote layers, making the whole lyric column jump ~2px.
     const dpr = window.devicePixelRatio || 1;
-    const desired = Math.round((nodeTop - viewH * anchor) * dpr) / dpr;
+    const zoom = parseFloat(document.documentElement.style.getPropertyValue('--lw-ui-scale')) || 1;
+    const scale = dpr * zoom;
+    const desired = Math.round((nodeTop - viewH * anchor) * scale) / scale;
     return Math.max(0, Math.min(maxScroll, desired));
   }
 
@@ -603,7 +605,9 @@
         // Every frame, not just the resting one, lands on a whole device pixel: each line is its
         // own layer, so fractional offsets round differently per line and the column wobbles.
         const dpr = window.devicePixelRatio || 1;
-        scrollEl.scrollTop = Math.round(springPos * dpr) / dpr;
+        const zoom = parseFloat(document.documentElement.style.getPropertyValue('--lw-ui-scale')) || 1;
+        const scale = dpr * zoom;
+        scrollEl.scrollTop = Math.round(springPos * scale) / scale;
         scrollAnimId = requestAnimationFrame(step);
       };
       scrollAnimId = requestAnimationFrame(step);
@@ -1384,7 +1388,7 @@
               data-lyric-idx={i}
               data-active={isCurrent}
               data-stanza-start={line.stanzaStart || undefined}
-              style:margin-top={line.stanzaStart && i > 0 ? devPx(effectiveSize * (compact ? 0.55 : 0.8)) : undefined}
+              style:margin-top={line.stanzaStart && i > 0 && !instrumentalBreak ? devPx(effectiveSize * (compact ? 0.55 : 0.8)) : undefined}
               style:margin-bottom={devPx(6)}
               class="flex flex-col {isDuetRight
                 ? 'items-end'
@@ -1395,15 +1399,15 @@
               {#if instrumentalBreak}
                 {@const breakActive = i === breakIdx}
                 {@const progress = breakActive ? breakProgress : activeIdx >= i ? 1 : 0}
-                <div class="lyric-break-collapse" class:open={breakActive} aria-hidden={!breakActive}>
+                <div class="lyric-break-collapse" aria-hidden={!breakActive}>
                   <div class="min-h-0 overflow-hidden">
                     <div
                       aria-label={breakActive ? 'Instrumental break' : undefined}
-                      class="lyric-break flex items-center py-2 {compact ? 'px-2' : 'px-3'}"
+                      class="lyric-break flex items-center py-1 {compact ? 'px-2' : 'px-3'}"
                       class:break-active={breakActive}
                       class:break-playing={breakActive && playbackAdvancing}
                       style:font-size={`${effectiveSize.toFixed(1)}px`}
-                      style:line-height={devPx(effectiveSize * 1.1)}
+                      style:line-height={devPx(effectiveSize * 0.95)}
                     >
                       <span class="break-note" aria-hidden="true">♪︎</span>
                       {#each [0.25, 0.5, 0.75] as threshold (threshold)}
@@ -1615,6 +1619,8 @@
   .lyric-word {
     display: inline-block;
     max-width: 100%;
+    line-height: inherit;
+    vertical-align: baseline;
     white-space: nowrap;
     backface-visibility: hidden;
   }
@@ -1624,10 +1630,6 @@
   }
   .lyric-break-collapse {
     display: grid;
-    grid-template-rows: 0fr;
-    transition: grid-template-rows 280ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
-  .lyric-break-collapse.open {
     grid-template-rows: 1fr;
   }
   .lyric-break {
