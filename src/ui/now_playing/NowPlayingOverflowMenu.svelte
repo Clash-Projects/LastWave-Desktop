@@ -202,7 +202,7 @@
       id="lw-now-playing-options"
       data-open={open}
       inert={!open}
-      class="lw-popover lw-has-cascade lw-flyout-surface now-playing-flyout absolute top-9 right-0 z-40 w-[300px]"
+      class="lw-popover lw-has-cascade lw-flyout-surface absolute top-9 right-0 z-40 w-[300px]"
     >
       <!-- 1. Timing Offset Row (stays open while tapping) -->
       {#if track}
@@ -274,7 +274,7 @@
             onpointerleave={scheduleCloseSubmenu}
             class="absolute top-[-4px] right-full z-50 w-[240px] pr-2.5"
           >
-            <div class="lw-flyout-surface now-playing-flyout">
+            <div class="lw-flyout-surface">
               <div class="flyout-scroll max-h-[352px] overflow-y-auto">
                 {#each LYRICS_PROVIDERS as p (p.id)}
                   {@const active = effectiveProviderId === p.id}
@@ -332,7 +332,7 @@
             onpointerleave={scheduleCloseSubmenu}
             class="absolute top-[-4px] right-full z-50 w-[184px] pr-2.5"
           >
-            <div class="lw-flyout-surface now-playing-flyout">
+            <div class="lw-flyout-surface">
               <button
                 type="button"
                 onclick={() => {
@@ -392,7 +392,7 @@
             onpointerleave={scheduleCloseSubmenu}
             class="absolute top-[-4px] right-full z-50 w-[208px] pr-2.5"
           >
-            <div class="lw-flyout-surface now-playing-flyout">
+            <div class="lw-flyout-surface">
               <div class="flyout-scroll max-h-[332px] overflow-y-auto">
                 {#each LYRICS_TRANSLATION_OPTIONS as opt (opt.id)}
                   <button
@@ -443,7 +443,7 @@
             onpointerleave={scheduleCloseSubmenu}
             class="absolute top-[-4px] right-full z-50 w-[196px] pr-2.5"
           >
-            <div class="lw-flyout-surface now-playing-flyout">
+            <div class="lw-flyout-surface">
               {#each LYRICS_TEXT_SCALES as item (item.scale)}
                 <button
                   type="button"
@@ -492,7 +492,7 @@
             onpointerleave={scheduleCloseSubmenu}
             class="absolute top-[-4px] right-full z-50 w-[216px] pr-2.5"
           >
-            <div class="lw-flyout-surface now-playing-flyout max-h-[340px] overflow-y-auto">
+            <div class="lw-flyout-surface max-h-[340px] overflow-y-auto">
               {#each LYRICS_ANIMATION_OPTIONS as anim (anim.id)}
                 <button
                   type="button"
@@ -620,7 +620,7 @@
             onpointerleave={scheduleCloseSubmenu}
             class="absolute top-[-4px] right-full z-50 w-[224px] pr-2.5"
           >
-            <div class="lw-flyout-surface now-playing-flyout">
+            <div class="lw-flyout-surface">
               <div class="flyout-scroll max-h-[340px] overflow-y-auto">
                 {#if musicVideoStore.hasVideo}
                   <button
@@ -793,15 +793,6 @@
   .np-more-btn:hover {
     background: rgba(255, 255, 255, 0.16);
     color: var(--lw-text-primary);
-  }
-
-  .now-playing-flyout :global(.lw-menu-row) {
-    min-height: 27px;
-    padding: 4px 10px 4px 11px;
-  }
-
-  .now-playing-flyout :global(.lw-menu-sep) {
-    margin: 3px 0;
   }
 
   .flyout-scroll::-webkit-scrollbar {
