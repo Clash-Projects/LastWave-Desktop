@@ -1,6 +1,6 @@
-# Firebird
+# LastWave Desktop
 
-Tauri v2 Rust backend for LastWave Desktop.
+Desktop YouTube Music client built with **Rust** and **Tauri v2** for Windows, Linux, and macOS — featuring Bit-Perfect playback, Automix, Lossless addons, and advanced audiophile features.
 
 ## Structure
 
