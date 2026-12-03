@@ -324,7 +324,7 @@
       aria-hidden="true"
       class="pointer-events-none absolute -inset-10 z-2 inline-block p-10 whitespace-pre text-[var(--lw-lyric-ink)]"
       style:opacity={masks.wipeOpacity}
-      style:transform={motion.transform}
+      style:transform={motion.transform !== 'none' ? motion.transform : undefined}
       style:transform-origin="center center"
       style:text-shadow={activeShadow}
       style:-webkit-mask-image={masks.wipe}

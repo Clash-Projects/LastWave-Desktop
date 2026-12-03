@@ -30,7 +30,7 @@
     <div class="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
       {#each filtered as album (album.id)}
         <button type="button" onclick={() => goAlbum(album.id)} class="group cursor-pointer rounded-[12px] p-2 text-left transition-colors hover:bg-[var(--lw-wash-hover)]">
-          <Artwork src={album.artworkUrl} label={album.title} artist={album.artist} kind="album" alt={album.title} radius={10} shadow="lift" class="aspect-square w-full transition-transform duration-[180ms] group-hover:scale-[1.03]" />
+          <Artwork src={album.artworkUrl} label={album.title} artist={album.artist} kind="album" alt={album.title} radius={10} shadow="lift" class="aspect-square w-full" />
           <div class="mt-2.5 truncate text-[13px] font-semibold">{album.title}</div>
           <div class="truncate text-[12px] text-[var(--lw-text-secondary)]">{album.artist}{album.year ? ` · ${album.year}` : ''}</div>
         </button>

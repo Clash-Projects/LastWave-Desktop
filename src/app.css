@@ -783,10 +783,10 @@
   button.lw-press {
     -webkit-tap-highlight-color: transparent;
     transition: background-color var(--lw-motion-fast), border-color var(--lw-motion-fast), color var(--lw-motion-fast),
-    scale var(--lw-motion-fast) var(--ease-wave);
+      opacity var(--lw-motion-fast) var(--ease-wave);
   }
 
-  button.lw-press:enabled:active { scale: calc(1 - 0.035 * var(--lw-motion-factor)); }
+  button.lw-press:enabled:active { opacity: 0.85; }
 
   :focus-visible:where(:not(.lw-text-field)) {
     outline: 2px solid var(--lw-focus-ring);

@@ -45,12 +45,12 @@
     <!-- 2. Main Layout: Centers cover smoothly when lyrics are hidden or unavailable -->
     <div class="relative z-10 flex h-full w-full items-center justify-center px-[56px] py-[40px]">
       <div
-        class="flex h-full w-full items-center justify-center transition-all duration-[420ms] ease-[cubic-bezier(0.4,0,0.2,1)]"
+        class="flex h-full w-full items-center justify-center transition-[gap] duration-[420ms] ease-[cubic-bezier(0.4,0,0.2,1)]"
         style:gap={showLyrics ? '48px' : '0px'}
       >
         <!-- Cover + Centered Track Info -->
         <div
-          class="flex shrink-0 flex-col items-center transition-all duration-[420ms] ease-[cubic-bezier(0.4,0,0.2,1)]"
+          class="flex shrink-0 flex-col items-center transition-[width] duration-[420ms] ease-[cubic-bezier(0.4,0,0.2,1)]"
           style:width={landscapeVideo
             ? showLyrics
               ? 'min(48%, 540px)'
@@ -60,7 +60,7 @@
               : 'min(100%, 440px)'}
         >
           <div
-            class="w-full overflow-hidden rounded-[2px] shadow-[var(--lw-shadow-artwork)] transition-all duration-[420ms] ease-[cubic-bezier(0.4,0,0.2,1)]"
+            class="w-full overflow-hidden rounded-[2px] shadow-[var(--lw-shadow-artwork)] transition-[max-width] duration-[420ms] ease-[cubic-bezier(0.4,0,0.2,1)]"
             style:max-width={landscapeVideo
               ? showLyrics
                 ? '540px'
@@ -96,7 +96,7 @@
 
         <!-- Right Column: Synced Lyrics (collapses smoothly when hidden or not found) -->
         <div
-          class="h-full min-h-0 overflow-hidden transition-all duration-[420ms] ease-[cubic-bezier(0.4,0,0.2,1)]"
+          class="h-full min-h-0 overflow-hidden transition-[width] duration-[420ms] ease-[cubic-bezier(0.4,0,0.2,1)]"
           style:width={showLyrics ? 'round(nearest, 54%, var(--lw-px-step, 1px))' : '0px'}
           style:opacity={showLyrics ? 1 : 0}
           class:pointer-events-none={!showLyrics}

@@ -910,6 +910,7 @@
 
 <style>
   :global([data-lw="player-bar"].player-dock) {
+    --lw-dock-edge: var(--lw-divider);
     position: relative;
     z-index: 20;
     display: flex;
@@ -918,17 +919,16 @@
     align-items: center;
     gap: 10px;
     padding-inline: 12px;
-    border-top: 1px solid var(--lw-divider);
-    will-change: opacity;
+    box-shadow: inset 0 1px 0 0 var(--lw-dock-edge);
   }
 
   /* Glass dock: no drawn line — a soft top highlight (from the backdrop sheen) marks the edge. */
   :global([data-lw="player-bar"].player-dock.glass-sheen) {
-    border-top-color: rgba(255, 255, 255, 0.07);
+    --lw-dock-edge: rgba(255, 255, 255, 0.07);
   }
 
   :global(:root[data-theme="light"] [data-lw="player-bar"].player-dock.glass-sheen) {
-    border-top-color: rgba(0, 0, 0, 0.06);
+    --lw-dock-edge: rgba(0, 0, 0, 0.06);
   }
 
   /* Paint dock background & backdrop-filter on a sibling layer so the dock doesn't create a backdrop root that blocks its flyout menus. */
@@ -1084,7 +1084,7 @@
   }
 
   .dock-press:not(:disabled):active {
-    transform: scale(0.92);
+    opacity: 0.82;
   }
 
   /* Progress & Volume — neutral primary ink (matches player_dock.dart white/black bars) */
@@ -1189,7 +1189,7 @@
   }
 
   .dock-quality-wrap {
-    width: 12ch;
+    width: 64px;
     flex: none;
     display: flex;
     justify-content: end;

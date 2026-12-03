@@ -431,32 +431,7 @@
     }
   });
 
-  // Static enter/exit transform matching OG Flutter `_activeLineTransform` (transitions cleanly on line change only)
-  function activeLineTransform(isRtl: boolean): string {
-    const dir = isRtl ? -1 : 1;
-    switch (animStyle) {
-      case 'kinetic_pop':
-        return 'scale3d(1.03, 1.03, 1)';
-      case 'neon_cyber':
-        return `scale3d(1.025, 1.025, 1) skewX(${(-3.15 * dir).toFixed(2)}deg)`;
-      case 'italic_wave':
-        return 'translate3d(0, -2px, 0) scale3d(1.025, 1.025, 1)';
-      case 'glitch_snap':
-        return 'scale3d(1.025, 1.025, 1)';
-      case 'elastic_tilt':
-        return `perspective(833px) rotateY(${(-3.72 * dir).toFixed(2)}deg) scale3d(1.03, 1.03, 1)`;
-      case 'karaoke_bounce':
-        return 'translate3d(0, -2px, 0) scale3d(1.02, 1.02, 1)';
-      case 'hyper_warp':
-        return 'perspective(714px) translate3d(0, -1.5px, 0) rotateX(-0.05rad) scale3d(1.02, 1.02, 1)';
-      case 'chaos_vortex':
-        return `perspective(625px) translate3d(0, -2px, 0) rotateY(${(0.05 * dir).toFixed(4)}rad) scale3d(1.02, 1.02, 1)`;
-      default:
-        return 'scale3d(1.02, 1.02, 1)';
-    }
-  }
-
-  // Continuous beat-paced 3D reactor matrix matching OG Flutter `_crazyReactorMatrix` (zero CSS transition conflict!)
+  // Beat-paced 3D reactor matrix (explicit hyper_warp / chaos_vortex FX modes only).
   function activeReactorTransform(isRtl: boolean): string {
     if (reduceMotion) return 'none';
     const dir = isRtl ? -1 : 1;
@@ -482,40 +457,6 @@
     }
     return 'none';
   }
-
-  let lineTransitionDuration = $derived.by(() => {
-    switch (animStyle) {
-      case 'glitch_snap':
-        return '170ms';
-      case 'hyper_warp':
-        return '260ms';
-      case 'chaos_vortex':
-        return '420ms';
-      case 'kinetic_pop':
-      case 'elastic_tilt':
-        return '340ms';
-      default:
-        return '180ms';
-    }
-  });
-
-  // Flutter curves: easeOutBack for the punchy styles (hyper_warp included), elasticOut for chaos,
-  // easeOutExpo for glitch, easeOutCubic otherwise.
-  let lineTransitionCurve = $derived.by(() => {
-    switch (animStyle) {
-      case 'kinetic_pop':
-      case 'elastic_tilt':
-      case 'hyper_warp':
-        return 'cubic-bezier(0.34, 1.56, 0.64, 1)';
-      case 'chaos_vortex':
-        // Flutter Curves.elasticOut (period 0.4), sampled.
-        return 'linear(0, 0.406, 0.855, 1.161, 1.273, 1.234, 1.125, 1.017, 0.95, 0.931, 0.946, 0.975, 1, 1.014, 1.017, 1.012, 1.005, 0.999, 0.996, 0.996, 0.997, 0.999, 1, 1.001, 1)';
-      case 'glitch_snap':
-        return 'cubic-bezier(0.16, 1, 0.3, 1)';
-      default:
-        return 'cubic-bezier(0.33, 1, 0.68, 1)';
-    }
-  });
 
   // Velocity-preserving critically-damped Apple Music spring scroller (18% upper-third focal anchor)
   let scrollEl = $state<HTMLDivElement | null>(null);
@@ -1443,18 +1384,11 @@
                   style:padding-right={!rtl ? (compact ? '18px' : '22px') : undefined}
                   style:padding-left={rtl ? (compact ? '18px' : '22px') : undefined}
                   style:opacity={lineAlpha}
-                  style:transform={isActive && !reduceMotion ? activeLineTransform(rtl) : 'none'}
-                  style:transform-origin={rtl || isDuetRight
-                    ? 'right center'
-                    : isUnison
-                      ? 'center center'
-                      : 'left center'}
-                  style:transition={reduceMotion ? 'none' : `transform ${lineTransitionDuration} ${lineTransitionCurve}, opacity 220ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms ease`}
+                  style:transition={reduceMotion ? 'none' : 'opacity 220ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms ease'}
                 >
                   <div
                     class="lw-lyric-reactor"
-                    style:transform={usesReactor ? activeReactorTransform(rtl) : 'none'}
-                    style:will-change={usesReactor ? 'transform' : undefined}
+                    style:transform={usesReactor ? activeReactorTransform(rtl) : undefined}
                     style:transform-origin={rtl || isDuetRight
                       ? 'right center'
                       : isUnison
@@ -1481,7 +1415,7 @@
                                 posMs={syllableClockMs(posMs, syl.startMs, syl.endMs)}
                                 isRtl={rtl}
                                 animationStyle={animStyle}
-                                animateMotion={!reduceMotion}
+                                animateMotion={false}
                                 {activeShadow}
                               />{/each}</span>{#if wg.hasTrailingSpace}{' '}{/if}
                           {/each}
@@ -1604,12 +1538,6 @@
     width: 0;
     height: 0;
   }
-  .lw-lyric-btn {
-    backface-visibility: hidden;
-    /* Keep every line on its own layer. The active-line transform used to promote a line only
-       while it transitioned, so lines snapped 1-2px each time they were demoted again. */
-    will-change: transform;
-  }
   .lw-lyric-main {
     overflow-wrap: break-word;
   }
@@ -1622,7 +1550,6 @@
     line-height: inherit;
     vertical-align: baseline;
     white-space: nowrap;
-    backface-visibility: hidden;
   }
   .lyric-word.wrap-syllables {
     display: inline;

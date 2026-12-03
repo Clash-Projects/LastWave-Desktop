@@ -17,10 +17,10 @@
     oncontextmenu={(e) => contextMenu.showForTrack(e, track)}
     class="group min-w-0 cursor-pointer text-left"
   >
-    <div class="relative aspect-square overflow-hidden rounded-[12px] transition-all duration-[110ms] ease-[var(--ease-wave)] group-hover:scale-[1.03] group-hover:shadow-[var(--lw-shadow-lift)] group-active:scale-[0.97]">
+    <div class="relative aspect-square overflow-hidden rounded-[12px] transition-shadow duration-[110ms] ease-[var(--ease-wave)] group-hover:shadow-[var(--lw-shadow-lift)]">
       <Artwork src={track.artworkUrl} label={track.title} artist={track.artist} kind="track" alt={track.title} class="h-full w-full" radius={12} />
       <div class="absolute inset-0 flex items-center justify-center bg-gradient-to-b from-transparent to-black/55 opacity-0 transition-opacity duration-[110ms] group-hover:opacity-100">
-        <div class="flex h-11 w-11 scale-75 items-center justify-center rounded-full bg-[var(--lw-accent)] text-[var(--lw-on-accent)] shadow-[0_4px_12px_rgba(0,0,0,0.4)] transition-transform duration-[110ms] group-hover:scale-100">
+        <div class="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--lw-accent)] text-[var(--lw-on-accent)] shadow-[0_4px_12px_rgba(0,0,0,0.4)]">
           <WaveIcon name="play" size={18} filled />
         </div>
       </div>
@@ -37,7 +37,7 @@
       onclick={() => openHomeEntity(entity)}
       class="group min-w-0 cursor-pointer text-center"
     >
-      <div class="mx-auto aspect-square w-full max-w-[124px] transition-transform duration-[110ms] ease-[var(--ease-wave)] group-hover:scale-[1.03] group-active:scale-[0.97]">
+      <div class="mx-auto aspect-square w-full max-w-[124px]">
         <Artwork src={entity.artworkUrl} label={entity.name} kind="artist" alt={entity.name} class="h-full w-full" circle shadow="lift" />
       </div>
       <div class="mt-2.5 truncate text-[13px] font-semibold">{entity.name}</div>
@@ -49,7 +49,7 @@
       onclick={() => openHomeEntity(entity)}
       class="group min-w-0 cursor-pointer text-left"
     >
-      <div class="relative aspect-square overflow-hidden rounded-[12px] transition-all duration-[110ms] ease-[var(--ease-wave)] group-hover:scale-[1.03] group-hover:shadow-[var(--lw-shadow-lift)] group-active:scale-[0.97]">
+      <div class="relative aspect-square overflow-hidden rounded-[12px] transition-shadow duration-[110ms] ease-[var(--ease-wave)] group-hover:shadow-[var(--lw-shadow-lift)]">
         <Artwork
           src={entity.artworkUrl}
           label={entity.name}
@@ -61,7 +61,7 @@
           radius={12}
         />
         <div class="absolute inset-0 flex items-center justify-center bg-gradient-to-b from-transparent to-black/55 opacity-0 transition-opacity duration-[110ms] group-hover:opacity-100">
-          <div class="flex h-11 w-11 scale-75 items-center justify-center rounded-full bg-[var(--lw-accent)] text-[var(--lw-on-accent)] shadow-[0_4px_12px_rgba(0,0,0,0.4)] transition-transform duration-[110ms] group-hover:scale-100">
+          <div class="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--lw-accent)] text-[var(--lw-on-accent)] shadow-[0_4px_12px_rgba(0,0,0,0.4)]">
             <WaveIcon name="play" size={18} filled />
           </div>
         </div>

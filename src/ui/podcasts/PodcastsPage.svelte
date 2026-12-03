@@ -320,7 +320,7 @@
                   onclick={() => void openShow(show)}
                   class="group w-[176px] shrink-0 cursor-pointer text-left"
                 >
-                  <div class="overflow-hidden rounded-[12px] transition-transform duration-[140ms] group-hover:scale-[1.03]">
+                  <div class="overflow-hidden rounded-[12px]">
                     <Artwork src={show.artworkUrl} alt={show.title} size={176} radius={12} />
                   </div>
                   <div class="mt-2 truncate text-[13px] font-semibold">{show.title}</div>

@@ -681,15 +681,11 @@
 </dialog>
 
 <style>
-  :global([data-lw="title-bar"]) {
-    will-change: opacity;
-  }
-
   .title-bar {
     display: flex;
     height: var(--lw-titlebar-h, 44px);
     align-items: center;
-    border-bottom: 1px solid var(--lw-divider);
+    box-shadow: inset 0 -1px 0 0 var(--lw-divider);
     background: var(--lw-rail-translucent);
   }
 
@@ -706,7 +702,7 @@
     transition:
       background-color var(--lw-motion-fast) ease,
       color var(--lw-motion-fast) ease,
-      transform var(--lw-motion-fast) var(--ease-wave);
+      opacity var(--lw-motion-fast) ease;
   }
 
   .bar-btn:disabled {
@@ -721,7 +717,7 @@
 
   .bar-btn:not(:disabled):active {
     background: var(--lw-wash-pressed);
-    transform: scale(0.93);
+    opacity: 0.85;
   }
 
   .title-search-result-row {

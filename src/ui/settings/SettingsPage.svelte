@@ -1463,7 +1463,7 @@
                     onclick={() => setCustomBase(preset.color)}
                     use:waveTooltip={preset.name}
                     aria-label={preset.name}
-                    class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border-2 transition-transform hover:scale-105 {selected
+                    class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border-2 transition-colors {selected
                       ? 'border-[var(--lw-accent)]'
                       : 'border-[var(--lw-divider)]'}"
                     style:background-color={preset.color}
@@ -1478,7 +1478,7 @@
                   onclick={() => (colorPickerMode = 'base')}
                   use:waveTooltip={'Pick any base colour'}
                   aria-label="Pick any base colour"
-                  class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border-2 transition-transform hover:scale-105 {!isPresetBase
+                  class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border-2 transition-colors {!isPresetBase
                     ? 'border-[var(--lw-accent)]'
                     : 'border-[var(--lw-divider)]'}"
                   style:background-color={!isPresetBase ? settingsStore.customThemeBase : 'var(--lw-surface-overlay)'}
@@ -1606,7 +1606,7 @@
                     syncThemeDocument();
                   }}
                   aria-label={`Accent ${c}`}
-                  class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border-2 transition-transform hover:scale-105 {selected
+                  class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border-2 transition-colors {selected
                     ? 'border-[var(--lw-accent)]'
                     : 'border-[var(--lw-divider)]'}"
                   style:background-color={c}
@@ -1621,7 +1621,7 @@
                 onclick={() => (colorPickerMode = 'accent')}
                 use:waveTooltip={'Pick any accent colour'}
                 aria-label="Pick any accent colour"
-                class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border-2 transition-transform hover:scale-105 {!isPresetAccent
+                class="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border-2 transition-colors {!isPresetAccent
                   ? 'border-[var(--lw-accent)]'
                   : 'border-[var(--lw-divider)]'}"
                 style:background-color={!isPresetAccent ? settingsStore.accentColor : 'var(--lw-surface-overlay)'}

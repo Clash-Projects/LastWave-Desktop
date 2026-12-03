@@ -281,7 +281,7 @@
           loading="lazy"
           draggable="false"
           onerror={() => handleCoverError(card)}
-          class="h-full w-full select-none object-cover transition-transform duration-[220ms] ease-[var(--ease-native)] group-hover:scale-[1.02]"
+          class="h-full w-full select-none object-cover"
         />
       {:else if card.swatch}
         <div class="flex h-full w-full">

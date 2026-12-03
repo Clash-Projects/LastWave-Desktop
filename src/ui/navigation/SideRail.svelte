@@ -88,9 +88,8 @@
     min-width: 0;
     margin-bottom: var(--lw-rail-dock-gap, 0px);
     overflow: hidden;
-    border-right: 1px solid var(--lw-divider);
+    box-shadow: inset -1px 0 0 0 var(--lw-divider);
     background: var(--lw-rail-translucent);
-    will-change: opacity;
     transition:
       flex-basis var(--lw-motion-normal) var(--ease-wave),
       width var(--lw-motion-normal) var(--ease-wave);

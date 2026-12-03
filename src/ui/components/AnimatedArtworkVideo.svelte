@@ -216,7 +216,7 @@
 <div
   bind:clientWidth={boxW}
   bind:clientHeight={boxH}
-  class="relative overflow-hidden {className}"
+  class="relative overflow-hidden {activeUrl && playingUrl === activeUrl ? 'bg-black' : ''} {className}"
   style:width={size ? `${size}px` : undefined}
   style:height={size ? `${size}px` : undefined}
   style:aspect-ratio={aspectRatio ?? undefined}
@@ -292,7 +292,7 @@
             failedUrls = [...failedUrls, failed];
           }
         }}
-        class="absolute inset-0 h-full w-full transition-[opacity,transform] duration-300 {fit === 'contain'
+        class="absolute {cover ? '-inset-[1px] h-[calc(100%+2px)] w-[calc(100%+2px)] max-w-none' : 'inset-0 h-full w-full'} transition-[opacity,transform] duration-300 {fit === 'contain'
           ? 'bg-black object-contain'
           : 'object-cover'}"
         style:transform={barFillScale > 1.005 ? `scale(${barFillScale.toFixed(3)})` : undefined}

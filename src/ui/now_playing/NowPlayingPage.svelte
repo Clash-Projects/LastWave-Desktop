@@ -249,7 +249,6 @@
     flex-direction: column;
     overflow: hidden;
     background: var(--lw-bg);
-    will-change: opacity;
   }
 
   .now-header { position: relative; z-index: 20; display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 17px clamp(18px, 3vw, 39px) 0; }

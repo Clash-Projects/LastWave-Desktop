@@ -62,7 +62,7 @@
       <div class="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
         {#each libraryStore.albums as album (album.id)}
           <button type="button" onclick={() => goAlbum(album.id)} class="group cursor-pointer rounded-[12px] p-1.5 text-left transition-colors hover:bg-[var(--lw-wash-hover)]">
-            <Artwork src={album.artworkUrl} label={album.title} artist={album.artist} kind="album" alt={album.title} radius={10} shadow="lift" class="aspect-square w-full transition-transform duration-[180ms] group-hover:scale-[1.03]" />
+            <Artwork src={album.artworkUrl} label={album.title} artist={album.artist} kind="album" alt={album.title} radius={10} shadow="lift" class="aspect-square w-full" />
             <div class="mt-2 truncate text-[13px] font-semibold">{album.title}</div>
             <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">{album.artist}</div>
           </button>
@@ -72,7 +72,7 @@
       <div class="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
         {#each libraryStore.artists as artist (artist.id)}
           <button type="button" onclick={() => goArtist(artist.id)} class="group cursor-pointer rounded-[12px] p-2 text-center transition-colors hover:bg-[var(--lw-wash-hover)]">
-            <Artwork src={artist.artworkUrl} label={artist.name} kind="artist" alt={artist.name} circle shadow="lift" class="mx-auto aspect-square w-full max-w-[140px] transition-transform duration-[180ms] group-hover:scale-[1.03]" />
+            <Artwork src={artist.artworkUrl} label={artist.name} kind="artist" alt={artist.name} circle shadow="lift" class="mx-auto aspect-square w-full max-w-[140px]" />
             <div class="mt-2.5 truncate text-[13px] font-semibold">{artist.name}</div>
             <div class="truncate text-[11.5px] text-[var(--lw-text-tertiary)]">{artist.monthlyListeners}</div>
           </button>
@@ -82,7 +82,7 @@
       <div class="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
         {#each localPlaylists as pl (pl.id)}
           <button type="button" onclick={() => goPlaylist(pl.id, pl.source)} class="group cursor-pointer rounded-[12px] p-1.5 text-left transition-colors hover:bg-[var(--lw-wash-hover)]">
-            <Artwork src={pl.artworkUrl} label={pl.name} kind="album" alt={pl.name} radius={10} shadow="lift" class="aspect-square w-full transition-transform duration-[180ms] group-hover:scale-[1.03]" />
+            <Artwork src={pl.artworkUrl} label={pl.name} kind="album" alt={pl.name} radius={10} shadow="lift" class="aspect-square w-full" />
             <div class="mt-2 truncate text-[13px] font-semibold">{pl.name}</div>
             <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">{pl.trackIds.length} tracks</div>
           </button>

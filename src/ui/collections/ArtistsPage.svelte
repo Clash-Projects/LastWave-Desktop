@@ -28,7 +28,7 @@
     <div class="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
       {#each filtered as artist (artist.id)}
         <button type="button" onclick={() => goArtist(artist.id)} class="group cursor-pointer rounded-[12px] p-3 text-center transition-colors hover:bg-[var(--lw-wash-hover)]">
-          <Artwork src={artist.artworkUrl} label={artist.name} kind="artist" alt={artist.name} circle shadow="lift" class="mx-auto aspect-square w-full max-w-[156px] transition-transform duration-[180ms] group-hover:scale-[1.03]" />
+          <Artwork src={artist.artworkUrl} label={artist.name} kind="artist" alt={artist.name} circle shadow="lift" class="mx-auto aspect-square w-full max-w-[156px]" />
           <div class="mt-3 truncate text-[14px] font-semibold">{artist.name}</div>
           <div class="truncate text-[12px] text-[var(--lw-text-secondary)]">{artist.monthlyListeners}</div>
         </button>
