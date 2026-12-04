@@ -14,7 +14,7 @@ function bucketPx(target: number): number {
 export function sizedArtworkUrl(raw: string, displaySize?: number): string {
   const url = localArtworkUrl(raw.trim());
   if (!url) return '';
-  const px = bucketPx((displaySize ?? 160) * 2);
+  const px = bucketPx((displaySize ?? 240) * 2);
   if (url.includes('mzstatic.com') || url.includes('apple.com')) {
     return url
       .replace(/\d+x\d+bb/, `${px}x${px}bb`)
@@ -34,8 +34,16 @@ export function sizedArtworkUrl(raw: string, displaySize?: number): string {
     const qIdx = url.search(/[?#]/);
     const pathPart = qIdx >= 0 ? url.slice(0, qIdx) : url;
     const tail = qIdx >= 0 ? url.slice(qIdx) : '';
-    const nextPath = pathPart.replace(/=w\d+-h\d+(?:-c)?(?:-l\d+)?(?:-rj)?$/, `=w${px}-h${px}-l90-rj`);
+    const nextPath = pathPart.replace(/=w\d+-h\d+([^?#]*)$/, (_m, flags: string) => {
+      const crop = flags.includes('-c') ? '-c' : '';
+      return `=w${px}-h${px}${crop}-l95-rj`;
+    });
     if (nextPath !== pathPart) return `${nextPath}${tail}`;
+    const sPath = pathPart.replace(/=s\d+([^?#]*)$/, (_m, flags: string) => {
+      const crop = flags.includes('-c') ? '-c' : '';
+      return `=s${px}${crop}`;
+    });
+    if (sPath !== pathPart) return `${sPath}${tail}`;
     const slashPath = pathPart.replace(/\/w\d+-h\d+\//, `/w${px}-h${px}/`);
     if (slashPath !== pathPart) return `${slashPath}${tail}`;
     return url;
@@ -48,10 +56,10 @@ export function sizedArtworkUrl(raw: string, displaySize?: number): string {
 
 /**
  * Normalizes known artwork CDN URLs to a crisp HD target edge (`maxEdge`, e.g. 1024 for
- * Now Playing or 1400 for Full Bleed) so tiny thumbnails upscale and 3000px masters don't
+ * Spotlight/Hero or 1600 for Full Bleed) so tiny thumbnails upscale and 3000px masters don't
  * decode 36 MB RGBA bitmaps unnecessarily. Returns `''` if no rewrite is needed.
  */
-export function largerArtworkUrl(raw: string, maxEdge = 1400): string {
+export function largerArtworkUrl(raw: string, maxEdge = 1600): string {
   const trimmed = raw.trim();
   if (!trimmed) return '';
   const normalized = trimmed.startsWith('//') ? `https:${trimmed}` : trimmed;
@@ -68,13 +76,20 @@ export function largerArtworkUrl(raw: string, maxEdge = 1400): string {
 
   if (host.endsWith('googleusercontent.com') || host.endsWith('ggpht.com')) {
     url.pathname = originalPath.replace(
-      /=w(\d+)-h(\d+)((?:-c)?)(?:-l\d+)?(?:-rj)?$/,
-      (sz, width, height, crop) =>
-        Math.min(Number(width), Number(height)) !== target ? `=w${target}-h${target}${crop}-l90-rj` : sz
+      /=w(\d+)-h(\d+)([^?#]*)$/,
+      (sz, width, height, flags: string) => {
+        const crop = flags.includes('-c') ? '-c' : '';
+        return Math.min(Number(width), Number(height)) !== target || !flags.includes('-l95')
+          ? `=w${target}-h${target}${crop}-l95-rj`
+          : sz;
+      }
     );
     if (url.pathname === originalPath) {
       url.pathname = originalPath
-        .replace(/=s(\d+)$/, (sz, dimension) => (Number(dimension) !== target ? `=s${target}` : sz))
+        .replace(/=s(\d+)([^?#]*)$/, (sz, dimension, flags: string) => {
+          const crop = flags.includes('-c') ? '-c' : '';
+          return Number(dimension) !== target ? `=s${target}${crop}` : sz;
+        })
         .replace(/\/w(\d+)-h(\d+)\//, (sz, width, height) =>
           Math.min(Number(width), Number(height)) !== target ? `/w${target}-h${target}/` : sz
         );
@@ -103,6 +118,22 @@ export function largerArtworkUrl(raw: string, maxEdge = 1400): string {
   }
 
   return url.pathname === originalPath ? '' : url.href;
+}
+
+/** 640x480 YouTube video thumbnail fallback when `maxresdefault.jpg` is missing. */
+export function ytimgSdUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (!parsed.hostname.endsWith('ytimg.com')) return '';
+    const m = parsed.pathname.match(/^\/vi(?:_webp)?\/([\w-]{11})\/([^/]+)$/);
+    if (!m) return '';
+    const sd = `https://i.ytimg.com/vi/${m[1]}/sddefault.jpg`;
+    return trimmed === sd ? '' : sd;
+  } catch {
+    return '';
+  }
 }
 
 /**

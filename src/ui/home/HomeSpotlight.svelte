@@ -57,6 +57,8 @@
               label={track.title}
               artist={track.artist}
               kind="track"
+              highResolution
+              maxEdge={1024}
               alt={`Cover art for ${track.title}`}
               radius={12}
               class="h-full w-full"

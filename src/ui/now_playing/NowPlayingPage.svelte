@@ -226,6 +226,7 @@
                   {musicVideoUrl}
                   aspectRatio={(musicVideoStore.isVideoVisible ? musicVideoStore.aspectRatio : null) ?? '1 / 1'}
                   fit="cover"
+                  maxEdge={1400}
                   radius={18}
                   class="w-full"
                 />

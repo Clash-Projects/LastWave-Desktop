@@ -57,6 +57,8 @@
           kind={artKind}
           artist={artArtist}
           album={artAlbum}
+          highResolution
+          maxEdge={1024}
           preserveAspect={!circleArt}
           alt={title}
           size={168}
@@ -81,6 +83,8 @@
           kind={artKind}
           artist={artArtist}
           album={artAlbum}
+          highResolution
+          maxEdge={1024}
           preserveAspect={!circleArt}
           alt={title}
           size={168}

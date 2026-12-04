@@ -82,6 +82,7 @@
                 {musicVideoUrl}
                 aspectRatio={videoAspect ?? '1 / 1'}
                 fit="cover"
+                maxEdge={1200}
                 radius={2}
                 class="w-full"
               />

@@ -104,7 +104,7 @@
           {videoUrls}
           musicVideoUrl={null}
           fit="cover"
-          maxEdge={1400}
+          maxEdge={1600}
           radius={0}
           cover
           class="h-full w-full"
@@ -122,7 +122,7 @@
       >
         {#key track.id}
           <AnimatedArtworkVideo
-            {active}
+            active={active && Boolean(musicVideoUrl)}
             posterUrl={undefined}
             title={track.title}
             artist={track.artist}

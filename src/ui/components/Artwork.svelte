@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { largerArtworkUrl, localArtworkUrl, sizedArtworkUrl } from '$src/lib/artworkUrl';
+  import { largerArtworkUrl, localArtworkUrl, sizedArtworkUrl, ytimgSdUrl } from '$src/lib/artworkUrl';
   import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
 
@@ -72,12 +72,14 @@
   let failedPrimary = $state(false);
   let failedLarger = $state(false);
   let failedResolved = $state(false);
+  let failedYtSd = $state(false);
   let failedYtFallback = $state(false);
   let loaded = $state(false);
   let resolvedUrl = $state('');
   let baseSrc = $derived(localArtworkUrl(src.trim()));
   let largerUrl = $derived(highResolution ? largerArtworkUrl(baseSrc, maxEdge) : '');
   let sizedPrimaryUrl = $derived(!highResolution && baseSrc ? sizedArtworkUrl(baseSrc, size) : '');
+  let ytSdUrl = $derived(highResolution && baseSrc ? ytimgSdUrl(baseSrc) : '');
   let ytFallbackUrl = $derived(baseSrc ? ytimgFallbackUrl(baseSrc) : '');
   let imgEl = $state<HTMLImageElement | null>(null);
   let lastActiveUrl = '';
@@ -130,7 +132,7 @@
     const isHighRes = highResolution;
     const heroMaxEdge = maxEdge;
     const targetSize = size;
-    const verifiedCover = isHighRes && currentKind === 'track' && Boolean(currentArtist);
+    const verifiedCover = isHighRes && ((currentKind === 'track' && Boolean(currentArtist)) || currentKind === 'album');
     const seq = ++resolveSeq;
     const formatResolved = (url: string) =>
       isHighRes ? (largerArtworkUrl(url, heroMaxEdge) || localArtworkUrl(url)) : sizedArtworkUrl(url, targetSize);
@@ -139,6 +141,7 @@
     failedPrimary = false;
     failedLarger = false;
     failedResolved = false;
+    failedYtSd = false;
     failedYtFallback = false;
     resolvedUrl = '';
 
@@ -187,10 +190,20 @@
         upgradedCache.set(cacheKey, url);
         if (url && !failedResolved) {
           const targetUrl = formatResolved(url);
+          const rawUrl = localArtworkUrl(url);
           const preloader = new Image();
           preloader.referrerPolicy = 'no-referrer';
           preloader.onload = () => {
             if (seq === resolveSeq && !failedResolved) resolvedUrl = targetUrl;
+          };
+          preloader.onerror = () => {
+            if (seq !== resolveSeq || failedResolved || !rawUrl || rawUrl === targetUrl) return;
+            const fallbackPreloader = new Image();
+            fallbackPreloader.referrerPolicy = 'no-referrer';
+            fallbackPreloader.onload = () => {
+              if (seq === resolveSeq && !failedResolved) resolvedUrl = rawUrl;
+            };
+            fallbackPreloader.src = rawUrl;
           };
           preloader.src = targetUrl;
         }
@@ -201,6 +214,7 @@
   let activeUrl = $derived.by(() => {
     if (resolvedUrl && !failedResolved) return resolvedUrl;
     if (largerUrl && !failedLarger) return largerUrl;
+    if (ytSdUrl && ytSdUrl !== baseSrc && ytSdUrl !== largerUrl && !failedYtSd && failedLarger) return ytSdUrl;
     if (sizedPrimaryUrl && sizedPrimaryUrl !== baseSrc && !failedSizedPrimary) return sizedPrimaryUrl;
     if (baseSrc && !failedPrimary) return baseSrc;
     if (ytFallbackUrl && ytFallbackUrl !== baseSrc && !failedYtFallback) return ytFallbackUrl;
@@ -232,6 +246,8 @@
       failedResolved = true;
     } else if (largerUrl && !failedLarger && activeUrl === largerUrl) {
       failedLarger = true;
+    } else if (ytSdUrl && !failedYtSd && activeUrl === ytSdUrl) {
+      failedYtSd = true;
     } else if (sizedPrimaryUrl && sizedPrimaryUrl !== baseSrc && !failedSizedPrimary && activeUrl === sizedPrimaryUrl) {
       failedSizedPrimary = true;
     } else if (baseSrc && !failedPrimary && activeUrl === baseSrc) {
