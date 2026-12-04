@@ -17,7 +17,7 @@
     oncontextmenu={(e) => contextMenu.showForTrack(e, track)}
     class="group min-w-0 cursor-pointer text-left"
   >
-    <div class="relative aspect-square overflow-hidden rounded-[12px] transition-shadow duration-[110ms] ease-[var(--ease-wave)] group-hover:shadow-[var(--lw-shadow-lift)]">
+    <div class="relative aspect-square overflow-hidden rounded-[12px] transition-transform duration-[110ms] ease-[var(--ease-wave)] group-hover:scale-[1.012]">
       <Artwork src={track.artworkUrl} label={track.title} artist={track.artist} kind="track" alt={track.title} class="h-full w-full" radius={12} />
       <div class="absolute inset-0 flex items-center justify-center bg-gradient-to-b from-transparent to-black/55 opacity-0 transition-opacity duration-[110ms] group-hover:opacity-100">
         <div class="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--lw-accent)] text-[var(--lw-on-accent)] shadow-[0_4px_12px_rgba(0,0,0,0.4)]">
@@ -49,7 +49,7 @@
       onclick={() => openHomeEntity(entity)}
       class="group min-w-0 cursor-pointer text-left"
     >
-      <div class="relative aspect-square overflow-hidden rounded-[12px] transition-shadow duration-[110ms] ease-[var(--ease-wave)] group-hover:shadow-[var(--lw-shadow-lift)]">
+      <div class="relative aspect-square overflow-hidden rounded-[12px] transition-transform duration-[110ms] ease-[var(--ease-wave)] group-hover:scale-[1.012]">
         <Artwork
           src={entity.artworkUrl}
           label={entity.name}

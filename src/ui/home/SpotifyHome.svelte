@@ -85,7 +85,7 @@
         {#each section.items as item (`${item.kind}-${item.id}`)}
           <button type="button" onclick={() => open(item)} class="group min-w-0 cursor-pointer text-left">
             <div
-              class="relative aspect-square overflow-hidden transition-shadow duration-[110ms] ease-[var(--ease-wave)] group-hover:shadow-[var(--lw-shadow-lift)] {item.kind ===
+              class="relative aspect-square overflow-hidden transition-transform duration-[110ms] ease-[var(--ease-wave)] group-hover:scale-[1.012] {item.kind ===
               'artist'
                 ? 'rounded-full'
                 : 'rounded-[12px]'}"

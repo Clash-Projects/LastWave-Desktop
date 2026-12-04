@@ -18,10 +18,20 @@
 
   $effect(() => {
     if (!hasActive || !isTauriRuntime()) return;
-    const timer = setInterval(() => {
-      void libraryStore.refreshDownloads();
-    }, 1000);
-    return () => clearInterval(timer);
+    const poll = () => {
+      if (typeof document === 'undefined' || !document.hidden) {
+        void libraryStore.refreshDownloads();
+      }
+    };
+    const timer = setInterval(poll, 1000);
+    const onVisibility = () => {
+      if (!document.hidden) void libraryStore.refreshDownloads();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   });
 </script>
 

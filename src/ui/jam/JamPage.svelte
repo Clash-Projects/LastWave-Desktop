@@ -299,12 +299,13 @@
     });
 
     const countsTimer = setInterval(() => {
-      if (snap.phase !== 'active') {
+      if (snap.phase !== 'active' && (typeof document === 'undefined' || !document.hidden)) {
         void refreshCounts();
       }
     }, 15000);
 
     const tickTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       nowTick = Date.now();
       if (snap.phase === 'connecting') {
         void refreshSnapshot();

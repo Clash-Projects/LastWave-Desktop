@@ -97,6 +97,7 @@
   $effect(() => () => {
     window.clearTimeout(savedTimer);
     window.clearInterval(undoTimer);
+    cancelAnimationFrame(autoScroll);
   });
 
   // Pointer-driven reorder. HTML5 drag-and-drop is swallowed on Windows while Tauri's native

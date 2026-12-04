@@ -120,6 +120,7 @@
   });
 
   onMount(() => {
+    let mounted = true;
     pluginManager.init();
     void libraryStore.loadSearchHistory();
     let disconnectPlayer: (() => void) | undefined;
@@ -128,6 +129,10 @@
     let unlistenQuota: (() => void) | undefined;
 
     playerStore.connectBackend().then((fn) => {
+      if (!mounted) {
+        fn?.();
+        return;
+      }
       disconnectPlayer = fn;
     });
 
@@ -175,6 +180,10 @@
           libraryStore.clearYtLikedSongs();
         }
       }).then((fn) => {
+        if (!mounted) {
+          fn?.();
+          return;
+        }
         unlistenYt = fn ?? undefined;
       });
       void ipcListen<boolean>('yt-library-synced', () => {
@@ -183,6 +192,10 @@
           void libraryStore.loadYtLikedSongs();
         }
       }).then((fn) => {
+        if (!mounted) {
+          fn?.();
+          return;
+        }
         unlistenSync = fn ?? undefined;
       });
       void ipcListen<string>('addon:quota', (msg) => {
@@ -195,6 +208,10 @@
           6500,
         );
       }).then((fn) => {
+        if (!mounted) {
+          fn?.();
+          return;
+        }
         unlistenQuota = fn ?? undefined;
       });
     }
@@ -202,6 +219,7 @@
     const detachKeys = attachWaveHotkeys();
     const detachLife = attachWindowLifecycle();
     return () => {
+      mounted = false;
       disconnectPlayer?.();
       unlistenYt?.();
       unlistenSync?.();

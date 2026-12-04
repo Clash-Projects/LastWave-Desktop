@@ -670,7 +670,6 @@
   .lw-settings-group {
     position: relative;
     border-radius: 20px;
-    transition: box-shadow 180ms var(--ease-native);
   }
 
   .lw-settings-group[data-spotlight="true"]::after {
