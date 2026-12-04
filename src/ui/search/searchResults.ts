@@ -15,6 +15,18 @@ type RankedMatch = SearchResult & { score: number };
 
 const exactNameScore = 4;
 const exactArtistScore = exactNameScore + 1;
+const normCache = new WeakMap<object, { a: string; b: string; c: string }>();
+const filterHaystackCache = new WeakMap<Track, string>();
+
+/** Fast substring filter over pre-lowered track fields cached by object identity. */
+export function matchesTrackFilter(track: Track, lowerQuery: string): boolean {
+  let hay = filterHaystackCache.get(track);
+  if (hay === undefined) {
+    hay = `${track.title}\0${track.artist}\0${track.album}`.toLowerCase();
+    filterHaystackCache.set(track, hay);
+  }
+  return hay.includes(lowerQuery);
+}
 
 function searchText(value: string): string {
   // Fold Latin accents only; keep Indic matras, Hangul syllables, and Kana intact.
@@ -26,6 +38,33 @@ function searchText(value: string): string {
     .trim();
 }
 
+function normTrack(t: Track) {
+  let hit = normCache.get(t);
+  if (!hit) {
+    hit = { a: searchText(t.title), b: searchText(t.artist), c: searchText(t.album) };
+    normCache.set(t, hit);
+  }
+  return hit;
+}
+
+function normArtist(a: Artist) {
+  let hit = normCache.get(a);
+  if (!hit) {
+    hit = { a: searchText(a.name), b: '', c: '' };
+    normCache.set(a, hit);
+  }
+  return hit;
+}
+
+function normAlbum(al: Album) {
+  let hit = normCache.get(al);
+  if (!hit) {
+    hit = { a: searchText(al.title), b: searchText(al.artist), c: '' };
+    normCache.set(al, hit);
+  }
+  return hit;
+}
+
 function rank(query: string, label: string, exactScore: number, prefixScore = 2): number {
   if (label === query) return exactScore;
   if (label.startsWith(query)) return prefixScore;
@@ -33,8 +72,7 @@ function rank(query: string, label: string, exactScore: number, prefixScore = 2)
 }
 
 function trackScore(query: string, track: Track): number {
-  const title = searchText(track.title);
-  const artist = searchText(track.artist);
+  const { a: title, b: artist } = normTrack(track);
   if (query === `${title} ${artist}` || query === `${artist} ${title}`) return exactArtistScore + 1;
   return rank(query, title, exactNameScore);
 }
@@ -42,8 +80,8 @@ function trackScore(query: string, track: Track): number {
 function rankResults(query: string, results: SearchResults): RankedMatch[] {
   return [
     ...results.tracks.map((item) => ({ kind: 'track' as const, item, score: trackScore(query, item) })),
-    ...results.artists.map((item) => ({ kind: 'artist' as const, item, score: rank(query, searchText(item.name), exactArtistScore, 2.5) })),
-    ...results.albums.map((item) => ({ kind: 'album' as const, item, score: rank(query, searchText(item.title), exactNameScore - 1) })),
+    ...results.artists.map((item) => ({ kind: 'artist' as const, item, score: rank(query, normArtist(item).a, exactArtistScore, 2.5) })),
+    ...results.albums.map((item) => ({ kind: 'album' as const, item, score: rank(query, normAlbum(item).a, exactNameScore - 1) })),
   ];
 }
 
@@ -51,12 +89,25 @@ export function searchMatches(input: string, remote?: SearchResults): RankedMatc
   const query = searchText(input);
   if (!query) return [];
 
-  const local = rankResults(query, libraryStore).filter((match) => {
-    if (match.score > 0) return true;
-    if (match.kind === 'artist') return false;
-    return searchText(match.item.artist).includes(query) ||
-      (match.kind === 'track' && searchText(match.item.album).includes(query));
-  });
+  const local: RankedMatch[] = [];
+  for (const item of libraryStore.tracks) {
+    const n = normTrack(item);
+    let score = query === `${n.a} ${n.b}` || query === `${n.b} ${n.a}` ? exactArtistScore + 1 : rank(query, n.a, exactNameScore);
+    if (score > 0 || n.b.includes(query) || n.c.includes(query)) {
+      local.push({ kind: 'track', item, score });
+    }
+  }
+  for (const item of libraryStore.artists) {
+    const score = rank(query, normArtist(item).a, exactArtistScore, 2.5);
+    if (score > 0) local.push({ kind: 'artist', item, score });
+  }
+  for (const item of libraryStore.albums) {
+    const n = normAlbum(item);
+    const score = rank(query, n.a, exactNameScore - 1);
+    if (score > 0 || n.b.includes(query)) {
+      local.push({ kind: 'album', item, score });
+    }
+  }
   const online = remote ? rankResults(query, remote) : [];
   const onlineKinds = new Set(online.map((match) => match.kind));
   const seen = new Set<string>();
@@ -93,13 +144,44 @@ export interface PlaylistResult {
   artworkUrl: string;
 }
 
+const TOP_CACHE_MAX = 64;
+const topResultCache = new Map<string, TopResult | null>();
+const playlistResultCache = new Map<string, PlaylistResult[]>();
+const searchResultsCache = new Map<string, SearchResults>();
+
+function touchLru<T>(cache: Map<string, T>, key: string): T | undefined {
+  if (!cache.has(key)) return undefined;
+  const val = cache.get(key) as T;
+  cache.delete(key);
+  cache.set(key, val);
+  return val;
+}
+
+function setLru<T>(cache: Map<string, T>, key: string, value: T) {
+  cache.delete(key);
+  if (cache.size >= TOP_CACHE_MAX) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, value);
+}
+
 export async function fetchTopResult(query: string): Promise<TopResult | null> {
-  return (await ipcInvoke<TopResult | null>('yt_search_top_result', { query })) ?? null;
+  const hit = touchLru(topResultCache, query);
+  if (hit !== undefined) return hit;
+  const res = (await ipcInvoke<TopResult | null>('yt_search_top_result', { query })) ?? null;
+  setLru(topResultCache, query, res);
+  return res;
 }
 
 export async function fetchPlaylistResults(query: string, limit: number): Promise<PlaylistResult[]> {
+  const key = `${query}|${limit}`;
+  const hit = touchLru(playlistResultCache, key);
+  if (hit !== undefined) return hit;
   const res = await ipcInvoke<PlaylistResult[]>('yt_search_playlists', { query, limit });
-  return Array.isArray(res) ? res.filter((p) => p.id) : [];
+  const mapped = Array.isArray(res) ? res.filter((p) => p.id) : [];
+  setLru(playlistResultCache, key, mapped);
+  return mapped;
 }
 
 /** Turns the top result into the app's own entity so it opens/plays like any other result. */
@@ -128,17 +210,26 @@ function parseDuration(subtitle: string): number {
   return m[3] ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : Number(m[1]) * 60 + Number(m[2]);
 }
 
+export function peekSearchResults(query: string, limits: Record<keyof SearchResults, number>): SearchResults | undefined {
+  return touchLru(searchResultsCache, `${query}|${limits.tracks}|${limits.albums}|${limits.artists}`);
+}
+
 export async function fetchSearchResults(query: string, limits: Record<keyof SearchResults, number>): Promise<SearchResults> {
+  const key = `${query}|${limits.tracks}|${limits.albums}|${limits.artists}`;
+  const hit = touchLru(searchResultsCache, key);
+  if (hit !== undefined) return hit;
   const [tracks, albums, artists] = await Promise.all([
     ipcInvoke<Parameters<typeof mapYtTrack>[0][]>('yt_search_songs', { query, limit: limits.tracks }),
     ipcInvoke<Parameters<typeof mapYtAlbum>[0][]>('yt_search_albums', { query, limit: limits.albums }),
     ipcInvoke<Parameters<typeof mapYtArtist>[0][]>('yt_search_artists', { query, limit: limits.artists }),
   ]);
-  return {
+  const mapped: SearchResults = {
     tracks: Array.isArray(tracks) ? tracks.map(mapYtTrack) : [],
     albums: Array.isArray(albums) ? albums.map(mapYtAlbum) : [],
     artists: Array.isArray(artists) ? artists.filter((artist) => artist.browseId).map(mapYtArtist) : [],
   };
+  setLru(searchResultsCache, key, mapped);
+  return mapped;
 }
 
 export function rememberSearchResults(results: SearchResults) {

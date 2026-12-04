@@ -8,6 +8,7 @@
   import { libraryStore } from '$src/state/library.svelte';
   import { playerStore } from '$src/state/player.svelte';
   import Artwork from '$src/ui/components/Artwork.svelte';
+  import { matchesTrackFilter } from '$src/ui/search/searchResults';
   import { waveSmoothScroll } from '$src/ui/theme/smoothScroll';
   import WaveIcon, { type WaveIconName } from '$src/ui/theme/WaveIcon.svelte';
 
@@ -30,6 +31,7 @@
   let selectedIndex = $state(0);
   let backdropPressed = false;
   let onlineTracks = $state<typeof libraryStore.tracks>([]);
+  const paletteQueryLru = new Map<string, typeof libraryStore.tracks>();
   let searchSeq = 0;
 
   $effect(() => {
@@ -54,14 +56,21 @@
       onlineTracks = [];
       return;
     }
+    const cached = paletteQueryLru.get(q);
+    if (cached) {
+      paletteQueryLru.delete(q);
+      paletteQueryLru.set(q, cached);
+      onlineTracks = cached;
+      return;
+    }
     const timer = setTimeout(() => {
       void ipcInvoke<Array<{ videoId: string; title: string; artist: string; album?: string; artworkUrl?: string; durationSeconds?: number }>>(
         'yt_search_songs',
         { query: q, limit: 6 }
       )
         .then((rows) => {
-          if (seq !== searchSeq || !Array.isArray(rows)) return;
-          onlineTracks = rows.map((r) => ({
+          if (!Array.isArray(rows)) return;
+          const mapped: typeof libraryStore.tracks = rows.map((r) => ({
             id: r.videoId || `${r.title}-${r.artist}`,
             videoId: r.videoId,
             title: r.title,
@@ -77,9 +86,15 @@
             codec: 'OPUS',
             bitrateKbps: 256,
           }));
+          if (paletteQueryLru.size >= 64) {
+            const oldest = paletteQueryLru.keys().next().value;
+            if (oldest !== undefined) paletteQueryLru.delete(oldest);
+          }
+          paletteQueryLru.set(q, mapped);
+          if (seq === searchSeq) onlineTracks = mapped;
         })
         .catch(() => {});
-    }, 200);
+    }, 120);
     return () => clearTimeout(timer);
   });
 
@@ -121,13 +136,15 @@
 
   let matchedTracks = $derived.by(() => {
     const q = query.trim().toLowerCase();
-    const local = q
-      ? libraryStore.tracks.filter(
-          (t) =>
-            t.title.toLowerCase().includes(q) ||
-            t.artist.toLowerCase().includes(q)
-        )
-      : libraryStore.tracks.slice(0, 4);
+    if (!q) return libraryStore.tracks.slice(0, 4);
+    const local: typeof libraryStore.tracks = [];
+    for (const t of libraryStore.tracks) {
+      if (matchesTrackFilter(t, q)) {
+        local.push(t);
+        if (local.length >= 12) break;
+      }
+    }
+    return local;
 
     if (!q || onlineTracks.length === 0) return local.slice(0, 8);
     const seen = new Set(local.map((t) => `${t.title.toLowerCase()}|${t.artist.toLowerCase()}`));

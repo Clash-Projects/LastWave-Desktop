@@ -7,6 +7,7 @@
   import HeroHeader from '$src/ui/components/HeroHeader.svelte';
   import Input from '$src/ui/components/Input.svelte';
   import States from '$src/ui/components/States.svelte';
+  import { matchesTrackFilter } from '$src/ui/search/searchResults';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
 
   interface Props {
@@ -21,12 +22,7 @@
   let tracks = $derived.by(() => {
     const q = filter.trim().toLowerCase();
     if (!q) return allTracks;
-    return allTracks.filter(
-      (t) =>
-        t.title.toLowerCase().includes(q) ||
-        t.artist.toLowerCase().includes(q) ||
-        t.album.toLowerCase().includes(q)
-    );
+    return allTracks.filter((t) => matchesTrackFilter(t, q));
   });
   let localLikedPlaylist = $derived(libraryStore.playlists.find((p) => p.id === 'pl-liked'));
   let fallbackTrack = $derived(

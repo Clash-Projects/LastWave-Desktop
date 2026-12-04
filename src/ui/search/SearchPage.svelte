@@ -19,6 +19,7 @@
     fetchSearchResults,
     fetchTopResult,
     openSearchResult,
+    peekSearchResults,
     rememberSearchResults,
     searchMatches,
     searchResultDetails,
@@ -92,11 +93,28 @@
       return;
     }
     if (remote?.query === trimmed) return;
-    searching = true;
+    const limits = { tracks: 40, albums: 20, artists: 20 };
+    const cached = peekSearchResults(trimmed, limits);
     let current = true;
+    if (cached) {
+      rememberSearchResults(cached);
+      remote = { query: trimmed, results: cached, top: null, playlists: [] };
+      searching = false;
+      void Promise.all([
+        fetchTopResult(trimmed).catch(() => null),
+        fetchPlaylistResults(trimmed, 20).catch(() => []),
+      ]).then(([top, playlists]) => {
+        if (!current) return;
+        remote = { query: trimmed, results: cached, top, playlists };
+      });
+      return () => {
+        current = false;
+      };
+    }
+    searching = true;
     const timer = setTimeout(async () => {
       const [results, top, playlists] = await Promise.all([
-        fetchSearchResults(trimmed, { tracks: 40, albums: 20, artists: 20 }),
+        fetchSearchResults(trimmed, limits),
         fetchTopResult(trimmed).catch(() => null),
         fetchPlaylistResults(trimmed, 20).catch(() => []),
       ]);
@@ -104,7 +122,7 @@
       rememberSearchResults(results);
       remote = { query: trimmed, results, top, playlists };
       searching = false;
-    }, 260);
+    }, 140);
     return () => {
       current = false;
       clearTimeout(timer);
@@ -467,6 +485,9 @@
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
     gap: 14px;
+    contain: layout style paint;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 240px;
   }
 
   .top-card {
@@ -498,6 +519,9 @@
     border-radius: 10px;
     cursor: pointer;
     text-align: left;
+    contain: layout style paint;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 56px;
   }
   .song-row:hover {
     background: var(--lw-wash-hover);

@@ -55,14 +55,26 @@
   let avatarFileInput: HTMLInputElement | undefined = $state();
 
   let remoteSearch = $state<{ query: string; results: SearchResults } | null>(null);
+  const queryLru = new Map<string, SearchResults>();
   let pendingSearch: { query: string; promise: Promise<SearchResults> } | null = null;
   let submitRevision = 0;
 
   function requestSearch(query: string): Promise<SearchResults> {
-    if (remoteSearch?.query === query) return Promise.resolve(remoteSearch.results);
+    const cached = queryLru.get(query);
+    if (cached) {
+      queryLru.delete(query);
+      queryLru.set(query, cached);
+      remoteSearch = { query, results: cached };
+      return Promise.resolve(cached);
+    }
     if (pendingSearch?.query === query) return pendingSearch.promise;
 
     const promise = fetchSearchResults(query, { tracks: 6, albums: 4, artists: 5 }).then((results) => {
+      if (queryLru.size >= 64) {
+        const oldest = queryLru.keys().next().value;
+        if (oldest !== undefined) queryLru.delete(oldest);
+      }
+      queryLru.set(query, results);
       if (pendingSearch?.promise === promise) {
         pendingSearch = null;
         if (searchQuery.trim() === query) {
@@ -87,7 +99,7 @@
     const query = searchQuery.trim();
     selectedKey = null;
     if (searchComposing || !query || !isTauriRuntime()) return;
-    const timer = setTimeout(() => void requestSearch(query), 250);
+    const timer = setTimeout(() => void requestSearch(query), 120);
     return () => clearTimeout(timer);
   });
   $effect(() => {

@@ -12,6 +12,7 @@
   import Input from '$src/ui/components/Input.svelte';
   import Select, { type SelectOption } from '$src/ui/components/Select.svelte';
   import States from '$src/ui/components/States.svelte';
+  import { matchesTrackFilter } from '$src/ui/search/searchResults';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
   import {
     formatCsvFallback,
@@ -65,9 +66,7 @@
   let tracks = $derived.by(() => {
     const q = filter.trim().toLowerCase();
     if (!q) return sortedTracks;
-    return sortedTracks.filter(
-      (t) => t.title.toLowerCase().includes(q) || t.artist.toLowerCase().includes(q),
-    );
+    return sortedTracks.filter((t) => matchesTrackFilter(t, q));
   });
 
   $effect(() => {
