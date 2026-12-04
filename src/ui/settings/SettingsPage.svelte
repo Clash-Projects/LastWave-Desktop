@@ -1,3 +1,18 @@
+<script module lang="ts">
+  type AddonStatusItem = {
+    url: string;
+    root: string;
+    hasToken: boolean;
+    reachable: boolean;
+    manifest?: { id: string; name: string; version: string; resources: string[] } | null;
+    quota?: { limit: number; used: number; remaining: number } | null;
+  };
+  let cachedAddonHasClientSecret = true;
+  let cachedAddonStatusByUrl: Record<string, AddonStatusItem> | null = null;
+  let cachedAppVersion = '';
+  let cachedVerboseLogs: boolean | null = null;
+</script>
+
 <script lang="ts">
   import { tick } from 'svelte';
   import { dismissDialogOnBackdrop } from '$src/app/accessibility';
@@ -173,20 +188,12 @@
   let colorPickerMode = $state<'accent' | 'base' | null>(null);
 
   // Addon dialog & live status state
-  type AddonStatusItem = {
-    url: string;
-    root: string;
-    hasToken: boolean;
-    reachable: boolean;
-    manifest?: { id: string; name: string; version: string; resources: string[] } | null;
-    quota?: { limit: number; used: number; remaining: number } | null;
-  };
   let addonDialog = $state<HTMLDialogElement | null>(null);
   let addonDraft = $state('');
   let addonError = $state('');
   let addonChecking = $state(false);
-  let addonHasClientSecret = $state(true);
-  let addonStatusByUrl = $state<Record<string, AddonStatusItem>>({});
+  let addonHasClientSecret = $state(cachedAddonHasClientSecret);
+  let addonStatusByUrl = $state<Record<string, AddonStatusItem>>(cachedAddonStatusByUrl ?? {});
 
   async function refreshAddonStatuses() {
     if (!isTauriRuntime()) return;
@@ -195,11 +202,13 @@
     ).catch(() => null);
     if (!res) return;
     addonHasClientSecret = res.hasClientSecret;
+    cachedAddonHasClientSecret = res.hasClientSecret;
     const next: Record<string, AddonStatusItem> = {};
     for (const item of res.items) {
       next[item.url] = item;
     }
     addonStatusByUrl = next;
+    cachedAddonStatusByUrl = next;
   }
 
   $effect(() => {
@@ -209,9 +218,14 @@
   });
 
   // About update check state
-  let appVersion = $state('');
+  let appVersion = $state(cachedAppVersion);
   $effect(() => {
-    if (isTauriRuntime()) void getVersion().then((v) => (appVersion = v)).catch(() => {});
+    if (isTauriRuntime() && !cachedAppVersion) {
+      void getVersion().then((v) => {
+        cachedAppVersion = v;
+        appVersion = v;
+      }).catch(() => {});
+    }
   });
 
   $effect(() => {
@@ -221,8 +235,15 @@
   });
 
   $effect(() => {
+    if (cachedVerboseLogs !== null) {
+      verboseLogs = cachedVerboseLogs;
+      return;
+    }
     void ipcInvoke<boolean>('diagnostics_is_verbose').then((v) => {
-      if (typeof v === 'boolean') verboseLogs = v;
+      if (typeof v === 'boolean') {
+        cachedVerboseLogs = v;
+        verboseLogs = v;
+      }
     });
   });
 
@@ -2241,11 +2262,7 @@
       </div>
 
       <div class="mt-3.5 max-w-[640px]">
-        {#key activeSection}
-          <div class="lw-route-enter">
-            {@render sectionContent()}
-          </div>
-        {/key}
+        {@render sectionContent()}
       </div>
     </div>
   {:else}
@@ -2285,11 +2302,7 @@
       <div class="flex min-h-0 min-w-0 flex-1 flex-col">
         <div use:waveSmoothScroll class="lw-scroll min-h-0 flex-1 px-[24px] pt-[20px] pb-[24px]">
           <div class="max-w-[640px]">
-            {#key activeSection}
-              <div class="lw-route-enter">
-                {@render sectionContent()}
-              </div>
-            {/key}
+            {@render sectionContent()}
           </div>
         </div>
       </div>

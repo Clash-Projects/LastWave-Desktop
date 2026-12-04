@@ -70,9 +70,50 @@
     !pluginThemeActive && !settingsStore.performanceMode && settingsStore.glassmorphism && !isImmersive
   );
   let hasOpenedMiniPlayer = $state(false);
-  let keepNowPlaying = $state(false);
+  let keepHome = $state(false);
+  let keepLibrary = $state(false);
   let lastBranchRoute = $state('/home');
   let showPersistentNowPlaying = $derived(isNowPlaying && !uiSlots.nowPlayingOverride);
+  let showWarmHome = $derived(
+    !showPersistentNowPlaying &&
+      !customApp &&
+      (router.path === '/home' ||
+        (!router.matches('/search') &&
+          !router.matches('/mood') &&
+          router.path !== '/genres' &&
+          !router.matches('/genre') &&
+          router.path !== '/podcasts' &&
+          router.path !== '/library' &&
+          router.path !== '/playlists' &&
+          !router.matches('/playlist') &&
+          !router.matches('/yt-playlist') &&
+          !router.matches('/spotify-playlist') &&
+          router.path !== '/yt-shelf' &&
+          router.path !== '/liked' &&
+          router.path !== '/yt-liked' &&
+          router.path !== '/albums' &&
+          !router.matches('/album') &&
+          router.path !== '/artists' &&
+          !router.matches('/artist') &&
+          router.path !== '/downloads' &&
+          router.path !== '/history' &&
+          router.path !== '/jam' &&
+          router.path !== '/store' &&
+          router.path !== '/stats' &&
+          !router.matches('/settings') &&
+          router.path !== '/support' &&
+          router.path !== '/now-playing'))
+  );
+  let showWarmLibrary = $derived(!showPersistentNowPlaying && !customApp && router.path === '/library');
+  let branchRouteKey = $derived(
+    showPersistentNowPlaying
+      ? lastBranchRoute
+      : isSettings
+        ? '/settings'
+        : router.matches('/search')
+          ? '/search'
+          : router.path
+  );
   let openPanels = $derived(
     windowState.activeRightPanel === 'none' ? [] : [windowState.activeRightPanel]
   );
@@ -82,9 +123,9 @@
   });
 
   $effect.pre(() => {
-    if (showPersistentNowPlaying) {
-      keepNowPlaying = true;
-    } else if (!isNowPlaying) {
+    if (showWarmHome) keepHome = true;
+    if (showWarmLibrary) keepLibrary = true;
+    if (!isNowPlaying) {
       lastBranchRoute = router.path;
     }
   });
@@ -151,14 +192,38 @@
         {/if}
 
         <main data-lw="main-stage" class="relative min-w-0 flex-1 overflow-hidden">
+          {#if keepHome}
+            <div
+              class="lw-scroll h-full w-full"
+              class:hidden={!showWarmHome}
+              hidden={!showWarmHome}
+              inert={!showWarmHome}
+              style:padding-bottom={floatDock ? 'var(--lw-dock-h, 68px)' : undefined}
+            >
+              <HomePage />
+            </div>
+          {/if}
+
+          {#if keepLibrary}
+            <div
+              class="lw-scroll h-full w-full"
+              class:hidden={!showWarmLibrary}
+              hidden={!showWarmLibrary}
+              inert={!showWarmLibrary}
+              style:padding-bottom={floatDock ? 'var(--lw-dock-h, 68px)' : undefined}
+            >
+              <LibraryPage />
+            </div>
+          {/if}
+
           <div
             class="h-full w-full"
-            class:hidden={showPersistentNowPlaying}
-            hidden={showPersistentNowPlaying}
-            inert={showPersistentNowPlaying}
+            class:hidden={showPersistentNowPlaying || showWarmHome || showWarmLibrary}
+            hidden={showPersistentNowPlaying || showWarmHome || showWarmLibrary}
+            inert={showPersistentNowPlaying || showWarmHome || showWarmLibrary}
           >
             <BranchSwitcher
-              routeKey={showPersistentNowPlaying ? lastBranchRoute : router.path}
+              routeKey={branchRouteKey}
               hasDockSpacer={floatDock}
               fillHeight={isSettings || (isNowPlaying && Boolean(uiSlots.nowPlayingOverride))}
               enterAnimation={isNowPlaying ? 'player' : 'route'}
@@ -185,7 +250,7 @@
             {:else if router.path === '/podcasts'}
               <PodcastsPage />
             {:else if router.path === '/library'}
-              <LibraryPage />
+              <!-- Warm-cached above -->
             {:else if router.path === '/playlists'}
               <PlaylistsPage />
             {:else if router.matches('/playlist')}
@@ -222,18 +287,13 @@
               <SettingsPage initialSection={router.segment(1) || 'general'} />
             {:else if router.path === '/support'}
               <SupportPages />
-            {:else if !showPersistentNowPlaying}
-              <HomePage />
             {/if}
           </BranchSwitcher>
           </div>
 
-          {#if keepNowPlaying && !uiSlots.nowPlayingOverride}
+          {#if showPersistentNowPlaying}
             <div
               class="absolute inset-0 z-10 overflow-hidden"
-              class:hidden={!showPersistentNowPlaying}
-              hidden={!showPersistentNowPlaying}
-              inert={!showPersistentNowPlaying}
               style:padding-bottom={floatDock ? 'var(--lw-dock-h, 68px)' : undefined}
             >
               <NowPlayingPage active={showPersistentNowPlaying} />

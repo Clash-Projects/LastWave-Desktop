@@ -1,3 +1,9 @@
+<script module lang="ts">
+  import type { Track as HistoryTrack } from '$src/state/types';
+  let historyCache: { tracks: HistoryTrack[]; at: number } | null = null;
+  const HISTORY_CACHE_TTL_MS = 45_000;
+</script>
+
 <script lang="ts">
   import { onMount } from 'svelte';
   import type { PlayLog } from '$src/features/stats/statsEngine';
@@ -16,7 +22,7 @@
     type ScrobblerRecentTrack,
   } from './historyMerger';
 
-  let mergedTracks = $state<Track[]>([]);
+  let mergedTracks = $state<Track[]>(historyCache?.tracks ?? []);
   let loading = $state(false);
 
   let hasScrobbler = $derived(
@@ -80,13 +86,16 @@
       }
       libraryStore.historyIds = merged.map((t) => t.id);
       mergedTracks = merged;
+      historyCache = { tracks: merged, at: Date.now() };
     } finally {
       loading = false;
     }
   }
 
   onMount(() => {
-    void loadHistory(false);
+    if (!historyCache || Date.now() - historyCache.at > HISTORY_CACHE_TTL_MS) {
+      void loadHistory(false);
+    }
   });
 
   let tracks = $derived(
