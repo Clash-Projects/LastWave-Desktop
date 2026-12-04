@@ -348,6 +348,14 @@
     gap: 22px;
     padding: 20px clamp(18px, 2.5vw, 32px) 44px;
     container-type: inline-size;
+    contain: layout style;
+  }
+
+  .home-page :global(> section),
+  .home-page :global(> .home-section) {
+    contain: layout style paint;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 240px;
   }
 
   .quick-picks-grid {

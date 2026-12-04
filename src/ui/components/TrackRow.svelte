@@ -59,7 +59,7 @@
   onkeydown={(e) => e.target === e.currentTarget && e.key === 'Enter' && onPlay()}
   oncontextmenu={(e) =>
     contextMenu.showForTrack(e, track, removeLabel && onRemove ? { removeLabel, onRemove } : undefined)}
-  class="track-row group flex {artistRow ? 'h-[var(--artist-track-height,54px)]' : 'h-[54px]'} cursor-pointer items-center rounded-[10px] px-2 transition-colors duration-[140ms] ease-[var(--ease-native)] hover:bg-[var(--lw-wash-hover)] {selected
+  class="track-row group flex {artistRow ? 'h-[var(--artist-track-height,54px)]' : 'h-[54px]'} cursor-pointer items-center rounded-[10px] px-2 transition-colors duration-[140ms] ease-[var(--ease-native)] [contain:layout_style_paint] [content-visibility:auto] [contain-intrinsic-size:auto_54px] hover:bg-[var(--lw-wash-hover)] {selected
     ? 'bg-[var(--lw-accent-subtle)]'
     : ''}"
 >

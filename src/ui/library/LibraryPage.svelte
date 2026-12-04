@@ -24,7 +24,7 @@
   let localPlaylists = $derived(libraryStore.playlists.filter((p) => p.source === 'local'));
 </script>
 
-<div class="flex h-full flex-col">
+<div class="library-page flex h-full flex-col">
   <div class="px-6 pt-6 pb-1 md:px-8">
     <h1 class="text-[22px] font-bold tracking-[-0.4px] leading-tight text-[var(--lw-text-primary)]">Library</h1>
     <div class="mt-3 flex flex-wrap items-center border-b border-[var(--lw-divider)]">
@@ -97,3 +97,14 @@
     {/if}
   </div>
 </div>
+
+<style>
+  .library-page {
+    contain: layout style;
+  }
+  .library-page :global(.grid > button) {
+    contain: layout style paint;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 190px;
+  }
+</style>

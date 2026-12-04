@@ -32,6 +32,8 @@
 
   let tableEl = $state<HTMLDivElement | null>(null);
   let scrollEl = $state<HTMLDivElement | null>(null);
+  let listEl = $state<HTMLDivElement | null>(null);
+  let scrollMargin = $state(0);
   let sortCol = $state<SortCol>('none');
   let sortDir = $state<SortDir>('asc');
   let animateRows = $state(true);
@@ -141,15 +143,39 @@
     }
   }
 
-  let useVirtual = $derived(sortedEntries.length > 40 && Boolean(maxHeight));
+  let useVirtual = $derived(sortedEntries.length > 40);
+  let effectiveScrollEl = $derived(
+    maxHeight ? scrollEl : ((tableEl?.closest('.lw-scroll') as HTMLDivElement | null) ?? null)
+  );
+
+  $effect(() => {
+    if (!useVirtual || maxHeight || !listEl || !effectiveScrollEl) {
+      scrollMargin = 0;
+      return;
+    }
+    const scroller = effectiveScrollEl;
+    const container = listEl;
+    const measure = () => {
+      const next = Math.max(
+        0,
+        Math.round(container.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop)
+      );
+      if (next !== scrollMargin) scrollMargin = next;
+    };
+    measure();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    ro?.observe(scroller);
+    return () => ro?.disconnect();
+  });
 
   let virtualizer = $derived(
-    useVirtual && scrollEl
+    useVirtual && effectiveScrollEl
       ? createVirtualizer<HTMLDivElement, HTMLDivElement>({
           count: sortedEntries.length,
-          getScrollElement: () => scrollEl,
+          getScrollElement: () => effectiveScrollEl,
           estimateSize: () => 54,
           overscan: 8,
+          scrollMargin: maxHeight ? 0 : scrollMargin,
         })
       : null
   );
@@ -238,34 +264,64 @@
   {#if useVirtual && virtualizer}
     {@const items = $virtualizer?.getVirtualItems() ?? []}
     {@const totalHeight = $virtualizer?.getTotalSize() ?? 0}
-    <div bind:this={scrollEl} use:waveSmoothScroll class="lw-scroll relative mt-1" style:max-height={maxHeight}>
-      <div class="relative w-full" style:height="{totalHeight}px">
-        {#each items as row (row.key)}
-          {@const entry = sortedEntries[row.index]}
-          <div
-            data-row-index={row.index}
-            class="absolute top-0 left-0 w-full"
-            style:transform="translateY({row.start}px)"
-          >
-            <TrackRow
-              track={entry.track}
-              index={row.index}
-              list={sortedTracks}
-              {showAlbum}
-              {showQuality}
-              selected={selectedKeys.has(trackKey(entry.track, row.index))}
-              focused={focusedIndex === row.index}
-              {removeLabel}
-              onRemove={onRemove ? () => onRemove(entry.track, entry.originalIndex) : undefined}
-              onRowClick={(e) => handleRowClick(row.index, e)}
-              onPlay={() => onPlay(entry.track, sortedTracks)}
-            />
-          </div>
-        {/each}
+    {@const margin = maxHeight ? 0 : scrollMargin}
+    {#if maxHeight}
+      <div bind:this={scrollEl} use:waveSmoothScroll class="lw-scroll relative mt-1" style:max-height={maxHeight}>
+        <div class="relative w-full" style:height="{totalHeight}px" style="contain: layout style;">
+          {#each items as row (row.key)}
+            {@const entry = sortedEntries[row.index]}
+            <div
+              data-row-index={row.index}
+              class="absolute top-0 left-0 w-full"
+              style:transform="translateY({row.start}px)"
+            >
+              <TrackRow
+                track={entry.track}
+                index={row.index}
+                list={sortedTracks}
+                {showAlbum}
+                {showQuality}
+                selected={selectedKeys.has(trackKey(entry.track, row.index))}
+                focused={focusedIndex === row.index}
+                {removeLabel}
+                onRemove={onRemove ? () => onRemove(entry.track, entry.originalIndex) : undefined}
+                onRowClick={(e) => handleRowClick(row.index, e)}
+                onPlay={() => onPlay(entry.track, sortedTracks)}
+              />
+            </div>
+          {/each}
+        </div>
       </div>
-    </div>
+    {:else}
+      <div bind:this={listEl} class="mt-1">
+        <div class="relative w-full" style:height="{totalHeight}px" style="contain: layout style;">
+          {#each items as row (row.key)}
+            {@const entry = sortedEntries[row.index]}
+            <div
+              data-row-index={row.index}
+              class="absolute top-0 left-0 w-full"
+              style:transform="translateY({row.start - margin}px)"
+            >
+              <TrackRow
+                track={entry.track}
+                index={row.index}
+                list={sortedTracks}
+                {showAlbum}
+                {showQuality}
+                selected={selectedKeys.has(trackKey(entry.track, row.index))}
+                focused={focusedIndex === row.index}
+                {removeLabel}
+                onRemove={onRemove ? () => onRemove(entry.track, entry.originalIndex) : undefined}
+                onRowClick={(e) => handleRowClick(row.index, e)}
+                onPlay={() => onPlay(entry.track, sortedTracks)}
+              />
+            </div>
+          {/each}
+        </div>
+      </div>
+    {/if}
   {:else}
-    <div bind:this={scrollEl} class="mt-1 space-y-0.5">
+    <div bind:this={listEl} class="mt-1 space-y-0.5">
       {#each sortedEntries as entry, i (`${entry.track.id}-${i}`)}
         <div
           data-row-index={i}

@@ -1,3 +1,15 @@
+<script module lang="ts">
+  let statsSwrCache: {
+    trackId: string | null;
+    log: unknown;
+    trackArt: Map<string, string>;
+    artistArt: Map<string, string>;
+    albumArt: Map<string, string>;
+    genres: (string | null)[];
+    fetchedAt: number;
+  } | null = null;
+</script>
+
 <script lang="ts">
   import { playTrackNow } from '$src/app/trackActions';
   import {
@@ -70,26 +82,46 @@
     recentPlays?: { title: string; artist: string; artworkUrl: string }[];
   }
 
-  let log = $state.raw<PlayLog | null>(null);
+  let log = $state.raw<PlayLog | null>((statsSwrCache?.log as PlayLog | null) ?? null);
   let loading = $state(false);
   let loadError = $state('');
   let refreshNonce = $state(0);
-  let trackArt = $state.raw(new Map<string, string>());
-  let artistArt = $state.raw(new Map<string, string>());
-  let albumArt = $state.raw(new Map<string, string>());
+  let lastFetchedNonce = -1;
+  let trackArt = $state.raw(statsSwrCache?.trackArt ?? new Map<string, string>());
+  let artistArt = $state.raw(statsSwrCache?.artistArt ?? new Map<string, string>());
+  let albumArt = $state.raw(statsSwrCache?.albumArt ?? new Map<string, string>());
 
   const trackKey = (name: string, artist: string) => `${name.toLowerCase()}|${artist.toLowerCase()}`;
 
   $effect(() => {
-    void refreshNonce;
-    void playerStore.currentTrack?.id;
+    const nonce = refreshNonce;
+    const tid = playerStore.currentTrack?.id ?? null;
     if (!isTauriRuntime()) return;
+    const fresh =
+      statsSwrCache &&
+      statsSwrCache.log &&
+      statsSwrCache.trackId === tid &&
+      nonce === lastFetchedNonce &&
+      Date.now() - statsSwrCache.fetchedAt < 45_000;
+    if (fresh) return;
+    lastFetchedNonce = nonce;
     let cancelled = false;
-    loading = true;
+    loading = !log;
     loadError = '';
     void ipcInvoke<PlayLog>('stats_play_log')
       .then((res) => {
-        if (!cancelled && res) log = res;
+        if (!cancelled && res) {
+          log = res;
+          statsSwrCache = {
+            trackId: tid,
+            log: res,
+            trackArt,
+            artistArt,
+            albumArt,
+            genres,
+            fetchedAt: Date.now(),
+          };
+        }
       })
       .catch((err) => {
         if (!cancelled) loadError = String(err ?? 'Could not read the local play log.');
@@ -106,6 +138,11 @@
       trackArt = tracks;
       artistArt = new Map((res.topArtists ?? []).filter((a) => a.artworkUrl).map((a) => [a.name.toLowerCase(), a.artworkUrl]));
       albumArt = new Map((res.topAlbums ?? []).filter((a) => a.artworkUrl).map((a) => [trackKey(a.name, a.artist), a.artworkUrl]));
+      if (statsSwrCache) {
+        statsSwrCache.trackArt = trackArt;
+        statsSwrCache.artistArt = artistArt;
+        statsSwrCache.albumArt = albumArt;
+      }
     });
     return () => {
       cancelled = true;
@@ -125,7 +162,7 @@
   // Apple Music genre of every song in the log, aligned with log.tracks: '' = Apple has none
   // (Other), null = not looked up yet. Cached ones arrive at once; the backend looks up the rest
   // in the background, most-played first, and pings `stats:genres` as they land.
-  let genres = $state.raw<(string | null)[]>([]);
+  let genres = $state.raw<(string | null)[]>(statsSwrCache?.genres ?? []);
   let genreNonce = $state(0);
   $effect(() => {
     const current = log;
@@ -141,6 +178,7 @@
         const next = new Array<string | null>(current.tracks.length).fill(null);
         order.forEach((ti, k) => (next[ti] = res[k] ?? null));
         genres = next;
+        if (statsSwrCache) statsSwrCache.genres = next;
       })
       .catch(() => {});
     return () => {
@@ -149,13 +187,21 @@
   });
   $effect(() => {
     if (!isTauriRuntime()) return;
+    let active = true;
     let off: (() => void) | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     void ipcListen('stats:genres', () => {
       clearTimeout(timer);
       timer = setTimeout(() => (genreNonce += 1), 600);
-    }).then((u) => (off = u ?? undefined));
+    }).then((u) => {
+      if (!active) {
+        u?.();
+        return;
+      }
+      off = u ?? undefined;
+    });
     return () => {
+      active = false;
       off?.();
       clearTimeout(timer);
     };
@@ -1408,6 +1454,7 @@
     border: 1px solid var(--lw-outline-soft);
     background: linear-gradient(135deg, color-mix(in srgb, var(--lw-accent) 10%, var(--lw-surface)), var(--lw-surface));
     padding: 14px;
+    contain: layout style paint;
     transition: background-color 120ms ease;
   }
   button.highlight:hover {
