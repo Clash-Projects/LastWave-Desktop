@@ -646,6 +646,9 @@ impl AnimatedArtworkService {
             let album_key = animated_artwork_cache_key(&artist, &album, &title);
             let cached = {
                 let mut mem = self.memory.lock().await;
+                if mem.track_album_keys.len() >= 512 {
+                    mem.track_album_keys.clear();
+                }
                 mem.track_album_keys
                     .insert(Self::track_key_id(&artist, &title), album_key.clone());
                 mem.map.get(&album_key).cloned().flatten()
@@ -718,11 +721,14 @@ impl AnimatedArtworkService {
         self.store(key, Some(&resolved)).await;
         if !effective_album.is_empty() {
             let album_key = animated_artwork_cache_key(&artist, &effective_album, &title);
-            self.memory
-                .lock()
-                .await
-                .track_album_keys
-                .insert(Self::track_key_id(&artist, &title), album_key.clone());
+            {
+                let mut mem = self.memory.lock().await;
+                if mem.track_album_keys.len() >= 512 {
+                    mem.track_album_keys.clear();
+                }
+                mem.track_album_keys
+                    .insert(Self::track_key_id(&artist, &title), album_key.clone());
+            }
             if album_key != key {
                 self.store(&album_key, Some(&resolved)).await;
             }

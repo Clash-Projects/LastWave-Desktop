@@ -4,3 +4,9 @@ members = [
     "crates/firebird-models",
     "src-tauri",
 ]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+opt-level = "z"

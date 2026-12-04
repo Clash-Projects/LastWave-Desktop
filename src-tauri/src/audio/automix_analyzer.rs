@@ -832,7 +832,8 @@ impl MpvDeckHandle {
 
             set_prop("vo", "null");
             set_prop("title", "LastWave Analysis");
-            set_prop("demuxer-max-bytes", &(8 * 1024 * 1024).to_string());
+            set_prop("cache", "no");
+            set_prop("demuxer-max-bytes", &(4 * 1024 * 1024).to_string());
 
             // Order matters: the output is chosen when audio first starts.
             set_prop("ao", "pcm");

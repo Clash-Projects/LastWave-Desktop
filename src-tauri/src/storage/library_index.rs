@@ -119,6 +119,9 @@ fn album_of(path: &str) -> String {
         String::new()
     };
     if let Ok(mut guard) = album_cache().lock() {
+        if guard.len() >= 2000 {
+            guard.clear();
+        }
         guard.insert(path.to_string(), album.clone());
     }
     album

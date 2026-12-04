@@ -238,18 +238,16 @@ impl TauriLoginWebviewSession {
         let win_clone = window.clone();
         window.on_window_event(move |event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                // Hide, never destroy (upstream Linux GTK/EGL segfault protection).
-                api.prevent_close();
                 closed_clone.store(true, Ordering::Release);
                 if cfg!(target_os = "linux") {
+                    // Hide, never destroy (upstream Linux GTK/EGL segfault protection).
+                    api.prevent_close();
                     let _ = YtWebviewGuard::hide();
-                } else {
-                    let _ = win_clone.hide();
+                    if let Ok(blank) = Url::parse("about:blank") {
+                        let _ = win_clone.navigate(blank);
+                    }
+                    crate::audio::allocator_tuning::clear_linux_webview_cache(&win_clone);
                 }
-                if let Ok(blank) = Url::parse("about:blank") {
-                    let _ = win_clone.navigate(blank);
-                }
-                crate::audio::allocator_tuning::clear_linux_webview_cache(&win_clone);
             } else if let WindowEvent::Destroyed = event {
                 closed_clone.store(true, Ordering::Release);
             }
@@ -260,10 +258,14 @@ impl TauriLoginWebviewSession {
                 let _ = YtWebviewGuard::hide();
             } else {
                 let _ = window.hide();
+                crate::audio::windows_memory::set_webview_memory_usage_low(&window, true);
+                crate::audio::windows_memory::suspend_webview(&window, true);
             }
         } else if cfg!(target_os = "linux") {
             let _ = YtWebviewGuard::show();
         } else {
+            crate::audio::windows_memory::suspend_webview(&window, false);
+            crate::audio::windows_memory::set_webview_memory_usage_low(&window, false);
             let _ = window.show();
             let _ = window.set_focus();
         }
@@ -394,11 +396,22 @@ impl LoginWebviewSession for TauriLoginWebviewSession {
 
     fn release_hidden(&self) -> BoxFuture<'_, ()> {
         Box::pin(async move {
-            if let Ok(blank) = Url::parse("about:blank") {
-                let _ = self.window.navigate(blank);
+            #[cfg(target_os = "linux")]
+            {
+                if let Ok(blank) = Url::parse("about:blank") {
+                    let _ = self.window.navigate(blank);
+                }
+                crate::audio::allocator_tuning::clear_linux_webview_cache(&self.window);
+                crate::audio::allocator_tuning::trim_linux_heap_default();
             }
-            crate::audio::allocator_tuning::clear_linux_webview_cache(&self.window);
-            crate::audio::allocator_tuning::trim_linux_heap_default();
+            #[cfg(not(target_os = "linux"))]
+            {
+                // Destroy the secondary auth WebView2/WKWebView process tree once login
+                // or silent cookie refresh finishes so it does not sit idle at ~190 MB.
+                self.closed.store(true, Ordering::Release);
+                self.shutdown.store(true, Ordering::Release);
+                let _ = self.window.destroy();
+            }
         })
     }
 }
@@ -568,18 +581,20 @@ impl YtWebLogin {
         {
             let mut guard = self.cached_window.lock().await;
             if let Some(cached) = guard.clone() {
-                if !show {
-                    return Some(cached);
-                }
-                if cfg!(target_os = "linux") {
-                    if YtWebviewGuard::show() {
+                if !cached.is_closed() {
+                    if !show {
                         return Some(cached);
                     }
-                } else if cached.set_visible(true).await.is_ok() {
-                    self.expect_visible.store(true, Ordering::Release);
-                    let _ = cached.unpark_centered().await;
-                    let _ = cached.bring_to_foreground().await;
-                    return Some(cached);
+                    if cfg!(target_os = "linux") {
+                        if YtWebviewGuard::show() {
+                            return Some(cached);
+                        }
+                    } else if cached.set_visible(true).await.is_ok() {
+                        self.expect_visible.store(true, Ordering::Release);
+                        let _ = cached.unpark_centered().await;
+                        let _ = cached.bring_to_foreground().await;
+                        return Some(cached);
+                    }
                 }
                 *guard = None;
             }
@@ -671,6 +686,10 @@ impl YtWebLogin {
                 .await
                 .unwrap_or((None, YtSignInFailure::Timeout));
             w.release_hidden().await;
+            #[cfg(not(target_os = "linux"))]
+            {
+                *self.cached_window.lock().await = None;
+            }
             r.0
         }
         .await;
@@ -737,6 +756,10 @@ impl YtWebLogin {
         self.expect_visible.store(false, Ordering::Release);
         let _ = w.set_visible(false).await;
         w.release_hidden().await;
+        #[cfg(not(target_os = "linux"))]
+        {
+            *self.cached_window.lock().await = None;
+        }
         header
     }
 

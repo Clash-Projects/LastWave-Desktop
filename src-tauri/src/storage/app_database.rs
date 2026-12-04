@@ -327,7 +327,7 @@ impl AppDatabase {
             PRAGMA busy_timeout=5000;
             PRAGMA journal_mode=WAL;
             PRAGMA synchronous=NORMAL;
-            PRAGMA cache_size=-16000;
+            PRAGMA cache_size=-4000;
             PRAGMA mmap_size=0;
             PRAGMA temp_store=MEMORY;
             ",

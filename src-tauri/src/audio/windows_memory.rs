@@ -71,3 +71,34 @@ pub fn set_webview_memory_usage_low(window: &tauri::WebviewWindow, low: bool) {
         let _ = (window, low);
     }
 }
+
+/// Suspends or resumes the Windows WebView2 renderer process via `ICoreWebView2_3::TrySuspend`
+/// / `Resume` when hidden to tray or minimized, freeing JS/compositor RAM while Rust audio plays.
+pub fn suspend_webview(window: &tauri::WebviewWindow, suspend: bool) {
+    #[cfg(windows)]
+    {
+        use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
+        use webview2_com::TrySuspendCompletedHandler;
+        use windows_core_062::{Interface, BOOL};
+
+        let _ = window.with_webview(move |webview| unsafe {
+            if let Ok(core) = webview.controller().CoreWebView2() {
+                if let Ok(core3) = core.cast::<ICoreWebView2_3>() {
+                    if suspend {
+                        let handler = TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())));
+                        let _ = core3.TrySuspend(&handler);
+                    } else {
+                        let mut is_suspended = BOOL::default();
+                        if core3.IsSuspended(&mut is_suspended).is_ok() && is_suspended.as_bool() {
+                            let _ = core3.Resume();
+                        }
+                    }
+                }
+            }
+        });
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (window, suspend);
+    }
+}
