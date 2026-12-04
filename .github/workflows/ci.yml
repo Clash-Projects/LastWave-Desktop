@@ -167,7 +167,8 @@ jobs:
             target/**/release/bundle/nsis/*.exe
 
   build-windows-arm64:
-    name: Build Windows (ARM64)
+    name: Build Windows (ARM64, tags only)
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
     env:
       ADDON_CLIENT_SECRET: ${{ secrets.ADDON_CLIENT_SECRET }}
@@ -375,7 +376,8 @@ jobs:
           path: target/**/release/bundle/appimage/*.AppImage
 
   build-linux-arm64:
-    name: Build Linux (ARM64)
+    name: Build Linux (ARM64, tags only)
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04-arm
     env:
       ADDON_CLIENT_SECRET: ${{ secrets.ADDON_CLIENT_SECRET }}
@@ -512,7 +514,12 @@ jobs:
           restore-keys: |
             macOS-bun-
 
-      - name: Install Rust toolchain
+      - name: Install Rust toolchain (native)
+        if: "!startsWith(github.ref, 'refs/tags/v')"
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Rust toolchain (universal tags)
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin, x86_64-apple-darwin
@@ -520,7 +527,7 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
         with:
-          shared-key: tauri-build-macos-universal
+          shared-key: tauri-build-macos-${{ startsWith(github.ref, 'refs/tags/v') && 'universal' || 'arm64' }}
           cache-on-failure: true
 
       - name: Install frontend dependencies
@@ -528,7 +535,7 @@ jobs:
 
       - name: Build Tauri app (portable .app)
         if: "!startsWith(github.ref, 'refs/tags/v')"
-        run: bun run tauri build --target universal-apple-darwin --bundles app
+        run: bun run tauri build --bundles app
 
       - name: Build Tauri app (release installers)
         if: startsWith(github.ref, 'refs/tags/v')
@@ -547,9 +554,13 @@ jobs:
       - name: Compress macOS Bundle
         run: |
           mkdir -p portable
-          ditto -c -k --keepParent \
-            "target/universal-apple-darwin/release/bundle/macos/LastWave.app" \
-            "portable/lastwave-macos-universal.zip"
+          APP_PATH="target/release/bundle/macos/LastWave.app"
+          ZIP_NAME="lastwave-macos-arm64.zip"
+          if [ -d "target/universal-apple-darwin/release/bundle/macos/LastWave.app" ]; then
+            APP_PATH="target/universal-apple-darwin/release/bundle/macos/LastWave.app"
+            ZIP_NAME="lastwave-macos-universal.zip"
+          fi
+          ditto -c -k --keepParent "$APP_PATH" "portable/$ZIP_NAME"
 
       - name: Upload macOS Artifact
         uses: actions/upload-artifact@v4
@@ -557,7 +568,7 @@ jobs:
           name: LastWave-Desktop-macOS
           if-no-files-found: error
           retention-days: 14
-          path: portable/lastwave-macos-universal.zip
+          path: portable/lastwave-macos-*.zip
 
   publish-pkgbuild:
     name: Publish PKGBUILD (tags only)
