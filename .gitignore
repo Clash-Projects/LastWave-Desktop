@@ -25,3 +25,6 @@ src-tauri/frameworks/
 
 # Native libmpv binaries staged by the build script
 src-tauri/resources/libmpv/
+
+# Generated release updater manifest
+/latest.json

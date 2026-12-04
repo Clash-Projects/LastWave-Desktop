@@ -98,7 +98,11 @@ impl SemVer {
 impl fmt::Display for SemVer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.build > 0 {
-            write!(f, "{}.{}.{}+{}", self.major, self.minor, self.patch, self.build)
+            write!(
+                f,
+                "{}.{}.{}+{}",
+                self.major, self.minor, self.patch, self.build
+            )
         } else {
             write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
         }
@@ -225,6 +229,9 @@ pub struct AppUpdateInfo {
     pub html_url: String,
     pub published_at: Option<DateTime<Utc>>,
     pub assets: Vec<AppReleaseAsset>,
+    #[serde(default)]
+    pub platforms:
+        std::collections::BTreeMap<String, std::collections::BTreeMap<String, AppReleaseAsset>>,
 }
 
 impl AppUpdateInfo {
@@ -279,54 +286,35 @@ impl AppUpdateInfo {
             html_url,
             published_at,
             assets,
+            platforms: Default::default(),
         }
     }
 
     /// Locate the most suitable binary or installer asset for the host platform.
     pub fn find_best_asset(&self, target_type: Option<AppInstallType>) -> Option<&AppReleaseAsset> {
-        if self.assets.is_empty() {
-            return None;
-        }
-        let kind = target_type.unwrap_or_else(detect_current_install_type);
-        let first = &self.assets[0];
-        let find = |pred: fn(&str) -> bool| -> Option<&AppReleaseAsset> {
-            self.assets
-                .iter()
-                .find(|a| pred(&a.name.to_ascii_lowercase()))
-        };
+        self.find_best_asset_for_arch(target_type, std::env::consts::ARCH)
+    }
 
-        match kind {
-            AppInstallType::WindowsInstalled => Some(
-                find(|n| n.ends_with(".exe") && n.contains("setup"))
-                    .or_else(|| find(|n| n.ends_with(".exe")))
-                    .unwrap_or(first),
-            ),
-            AppInstallType::WindowsPortable => Some(
-                find(|n| n.contains("portable") && n.ends_with(".zip"))
-                    .or_else(|| find(|n| n.contains("windows") && n.ends_with(".zip")))
-                    .or_else(|| find(|n| n.ends_with(".exe")))
-                    .unwrap_or(first),
-            ),
-            AppInstallType::LinuxAppImage => {
-                Some(find(|n| n.ends_with(".appimage")).unwrap_or(first))
-            }
-            AppInstallType::LinuxDeb => Some(
-                find(|n| n.ends_with(".deb"))
-                    .or_else(|| find(|n| n.ends_with(".appimage")))
-                    .unwrap_or(first),
-            ),
-            AppInstallType::LinuxRpm => Some(
-                find(|n| n.ends_with(".rpm"))
-                    .or_else(|| find(|n| n.ends_with(".appimage")))
-                    .unwrap_or(first),
-            ),
-            AppInstallType::MacosZip => Some(
-                find(|n| n.contains("macos") && n.ends_with(".zip"))
-                    .or_else(|| find(|n| n.ends_with(".dmg")))
-                    .unwrap_or(first),
-            ),
-            AppInstallType::Other => Some(first),
-        }
+    fn find_best_asset_for_arch(
+        &self,
+        target_type: Option<AppInstallType>,
+        arch: &str,
+    ) -> Option<&AppReleaseAsset> {
+        let kind = target_type.unwrap_or_else(detect_current_install_type);
+        let package = match kind {
+            AppInstallType::WindowsInstalled | AppInstallType::WindowsPortable => "setup",
+            AppInstallType::LinuxAppImage => "appimage",
+            AppInstallType::LinuxDeb => "deb",
+            AppInstallType::LinuxRpm => "rpm",
+            AppInstallType::MacosZip => "archive",
+            AppInstallType::Other => return None,
+        };
+        let os = match kind {
+            AppInstallType::WindowsInstalled | AppInstallType::WindowsPortable => "windows",
+            AppInstallType::MacosZip => "macos",
+            _ => "linux",
+        };
+        self.platforms.get(&format!("{os}-{arch}"))?.get(package)
     }
 }
 
@@ -371,14 +359,52 @@ impl UpdateService {
             return None;
         }
         let data: Value = resp.json().await.ok()?;
-        let update = AppUpdateInfo::from_github_json(&data);
+        let mut update = AppUpdateInfo::from_github_json(&data);
         let latest = SemVer::parse(&update.version);
         let current = SemVer::parse(APP_VERSION);
-        if latest.is_greater_than(&current) {
-            Some(update)
-        } else {
-            None
+        if !latest.is_greater_than(&current) {
+            return None;
         }
+        let manifest_url = &update
+            .assets
+            .iter()
+            .find(|a| a.name == "latest.json")?
+            .download_url;
+        let response = self
+            .client
+            .get(manifest_url)
+            .send()
+            .await
+            .ok()?
+            .error_for_status()
+            .ok()?;
+        #[derive(Deserialize)]
+        struct Manifest {
+            version: String,
+            platforms: std::collections::BTreeMap<
+                String,
+                std::collections::BTreeMap<String, AppReleaseAsset>,
+            >,
+        }
+        let manifest: Manifest = response.json().await.ok()?;
+        if manifest.version != update.version {
+            return None;
+        }
+        update.platforms = manifest.platforms;
+        // Expose only this platform's packages in the update dialog.
+        update.assets = update
+            .platforms
+            .get(&format!(
+                "{}-{}",
+                std::env::consts::OS,
+                std::env::consts::ARCH
+            ))
+            .map(|packages| packages.values().cloned().collect())
+            .unwrap_or_default();
+        if update.find_best_asset(None).is_none() {
+            return None;
+        }
+        Some(update)
     }
 
     /// Download the selected or best installer asset for the current OS, verify
@@ -497,7 +523,9 @@ async fn launch_downloaded_package(save_path: &Path, temp_dir: &Path) -> bool {
                 .spawn();
             return true;
         } else if lower.ends_with(".deb") || lower.ends_with(".rpm") {
-            let _ = std::process::Command::new("xdg-open").arg(save_path).spawn();
+            let _ = std::process::Command::new("xdg-open")
+                .arg(save_path)
+                .spawn();
         } else {
             let _ = std::process::Command::new("xdg-open").arg(temp_dir).spawn();
         }
@@ -756,7 +784,7 @@ mod tests {
     }
 
     #[test]
-    fn github_release_asset_selection() {
+    fn parses_github_release_metadata() {
         let payload = json!({
             "tag_name": "v2.7.0",
             "name": "LastWave v2.7.0",
@@ -784,31 +812,69 @@ mod tests {
 
         let info = AppUpdateInfo::from_github_json(&payload);
         assert_eq!(info.version, "2.7.0");
+    }
+
+    #[test]
+    fn manifest_selects_exact_platform_and_package() {
+        let mut info = AppUpdateInfo::from_github_json(&json!({}));
+        info.platforms = serde_json::from_value(json!({
+            "linux-aarch64": {"deb": {"name": "arbitrary.deb", "downloadUrl": "https://example.com/arm", "size": 42}},
+            "linux-x86_64": {"deb": {"name": "other.deb", "downloadUrl": "https://example.com/x64", "size": 43}}
+        })).unwrap();
         assert_eq!(
-            info.find_best_asset(Some(AppInstallType::WindowsInstalled))
-                .map(|a| a.name.as_str()),
-            Some("LastWave-Setup-2.7.0.exe")
+            info.find_best_asset_for_arch(Some(AppInstallType::LinuxDeb), "aarch64")
+                .unwrap()
+                .name,
+            "arbitrary.deb"
         );
         assert_eq!(
-            info.find_best_asset(Some(AppInstallType::WindowsPortable))
-                .map(|a| a.name.as_str()),
-            Some("LastWave-Portable-Windows.zip")
+            info.find_best_asset_for_arch(Some(AppInstallType::LinuxDeb), "x86_64")
+                .unwrap()
+                .name,
+            "other.deb"
         );
-        assert_eq!(
-            info.find_best_asset(Some(AppInstallType::LinuxAppImage))
-                .map(|a| a.name.as_str()),
-            Some("LastWave-2.7.0.AppImage")
-        );
+        assert!(info
+            .find_best_asset_for_arch(Some(AppInstallType::LinuxRpm), "aarch64")
+            .is_none());
+    }
+
+    #[test]
+    fn release_3_manifest_matches_all_platforms() {
+        let manifest: Value =
+            serde_json::from_str(include_str!("fixtures/latest-3.0.0.json")).unwrap();
+        assert!(SemVer::parse(manifest["version"].as_str().unwrap())
+            .is_greater_than(&SemVer::parse("2.9.0")));
+        let mut info = AppUpdateInfo::from_github_json(&json!({}));
+        info.platforms = serde_json::from_value(manifest["platforms"].clone()).unwrap();
+        for arch in ["x86_64", "aarch64"] {
+            for kind in [
+                AppInstallType::WindowsInstalled,
+                AppInstallType::LinuxDeb,
+                AppInstallType::LinuxRpm,
+                AppInstallType::LinuxAppImage,
+                AppInstallType::MacosZip,
+            ] {
+                let asset = info.find_best_asset_for_arch(Some(kind), arch).unwrap();
+                assert!(asset.size > 0);
+                assert!(asset.download_url.starts_with(
+                    "https://github.com/Clash-Projects/LastWave-Desktop/releases/download/v3.0.0/"
+                ));
+            }
+        }
     }
 
     #[test]
     fn resolves_macos_app_bundle_from_executable() {
         assert_eq!(
-            macos_app_bundle_path(Path::new("/Applications/LastWave.app/Contents/MacOS/LastWave")),
+            macos_app_bundle_path(Path::new(
+                "/Applications/LastWave.app/Contents/MacOS/LastWave"
+            )),
             Some(PathBuf::from("/Applications/LastWave.app"))
         );
         assert_eq!(
-            macos_app_bundle_path(Path::new("/Users/me/Applications/LastWave.app/Contents/MacOS/lastwave")),
+            macos_app_bundle_path(Path::new(
+                "/Users/me/Applications/LastWave.app/Contents/MacOS/lastwave"
+            )),
             Some(PathBuf::from("/Users/me/Applications/LastWave.app"))
         );
         assert_eq!(

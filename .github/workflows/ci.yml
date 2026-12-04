@@ -601,3 +601,19 @@ jobs:
           }
           EOF
           gh release upload "${TAG}" PKGBUILD -R "${{ github.repository }}" --clobber
+
+  publish-update-manifest:
+    name: Publish update manifest
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-windows, build-windows-arm64, build-linux, build-linux-arm64, build-macos]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate and upload manifest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" > release.json
+          python3 scripts/generate-update-manifest.py < release.json > latest.json
+          gh release upload "$TAG" latest.json --clobber
