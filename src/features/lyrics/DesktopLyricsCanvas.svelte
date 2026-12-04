@@ -8,7 +8,16 @@
   let doc = $derived(track ? featuresStore.getLyrics(track.id) : null);
   let offsetMs = $derived(track ? featuresStore.getLyricsOffset(track.id) : 0);
   let posMs = $derived(playerStore.positionSec * 1000 - offsetMs);
-  let activeIdx = $derived(doc ? activeLineIndex(doc.lines, posMs, doc.synced) : -1);
+  let lastHintIdx = -1;
+  let activeIdx = $derived.by(() => {
+    if (!doc) {
+      lastHintIdx = -1;
+      return -1;
+    }
+    const idx = activeLineIndex(doc.lines, posMs, doc.synced, lastHintIdx);
+    lastHintIdx = idx;
+    return idx;
+  });
   let activeLine = $derived(doc && activeIdx >= 0 ? (doc.lines[activeIdx] ?? null) : null);
 </script>
 

@@ -213,7 +213,10 @@
 
   // Effective lyrics timestamp (`audioMs - offsetMs` matching OG Flutter `karaoke_lyrics_view.dart`)
   let posMs = $derived(liveAudioMs - offsetMs);
-  let activeIdx = $derived(doc ? activeLineIndex(doc.lines, posMs, doc.synced) : -1);
+  let prevActiveHint = -1;
+  let activeIdx = $derived(
+    doc ? (prevActiveHint = activeLineIndex(doc.lines, posMs, doc.synced, prevActiveHint)) : -1
+  );
 
   let timedWordEnds = $derived(
     doc?.lines.map(
@@ -241,9 +244,10 @@
     if (!active || !playbackAdvancing || !doc?.synced || untimed || !doc.lines.length) {
       return false;
     }
+    // Standard karaoke styles run on WAAPI compositor animations without a 60 Hz JS ticker.
     const reactorActive =
       !reduceMotion && (animStyle === 'hyper_warp' || animStyle === 'chaos_vortex');
-    if (!isWordKaraoke && !reactorActive) return false;
+    if (!reactorActive) return false;
 
     const lines = doc.lines;
     const pos = posMs;
@@ -287,11 +291,13 @@
     let lastCommit = 0;
     const MIN_FRAME_MS = 16; // ~60 Hz cap matching Flutter `_KaraokeView` (`minInterval = 16`)
     const tick = (now: number) => {
-      if (typeof document === 'undefined' || !document.hidden) {
-        if (now - lastCommit >= MIN_FRAME_MS) {
-          lastCommit = now;
-          liveAudioMs = currentClockAudioMs(now);
-        }
+      if (typeof document !== 'undefined' && document.hidden) {
+        rafId = 0;
+        return;
+      }
+      if (now - lastCommit >= MIN_FRAME_MS) {
+        lastCommit = now;
+        liveAudioMs = currentClockAudioMs(now);
       }
       rafId = requestAnimationFrame(tick);
     };
@@ -299,12 +305,18 @@
       if (!document.hidden) {
         lastCommit = 0;
         liveAudioMs = currentClockAudioMs();
+        if (!rafId) rafId = requestAnimationFrame(tick);
+      } else if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
-    rafId = requestAnimationFrame(tick);
+    if (typeof document === 'undefined' || !document.hidden) {
+      rafId = requestAnimationFrame(tick);
+    }
     return () => {
-      cancelAnimationFrame(rafId);
+      if (rafId) cancelAnimationFrame(rafId);
       document.removeEventListener('visibilitychange', onVisibility);
     };
   });
@@ -332,6 +344,24 @@
       }
     };
 
+    if (activeIdx >= 0 && activeIdx < lines.length && isWordKaraoke) {
+      const groups = wordGroupsByLine[activeIdx];
+      if (groups) {
+        for (const wg of groups) {
+          for (const syl of wg.syllables) {
+            pick(syl.startMs);
+            pick(syl.endMs);
+          }
+        }
+      }
+      const rGroups = romanWordGroupsByLine[activeIdx];
+      if (rGroups) {
+        for (const rw of rGroups) {
+          pick(rw.startMs);
+          pick(rw.endMs);
+        }
+      }
+    }
     if (nextLineIdx >= 0 && nextLineIdx < lines.length) {
       const nextLineMs = lines[nextLineIdx].startMs;
       pick(preWake ? nextLineMs - 80 : nextLineMs);
@@ -528,34 +558,72 @@
   let lastScrolledIdx = -2;
   let lastScrolledTrack = '';
   let lastEnrichSig = '';
+  let cachedLineTops: number[] | null = null;
+  let cachedViewH = 0;
+  let cachedMaxScroll = 0;
+  let cachedScale = 1;
 
-  function computeDesiredScrollTop(clampedIdx: number): number | null {
-    if (!scrollEl || !doc || doc.lines.length === 0) return null;
-    const targetNode = scrollEl.querySelector<HTMLElement>(`[data-lyric-idx="${clampedIdx}"]`);
-    if (!targetNode) return null;
+  function invalidateLineLayoutCache() {
+    cachedLineTops = null;
+  }
+
+  $effect(() => {
+    const el = scrollEl;
+    void doc;
+    void compact;
+    void featuresStore.showTranslation;
+    void featuresStore.showRomanized;
+    invalidateLineLayoutCache();
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => invalidateLineLayoutCache());
+    ro.observe(el);
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    return () => ro.disconnect();
+  });
+
+  function ensureLineLayoutCache(): boolean {
+    if (!scrollEl || !doc || doc.lines.length === 0) return false;
+    if (cachedLineTops !== null) return true;
     const viewH = scrollEl.clientHeight;
     const maxScroll = Math.max(0, scrollEl.scrollHeight - viewH);
-    if (maxScroll <= 0) return 0;
-
-    const anchor = lyricFollowAlignment(clampedIdx, compact, 0.18);
-    let nodeTop = 0;
-    let cursor: HTMLElement | null = targetNode;
-    while (cursor && cursor !== scrollEl) {
-      nodeTop += cursor.offsetTop;
-      cursor = cursor.offsetParent instanceof HTMLElement ? cursor.offsetParent : null;
-    }
-    if (cursor !== scrollEl) {
-      const scrollRect = scrollEl.getBoundingClientRect();
-      const nodeRect = targetNode.getBoundingClientRect();
-      nodeTop = nodeRect.top - scrollRect.top + scrollEl.scrollTop;
-    }
-    // Snap to a device pixel: a fractional resting offset gets re-rounded whenever syllable
-    // transforms promote/demote layers, making the whole lyric column jump ~2px.
     const dpr = window.devicePixelRatio || 1;
     const zoom = parseFloat(document.documentElement.style.getPropertyValue('--lw-ui-scale')) || 1;
-    const scale = dpr * zoom;
-    const desired = Math.round((nodeTop - viewH * anchor) * scale) / scale;
-    return Math.max(0, Math.min(maxScroll, desired));
+    const tops = new Array<number>(doc.lines.length).fill(-1);
+    const nodes = scrollEl.querySelectorAll<HTMLElement>('[data-lyric-idx]');
+    let scrollRect: DOMRect | null = null;
+    for (const node of nodes) {
+      const idx = Number(node.dataset.lyricIdx);
+      if (!Number.isFinite(idx) || idx < 0 || idx >= tops.length) continue;
+      let nodeTop = 0;
+      let cursor: HTMLElement | null = node;
+      while (cursor && cursor !== scrollEl) {
+        nodeTop += cursor.offsetTop;
+        cursor = cursor.offsetParent instanceof HTMLElement ? cursor.offsetParent : null;
+      }
+      if (cursor !== scrollEl) {
+        scrollRect ??= scrollEl.getBoundingClientRect();
+        nodeTop = node.getBoundingClientRect().top - scrollRect.top + scrollEl.scrollTop;
+      }
+      tops[idx] = nodeTop;
+    }
+    cachedLineTops = tops;
+    cachedViewH = viewH;
+    cachedMaxScroll = maxScroll;
+    cachedScale = dpr * zoom;
+    return true;
+  }
+
+  function computeDesiredScrollTop(clampedIdx: number): number | null {
+    if (!ensureLineLayoutCache() || !cachedLineTops) return null;
+    const nodeTop = cachedLineTops[clampedIdx] ?? -1;
+    if (nodeTop < 0) return null;
+    if (cachedMaxScroll <= 0) return 0;
+
+    const anchor = lyricFollowAlignment(clampedIdx, compact, 0.18);
+    // Snap to a device pixel: a fractional resting offset gets re-rounded whenever syllable
+    // transforms promote/demote layers, making the whole lyric column jump ~2px.
+    const desired = Math.round((nodeTop - cachedViewH * anchor) * cachedScale) / cachedScale;
+    return Math.max(0, Math.min(cachedMaxScroll, desired));
   }
 
   function scrollToIndex(idx: number, animate = true) {
@@ -579,13 +647,20 @@
       springPos = scrollEl.scrollTop;
       springLastNow = performance.now();
 
+      const scale = cachedScale || 1;
+      let cachedTargetIdx = scrollTargetIdx;
+      let cachedDesired = desiredTop;
       const omega = 13.5; // Critically-damped angular frequency (~380ms smooth settle, zero overshoot)
       const step = (now: number) => {
         if (!scrollEl) {
           scrollAnimId = 0;
           return;
         }
-        const liveDesired = computeDesiredScrollTop(scrollTargetIdx) ?? desiredTop;
+        if (scrollTargetIdx !== cachedTargetIdx) {
+          cachedTargetIdx = scrollTargetIdx;
+          cachedDesired = computeDesiredScrollTop(scrollTargetIdx) ?? cachedDesired;
+        }
+        const liveDesired = cachedDesired;
         const dt = Math.min(0.05, Math.max(0.001, (now - springLastNow) / 1000));
         springLastNow = now;
 
@@ -604,9 +679,6 @@
         }
         // Every frame, not just the resting one, lands on a whole device pixel: each line is its
         // own layer, so fractional offsets round differently per line and the column wobbles.
-        const dpr = window.devicePixelRatio || 1;
-        const zoom = parseFloat(document.documentElement.style.getPropertyValue('--lw-ui-scale')) || 1;
-        const scale = dpr * zoom;
         scrollEl.scrollTop = Math.round(springPos * scale) / scale;
         scrollAnimId = requestAnimationFrame(step);
       };
@@ -1483,6 +1555,8 @@
                                 isRtl={rtl}
                                 animationStyle={animStyle}
                                 animateMotion={!reduceMotion}
+                                playing={playbackAdvancing}
+                                speed={playerStore.speed > 0 ? playerStore.speed : 1}
                                 {activeShadow}
                               />{/each}</span>{#if wg.hasTrailingSpace}{' '}{/if}
                           {/each}
@@ -1512,6 +1586,8 @@
                                 isRtl={false}
                                 animationStyle="apple_fluid"
                                 animateMotion={false}
+                                playing={playbackAdvancing}
+                                speed={playerStore.speed > 0 ? playerStore.speed : 1}
                                 activeShadow="none"
                               /></span>{#if ri < romanWords.length - 1}{' '}{/if}{/each}
                         {:else}

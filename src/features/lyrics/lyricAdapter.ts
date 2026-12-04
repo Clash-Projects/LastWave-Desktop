@@ -44,11 +44,20 @@ export function lyricsAreUntimed(lines: LyricLine[]): boolean {
 export function activeLineIndex(
   lines: LyricLine[],
   positionMs: number,
-  synced = true
+  synced = true,
+  hintIdx = -1
 ): number {
   if (!synced || lines.length === 0) return -1;
   if (positionMs < lines[0].startMs) return -1;
   if (lyricsAreUntimed(lines)) return -1;
+
+  // O(1) fast path for sequential forward playback
+  if (hintIdx >= 0 && hintIdx < lines.length && lines[hintIdx].startMs <= positionMs) {
+    const next = hintIdx + 1;
+    if (next >= lines.length || positionMs < lines[next].startMs) return hintIdx;
+    const afterNext = next + 1;
+    if (afterNext >= lines.length || positionMs < lines[afterNext].startMs) return next;
+  }
 
   if (lines.length > 1 && lines[0].startMs === lines[1].startMs) {
     let nextDistinctTime = -1;

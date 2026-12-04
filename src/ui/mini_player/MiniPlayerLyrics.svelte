@@ -19,6 +19,7 @@
   const clockCorrectionMs = 500;
   let { trackId, seekPreview }: { trackId: string; seekPreview: number | null } = $props();
   let previous: PlaybackSample | null = null;
+  let lastHintIdx = -1;
   let lyric = $state({ text: '♪︎', animate: false });
 
   $effect(() => {
@@ -39,11 +40,15 @@
 
     // Playback snapshots can briefly lag the interpolated clock near a lyric boundary.
     if (continuous) sample.positionMs = Math.max(last.positionMs, sample.positionMs);
+    if (!last || last.trackId !== sample.trackId || last.doc !== doc || last.seekRevision !== sample.seekRevision) {
+      lastHintIdx = -1;
+    }
     previous = sample;
 
     const index = doc?.synced && !doc.isInstrumental
-      ? activeLineIndex(doc.lines, sample.positionMs - sample.offsetMs)
+      ? activeLineIndex(doc.lines, sample.positionMs - sample.offsetMs, true, lastHintIdx)
       : -1;
+    lastHintIdx = index;
     const text = doc?.lines[index]?.text.trim() || '♪︎';
     if (text !== untrack(() => lyric.text)) lyric = { text, animate: Boolean(continuous) };
   });
