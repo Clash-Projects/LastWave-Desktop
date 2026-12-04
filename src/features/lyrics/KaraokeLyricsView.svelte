@@ -244,10 +244,11 @@
     if (!active || !playbackAdvancing || !doc?.synced || untimed || !doc.lines.length) {
       return false;
     }
-    // Standard karaoke styles run on WAAPI compositor animations without a 60 Hz JS ticker.
+    // Drive syllable masks and motion from the playback clock on every frame.
+    // Independent Web Animations can drift from syllable boundaries and playback changes.
     const reactorActive =
       !reduceMotion && (animStyle === 'hyper_warp' || animStyle === 'chaos_vortex');
-    if (!reactorActive) return false;
+    if (!isWordKaraoke && !reactorActive) return false;
 
     const lines = doc.lines;
     const pos = posMs;
@@ -1556,7 +1557,6 @@
                                 animationStyle={animStyle}
                                 animateMotion={!reduceMotion}
                                 playing={playbackAdvancing}
-                                speed={playerStore.speed > 0 ? playerStore.speed : 1}
                                 {activeShadow}
                               />{/each}</span>{#if wg.hasTrailingSpace}{' '}{/if}
                           {/each}
@@ -1587,7 +1587,6 @@
                                 animationStyle="apple_fluid"
                                 animateMotion={false}
                                 playing={playbackAdvancing}
-                                speed={playerStore.speed > 0 ? playerStore.speed : 1}
                                 activeShadow="none"
                               /></span>{#if ri < romanWords.length - 1}{' '}{/if}{/each}
                         {:else}

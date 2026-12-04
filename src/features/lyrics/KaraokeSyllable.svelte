@@ -10,7 +10,6 @@
     animateMotion?: boolean;
     suppressMotion?: boolean;
     playing?: boolean;
-    speed?: number;
     activeShadow?: string;
   }
 
@@ -22,7 +21,6 @@
     animateMotion = true,
     suppressMotion = false,
     playing = true,
-    speed = 1,
     activeShadow = 'none',
   }: Props = $props();
 
@@ -44,7 +42,6 @@
   );
 
   let joined = $derived(isJoinedScript(text));
-  let isReactorStyle = $derived(animationStyle === 'hyper_warp' || animationStyle === 'chaos_vortex');
 
   // Per-syllable live motion: Flutter `_KaraokeSyllablePainter` values 1:1. It moves only the lit
   // (sung) layer and the ghosts; the unsung base text stays put, so neighbouring words never shift.
@@ -185,136 +182,7 @@
   });
 
   let sylEl = $state<HTMLSpanElement | null>(null);
-  let wipeEl = $state<HTMLSpanElement | null>(null);
   let vfxCanvas = $state<HTMLCanvasElement | null>(null);
-  let usesWaapi = $derived(
-    !isReactorStyle &&
-      sylState === 'singing' &&
-      typeof Element !== 'undefined' &&
-      typeof Element.prototype.animate === 'function'
-  );
-
-  function waapiMotionKeyframes(style: string): Keyframe[] | null {
-    if (!animateMotion || suppressMotion) return null;
-    switch (style) {
-      case 'apple_fluid':
-        return [
-          { transform: 'translate3d(0, 0, 0)' },
-          { transform: 'translate3d(0, -1.2px, 0)', offset: 0.5 },
-          { transform: 'translate3d(0, 0, 0)' },
-        ];
-      case 'karaoke_bounce':
-        return [
-          { transform: 'translate3d(0, 0, 0)' },
-          { transform: 'translate3d(0, -2.8px, 0)', offset: 0.5 },
-          { transform: 'translate3d(0, 0, 0)' },
-        ];
-      case 'kinetic_pop':
-        return [
-          { transform: 'translate3d(0, 0, 0) scale3d(1, 1, 1)' },
-          { transform: 'translate3d(0, -5.2px, 0) scale3d(1.13, 1.13, 1)', offset: 0.5 },
-          { transform: 'translate3d(0, 0, 0) scale3d(1, 1, 1)' },
-        ];
-      case 'neon_cyber':
-        return [
-          { transform: 'translate3d(0, 0, 0) skewX(0rad) scale3d(1, 1, 1)' },
-          { transform: 'translate3d(0, -3.4px, 0) skewX(-0.11rad) scale3d(1.05, 1.05, 1)', offset: 0.5 },
-          { transform: 'translate3d(0, 0, 0) skewX(0rad) scale3d(1, 1, 1)' },
-        ];
-      case 'italic_wave':
-        return [
-          { transform: 'translate3d(0, 0, 0) rotate(0rad)' },
-          { transform: 'translate3d(0, -2.69px, 0) rotate(-0.045rad)', offset: 0.25 },
-          { transform: 'translate3d(0, -3.8px, 0) rotate(0rad)', offset: 0.5 },
-          { transform: 'translate3d(0, -2.69px, 0) rotate(0.045rad)', offset: 0.75 },
-          { transform: 'translate3d(0, 0, 0) rotate(0rad)' },
-        ];
-      case 'glitch_snap':
-        return [
-          { transform: 'translate3d(1.8px, -2.8px, 0)' },
-          { transform: 'translate3d(-1.4px, -2.0px, 0)', offset: 0.25 },
-          { transform: 'translate3d(1.0px, -1.1px, 0)', offset: 0.5 },
-          { transform: 'translate3d(0, 0, 0)', offset: 0.65 },
-          { transform: 'translate3d(0, 0, 0)' },
-        ];
-      case 'elastic_tilt':
-        return [
-          { transform: 'translate3d(0, 0, 0) scale3d(1, 1, 1) rotate(0rad)' },
-          { transform: 'translate3d(0, -2.97px, 0) scale3d(1.07, 1.07, 1) rotate(0.032rad)', offset: 0.25 },
-          { transform: 'translate3d(0, -4.2px, 0) scale3d(1.1, 1.1, 1) rotate(0rad)', offset: 0.5 },
-          { transform: 'translate3d(0, -2.97px, 0) scale3d(1.07, 1.07, 1) rotate(-0.032rad)', offset: 0.75 },
-          { transform: 'translate3d(0, 0, 0) scale3d(1, 1, 1) rotate(0rad)' },
-        ];
-      default:
-        return null;
-    }
-  }
-
-  let wipeAnim: Animation | null = null;
-  let motionAnim: Animation | null = null;
-
-  $effect(() => {
-    const el = wipeEl;
-    const activeWaapi = usesWaapi;
-    const duration = durMs;
-    const rtl = isRtl;
-    const style = animationStyle;
-    const runMotion = animateMotion && !suppressMotion;
-    void runMotion;
-
-    wipeAnim?.cancel();
-    motionAnim?.cancel();
-    wipeAnim = null;
-    motionAnim = null;
-
-    if (!el || !activeWaapi) return;
-
-    const startClip = rtl
-      ? `inset(0px 0px 0px calc(100% - ${MASK_PAD_PX}px))`
-      : `inset(0px calc(100% - ${MASK_PAD_PX}px) 0px 0px)`;
-    const endClip = 'inset(0px 0px 0px 0px)';
-
-    wipeAnim = el.animate(
-      [
-        { clipPath: startClip, opacity: 0.45 },
-        { clipPath: startClip, opacity: 1, offset: 0.12 },
-        { clipPath: endClip, opacity: 1 },
-      ],
-      { duration, fill: 'forwards', easing: 'linear' }
-    );
-    const motionKf = waapiMotionKeyframes(style);
-    if (motionKf) {
-      motionAnim = el.animate(motionKf, { duration, fill: 'forwards', easing: 'linear' });
-    }
-    return () => {
-      wipeAnim?.cancel();
-      motionAnim?.cancel();
-      wipeAnim = null;
-      motionAnim = null;
-    };
-  });
-
-  $effect(() => {
-    const anim = wipeAnim;
-    const mAnim = motionAnim;
-    if (!anim) return;
-    const elapsed = Math.max(0, Math.min(durMs, posMs - startMs));
-    const rate = speed > 0 ? speed : 1;
-    anim.playbackRate = rate;
-    if (Math.abs(Number(anim.currentTime ?? 0) - elapsed) > 45 || !playing) {
-      anim.currentTime = elapsed;
-    }
-    if (playing) anim.play();
-    else anim.pause();
-    if (mAnim) {
-      mAnim.playbackRate = rate;
-      if (Math.abs(Number(mAnim.currentTime ?? 0) - elapsed) > 45 || !playing) {
-        mAnim.currentTime = elapsed;
-      }
-      if (playing) mAnim.play();
-      else mAnim.pause();
-    }
-  });
   let usesVfx = $derived(
     animateMotion &&
       !suppressMotion &&
@@ -416,28 +284,22 @@
     class="lw-syl relative inline-block select-none"
   ><span
       class="inline-block text-[var(--lw-lyric-ink)]"
-      style:opacity={sylState === 'singing' && (usesWaapi || masks) ? (usesWaapi ? 0.38 : 0) : sylState === 'sung' ? 1 : 0.38}
+      style:opacity={sylState === 'singing' && masks ? 0 : sylState === 'sung' ? 1 : 0.38}
       style:text-shadow={sylState === 'sung' ? activeShadow : 'none'}
-    >{text}</span>{#if sylState === 'singing' && usesWaapi}<span
-      bind:this={wipeEl}
-      aria-hidden="true"
-      class="pointer-events-none absolute -inset-10 z-2 inline-block p-10 whitespace-pre text-[var(--lw-lyric-ink)]"
-      style:transform-origin="center center"
-      style:text-shadow={activeShadow}
-    >{text}</span>{:else if sylState === 'singing' && masks}<span
+    >{text}</span>{#if sylState === 'singing' && masks}<span
         aria-hidden="true"
         class="pointer-events-none absolute -inset-10 z-0 inline-block p-10 whitespace-pre text-[var(--lw-lyric-ink)]"
         style:opacity={0.38}
         style:-webkit-mask-image={masks.idle}
         style:mask-image={masks.idle}
-      >{text}</span>{#if usesVfx}<canvas
+      >{text}</span>{/if}{#if usesVfx}<canvas
         bind:this={vfxCanvas}
         aria-hidden="true"
         class="pointer-events-none absolute top-1/2 left-1/2 z-0"
         style:width={`${vfxBox.w}px`}
         style:height={`${vfxBox.h}px`}
         style:transform={`translate3d(calc(-50% + ${motion.shiftX.toFixed(2)}px), calc(-50% + ${motion.liftY.toFixed(2)}px), 0)`}
-      ></canvas>{/if}{#if animationStyle === 'hyper_warp' && motion.trailA}<span
+      ></canvas>{/if}{#if sylState === 'singing' && animationStyle === 'hyper_warp' && motion.trailA}<span
         aria-hidden="true"
         class="pointer-events-none absolute inset-0 z-1 inline-block whitespace-pre"
         style:color="rgba(184, 41, 255, 0.72)"
@@ -449,7 +311,7 @@
         style:color="rgba(0, 245, 255, 0.72)"
         style:transform={motion.trailA}
         style:transform-origin="center center"
-      >{text}</span>{:else if animationStyle === 'chaos_vortex' && motion.trailA}<span
+      >{text}</span>{:else if sylState === 'singing' && animationStyle === 'chaos_vortex' && motion.trailA}<span
         aria-hidden="true"
         class="pointer-events-none absolute inset-0 z-1 inline-block whitespace-pre"
         style:color="rgba(255, 30, 110, 0.75)"
@@ -461,7 +323,7 @@
         style:color="rgba(255, 208, 0, 0.75)"
         style:transform={motion.trailB}
         style:transform-origin="center center"
-      >{text}</span>{/if}<span
+      >{text}</span>{/if}{#if sylState === 'singing' && masks}<span
       aria-hidden="true"
       class="pointer-events-none absolute -inset-10 z-2 inline-block p-10 whitespace-pre text-[var(--lw-lyric-ink)]"
       style:opacity={masks.wipeOpacity}
