@@ -1628,6 +1628,15 @@ impl PlaybackService {
         if self.data.lock().is_ok_and(|d| d.snapshot.queue.is_empty()) {
             self.restore_session().await;
         }
+        let initial_vol = self
+            .data
+            .lock()
+            .map(|d| Self::full_deck_volume_from(&d))
+            .unwrap_or(100.0);
+        let _ = deck.set_volume(initial_vol);
+        if initial_vol > 0.0 {
+            let _ = deck.set_property("mute", "no");
+        }
         self.rebuild_processing_filter();
         if !self.data.lock().is_ok_and(|d| d.exclusive_applied) {
             let album = self
@@ -1907,11 +1916,17 @@ impl PlaybackService {
         if dj_eq_live {
             self.set_deck_eq(primary.as_deref(), 0.0, 0.0);
         }
+        let sb_was_some = sb.is_some();
         if let Some(sb_deck) = sb {
             let _ = sb_deck.stop();
             sb_deck.dispose();
+        }
+        if (sb_was_some || restore_chain) && primary.is_some() {
             if let Some(ref p) = primary {
                 let _ = p.set_volume(full_vol);
+                if full_vol > 0.0 {
+                    let _ = p.set_property("mute", "no");
+                }
             }
         }
         if restore_chain && !self.data.lock().is_ok_and(|d| d.exclusive_applied) {
@@ -4559,13 +4574,25 @@ impl PlaybackService {
 
     pub async fn cycle_repeat(&self) {
         self.cancel_crossfade();
-        {
+        let (clear_player, is_repeat_one) = {
             let mut d = self.data.lock().expect("playback lock poisoned");
             d.snapshot.repeat_mode = match d.snapshot.repeat_mode {
                 RepeatMode::Off => RepeatMode::All,
                 RepeatMode::All => RepeatMode::One,
                 RepeatMode::One => RepeatMode::Off,
             };
+            let one = d.snapshot.repeat_mode == RepeatMode::One;
+            let cleared = if one && d.gapless_next.take().is_some() {
+                d.player.clone()
+            } else {
+                None
+            };
+            (cleared, one)
+        };
+        if is_repeat_one {
+            if let Some(p) = clear_player {
+                let _ = p.command(&["playlist-clear"]);
+            }
         }
         self.emit_snapshot(self.snapshot());
         self.schedule_persist();
@@ -5641,6 +5668,17 @@ impl PlaybackService {
                         None
                     }
                 };
+                let (full_vol, exclusive) = {
+                    let d = self.data.lock().expect("playback lock poisoned");
+                    (Self::full_deck_volume_from(&d), d.exclusive_applied)
+                };
+                let _ = p.set_volume(full_vol);
+                if full_vol > 0.0 {
+                    let _ = p.set_property("mute", "no");
+                }
+                if !exclusive && self.dj_eq_wanted() {
+                    self.set_deck_eq(Some(p.as_ref()), 0.0, 0.0);
+                }
                 if let Some(ra) = resume_at {
                     self.crumb(&format!("open key={wanted_key} resume={}s", ra.as_secs()));
                 }
@@ -6153,6 +6191,17 @@ impl PlaybackService {
             d.resolve_generation
         };
 
+        let (full_vol, exclusive) = {
+            let d = self.data.lock().expect("playback lock poisoned");
+            (Self::full_deck_volume_from(&d), d.exclusive_applied)
+        };
+        let _ = player.set_volume(full_vol);
+        if full_vol > 0.0 {
+            let _ = player.set_property("mute", "no");
+        }
+        if !exclusive && self.dj_eq_wanted() {
+            self.set_deck_eq(Some(player.as_ref()), 0.0, 0.0);
+        }
         // The file-local gain is live; set the deck-wide value too so later
         // property writes start from the right number.
         self.apply_loudness_to(Some(&player), &track.album);
@@ -6255,20 +6304,30 @@ impl PlaybackService {
             return;
         }
 
-        if self.advance_gapless() {
-            return;
-        }
-
         if snap.repeat_mode == RepeatMode::One {
+            if let Ok(mut d) = self.data.lock() {
+                d.gapless_next = None;
+            }
+            let cur_idx = snap.current_index;
             let loop_track = snap.current.clone();
             let this = Arc::clone(self);
             tokio::spawn(async move {
-                this.seek(Duration::ZERO).await;
-                this.play_resume().await;
-                if let Some(t) = loop_track {
-                    this.begin_scrobble_window(&t);
+                if cur_idx >= 0 {
+                    // After MPV_END_FILE_REASON_EOF the deck has closed the ended stream,
+                    // so seeking to 0 alone leaves mpv idle/silent; reopen cleanly from cache.
+                    this.resolve_and_open(cur_idx as usize, false, false, 0).await;
+                } else {
+                    this.seek(Duration::ZERO).await;
+                    this.play_resume().await;
+                    if let Some(t) = loop_track {
+                        this.begin_scrobble_window(&t);
+                    }
                 }
             });
+            return;
+        }
+
+        if self.advance_gapless() {
             return;
         }
 
@@ -7647,6 +7706,116 @@ mod tests {
         }
         svc.flush_scrobble(false);
         assert_eq!(svc.sessions.db.load_play_log().tracks.len(), 1);
+
+        svc.dispose_player().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn open_and_cancel_crossfade_restore_primary_volume_after_fade_zero() {
+        let (svc, _factory, dir) = test_service();
+        let file_path = dir.join("challa.mp3");
+        std::fs::write(&file_path, b"ID3test").unwrap();
+
+        let mut track = PlayableTrack::new("Challa", "Artist");
+        track.local_path = file_path.to_string_lossy().into_owned();
+        {
+            let mut d = svc.data.lock().unwrap();
+            d.snapshot.volume = 0.8;
+            d.snapshot.set_queue(vec![track.clone()]);
+            d.snapshot.current_index = 0;
+            d.snapshot.current = Some(track.clone());
+        }
+
+        assert!(svc.ensure_player().await);
+        let deck = svc.data.lock().unwrap().player.clone().unwrap();
+        assert!((deck.state().volume - 80.0).abs() < 1e-6);
+
+        // Simulate crossfade fade-out + accidental mute before reopening a track.
+        let _ = deck.set_volume(0.0);
+        let _ = deck.set_property("mute", "yes");
+        {
+            let mut d = svc.data.lock().unwrap();
+            d.crossfading = true;
+        }
+        svc.cancel_crossfade();
+        assert!((deck.state().volume - 80.0).abs() < 1e-6);
+        assert_eq!(deck.get_property("mute").as_deref(), Some("no"));
+
+        // Opening another track must also restore deck volume even without crossfading flag set.
+        let _ = deck.set_volume(0.0);
+        let _ = deck.set_property("mute", "yes");
+        svc.resolve_and_open(0, false, false, 0).await;
+        assert!((deck.state().volume - 80.0).abs() < 1e-6);
+        assert_eq!(deck.get_property("mute").as_deref(), Some("no"));
+
+        svc.dispose_player().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn repeat_one_at_eof_reopens_current_track_and_clears_gapless_queue() {
+        let (svc, factory, dir) = test_service();
+        let f1 = dir.join("challa.mp3");
+        let f2 = dir.join("next.mp3");
+        std::fs::write(&f1, b"ID3a").unwrap();
+        std::fs::write(&f2, b"ID3b").unwrap();
+
+        let mut t1 = PlayableTrack::new("Challa", "Artist 1");
+        t1.local_path = f1.to_string_lossy().into_owned();
+        let mut t2 = PlayableTrack::new("Next Song", "Artist 2");
+        t2.local_path = f2.to_string_lossy().into_owned();
+
+        let stream1 = ResolvedStream::new(
+            f1.to_string_lossy().into_owned(),
+            "local:t1",
+            "local",
+            "audio/mpeg",
+            Duration::from_secs(180),
+        );
+        let stream2 = ResolvedStream::new(
+            f2.to_string_lossy().into_owned(),
+            "local:t2",
+            "local",
+            "audio/mpeg",
+            Duration::from_secs(180),
+        );
+
+        assert!(svc.ensure_player().await);
+        {
+            let mut d = svc.data.lock().unwrap();
+            d.snapshot.set_queue(vec![t1.clone(), t2.clone()]);
+            d.snapshot.current_index = 0;
+            d.snapshot.current = Some(t1.clone());
+            d.snapshot.stream = Some(stream1);
+            d.snapshot.repeat_mode = RepeatMode::All;
+            d.snapshot.duration_ms = 180_000;
+            d.snapshot.position_ms = 180_000;
+            d.gapless_next = Some(GaplessNext {
+                deck_id: d.player.as_ref().unwrap().id(),
+                index: 1,
+                track: t2.clone(),
+                stream: stream2,
+                gain_db: None,
+            });
+        }
+
+        // Switching All -> One clears any queued gapless entry.
+        svc.cycle_repeat().await;
+        assert_eq!(svc.snapshot().repeat_mode, RepeatMode::One);
+        assert!(svc.data.lock().unwrap().gapless_next.is_none());
+
+        // Simulating EOF reopens Challa cleanly (not idle seek, not Next Song).
+        let deck = factory.decks.lock().unwrap()[0].clone();
+        let opened_before = deck.inner.lock().unwrap().opened_urls.len();
+        deck.emit(DeckEvent::Completed);
+        tokio::time::sleep(Duration::from_millis(120)).await;
+
+        let opened_after = deck.inner.lock().unwrap().opened_urls.clone();
+        assert_eq!(svc.snapshot().current_index, 0);
+        assert_eq!(svc.snapshot().current.as_ref().unwrap().title, "Challa");
+        assert!(opened_after.len() > opened_before);
+        assert!(opened_after.last().unwrap().contains("challa.mp3"));
 
         svc.dispose_player().await;
         let _ = std::fs::remove_dir_all(&dir);
