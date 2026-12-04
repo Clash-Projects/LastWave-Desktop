@@ -24,7 +24,6 @@ class MusicVideoStore {
   resolved = $state(false);
   /** `null` follows `settingsStore.videoQuality`; number overrides for this track. */
   selectedHeight = $state<number | null>(null);
-  userHidden = $state(false);
   failedUrls = $state<string[]>([]);
   playingUrl = $state('');
   videoDimensions = $state<{ width: number; height: number } | null>(null);
@@ -35,7 +34,7 @@ class MusicVideoStore {
   private resolveSeq = 0;
 
   hasVideo = $derived(this.streams.length > 0);
-  enabled = $derived(settingsStore.musicVideoEnabled && !this.userHidden);
+  enabled = $derived(settingsStore.musicVideoEnabled);
 
   targetHeight = $derived(this.selectedHeight ?? settingsStore.videoQuality);
 
@@ -149,19 +148,18 @@ class MusicVideoStore {
 
   selectQuality(height: number | null) {
     this.selectedHeight = height;
-    this.userHidden = false;
+    if (!settingsStore.musicVideoEnabled) {
+      settingsStore.musicVideoEnabled = true;
+      settingsStore.saveBoolPref('lw_music_video_enabled', true);
+    }
     this.failedUrls = [];
   }
 
   toggleVideo() {
-    if (!settingsStore.musicVideoEnabled) {
-      settingsStore.musicVideoEnabled = true;
-      settingsStore.saveBoolPref('lw_music_video_enabled', true);
-      this.userHidden = false;
-      return;
-    }
-    this.userHidden = !this.userHidden;
-    if (this.userHidden) {
+    const next = !settingsStore.musicVideoEnabled;
+    settingsStore.musicVideoEnabled = next;
+    settingsStore.saveBoolPref('lw_music_video_enabled', next);
+    if (!next) {
       this.playingUrl = '';
       this.videoDimensions = null;
       this.letterboxCrop = 0;
@@ -214,7 +212,6 @@ class MusicVideoStore {
     this.loading = false;
     this.resolved = false;
     this.selectedHeight = null;
-    this.userHidden = false;
     this.failedUrls = [];
     this.playingUrl = '';
     this.videoDimensions = null;
