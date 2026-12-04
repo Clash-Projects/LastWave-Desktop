@@ -21,8 +21,8 @@
   } as const;
 
   let artwork = $derived(playerStore.currentTrack?.artworkUrl ?? '');
-  // 128px source + heavy blur: a 64px cover upscaled showed its block structure through the glass.
-  let cover = $derived(artwork ? sizedArtworkUrl(artwork, 128) : '');
+  // 64px source (160px bucket) + heavy blur keeps offscreen decode tiny while staying smooth.
+  let cover = $derived(artwork ? sizedArtworkUrl(artwork, 64) : '');
   let pluginThemeActive = $derived(
     !pluginManager.safeMode && !pluginManager.allDisabled && Boolean(pluginManager.activeThemeId)
   );

@@ -31,10 +31,10 @@ export interface AuraTextures {
 /** apple: vivid dark stage. tonal: calm theme-following stage (dark themes). light: static orbs (light themes). */
 export type AuraMode = 'apple' | 'tonal' | 'light';
 
-const SIZE = 512;
-const BLUR = 96; // heavier than Flutter's 64 so no cover detail survives the upscale
+const SIZE = 128;
+const BLUR = 24; // heavier than Flutter's 64 equivalent so no cover detail survives the upscale
 const PAD = BLUR * 2; // 2σ of margin, cropped away, so the blur never fades to transparent at the edges
-const FALLBACK_SCALE = 4; // 4× downscale keeps WebKit CPU blur < 2 ms with identical low-frequency output
+const FALLBACK_SCALE = 2; // downscale keeps WebKit CPU blur < 1 ms with identical low-frequency output
 
 function makeCanvas(w: number, h = w): HTMLCanvasElement {
   const c = document.createElement('canvas');

@@ -95,7 +95,7 @@
 
   // Bake the blurred cover once per artwork; the previous one keeps painting meanwhile.
   $effect(() => {
-    const url = artworkUrl && !disabled ? sizedArtworkUrl(artworkUrl, 256) : '';
+    const url = artworkUrl && !disabled ? sizedArtworkUrl(artworkUrl, 64) : '';
     if (!url) return;
     let cancelled = false;
     const img = new Image();

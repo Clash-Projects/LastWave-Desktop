@@ -15,6 +15,7 @@
     fit?: 'cover' | 'contain';
     aspectRatio?: string | null;
     size?: number;
+    maxEdge?: number;
     radius?: number;
     class?: string;
     cover?: boolean;
@@ -32,6 +33,7 @@
     fit = 'cover',
     aspectRatio = null,
     size,
+    maxEdge = 1024,
     radius = 12,
     class: className = '',
     cover = false,
@@ -51,11 +53,13 @@
   let canvasAllowed = $derived(settingsStore.canvasEnabled && !settingsStore.performanceMode && playbackActive);
   let isSyncedVideo = $derived(Boolean(musicVideoUrl));
   let activeUrl = $derived(
-    isSyncedVideo
-      ? musicVideoUrl!
-      : canvasAllowed
-        ? videoUrls.find((url) => !failedUrls.includes(url))
-        : undefined
+    !playbackActive
+      ? undefined
+      : isSyncedVideo
+        ? musicVideoUrl!
+        : canvasAllowed
+          ? videoUrls.find((url) => !failedUrls.includes(url))
+          : undefined
   );
   let barFillScale = $derived.by(() => {
     const crop = musicVideoStore.letterboxCrop;
@@ -274,7 +278,8 @@
         {radius}
         {onArtworkLoad}
         highResolution
-        {cover}
+        {maxEdge}
+        cover={cover || fit === 'cover'}
         class="h-full w-full"
       />
     </div>

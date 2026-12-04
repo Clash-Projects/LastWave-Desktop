@@ -1,13 +1,14 @@
 <script lang="ts">
   import { fade } from 'svelte/transition';
   import { translateBrowseCategory } from '$src/core/l10n/appLocalizations.svelte';
+  import { sizedArtworkUrl } from '$src/lib/artworkUrl';
   import { fetchMoodShelves, moodArtwork, moodTint, type MoodChip } from './moods';
 
   let { chip, index, onclick }: { chip: MoodChip; index: number; onclick: () => void } = $props();
 
   let pool = $state<string[]>([]);
   let step = $state(0);
-  let url = $derived(pool.length ? pool[(step * 3) % pool.length] : '');
+  let url = $derived(pool.length ? sizedArtworkUrl(pool[(step * 3) % pool.length], 160) : '');
 
   $effect(() => {
     const target = { browseId: chip.browseId, params: chip.params };
@@ -18,8 +19,10 @@
       void fetchMoodShelves(target).then((shelves) => (pool = moodArtwork(shelves)));
     }, 200 + i * 250);
     const rotate = setTimeout(() => {
-      step += 1;
-      interval = setInterval(() => (step += 1), 10_000);
+      if (typeof document === 'undefined' || !document.hidden) step += 1;
+      interval = setInterval(() => {
+        if (typeof document === 'undefined' || !document.hidden) step += 1;
+      }, 10_000);
     }, 4000 + i * 700);
     return () => {
       clearTimeout(load);
@@ -32,7 +35,7 @@
 <button type="button" class="mood-tile" style:--mood-tint={moodTint(index)} {onclick}>
   {#if url}
     {#key url}
-      <img src={url} alt="" class="mood-art" transition:fade={{ duration: 1400 }} />
+      <img src={url} alt="" loading="lazy" decoding="async" class="mood-art" transition:fade={{ duration: 1400 }} />
     {/key}
   {/if}
   <span class="mood-shade"></span>
@@ -53,7 +56,7 @@
     box-shadow: 0 1px 0 rgb(255 255 255 / 12%) inset, 0 6px 18px rgb(0 0 0 / 28%);
     cursor: pointer;
     text-align: left;
-    transition: transform var(--lw-motion-fast) var(--ease-wave), box-shadow var(--lw-motion-fast) ease;
+    transition: transform var(--lw-motion-fast) var(--ease-wave);
   }
   .mood-art {
     position: absolute;
