@@ -103,7 +103,7 @@
     contain: layout style;
   }
   .library-page :global(.grid > button) {
-    contain: layout style paint;
+    contain: layout style;
     content-visibility: auto;
     contain-intrinsic-size: auto 190px;
   }

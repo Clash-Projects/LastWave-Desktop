@@ -166,6 +166,14 @@ function setLru<T>(cache: Map<string, T>, key: string, value: T) {
   cache.set(key, value);
 }
 
+export function peekTopResult(query: string): TopResult | null | undefined {
+  return touchLru(topResultCache, query);
+}
+
+export function peekPlaylistResults(query: string, limit: number): PlaylistResult[] | undefined {
+  return touchLru(playlistResultCache, `${query}|${limit}`);
+}
+
 export async function fetchTopResult(query: string): Promise<TopResult | null> {
   const hit = touchLru(topResultCache, query);
   if (hit !== undefined) return hit;

@@ -353,7 +353,7 @@
 
   .home-page :global(> section),
   .home-page :global(> .home-section) {
-    contain: layout style paint;
+    contain: layout style;
     content-visibility: auto;
     contain-intrinsic-size: auto 240px;
   }

@@ -19,7 +19,9 @@
     fetchSearchResults,
     fetchTopResult,
     openSearchResult,
+    peekPlaylistResults,
     peekSearchResults,
+    peekTopResult,
     rememberSearchResults,
     searchMatches,
     searchResultDetails,
@@ -98,15 +100,24 @@
     let current = true;
     if (cached) {
       rememberSearchResults(cached);
-      remote = { query: trimmed, results: cached, top: null, playlists: [] };
+      const cachedTop = peekTopResult(trimmed);
+      const cachedPlaylists = peekPlaylistResults(trimmed, 20);
+      remote = {
+        query: trimmed,
+        results: cached,
+        top: cachedTop ?? null,
+        playlists: cachedPlaylists ?? [],
+      };
       searching = false;
-      void Promise.all([
-        fetchTopResult(trimmed).catch(() => null),
-        fetchPlaylistResults(trimmed, 20).catch(() => []),
-      ]).then(([top, playlists]) => {
-        if (!current) return;
-        remote = { query: trimmed, results: cached, top, playlists };
-      });
+      if (cachedTop === undefined || cachedPlaylists === undefined) {
+        void Promise.all([
+          cachedTop !== undefined ? Promise.resolve(cachedTop) : fetchTopResult(trimmed).catch(() => null),
+          cachedPlaylists !== undefined ? Promise.resolve(cachedPlaylists) : fetchPlaylistResults(trimmed, 20).catch(() => []),
+        ]).then(([top, playlists]) => {
+          if (!current) return;
+          remote = { query: trimmed, results: cached, top, playlists };
+        });
+      }
       return () => {
         current = false;
       };

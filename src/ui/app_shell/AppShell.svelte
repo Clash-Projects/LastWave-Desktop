@@ -42,6 +42,7 @@
   import StatsPage from '$src/ui/stats/StatsPage.svelte';
   import StorePage from '$src/ui/store/StorePage.svelte';
   import UpdateDialog from '$src/ui/updates/UpdateDialog.svelte';
+  import { waveSmoothScroll } from '$src/ui/theme/smoothScroll';
   import BranchSwitcher from './BranchSwitcher.svelte';
   import CommandPalette from './CommandPalette.svelte';
   import CustomAppHost from './CustomAppHost.svelte';
@@ -194,6 +195,7 @@
         <main data-lw="main-stage" class="relative min-w-0 flex-1 overflow-hidden">
           {#if keepHome}
             <div
+              use:waveSmoothScroll={{ axis: 'y' }}
               class="lw-scroll h-full w-full"
               class:hidden={!showWarmHome}
               hidden={!showWarmHome}
@@ -206,7 +208,7 @@
 
           {#if keepLibrary}
             <div
-              class="lw-scroll h-full w-full"
+              class="h-full w-full overflow-hidden"
               class:hidden={!showWarmLibrary}
               hidden={!showWarmLibrary}
               inert={!showWarmLibrary}
