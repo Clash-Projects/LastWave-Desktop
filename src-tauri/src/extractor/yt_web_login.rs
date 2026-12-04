@@ -259,7 +259,6 @@ impl TauriLoginWebviewSession {
             } else {
                 let _ = window.hide();
                 crate::audio::windows_memory::set_webview_memory_usage_low(&window, true);
-                crate::audio::windows_memory::suspend_webview(&window, true);
             }
         } else if cfg!(target_os = "linux") {
             let _ = YtWebviewGuard::show();
@@ -787,6 +786,7 @@ impl YtWebLogin {
         let mut auto_reloads = 0u32;
         let mut blank_cycles = 0u32;
         let mut blank_reloads = 0u32;
+        let mut silent_miss_cycles = 0u32;
 
         while !webview.is_closed() {
             if gone().await {
@@ -845,6 +845,15 @@ impl YtWebLogin {
                 if Self::is_acceptable_host(url) {
                     return (Some(h.clone()), YtSignInFailure::None);
                 }
+            } else if silent && Self::is_acceptable_host(url) {
+                // Silent background refresh landed on music.youtube.com without an active
+                // SAPISID session; bail early instead of holding the hidden WebView open.
+                silent_miss_cycles += 1;
+                if silent_miss_cycles >= 3 {
+                    return (None, YtSignInFailure::NoSession);
+                }
+            } else {
+                silent_miss_cycles = 0;
             }
 
             let stuck = text

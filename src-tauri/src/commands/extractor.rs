@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, OnceLock};
 
 use serde::{Deserialize, Serialize};
-use tauri::{ipc::JavaScriptChannelId, State, Webview};
+use tauri::{ipc::JavaScriptChannelId, Manager, State, Webview};
 
 use crate::extractor::album_match::resolve_album_browse_id;
 use crate::extractor::innertube_api::{
@@ -722,9 +722,44 @@ pub async fn yt_session_refresh(
         )
         .await;
     if ok {
-        state.emit_event("yt-connection-changed", state.tube.connection());
+        let pid = state.tube.connection().active_page_id;
+        let conn = enrich_and_persist_yt_profile(&state, &pid).await;
+        state.emit_event("yt-connection-changed", conn);
+        state.yt_library_sync.kick();
     }
+    state.emit_event("yt-auth-stale", state.tube.auth_stale());
     Ok(ok)
+}
+
+/// Runs once-per-session automatic YouTube Music cookie rotation / silent WebView
+/// recovery in the background without popping UI.
+pub fn spawn_yt_auto_recovery(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let Some(state) = app.try_state::<AppState>() else {
+            return;
+        };
+        if !state.tube.connection().connected
+            || state.session_keeper.auto_attempted()
+            || state.session_keeper.is_running()
+        {
+            return;
+        }
+        let Ok(login) = web_login_for(&state) else {
+            return;
+        };
+        let providers = library_providers_for(&state);
+        let ok = state
+            .session_keeper
+            .auto_recover(&state.tube, &login, Some(&providers), None)
+            .await;
+        if ok {
+            let pid = state.tube.connection().active_page_id;
+            let conn = enrich_and_persist_yt_profile(&state, &pid).await;
+            state.emit_event("yt-connection-changed", conn);
+            state.yt_library_sync.kick();
+        }
+        state.emit_event("yt-auth-stale", state.tube.auth_stale());
+    });
 }
 
 #[tauri::command]

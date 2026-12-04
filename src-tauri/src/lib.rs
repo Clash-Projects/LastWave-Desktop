@@ -455,6 +455,26 @@ pub fn run() {
                 state.tube.load_persisted_connection().await;
                 state.spotify_auth.load().await;
             });
+            {
+                let stale_handle = handle.clone();
+                state.tube.set_on_auth_stale_changed(Some(move |stale: bool| {
+                    let _ = stale_handle.emit("yt-auth-stale", stale);
+                    if stale {
+                        commands::extractor::spawn_yt_auto_recovery(stale_handle.clone());
+                    }
+                }));
+            }
+            if state.tube.connection().connected {
+                let startup_handle = handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+                    if let Some(st) = startup_handle.try_state::<AppState>() {
+                        if st.tube.connection().connected && !st.tube.check_auth().await {
+                            commands::extractor::spawn_yt_auto_recovery(startup_handle);
+                        }
+                    }
+                });
+            }
             state.yt_library_sync.start();
             DiagnosticsLog::info("persisted auth loaded");
 

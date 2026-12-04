@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { dismissDialogOnBackdrop } from '$src/app/accessibility';
-  import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
+  import { ipcInvoke, ipcListen, isTauriRuntime } from '$src/lib/ipc';
   import { featuresStore } from '$src/state/features.svelte';
   import { libraryStore } from '$src/state/library.svelte';
   import { settingsStore } from '$src/state/settings.svelte';
@@ -84,7 +84,18 @@
 
   onMount(() => {
     void refreshProfiles();
+    let mounted = true;
+    let unlistenStale: (() => void) | undefined;
     if (isTauriRuntime()) {
+      void ipcListen<boolean>('yt-auth-stale', (stale) => {
+        isStale = Boolean(stale);
+      }).then((fn) => {
+        if (!mounted) {
+          fn?.();
+          return;
+        }
+        unlistenStale = fn ?? undefined;
+      });
       void ipcInvoke<YtConnectionResult>('yt_get_connection').then((conn) => {
         if (conn?.connected) {
           activePageId = conn.activePageId ?? '';
@@ -107,6 +118,10 @@
         }
       });
     }
+    return () => {
+      mounted = false;
+      unlistenStale?.();
+    };
   });
 
   function applyConnected(conn: YtConnectionResult | null) {
