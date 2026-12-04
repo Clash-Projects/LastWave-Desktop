@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { sizedArtworkUrl } from '$src/lib/artworkUrl';
+  import { largerArtworkUrl, localArtworkUrl, sizedArtworkUrl } from '$src/lib/artworkUrl';
   import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
 
@@ -15,6 +15,7 @@
     /** Fill and crop instead of squeezing; for large non-square panes. */
     cover?: boolean;
     highResolution?: boolean;
+    maxEdge?: number;
     size?: number;
     radius?: number;
     circle?: boolean;
@@ -58,6 +59,7 @@
     preserveAspect = false,
     cover = false,
     highResolution = false,
+    maxEdge = 1024,
     size,
     radius = 12,
     circle = false,
@@ -73,9 +75,10 @@
   let failedYtFallback = $state(false);
   let loaded = $state(false);
   let resolvedUrl = $state('');
-  let largerUrl = $derived(highResolution ? largerArtworkUrl(src) : '');
-  let sizedPrimaryUrl = $derived(src ? sizedArtworkUrl(src, size) : '');
-  let ytFallbackUrl = $derived(src ? ytimgFallbackUrl(src) : '');
+  let baseSrc = $derived(localArtworkUrl(src.trim()));
+  let largerUrl = $derived(highResolution ? largerArtworkUrl(baseSrc, maxEdge) : '');
+  let sizedPrimaryUrl = $derived(!highResolution && baseSrc ? sizedArtworkUrl(baseSrc, size) : '');
+  let ytFallbackUrl = $derived(baseSrc ? ytimgFallbackUrl(baseSrc) : '');
   let imgEl = $state<HTMLImageElement | null>(null);
   let lastActiveUrl = '';
   let resolveSeq = 0;
@@ -118,41 +121,19 @@
     );
   }
 
-  function largerArtworkUrl(src: string): string {
-    let url: URL;
-    try { url = new URL(src); } catch { return ''; }
-    if (url.protocol !== 'https:') return '';
-    const host = url.hostname;
-    const originalPath = url.pathname;
-    const target = 1600;
-    const enlarge = (width: string, height = width) => Math.min(Number(width), Number(height)) < target;
-    if (/\.(?:googleusercontent|ggpht)\.com$/.test(host)) {
-      url.pathname = originalPath.replace(/=w(\d+)-h(\d+)(?:-l\d+)?(?:-rj)?$/, (sz, width, height) =>
-        enlarge(width, height) ? `=w${target}-h${target}-l90-rj` : sz);
-      if (url.pathname === originalPath) {
-        url.pathname = originalPath
-          .replace(/=s(\d+)$/, (sz, dimension) =>
-            enlarge(dimension) ? `=s${target}` : sz)
-          .replace(/\/w(\d+)-h(\d+)\//, (sz, width, height) =>
-            enlarge(width, height) ? `/w${target}-h${target}/` : sz);
-      }
-    } else if (host.endsWith('.mzstatic.com')) {
-      url.pathname = originalPath.replace(/\/(\d+)x(\d+)([a-z]*)(?=\.)/i, (size, width, height, format) =>
-        enlarge(width, height) ? `/${target}x${target}${format}` : size);
-    } else if (host.endsWith('.ytimg.com')) {
-      url.pathname = originalPath.replace(/\/(?:default|mqdefault|hqdefault|sddefault)(?=\.)/, '/maxresdefault');
-    }
-    return url.pathname === originalPath ? '' : url.href;
-  }
-
   $effect(() => {
     const currentSrc = src;
     const currentKind = kind;
     const currentLabel = label || alt;
     const currentArtist = artist;
     const currentAlbum = album;
-    const verifiedCover = highResolution && currentKind === 'track' && Boolean(currentArtist);
+    const isHighRes = highResolution;
+    const heroMaxEdge = maxEdge;
+    const targetSize = size;
+    const verifiedCover = isHighRes && currentKind === 'track' && Boolean(currentArtist);
     const seq = ++resolveSeq;
+    const formatResolved = (url: string) =>
+      isHighRes ? (largerArtworkUrl(url, heroMaxEdge) || localArtworkUrl(url)) : sizedArtworkUrl(url, targetSize);
 
     failedSizedPrimary = false;
     failedPrimary = false;
@@ -168,7 +149,7 @@
     const cacheKey = `${verifiedCover ? 'verified-track' : currentKind}|${currentLabel.toLowerCase()}|${currentArtist.toLowerCase()}|${currentAlbum.toLowerCase()}`;
     const cached = upgradedCache.get(cacheKey);
     if (cached !== undefined) {
-      resolvedUrl = cached;
+      resolvedUrl = formatResolved(cached);
       return;
     }
     const missed = missedAt.get(cacheKey);
@@ -205,13 +186,13 @@
         }
         upgradedCache.set(cacheKey, url);
         if (url && !failedResolved) {
-          const sized = sizedArtworkUrl(url, size);
+          const targetUrl = formatResolved(url);
           const preloader = new Image();
           preloader.referrerPolicy = 'no-referrer';
           preloader.onload = () => {
-            if (seq === resolveSeq && !failedResolved) resolvedUrl = sized;
+            if (seq === resolveSeq && !failedResolved) resolvedUrl = targetUrl;
           };
-          preloader.src = sized;
+          preloader.src = targetUrl;
         }
       })
       .catch(() => {});
@@ -220,9 +201,9 @@
   let activeUrl = $derived.by(() => {
     if (resolvedUrl && !failedResolved) return resolvedUrl;
     if (largerUrl && !failedLarger) return largerUrl;
-    if (sizedPrimaryUrl && sizedPrimaryUrl !== src && !failedSizedPrimary) return sizedPrimaryUrl;
-    if (src && !failedPrimary) return src;
-    if (ytFallbackUrl && ytFallbackUrl !== src && !failedYtFallback) return ytFallbackUrl;
+    if (sizedPrimaryUrl && sizedPrimaryUrl !== baseSrc && !failedSizedPrimary) return sizedPrimaryUrl;
+    if (baseSrc && !failedPrimary) return baseSrc;
+    if (ytFallbackUrl && ytFallbackUrl !== baseSrc && !failedYtFallback) return ytFallbackUrl;
     return '';
   });
 
@@ -251,9 +232,9 @@
       failedResolved = true;
     } else if (largerUrl && !failedLarger && activeUrl === largerUrl) {
       failedLarger = true;
-    } else if (sizedPrimaryUrl && sizedPrimaryUrl !== src && !failedSizedPrimary && activeUrl === sizedPrimaryUrl) {
+    } else if (sizedPrimaryUrl && sizedPrimaryUrl !== baseSrc && !failedSizedPrimary && activeUrl === sizedPrimaryUrl) {
       failedSizedPrimary = true;
-    } else if (src && !failedPrimary && activeUrl === src) {
+    } else if (baseSrc && !failedPrimary && activeUrl === baseSrc) {
       failedPrimary = true;
     } else {
       failedYtFallback = true;
@@ -275,7 +256,7 @@
       src={activeUrl}
       {alt}
       referrerpolicy="no-referrer"
-      loading={highResolution ? 'eager' : undefined}
+      loading={highResolution ? 'eager' : 'lazy'}
       decoding="async"
       onload={(event) => {
         const img = event.currentTarget as HTMLImageElement;

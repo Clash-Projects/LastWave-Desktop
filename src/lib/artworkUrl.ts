@@ -27,14 +27,14 @@ export function sizedArtworkUrl(raw: string, displaySize?: number): string {
     return url.replace(/(\/images\/(?:cover|artist)\/[0-9a-f]+\/)\d+x\d+-/, `$1${Math.min(px, 1900)}x${Math.min(px, 1900)}-`); // 2000 → 403
   }
   if (url.includes('scdn.co') || url.includes('spotifycdn.com')) {
-    const id = px <= 96 ? 'ab67616d00004851' : px <= 320 ? 'ab67616d00001e02' : px <= 640 ? 'ab67616d0000b273' : 'ab67616d000082c1';
+    const id = px <= 96 ? 'ab67616d00004851' : px <= 300 ? 'ab67616d00001e02' : px <= 640 ? 'ab67616d0000b273' : 'ab67616d000082c1';
     return url.replace(/ab67616d0000(?:b273|1e02|4851)|ab67616d000082c1/, id);
   }
   if (url.includes('googleusercontent.com') || url.includes('ggpht.com')) {
     const qIdx = url.search(/[?#]/);
     const pathPart = qIdx >= 0 ? url.slice(0, qIdx) : url;
     const tail = qIdx >= 0 ? url.slice(qIdx) : '';
-    const nextPath = pathPart.replace(/=w\d+-h\d+(?:-l\d+)?(?:-rj)?$/, `=w${px}-h${px}-l90-rj`);
+    const nextPath = pathPart.replace(/=w\d+-h\d+(?:-c)?(?:-l\d+)?(?:-rj)?$/, `=w${px}-h${px}-l90-rj`);
     if (nextPath !== pathPart) return `${nextPath}${tail}`;
     const slashPath = pathPart.replace(/\/w\d+-h\d+\//, `/w${px}-h${px}/`);
     if (slashPath !== pathPart) return `${slashPath}${tail}`;
@@ -44,6 +44,65 @@ export function sizedArtworkUrl(raw: string, displaySize?: number): string {
     return url.replace('hqdefault', 'mqdefault');
   }
   return url;
+}
+
+/**
+ * Normalizes known artwork CDN URLs to a crisp HD target edge (`maxEdge`, e.g. 1024 for
+ * Now Playing or 1400 for Full Bleed) so tiny thumbnails upscale and 3000px masters don't
+ * decode 36 MB RGBA bitmaps unnecessarily. Returns `''` if no rewrite is needed.
+ */
+export function largerArtworkUrl(raw: string, maxEdge = 1400): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const normalized = trimmed.startsWith('//') ? `https:${trimmed}` : trimmed;
+  let url: URL;
+  try {
+    url = new URL(normalized);
+  } catch {
+    return '';
+  }
+  if (url.protocol !== 'https:') return '';
+  const host = url.hostname.toLowerCase();
+  const originalPath = url.pathname;
+  const target = Math.max(600, Math.min(2000, Math.round(maxEdge)));
+
+  if (host.endsWith('googleusercontent.com') || host.endsWith('ggpht.com')) {
+    url.pathname = originalPath.replace(
+      /=w(\d+)-h(\d+)((?:-c)?)(?:-l\d+)?(?:-rj)?$/,
+      (sz, width, height, crop) =>
+        Math.min(Number(width), Number(height)) !== target ? `=w${target}-h${target}${crop}-l90-rj` : sz
+    );
+    if (url.pathname === originalPath) {
+      url.pathname = originalPath
+        .replace(/=s(\d+)$/, (sz, dimension) => (Number(dimension) !== target ? `=s${target}` : sz))
+        .replace(/\/w(\d+)-h(\d+)\//, (sz, width, height) =>
+          Math.min(Number(width), Number(height)) !== target ? `/w${target}-h${target}/` : sz
+        );
+    }
+  } else if (host.endsWith('.mzstatic.com') || host === 'mzstatic.com' || host.endsWith('.apple.com')) {
+    url.pathname = originalPath
+      .replace(/\/(\d+)x(\d+)([a-z]*)(?=\.)/i, (sz, width, height, format) =>
+        Math.min(Number(width), Number(height)) !== target ? `/${target}x${target}${format}` : sz
+      )
+      .replace('{w}', String(target))
+      .replace('{h}', String(target))
+      .replace('{f}', 'jpg');
+  } else if (host.endsWith('.dzcdn.net') || host === 'dzcdn.net' || host.endsWith('.deezer.com')) {
+    const dzTarget = Math.min(target, 1900); // Deezer caps covers at 1900; 2000 returns 403.
+    url.pathname = originalPath.replace(
+      /(\/images\/(?:cover|artist)\/[0-9a-f]+\/)(\d+)x(\d+)-/i,
+      (sz, prefix, width, height) =>
+        Math.min(Number(width), Number(height)) !== dzTarget ? `${prefix}${dzTarget}x${dzTarget}-` : sz
+    );
+  } else if (host.endsWith('.scdn.co') || host === 'scdn.co' || host.endsWith('.spotifycdn.com')) {
+    url.pathname = originalPath.replace(/ab67616d0000(?:b273|1e02|4851)/, 'ab67616d000082c1');
+  } else if (host.endsWith('.qobuz.com') || host === 'qobuz.com') {
+    url.pathname = originalPath.replace(/_(\d+)\.jpg$/i, (sz, dim) => (Number(dim) < target ? '_max.jpg' : sz));
+  } else if (host.endsWith('.ytimg.com') || host === 'ytimg.com') {
+    url.pathname = originalPath.replace(/\/(?:default|mqdefault|hqdefault|sddefault)(?=\.)/, '/maxresdefault');
+  }
+
+  return url.pathname === originalPath ? '' : url.href;
 }
 
 /**

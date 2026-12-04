@@ -104,6 +104,7 @@
           {videoUrls}
           musicVideoUrl={null}
           fit="cover"
+          maxEdge={1400}
           radius={0}
           cover
           class="h-full w-full"

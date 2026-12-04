@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { playTrackNow } from '$src/app/trackActions';
+  import { sizedArtworkUrl } from '$src/lib/artworkUrl';
   import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
   import { featuresStore } from '$src/state/features.svelte';
   import { libraryStore, mapYtArtist, mapYtShelf, mapYtTrack } from '$src/state/library.svelte';
@@ -300,9 +301,9 @@
   {#if artist}
     <header class="artist-hero">
       {#if stillUrl}
-        <img class="still-backdrop" src={stillUrl} alt="" referrerpolicy="no-referrer" />
+        <img class="still-backdrop" src={sizedArtworkUrl(stillUrl, 64)} alt="" decoding="async" referrerpolicy="no-referrer" />
         <div class="still-banner">
-          <img src={stillUrl} alt="" referrerpolicy="no-referrer" />
+          <img src={stillUrl} alt="" decoding="async" referrerpolicy="no-referrer" />
         </div>
       {/if}
       {#if motionUrl && !preferStaticArtwork}
