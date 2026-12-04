@@ -273,6 +273,7 @@ fn apply_low_memory_mode(window: &tauri::Window, purge_webkit_cache: bool) {
     if let Some(wv) = window.app_handle().get_webview_window("main") {
         crate::audio::windows_memory::set_webview_memory_usage_low(&wv, true);
         if purge_webkit_cache {
+            crate::audio::windows_memory::suspend_webview(&wv, true);
             crate::audio::allocator_tuning::clear_linux_webview_cache(&wv);
         }
     }
@@ -293,6 +294,7 @@ fn apply_low_memory_mode(window: &tauri::Window, purge_webkit_cache: bool) {
 
 fn show_or_recreate_main_window(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
+        crate::audio::windows_memory::suspend_webview(&win, false);
         crate::audio::windows_memory::set_webview_memory_usage_low(&win, false);
         let _ = win.unminimize();
         let _ = win.show();
@@ -303,6 +305,8 @@ fn show_or_recreate_main_window(app: &tauri::AppHandle) {
         match WebviewWindowBuilder::from_config(app, cfg).and_then(|b| b.build()) {
             Ok(win) => {
                 crate::audio::allocator_tuning::tune_linux_webview(&win);
+                #[cfg(windows)]
+                let _ = window_vibrancy::apply_mica(&win, Some(true));
                 let _ = win.set_always_on_top(false);
                 let snap = app.state::<AppState>().playback.snapshot();
                 let _ = win.set_title(&crate::audio::taskbar_controls::format_window_title(&snap));
@@ -626,7 +630,12 @@ pub fn run() {
                 let jam_active = jam_sync.is_active();
                 let (prev, queue_changed, current_changed) = match prev_player_snap.lock() {
                     Ok(mut guard) => {
-                        let q_changed = guard.as_ref().is_none_or(|p| p.queue != snap.queue);
+                        let q_changed = guard.as_ref().is_none_or(|p| {
+                            p.queue_version != snap.queue_version
+                                || p.queue.len() != snap.queue.len()
+                                || p.current_index != snap.current_index
+                                || !std::sync::Arc::ptr_eq(&p.queue, &snap.queue)
+                        });
                         let c_changed =
                             q_changed || guard.as_ref().is_none_or(|p| p.current != snap.current);
                         let mut prev_for_jam = if jam_active {
@@ -637,7 +646,9 @@ pub fn run() {
                         match guard.as_mut() {
                             Some(cached) => {
                                 if q_changed {
-                                    cached.queue = snap.queue.clone();
+                                    cached.queue = Arc::clone(&snap.queue);
+                                    cached.queue_version = snap.queue_version;
+                                    cached.current_index = snap.current_index;
                                 }
                                 if c_changed {
                                     cached.current = snap.current.clone();
@@ -793,11 +804,14 @@ pub fn run() {
                     }
                 }
                 tauri::WindowEvent::Focused(false) => {
-                    apply_low_memory_mode(window, false);
+                    if let Some(wv) = window.app_handle().get_webview_window("main") {
+                        crate::audio::windows_memory::set_webview_memory_usage_low(&wv, true);
+                    }
                 }
                 tauri::WindowEvent::Focused(true) => {
                     if !window.is_minimized().unwrap_or(false) {
                         if let Some(wv) = window.app_handle().get_webview_window("main") {
+                            crate::audio::windows_memory::suspend_webview(&wv, false);
                             crate::audio::windows_memory::set_webview_memory_usage_low(&wv, false);
                         }
                     }

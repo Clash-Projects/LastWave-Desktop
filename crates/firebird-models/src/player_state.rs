@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -13,7 +14,9 @@ pub struct PlayerSnapshot {
     #[serde(default)]
     pub current: Option<PlayableTrack>,
     #[serde(default)]
-    pub queue: Vec<PlayableTrack>,
+    pub queue: Arc<Vec<PlayableTrack>>,
+    #[serde(default)]
+    pub queue_version: u64,
     #[serde(default = "default_current_index")]
     pub current_index: i32,
     #[serde(default)]
@@ -71,7 +74,8 @@ impl Default for PlayerSnapshot {
     fn default() -> Self {
         Self {
             current: None,
-            queue: Vec::new(),
+            queue: Arc::new(Vec::new()),
+            queue_version: 0,
             current_index: default_current_index(),
             source_label: String::new(),
             is_playing: false,
@@ -112,12 +116,23 @@ impl PlayerSnapshot {
         self.sleep_remaining_ms.map(Duration::from_millis)
     }
 
+    pub fn set_queue(&mut self, queue: Vec<PlayableTrack>) {
+        self.queue = Arc::new(queue);
+        self.queue_version = self.queue_version.wrapping_add(1);
+    }
+
+    pub fn queue_mut(&mut self) -> &mut Vec<PlayableTrack> {
+        self.queue_version = self.queue_version.wrapping_add(1);
+        Arc::make_mut(&mut self.queue)
+    }
+
     /// Clones metadata and playback transport fields while leaving `queue` empty,
     /// avoiding O(queue.len()) track clones on high-frequency position ticks.
     pub fn clone_without_queue(&self) -> Self {
         Self {
             current: self.current.clone(),
-            queue: Vec::new(),
+            queue: Arc::new(Vec::new()),
+            queue_version: self.queue_version,
             current_index: self.current_index,
             source_label: self.source_label.clone(),
             is_playing: self.is_playing,

@@ -701,12 +701,9 @@ impl LibmpvDeck {
                                     ("demuxer-cache-duration", MPV_FORMAT_DOUBLE) => {
                                         let cache_s = *(prop.data as *const f64);
                                         if cache_s.is_finite() && cache_s >= 0.0 {
-                                            let pos = state_clone
-                                                .lock()
-                                                .map(|s| s.position)
-                                                .unwrap_or(Duration::ZERO);
-                                            let buf = pos + Duration::from_secs_f64(cache_s);
+                                            let mut buf = Duration::from_secs_f64(cache_s);
                                             if let Ok(mut st) = state_clone.lock() {
+                                                buf += st.position;
                                                 st.buffered = buf;
                                             }
                                             let _ = tx.send(DeckEvent::Buffered(buf));
@@ -1687,7 +1684,7 @@ impl PlaybackService {
                             } else {
                                 let now = Instant::now();
                                 if d.last_position_emit.is_some_and(|last| {
-                                    now.duration_since(last) < Duration::from_millis(200)
+                                    now.duration_since(last) < Duration::from_millis(250)
                                 }) {
                                     false
                                 } else {
@@ -1720,39 +1717,26 @@ impl PlaybackService {
                         }
                     }
                     DeckEvent::Buffered(v) => {
-                        let should_emit = {
-                            let mut d = this.data.lock().expect("playback lock poisoned");
-                            if d.resolving || d.snapshot.error.is_some() {
-                                false
-                            } else if d.snapshot.buffered() == v {
-                                false
-                            } else {
-                                let dur = d.snapshot.duration();
-                                let complete = !dur.is_zero() && v >= dur;
-                                let now = Instant::now();
-                                if !complete
-                                    && d.last_buffered_emit.is_some_and(|last| {
-                                        now.duration_since(last) < Duration::from_millis(200)
-                                    })
-                                {
-                                    false
-                                } else {
-                                    d.last_buffered_emit = Some(now);
-                                    true
-                                }
+                        let mut d = this.data.lock().expect("playback lock poisoned");
+                        if !d.resolving && d.snapshot.error.is_none() && d.snapshot.buffered() != v {
+                            let dur = d.snapshot.duration();
+                            let complete = !dur.is_zero() && v >= dur;
+                            let now = Instant::now();
+                            if complete
+                                || d.last_buffered_emit.is_none_or(|last| {
+                                    now.duration_since(last) >= Duration::from_millis(200)
+                                })
+                            {
+                                d.last_buffered_emit = Some(now);
+                                d.snapshot.buffered_ms = v.as_millis() as u64;
                             }
-                        };
-                        if should_emit {
-                            this.update_snapshot(|s| {
-                                s.buffered_ms = v.as_millis() as u64;
-                            });
                         }
                     }
                     DeckEvent::DurationChanged(v) => {
-                        let update_local = {
+                        let (should_emit, update_local) = {
                             let mut d = this.data.lock().expect("playback lock poisoned");
                             if d.resolving || d.snapshot.error.is_some() {
-                                None
+                                (false, None)
                             } else {
                                 d.snapshot.duration_ms = v.as_millis() as u64;
                                 let cur_key =
@@ -1760,7 +1744,7 @@ impl PlaybackService {
                                 let st_info = d.scrobble_track.as_ref().map(|st| {
                                     (st.queue_key(), st.title.clone(), st.artist.clone())
                                 });
-                                if let Some((st_key, title, artist)) = st_info {
+                                let local = if let Some((st_key, title, artist)) = st_info {
                                     if Some(st_key) == cur_key {
                                         let had = d.scrobble_duration_sec > 0;
                                         d.scrobble_duration_sec = v.as_secs() as i64;
@@ -1774,11 +1758,14 @@ impl PlaybackService {
                                     }
                                 } else {
                                     None
-                                }
+                                };
+                                (true, local)
                             }
                         };
-                        let snap = this.snapshot();
-                        this.emit_snapshot(snap);
+                        if should_emit {
+                            let snap = this.snapshot();
+                            this.emit_snapshot(snap);
+                        }
                         if let Some((title, artist, dur_ms)) = update_local {
                             this.sessions
                                 .update_latest_local_play_duration(&title, &artist, dur_ms);
@@ -3473,7 +3460,7 @@ impl PlaybackService {
             d.lossless_bypass.clear();
             d.prefetch_seed_key.clear();
             Self::rebuild_shuffle_order_in(&mut d, queue.len(), index as i32);
-            d.snapshot.queue = queue.clone();
+            d.snapshot.set_queue(queue.clone());
             d.snapshot.current_index = index as i32;
             d.snapshot.current = Some(queue[index].clone());
             d.snapshot.source_label = source_label.to_string();
@@ -3495,7 +3482,7 @@ impl PlaybackService {
             } else {
                 d.snapshot.queue.len()
             };
-            d.snapshot.queue.insert(at, track);
+            d.snapshot.queue_mut().insert(at, track);
             let cur_idx = d.snapshot.current_index;
             let len = d.snapshot.queue.len();
             Self::rebuild_shuffle_order_in(&mut d, len, cur_idx);
@@ -3516,7 +3503,7 @@ impl PlaybackService {
             } else {
                 d.snapshot.queue.len()
             };
-            d.snapshot.queue.splice(at..at, tracks);
+            d.snapshot.queue_mut().splice(at..at, tracks);
             let cur_idx = d.snapshot.current_index;
             let len = d.snapshot.queue.len();
             Self::rebuild_shuffle_order_in(&mut d, len, cur_idx);
@@ -3529,7 +3516,7 @@ impl PlaybackService {
     pub async fn add_to_queue(self: &Arc<Self>, track: PlayableTrack) {
         {
             let mut d = self.data.lock().expect("playback lock poisoned");
-            d.snapshot.queue.push(track);
+            d.snapshot.queue_mut().push(track);
             let cur_idx = d.snapshot.current_index;
             let len = d.snapshot.queue.len();
             Self::rebuild_shuffle_order_in(&mut d, len, cur_idx);
@@ -3545,7 +3532,7 @@ impl PlaybackService {
         }
         {
             let mut d = self.data.lock().expect("playback lock poisoned");
-            d.snapshot.queue.extend(tracks);
+            d.snapshot.queue_mut().extend(tracks);
             let cur_idx = d.snapshot.current_index;
             let len = d.snapshot.queue.len();
             Self::rebuild_shuffle_order_in(&mut d, len, cur_idx);
@@ -3566,7 +3553,7 @@ impl PlaybackService {
             if index >= d.snapshot.queue.len() {
                 return;
             }
-            d.snapshot.queue.remove(index);
+            d.snapshot.queue_mut().remove(index);
             let cur_idx = d.snapshot.current_index;
             if (index as i32) < cur_idx {
                 d.snapshot.current_index -= 1;
@@ -3609,7 +3596,7 @@ impl PlaybackService {
                 return;
             }
             let keep = (d.snapshot.current_index as usize + 1).min(d.snapshot.queue.len());
-            d.snapshot.queue.truncate(keep);
+            d.snapshot.queue_mut().truncate(keep);
         }
         self.emit_snapshot(self.snapshot());
         self.schedule_persist();
@@ -3626,13 +3613,18 @@ impl PlaybackService {
                 return;
             }
             let cur_key = d.snapshot.current.as_ref().map(|c| c.queue_key());
-            let item = d.snapshot.queue.remove(old_index);
-            let mut adjusted = new_index;
-            if new_index > old_index {
-                adjusted -= 1;
-            }
-            let pos = adjusted.min(d.snapshot.queue.len());
-            d.snapshot.queue.insert(pos, item);
+            let pos = {
+                let q = d.snapshot.queue_mut();
+                let item = q.remove(old_index);
+                let mut adjusted = new_index;
+                if new_index > old_index {
+                    adjusted -= 1;
+                }
+                let pos = adjusted.min(q.len());
+                q.insert(pos, item);
+                pos
+            };
+            let _ = pos;
             let mut current_index = cur_key
                 .as_deref()
                 .and_then(|k| d.snapshot.queue.iter().position(|t| t.queue_key() == k))
@@ -5264,7 +5256,7 @@ impl PlaybackService {
             {
                 updated.artwork_url = matched.artwork_url.clone();
             }
-            d.snapshot.queue[i] = updated.clone();
+            d.snapshot.queue_mut()[i] = updated.clone();
             if i as i32 == d.snapshot.current_index {
                 d.snapshot.current = Some(updated);
             }
@@ -5512,7 +5504,7 @@ impl PlaybackService {
                     .iter()
                     .position(|t| t.queue_key() == wanted_key)
                 {
-                    d.snapshot.queue[i] = effective_track.clone();
+                    d.snapshot.queue_mut()[i] = effective_track.clone();
                     if i as i32 == d.snapshot.current_index {
                         d.snapshot.current = Some(effective_track.clone());
                     }
@@ -5744,7 +5736,7 @@ impl PlaybackService {
                 if updated.album.is_empty() && !res.album_title.is_empty() {
                     updated.album = res.album_title;
                 }
-                d.snapshot.queue[idx] = updated.clone();
+                d.snapshot.queue_mut()[idx] = updated.clone();
                 if idx as i32 == d.snapshot.current_index {
                     d.snapshot.current = Some(updated);
                 }
@@ -6146,7 +6138,7 @@ impl PlaybackService {
             d.audio_open_done_at = Some(Instant::now());
             d.playback_attempt = 0;
             d.last_was_dash = q.stream.mime_type.contains("dash");
-            if let Some(slot) = d.snapshot.queue.get_mut(q.index) {
+            if let Some(slot) = d.snapshot.queue_mut().get_mut(q.index) {
                 *slot = track.clone();
             }
             d.snapshot.current_index = q.index as i32;
@@ -6504,7 +6496,7 @@ impl PlaybackService {
         }
         {
             let mut d = self.data.lock().expect("playback lock poisoned");
-            d.snapshot.queue.extend(fresh);
+            d.snapshot.queue_mut().extend(fresh);
             let len = d.snapshot.queue.len();
             let cur = d.snapshot.current_index;
             Self::rebuild_shuffle_order_in(&mut d, len, cur);
@@ -6948,7 +6940,7 @@ impl PlaybackService {
             d.endless_radio = endless;
             let len = queue.len();
             Self::rebuild_shuffle_order_in(&mut d, len, index as i32);
-            d.snapshot.queue = queue.clone();
+            d.snapshot.set_queue(queue.clone());
             d.snapshot.current_index = index as i32;
             d.snapshot.current = Some(queue[index].clone());
             d.snapshot.source_label = source_label;
@@ -7600,7 +7592,7 @@ mod tests {
         ];
         {
             let mut d = svc.data.lock().unwrap();
-            d.snapshot.queue = tracks.clone();
+            d.snapshot.set_queue(tracks.clone());
             d.snapshot.current_index = 0;
             d.snapshot.current = Some(tracks[0].clone());
         }
