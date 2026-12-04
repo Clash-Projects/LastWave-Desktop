@@ -27,6 +27,7 @@
   let seekDragSec = $state<number | null>(null);
   let seekHoverRatio = $state<number | null>(null);
   let seekBarEl = $state<HTMLDivElement | null>(null);
+  let seekBarWidth = $state(0);
 
   let volDragging = $state(false);
   let volHover = $state(false);
@@ -338,6 +339,7 @@
 
       <div
         bind:this={seekBarEl}
+        bind:clientWidth={seekBarWidth}
         role="slider"
         tabindex={track && duration > 0 ? 0 : -1}
         aria-label="Seek track position"
@@ -370,11 +372,15 @@
         {/if}
 
         <div class="dock-slider-track">
-          <div class="dock-slider-fill" style:width="{seekPct}%"></div>
+          <div class="dock-slider-fill w-full origin-left" style:transform="scaleX({seekRatio})"></div>
         </div>
 
         {#if track && duration > 0}
-          <div class="dock-slider-thumb" style:left="{seekPct}%"></div>
+          <div
+            class="dock-slider-thumb"
+            style:left={seekBarWidth > 0 ? '0px' : `${seekPct}%`}
+            style:--thumb-x={seekBarWidth > 0 ? `${(seekRatio * seekBarWidth).toFixed(2)}px` : '0px'}
+          ></div>
         {/if}
       </div>
 
@@ -1143,13 +1149,13 @@
     height: 9px;
     border-radius: 50%;
     background: var(--lw-text-primary);
-    transform: translate(-50%, -50%) scale(1);
-    transition: transform 110ms var(--ease-wave), box-shadow 110ms ease;
+    transform: translate3d(calc(var(--thumb-x, 0px) - 50%), -50%, 0) scale(1);
+    transition: transform 110ms var(--ease-wave);
     pointer-events: none;
   }
   .dock-slider.active .dock-slider-thumb,
   .dock-slider:focus-visible .dock-slider-thumb {
-    transform: translate(-50%, -50%) scale(1.2);
+    transform: translate3d(calc(var(--thumb-x, 0px) - 50%), -50%, 0) scale(1.2);
     box-shadow: 0 0 0 4px color-mix(in srgb, var(--lw-accent) 24%, transparent);
   }
   .dock-vol-slider .dock-slider-thumb {

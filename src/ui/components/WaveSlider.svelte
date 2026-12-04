@@ -34,17 +34,10 @@
   let pct = $derived(
     max > min ? Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100)) : 0
   );
+  let frac = $derived(pct / 100);
 
   // Bipolar ranges (EQ gain) fill from the zero point instead of the bottom.
   let zeroPct = $derived(min < 0 && max > 0 ? (-min / (max - min)) * 100 : 0);
-
-  $effect(() => {
-    if (!inputEl) return;
-    inputEl.style.setProperty('--attr-min', String(min));
-    inputEl.style.setProperty('--attr-max', String(max));
-    inputEl.style.setProperty('--control-value', String(value));
-    inputEl.style.setProperty('--slider-progress', `${pct}%`);
-  });
 
   function handleInput(e: Event) {
     const num = Number((e.currentTarget as HTMLInputElement).value);
@@ -89,96 +82,123 @@
     <div class="vslider-thumb" style:bottom="calc({pct}% - 4px)" aria-hidden="true"></div>
   </div>
 {:else}
-  <input
-    bind:this={inputEl}
-    type="range"
-    {min}
-    {max}
-    {step}
-    {disabled}
-    {value}
-    aria-label={label}
-    aria-valuetext={valuetext}
-    oninput={handleInput}
-    onchange={handleChange}
-    class="wave-slider {className}"
-  />
+  <div
+    class="wave-hslider {disabled ? 'disabled' : ''} {className}"
+    style:--slider-frac={frac}
+  >
+    <div class="hslider-track" aria-hidden="true">
+      <div class="hslider-fill"></div>
+    </div>
+    <div class="hslider-thumb-rail" aria-hidden="true">
+      <div class="hslider-thumb-mover">
+        <div class="hslider-thumb"></div>
+      </div>
+    </div>
+    <input
+      bind:this={inputEl}
+      type="range"
+      {min}
+      {max}
+      {step}
+      {disabled}
+      {value}
+      aria-label={label}
+      aria-valuetext={valuetext}
+      oninput={handleInput}
+      onchange={handleChange}
+      class="wave-slider"
+    />
+  </div>
 {/if}
 
 <style>
-  .wave-slider {
+  .wave-hslider {
     --slider-track-size: 3px;
     --slider-thumb-size: 10px;
     --slider-track-color: var(--lw-outline);
     --slider-fill-color: var(--lw-text-primary);
     --slider-thumb-color: var(--lw-text-primary);
-    --slider-progress: 0%;
-    appearance: none;
+    --slider-frac: 0;
+    position: relative;
+    display: flex;
+    align-items: center;
     inline-size: 100%;
     block-size: 20px;
+  }
+
+  .wave-hslider.disabled {
+    opacity: 0.4;
+  }
+
+  .hslider-track {
+    position: relative;
+    inline-size: 100%;
+    block-size: var(--slider-track-size);
+    border-radius: 999px;
+    background: var(--slider-track-color);
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  .hslider-fill {
+    position: absolute;
+    inset: 0;
+    border-radius: 999px;
+    background: var(--slider-fill-color);
+    transform-origin: left center;
+    transform: scaleX(var(--slider-frac));
+  }
+
+  .hslider-thumb-rail {
+    position: absolute;
+    inset-block: 0;
+    inset-inline: calc(var(--slider-thumb-size) / 2);
+    pointer-events: none;
+  }
+
+  .hslider-thumb-mover {
+    inline-size: 100%;
+    block-size: 100%;
+    transform: translate3d(calc(var(--slider-frac) * 100%), 0, 0);
+  }
+
+  .hslider-thumb {
+    position: absolute;
+    top: 50%;
+    left: 0;
+    inline-size: var(--slider-thumb-size);
+    block-size: var(--slider-thumb-size);
+    border-radius: 50%;
+    background: var(--slider-thumb-color);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+    transform: translate(-50%, -50%) scale(1);
+    transition: transform 110ms var(--ease-wave), background-color 110ms ease;
+  }
+
+  .wave-hslider:not(.disabled):hover .hslider-thumb,
+  .wave-hslider:not(.disabled):has(.wave-slider:active) .hslider-thumb {
+    transform: translate(-50%, -50%) scale(1.2);
+  }
+
+  .wave-slider {
+    position: absolute;
+    inset: 0;
+    appearance: none;
+    inline-size: 100%;
+    block-size: 100%;
     margin: 0;
     padding: 0;
     border: 0;
+    opacity: 0;
     background: transparent;
     cursor: pointer;
   }
 
   .wave-slider:disabled {
     cursor: default;
-    opacity: 0.4;
   }
 
-  .wave-slider::-webkit-slider-runnable-track {
-    block-size: var(--slider-track-size);
-    border: 0;
-    border-radius: 999px;
-    background: linear-gradient(
-      to right,
-      var(--slider-fill-color) var(--slider-progress),
-      var(--slider-track-color) var(--slider-progress)
-    );
-  }
-
-  .wave-slider::-webkit-slider-thumb {
-    -webkit-appearance: none;
-    appearance: none;
-    inline-size: var(--slider-thumb-size);
-    block-size: var(--slider-thumb-size);
-    margin-block-start: calc((var(--slider-track-size) - var(--slider-thumb-size)) / 2);
-    border: 0;
-    border-radius: 50%;
-    background: var(--slider-thumb-color);
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
-    transition: transform 110ms var(--ease-wave), background-color 110ms ease;
-  }
-
-  .wave-slider:not(:disabled):hover::-webkit-slider-thumb,
-  .wave-slider:not(:disabled):active::-webkit-slider-thumb {
-    transform: scale(1.2);
-  }
-
-  .wave-slider::-moz-range-track {
-    block-size: var(--slider-track-size);
-    border: 0;
-    border-radius: 999px;
-    background: var(--slider-track-color);
-  }
-
-  .wave-slider::-moz-range-progress {
-    block-size: var(--slider-track-size);
-    border-radius: 999px;
-    background: var(--slider-fill-color);
-  }
-
-  .wave-slider::-moz-range-thumb {
-    inline-size: var(--slider-thumb-size);
-    block-size: var(--slider-thumb-size);
-    border: 0;
-    border-radius: 50%;
-    background: var(--slider-thumb-color);
-  }
-
-  .wave-slider:focus-visible {
+  .wave-hslider:has(.wave-slider:focus-visible) {
     outline: 2px solid var(--lw-focus-ring);
     outline-offset: 4px;
     border-radius: 4px;

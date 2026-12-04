@@ -170,6 +170,7 @@ class PlayerStore {
 
   async connectBackend(): Promise<() => void> {
     if (!isTauriRuntime()) return () => {};
+    let syncSmoothTimer: (() => void) | undefined;
     const applySnap = (snap: BackendPlayerSnapshot | null) => {
       if (!snap) return;
       // Plugin events must also fire for changes the backend makes on its own (a song ending,
@@ -260,6 +261,7 @@ class PlayerStore {
       if (typeof snap.positionMs === 'number') {
         this.emit('progress', { positionSec: this.positionSec, durationSec: this.durationSec });
       }
+      syncSmoothTimer?.();
     };
 
     const unlisten = await ipcListen<BackendPlayerSnapshot>('player:snapshot', applySnap);
@@ -277,13 +279,23 @@ class PlayerStore {
       this.positionSec = this.durationSec > 0 ? Math.min(this.durationSec, next) : next;
     };
 
-    // Smoothly interpolate the seekbar between 200ms backend ticks.
-    const smoothTimer = setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      syncInterpolatedPosition();
-    }, 100);
+    // Smoothly interpolate the seekbar between 200ms backend ticks only while playing & visible.
+    let smoothTimer: ReturnType<typeof setInterval> | null = null;
+    const updateSmoothTimer = () => {
+      const hidden = typeof document !== 'undefined' && document.hidden;
+      const shouldRun = this.isPlaying && !this.isBuffering && !hidden;
+      if (shouldRun && !smoothTimer) {
+        smoothTimer = setInterval(syncInterpolatedPosition, 100);
+      } else if (!shouldRun && smoothTimer) {
+        clearInterval(smoothTimer);
+        smoothTimer = null;
+      }
+    };
+    syncSmoothTimer = updateSmoothTimer;
+    updateSmoothTimer();
 
     const onVisibilityChange = () => {
+      updateSmoothTimer();
       if (typeof document !== 'undefined' && !document.hidden) {
         syncInterpolatedPosition();
       }
@@ -293,7 +305,8 @@ class PlayerStore {
     }
 
     return () => {
-      clearInterval(smoothTimer);
+      if (smoothTimer) clearInterval(smoothTimer);
+      syncSmoothTimer = undefined;
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', onVisibilityChange);
       }
