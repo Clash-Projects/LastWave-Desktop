@@ -283,8 +283,21 @@ fn apply_low_memory_mode(window: &tauri::Window, purge_webkit_cache: bool) {
     } else {
         crate::audio::allocator_tuning::trim_linux_heap_default();
     }
+    let delayed_app = if purge_webkit_cache {
+        Some(window.app_handle().clone())
+    } else {
+        None
+    };
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        if let Some(app) = delayed_app {
+            if let Some(wv) = app.get_webview_window("main") {
+                if !wv.is_visible().unwrap_or(true) || wv.is_minimized().unwrap_or(false) {
+                    crate::audio::windows_memory::suspend_webview(&wv, true);
+                }
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
         crate::audio::windows_memory::trim_windows_working_set();
         if purge_webkit_cache {
             crate::audio::allocator_tuning::trim_linux_heap();

@@ -1,3 +1,30 @@
+<script module lang="ts">
+  let bakedDitherUrl = '';
+  function getDitherUrl(): string {
+    if (bakedDitherUrl || typeof document === 'undefined') return bakedDitherUrl;
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 64;
+    const ctx = c.getContext('2d');
+    if (ctx) {
+      const img = ctx.createImageData(64, 64);
+      const d = img.data;
+      let seed = 0x1234abcd;
+      for (let i = 0; i < d.length; i += 4) {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        const v = (seed >>> 24) & 0xff;
+        d[i] = v;
+        d[i + 1] = v;
+        d[i + 2] = v;
+        d[i + 3] = 255;
+      }
+      ctx.putImageData(img, 0, 0);
+      bakedDitherUrl = c.toDataURL('image/png');
+    }
+    return bakedDitherUrl;
+  }
+</script>
+
 <script lang="ts">
   import { prefersReducedMotion } from 'svelte/motion';
   import { artworkPalette } from '$src/features/settings/artworkPalette.svelte';
@@ -125,13 +152,13 @@
     paint();
   });
 
-  // Half-resolution backing store, like Flutter: the stage is all blur, so it costs nothing visible.
+  // Low-res backing store (max 320x200): the stage is pure blur, cutting GPU upload cost ~12x.
   $effect(() => {
     const el = canvasEl;
     if (!el) return;
     const ro = new ResizeObserver(() => {
-      const w = Math.max(1, Math.round(el.clientWidth / 2));
-      const h = Math.max(1, Math.round(el.clientHeight / 2));
+      const w = Math.min(320, Math.max(1, Math.round(el.clientWidth / 4)));
+      const h = Math.min(200, Math.max(1, Math.round(el.clientHeight / 4)));
       if (el.width === w && el.height === h) return;
       el.width = w;
       el.height = h;
@@ -141,18 +168,18 @@
     return () => ro.disconnect();
   });
 
-  // ~10 fps slow drift (Flutter _AuraLayersState: a 100 ms timer, not every vsync).
+  // ~6 fps slow ambient drift with zero SVG filter rasterization overhead.
   $effect(() => {
     if (!animate) return;
     let last = performance.now();
     const id = setInterval(() => {
       const now = performance.now();
-      const dt = Math.min(200, Math.max(1, now - last));
+      const dt = Math.min(250, Math.max(1, now - last));
       last = now;
       if (document.hidden) return;
       phase = (phase + (dt / 1000) * 0.14) % (Math.PI * 200);
       paint();
-    }, 100);
+    }, 160);
     return () => clearInterval(id);
   });
 </script>
@@ -162,7 +189,7 @@
   {#if scrim !== 'none'}
     <div class="absolute inset-0" style:background={scrim}></div>
   {/if}
-  <div class="dither absolute inset-0"></div>
+  <div class="dither absolute inset-0" style:background-image={getDitherUrl() ? `url(${getDitherUrl()})` : undefined}></div>
 {/snippet}
 
 {#if artworkUrl && !disabled}
@@ -194,10 +221,11 @@
     background: #0b0d11;
   }
 
-  /* Fine grain so the dark gradients don't band into visible steps (0.012 was too faint). */
+  /* Fine grain so the dark gradients don't band into visible steps. */
   .dither {
     opacity: 0.035;
     mix-blend-mode: overlay;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='1' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    background-repeat: repeat;
+    background-size: 64px 64px;
   }
 </style>
