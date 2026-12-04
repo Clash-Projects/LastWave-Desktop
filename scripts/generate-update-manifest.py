@@ -16,6 +16,7 @@ for arch, deb_arch, rpm_arch in [('x86_64', 'amd64', 'x86_64'), ('aarch64', 'arm
         },
         f'windows-{arch}': {
             'setup': f'LastWave_{version}_{win_arch}-setup.exe',
+            'portable': f'LastWave_{version}_{win_arch}-portable.zip',
         },
         f'macos-{arch}': {'archive': f'LastWave_{version}_universal.dmg'},
     }

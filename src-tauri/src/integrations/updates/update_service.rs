@@ -302,7 +302,8 @@ impl AppUpdateInfo {
     ) -> Option<&AppReleaseAsset> {
         let kind = target_type.unwrap_or_else(detect_current_install_type);
         let package = match kind {
-            AppInstallType::WindowsInstalled | AppInstallType::WindowsPortable => "setup",
+            AppInstallType::WindowsInstalled => "setup",
+            AppInstallType::WindowsPortable => "portable",
             AppInstallType::LinuxAppImage => "appimage",
             AppInstallType::LinuxDeb => "deb",
             AppInstallType::LinuxRpm => "rpm",
@@ -314,7 +315,15 @@ impl AppUpdateInfo {
             AppInstallType::MacosZip => "macos",
             _ => "linux",
         };
-        self.platforms.get(&format!("{os}-{arch}"))?.get(package)
+        let packages = self.platforms.get(&format!("{os}-{arch}"))?;
+        packages.get(package).or_else(|| {
+            // Older manifests offered only the installer for portable Windows builds.
+            if kind == AppInstallType::WindowsPortable {
+                packages.get("setup")
+            } else {
+                None
+            }
+        })
     }
 }
 
@@ -835,6 +844,51 @@ mod tests {
         );
         assert!(info
             .find_best_asset_for_arch(Some(AppInstallType::LinuxRpm), "aarch64")
+            .is_none());
+    }
+
+    #[test]
+    fn windows_portable_selection_preserves_architecture_and_install_type() {
+        let mut info = AppUpdateInfo::from_github_json(&json!({}));
+        for arch in ["x86_64", "aarch64"] {
+            let packages = info.platforms.entry(format!("windows-{arch}")).or_default();
+            for package in ["setup", "portable"] {
+                packages.insert(
+                    package.into(),
+                    AppReleaseAsset {
+                        name: format!("{arch}-{package}"),
+                        download_url: format!("https://example.com/{arch}/{package}"),
+                        size: 42,
+                    },
+                );
+            }
+        }
+        for arch in ["x86_64", "aarch64"] {
+            assert_eq!(
+                info.find_best_asset_for_arch(Some(AppInstallType::WindowsPortable), arch)
+                    .unwrap()
+                    .name,
+                format!("{arch}-portable")
+            );
+            assert_eq!(
+                info.find_best_asset_for_arch(Some(AppInstallType::WindowsInstalled), arch)
+                    .unwrap()
+                    .name,
+                format!("{arch}-setup")
+            );
+        }
+        info.platforms
+            .get_mut("windows-aarch64")
+            .unwrap()
+            .remove("portable");
+        assert_eq!(
+            info.find_best_asset_for_arch(Some(AppInstallType::WindowsPortable), "aarch64")
+                .unwrap()
+                .name,
+            "aarch64-setup"
+        );
+        assert!(info
+            .find_best_asset_for_arch(Some(AppInstallType::WindowsPortable), "arm")
             .is_none());
     }
 

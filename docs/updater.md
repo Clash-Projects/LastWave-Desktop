@@ -7,10 +7,15 @@ Releases without a manifest are not offered as updates.
 `platforms` maps `OS-ARCH` to package entries. Supported OS values are `linux`,
 `windows`, and `macos`; architectures are `x86_64` and `aarch64`. Each package
 contains `name`, `downloadUrl`, and `size` (bytes). Linux uses `deb`, `rpm`, or
-`appimage`; Windows uses `setup`; macOS uses `archive` (currently the universal DMG).
+`appimage`; Windows uses `setup` or `portable`; macOS uses `archive` (currently the universal DMG).
 Only packages for the running app's compiled OS and architecture appear in the picker.
-The default package follows the detected installation type. Windows portable builds
-currently offer the setup installer.
+The default package follows the detected installation type. Windows portable builds select the matching portable ZIP, which is downloaded and
+revealed for manual extraction. Older manifests without a portable entry offer the
+setup installer instead.
+
+On version tags, both Windows jobs ZIP their prepared portable folders and upload
+`LastWave_VERSION_x64-portable.zip` / `LastWave_VERSION_arm64-portable.zip` to the
+draft release. Each ZIP contains a `lastwave/` folder with the executable and assets.
 
 CI waits for all five build jobs, generates the manifest from the
 release's actual asset URLs and sizes, and uploads it to the draft release. Verify

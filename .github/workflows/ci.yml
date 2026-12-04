@@ -147,6 +147,19 @@ jobs:
           Copy-Item -Recurse src-tauri/assets portable/lastwave/assets
           Copy-Item -Recurse src-tauri/resources/libmpv portable/lastwave/libmpv
 
+      - name: Publish Windows x64 portable ZIP (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          $releaseVersion = $env:RELEASE_TAG -replace '^[vV]', ''
+          $archiveName = "LastWave_${releaseVersion}_x64-portable.zip"
+          Compress-Archive -Path portable/lastwave -DestinationPath $archiveName -Force
+          gh release upload $env:RELEASE_TAG $archiveName --repo $env:GITHUB_REPOSITORY --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Upload Windows Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -236,6 +249,19 @@ jobs:
           Copy-Item target/aarch64-pc-windows-msvc/release/lastwave.exe portable/lastwave/
           Copy-Item -Recurse src-tauri/assets portable/lastwave/assets
           Copy-Item -Recurse src-tauri/resources/libmpv portable/lastwave/libmpv
+
+      - name: Publish Windows arm64 portable ZIP (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          $releaseVersion = $env:RELEASE_TAG -replace '^[vV]', ''
+          $archiveName = "LastWave_${releaseVersion}_arm64-portable.zip"
+          Compress-Archive -Path portable/lastwave -DestinationPath $archiveName -Force
+          gh release upload $env:RELEASE_TAG $archiveName --repo $env:GITHUB_REPOSITORY --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload Windows ARM64 Artifact
         uses: actions/upload-artifact@v4
