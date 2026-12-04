@@ -730,20 +730,35 @@ class LibraryStore {
     if (!playlist) return false;
     if (playlist.trackIds.includes(track.id)) return true;
     track = this.trackWithMetadata(track);
+    if (!this.trackById(track.id)) this.upsertTracks([track]);
+
+    const prevIds = playlist.trackIds;
+    const prevUpdatedAt = playlist.updatedAt;
+    playlist.trackIds = [...playlist.trackIds, track.id];
+    playlist.updatedAt = 'Just now';
+
     if (isTauriRuntime()) {
       const id = Number(playlistId.replace(/^pl-/, ''));
-      if (!Number.isSafeInteger(id)) return false;
-      const saved = await ipcInvoke<boolean>('library_playlists_add_track', {
-        id,
-        track: toBackendStoredTrack(track),
-      });
-      if (!saved) return this.playlists.find((item) => item.id === playlistId)?.trackIds.includes(track.id) ?? false;
-    }
-    if (!this.trackById(track.id)) this.upsertTracks([track]);
-    const updated = this.playlists.find((item) => item.id === playlistId);
-    if (updated && !updated.trackIds.includes(track.id)) {
-      updated.trackIds = [...updated.trackIds, track.id];
-      updated.updatedAt = 'Just now';
+      if (!Number.isSafeInteger(id)) {
+        playlist.trackIds = prevIds;
+        playlist.updatedAt = prevUpdatedAt;
+        return false;
+      }
+      try {
+        const saved = await ipcInvoke<boolean>('library_playlists_add_track', {
+          id,
+          track: toBackendStoredTrack(track),
+        });
+        if (!saved) {
+          playlist.trackIds = prevIds;
+          playlist.updatedAt = prevUpdatedAt;
+          return false;
+        }
+      } catch {
+        playlist.trackIds = prevIds;
+        playlist.updatedAt = prevUpdatedAt;
+        return false;
+      }
     }
     return true;
   }
@@ -770,26 +785,12 @@ class LibraryStore {
 
     if (prepared.length === 0) return 0;
 
-    if (isTauriRuntime()) {
-      const id = Number(playlistId.replace(/^pl-/, ''));
-      if (!Number.isSafeInteger(id)) return null;
-      try {
-        await ipcInvoke('library_playlists_apply_batch', {
-          id,
-          add: prepared.map(toBackendStoredTrack),
-          removeKeys: [],
-        });
-      } catch {
-        return null;
-      }
-    }
-
     const missing = prepared.filter((track) => !this.trackById(track.id));
     if (missing.length > 0) this.upsertTracks(missing);
 
-    const updated = this.playlists.find((item) => item.id === playlistId);
-    if (!updated) return null;
-    const nextIds = new Set(updated.trackIds);
+    const prevIds = playlist.trackIds;
+    const prevUpdatedAt = playlist.updatedAt;
+    const nextIds = new Set(prevIds);
     const addedIds: string[] = [];
     for (const track of prepared) {
       if (!nextIds.has(track.id)) {
@@ -798,9 +799,30 @@ class LibraryStore {
       }
     }
     if (addedIds.length > 0) {
-      updated.trackIds = [...updated.trackIds, ...addedIds];
-      updated.updatedAt = 'Just now';
+      playlist.trackIds = [...prevIds, ...addedIds];
+      playlist.updatedAt = 'Just now';
     }
+
+    if (isTauriRuntime()) {
+      const id = Number(playlistId.replace(/^pl-/, ''));
+      if (!Number.isSafeInteger(id)) {
+        playlist.trackIds = prevIds;
+        playlist.updatedAt = prevUpdatedAt;
+        return null;
+      }
+      try {
+        await ipcInvoke('library_playlists_apply_batch', {
+          id,
+          add: prepared.map(toBackendStoredTrack),
+          removeKeys: [],
+        });
+      } catch {
+        playlist.trackIds = prevIds;
+        playlist.updatedAt = prevUpdatedAt;
+        return null;
+      }
+    }
+
     return prepared.length;
   }
 

@@ -56,14 +56,22 @@
       featuresStore.showToast({ title: "This song isn't on YouTube Music", subtitle: track.title, severity: 'warning' });
       return;
     }
-    const ok = await ipcInvoke<boolean>('yt_add_videos_to_remote_playlist', { playlistId: pl.id, videoIds: [track.videoId] }).catch(() => false);
     featuresStore.showToast({
-      title: ok ? `Added to ${pl.title}` : `Could not add to ${pl.title}`,
-      subtitle: ok ? `${track.title} · on YouTube Music` : 'YouTube Music refused the change (is it your playlist?)',
-      severity: ok ? 'success' : 'warning',
+      title: `Added to ${pl.title}`,
+      subtitle: `${track.title} · on YouTube Music`,
+      severity: 'success',
     });
+    const ok = await ipcInvoke<boolean>('yt_add_videos_to_remote_playlist', { playlistId: pl.id, videoIds: [track.videoId] }).catch(() => false);
+    if (!ok) {
+      featuresStore.showToast({
+        title: `Could not add to ${pl.title}`,
+        subtitle: 'YouTube Music refused the change (is it your playlist?)',
+        severity: 'warning',
+      });
+      return;
+    }
     // An open copy of that playlist reloads, so the song shows up there live.
-    if (ok) window.dispatchEvent(new CustomEvent('lw:yt-playlist-changed', { detail: pl.id }));
+    window.dispatchEvent(new CustomEvent('lw:yt-playlist-changed', { detail: pl.id }));
   }
 
   let propsDialog = $state<HTMLDialogElement | null>(null);
@@ -253,16 +261,17 @@
     }
   }
 
-  async function excludeTrack(t: Track) {
-    if (isTauriRuntime()) {
-      await ipcInvoke('library_exclusions_add', { name: t.title, artist: t.artist }).catch(() => null);
-      void libraryStore.loadHomeFeed(true);
-    }
+  function excludeTrack(t: Track) {
     featuresStore.showToast({
       title: "Won't recommend",
       subtitle: `${t.title} — ${t.artist}`,
       severity: 'info',
     });
+    if (isTauriRuntime()) {
+      void ipcInvoke('library_exclusions_add', { name: t.title, artist: t.artist })
+        .then(() => libraryStore.loadHomeFeed(true))
+        .catch(() => null);
+    }
   }
 
   function startNewPlaylistForTrack(t: Track) {
