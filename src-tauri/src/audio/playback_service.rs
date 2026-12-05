@@ -7718,7 +7718,7 @@ mod tests {
         std::fs::write(&file_path, b"ID3test").unwrap();
 
         let mut track = PlayableTrack::new("Challa", "Artist");
-        track.local_path = file_path.to_string_lossy().into_owned();
+        track.playback_url = file_path.to_string_lossy().into_owned();
         {
             let mut d = svc.data.lock().unwrap();
             d.snapshot.volume = 0.8;
@@ -7762,24 +7762,24 @@ mod tests {
         std::fs::write(&f2, b"ID3b").unwrap();
 
         let mut t1 = PlayableTrack::new("Challa", "Artist 1");
-        t1.local_path = f1.to_string_lossy().into_owned();
+        t1.playback_url = f1.to_string_lossy().into_owned();
         let mut t2 = PlayableTrack::new("Next Song", "Artist 2");
-        t2.local_path = f2.to_string_lossy().into_owned();
+        t2.playback_url = f2.to_string_lossy().into_owned();
 
-        let stream1 = ResolvedStream::new(
-            f1.to_string_lossy().into_owned(),
-            "local:t1",
-            "local",
-            "audio/mpeg",
-            Duration::from_secs(180),
-        );
-        let stream2 = ResolvedStream::new(
-            f2.to_string_lossy().into_owned(),
-            "local:t2",
-            "local",
-            "audio/mpeg",
-            Duration::from_secs(180),
-        );
+        let stream1 = ResolvedStream {
+            url: f1.to_string_lossy().into_owned(),
+            mime_type: "audio/mpeg".to_string(),
+            audio_codec: "local".to_string(),
+            cache_key: "local:t1".to_string(),
+            ..Default::default()
+        };
+        let stream2 = ResolvedStream {
+            url: f2.to_string_lossy().into_owned(),
+            mime_type: "audio/mpeg".to_string(),
+            audio_codec: "local".to_string(),
+            cache_key: "local:t2".to_string(),
+            ..Default::default()
+        };
 
         assert!(svc.ensure_player().await);
         {
