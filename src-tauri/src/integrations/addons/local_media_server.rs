@@ -27,6 +27,7 @@ use tokio::sync::{Mutex, Notify};
 
 use crate::storage::trace_crumb::TraceCrumb;
 
+use super::adaptive_stream::{fetch_adaptive, Config as AdaptiveConfig};
 use super::dash_assembler::{
     assembled_dir, fetch_bytes, fetch_init, fetch_init_range, fetch_range_bytes, fetch_windowed,
     layout_dir, plan_for_manifest, prune_cache, segment_url_for, DashPlan,
@@ -104,6 +105,8 @@ struct Session {
     total_ready: Notify,
     completion: Notify,
     open_readers: AtomicUsize,
+    /// Set on eviction / cache clear so every in-flight range worker stops.
+    cancel: Arc<AtomicBool>,
 }
 
 impl Session {
@@ -129,6 +132,7 @@ impl Session {
             total_ready: Notify::new(),
             completion: Notify::new(),
             open_readers: AtomicUsize::new(0),
+            cancel: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -171,6 +175,7 @@ impl Session {
             total_ready: Notify::new(),
             completion: Notify::new(),
             open_readers: AtomicUsize::new(0),
+            cancel: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -275,54 +280,41 @@ impl Session {
                 .map_err(|e| e.to_string())?;
         }
 
-        let resp = self
-            .client
-            .get(&url)
-            .timeout(Duration::from_secs(180))
-            .send()
-            .await
-            .map_err(|e| format!("direct fetch failed: {e}"))?;
-        if !resp.status().is_success() {
-            return Err(format!("direct fetch HTTP {}", resp.status()));
-        }
-
-        if let Some(len) = resp.content_length().filter(|&n| n > 0) {
-            self.total_bytes.store(len, Ordering::Release);
-            self.total_known.store(true, Ordering::Release);
-            self.total_ready.notify_waiters();
-        }
-
-        let mut file = tokio::fs::File::create(&part_path)
+        let file = tokio::fs::File::create(&part_path)
             .await
             .map_err(|e| e.to_string())?;
-        let mut stream = resp.bytes_stream();
-        let mut written: u64 = 0;
-        let mut since_flush: usize = 0;
-        while let Some(chunk_res) = stream.next().await {
-            let chunk = chunk_res.map_err(|e| format!("direct stream read failed: {e}"))?;
-            if chunk.is_empty() {
-                continue;
-            }
-            file.write_all(&chunk).await.map_err(|e| e.to_string())?;
-            written = written.saturating_add(chunk.len() as u64);
-            since_flush = since_flush.saturating_add(chunk.len());
-            if since_flush >= 64 * 1024 {
-                file.flush().await.map_err(|e| e.to_string())?;
-                since_flush = 0;
-            }
+        // Adaptive path: single range first, then 16..32 parallel 256 KB ranges
+        // when the stream is slower than real-time playback. Publish the total
+        // as soon as the first response reports it so mpv gets a Content-Range
+        // while the rest is still downloading.
+        let this = Arc::clone(self);
+        let on_total: Arc<dyn Fn(u64) + Send + Sync> = Arc::new(move |len: u64| {
+            this.total_bytes.store(len, Ordering::Release);
+            this.total_known.store(true, Ordering::Release);
+            this.total_ready.notify_waiters();
+        });
+        let file = Arc::new(Mutex::new(file));
+        let written = fetch_adaptive(
+            &self.client,
+            &url,
+            Arc::clone(&file),
+            None,
+            Arc::clone(&self.cancel),
+            on_total,
+            AdaptiveConfig::default(),
+        )
+        .await?;
+        let _ = file.lock().await.flush().await;
+        if self.cancel.load(Ordering::Acquire) {
+            return Err("direct session cancelled".to_string());
         }
-        file.flush().await.map_err(|e| e.to_string())?;
-        drop(file);
-
         if written == 0 {
             let _ = tokio::fs::remove_file(&part_path).await;
             return Err("direct stream returned 0 bytes".to_string());
         }
-        if !self.total_known.load(Ordering::Acquire) {
-            self.total_bytes.store(written, Ordering::Release);
-            self.total_known.store(true, Ordering::Release);
-            self.total_ready.notify_waiters();
-        }
+        self.total_bytes.store(written, Ordering::Release);
+        self.total_known.store(true, Ordering::Release);
+        self.total_ready.notify_waiters();
         if self.publish_part().await {
             self.done.store(true, Ordering::Release);
             self.completion.notify_waiters();
@@ -1679,7 +1671,9 @@ impl LocalMediaServer {
 
     pub async fn evict(&self, cache_name: &str) {
         let safe = sanitize_name(cache_name);
-        self.sessions.lock().await.remove(&safe);
+        if let Some(session) = self.sessions.lock().await.remove(&safe) {
+            session.cancel.store(true, Ordering::Release);
+        }
         let _ = tokio::fs::remove_file(assembled_path_with_ext(&safe, "m4a")).await;
         let _ = tokio::fs::remove_file(assembled_path_with_ext(&safe, "flac")).await;
         let _ = tokio::fs::remove_file(assembled_path_with_ext(&safe, "part")).await;
@@ -1736,7 +1730,13 @@ impl LocalMediaServer {
     }
 
     pub async fn clear_all(&self) {
-        self.sessions.lock().await.clear();
+        let sessions: Vec<Arc<Session>> = {
+            let mut guard = self.sessions.lock().await;
+            guard.drain().map(|(_, session)| session).collect()
+        };
+        for session in sessions {
+            session.cancel.store(true, Ordering::Release);
+        }
         for dir in [assembled_dir(), layout_dir()] {
             let Ok(mut entries) = tokio::fs::read_dir(&dir).await else {
                 continue;
@@ -1757,9 +1757,13 @@ impl LocalMediaServer {
             if guard.len() <= 192 {
                 break;
             }
-            if let Some(s) = guard.get(&k) {
-                if s.done.load(Ordering::Acquire) || s.failed.load(Ordering::Acquire) {
-                    guard.remove(&k);
+            let stale = guard
+                .get(&k)
+                .map(|s| s.done.load(Ordering::Acquire) || s.failed.load(Ordering::Acquire))
+                .unwrap_or(false);
+            if stale {
+                if let Some(removed) = guard.remove(&k) {
+                    removed.cancel.store(true, Ordering::Release);
                 }
             }
         }
