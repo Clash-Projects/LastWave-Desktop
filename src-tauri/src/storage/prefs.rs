@@ -950,7 +950,7 @@ impl Prefs {
     }
 
     pub fn macos_now_playing(&self) -> bool {
-        self.get_bool("lw_macos_now_playing").unwrap_or(false)
+        self.get_bool("lw_macos_now_playing").unwrap_or(true)
     }
 
     pub fn set_macos_now_playing(&self, v: bool) {
