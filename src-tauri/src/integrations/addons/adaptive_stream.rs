@@ -3,7 +3,7 @@
 //! Addon hosts cap speed per connection, so one connection buffers. The first
 //! 256 KB range is fetched alone: it gives mpv its first bytes right away and
 //! reports the file size and whether `Range` is honoured. The rest is then
-//! fetched by 16 (rising to 32) concurrent 256 KB range requests. Chunks land
+//! fetched by 16 (rising to 32 while slow but moving) concurrent 256 KB range requests. Chunks land
 //! out of order but are written to the loopback session's `.part` file only as
 //! a contiguous prefix, so mpv never reads a hole. A chunk that gets 429/503 or
 //! fails is fetched again, never dropped; 429/503 also halves concurrency. If
@@ -32,7 +32,10 @@ const SAMPLE_BYTES: u64 = 1024 * 1024;
 /// connection does not stall the others.
 const LOOKAHEAD_PER_CONNECTION: usize = 4;
 const CHUNK_ATTEMPTS: u32 = 4;
-const FETCH_TIMEOUT_SECS: u64 = 30;
+/// A 256 KB range that takes longer than this means the host has stalled (it is
+/// ~21 KB/s on one connection); waiting the old 30 s per try let a dead host hold
+/// a track for minutes before playback fell back.
+const FETCH_TIMEOUT_SECS: u64 = 12;
 
 #[derive(Clone, Copy)]
 pub struct Config {
@@ -328,7 +331,8 @@ async fn fetch_parallel(
                 ready.len(),
                 requeue.len()
             ));
-            if !ramped && rate < config.realtime_bytes_per_sec && concurrency < config.max_concurrency {
+            // 0 B/s means the host stalled on every connection at once: more connections only add load.
+            if !ramped && rate > 0 && rate < config.realtime_bytes_per_sec && concurrency < config.max_concurrency {
                 concurrency = config.max_concurrency;
                 ramped = true;
                 stats.log(&format!("under {}KB/s, raising to {concurrency} conns", config.realtime_bytes_per_sec / 1024));
