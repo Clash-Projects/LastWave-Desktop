@@ -494,9 +494,9 @@
     display: flex;
     flex-direction: column;
     justify-content: flex-end;
-    min-height: clamp(230px, 22cqw, 330px);
+    min-height: round(nearest, clamp(230px, 22cqw, 330px), var(--lw-px-step, 1px));
     overflow: hidden;
-    padding: clamp(24px, 4cqw, 60px);
+    padding: round(nearest, clamp(24px, 4cqw, 60px), var(--lw-px-step, 1px));
     background: #101719;
     color: #fff;
   }
@@ -527,8 +527,8 @@
   }
 
   .still-banner {
-    inset: 0 clamp(12px, 5cqw, 100px) 0 auto;
-    width: min(58%, 780px);
+    inset: 0 round(nearest, clamp(12px, 5cqw, 100px), var(--lw-px-step, 1px)) 0 auto;
+    width: round(nearest, min(58%, 780px), var(--lw-px-step, 1px));
     display: grid;
     grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     place-items: center;
@@ -555,8 +555,8 @@
 
   .artwork-mode-toggle {
     position: absolute;
-    top: clamp(14px, 2cqw, 22px);
-    right: clamp(14px, 2.6cqw, 32px);
+    top: round(nearest, clamp(14px, 2cqw, 22px), var(--lw-px-step, 1px));
+    right: round(nearest, clamp(14px, 2.6cqw, 32px), var(--lw-px-step, 1px));
     z-index: 1;
     display: inline-flex;
     align-items: center;
@@ -587,12 +587,12 @@
   }
 
   .artist-identity {
-    max-width: min(760px, 66%);
+    max-width: round(nearest, min(760px, 66%), var(--lw-px-step, 1px));
   }
 
   .artist-identity h1 {
     margin: 0;
-    font-size: clamp(36px, 5cqw, 82px);
+    font-size: round(nearest, clamp(36px, 5cqw, 82px), var(--lw-px-step, 1px));
     font-weight: 750;
     line-height: 1.03;
     letter-spacing: -0.035em;
@@ -603,7 +603,7 @@
   .artist-identity .artist-listeners {
     margin: 8px 0 0;
     color: #e1e8e9;
-    font-size: clamp(14px, 1.25cqw, 19px);
+    font-size: round(nearest, clamp(14px, 1.25cqw, 19px), var(--lw-px-step, 1px));
   }
 
   .artist-identity .artist-description {
@@ -615,7 +615,7 @@
     max-width: 60ch;
     margin: 8px 0 0;
     color: rgb(225 232 233 / 82%);
-    font-size: clamp(13px, 1.05cqw, 15px);
+    font-size: round(nearest, clamp(13px, 1.05cqw, 15px), var(--lw-px-step, 1px));
     line-height: 1.45;
   }
 
@@ -655,7 +655,7 @@
     display: flex;
     flex-wrap: wrap;
     gap: 8px 12px;
-    margin-top: clamp(16px, 2.1cqw, 26px);
+    margin-top: round(nearest, clamp(16px, 2.1cqw, 26px), var(--lw-px-step, 1px));
   }
 
   .artist-actions :global(.artist-play) {
@@ -695,8 +695,8 @@
   .artist-content {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: clamp(32px, 3.5cqw, 48px);
-    padding: 24px clamp(18px, 2.6cqw, 42px) 36px;
+    gap: round(nearest, clamp(32px, 3.5cqw, 48px), var(--lw-px-step, 1px));
+    padding: 24px round(nearest, clamp(18px, 2.6cqw, 42px), var(--lw-px-step, 1px)) 36px;
   }
 
   .artist-overview {
@@ -723,7 +723,7 @@
   .popular-shelf :global(h2),
   .release-shelf :global(h2) {
     margin: 0;
-    font-size: clamp(19px, 1.7cqw, 26px);
+    font-size: round(nearest, clamp(19px, 1.7cqw, 26px), var(--lw-px-step, 1px));
     font-weight: 700;
     line-height: 1.2;
     letter-spacing: -0.024em;
@@ -738,7 +738,7 @@
   }
 
   .artist-tracks :global(.track-row) {
-    --artist-track-height: clamp(52px, 4.6cqw, 64px);
+    --artist-track-height: round(nearest, clamp(52px, 4.6cqw, 64px), var(--lw-px-step, 1px));
     position: relative;
   }
 
@@ -754,9 +754,9 @@
   .latest-release,
   .latest-layout {
     display: grid;
-    grid-template-columns: clamp(100px, 12cqw, 176px) minmax(0, 1fr);
+    grid-template-columns: round(nearest, clamp(100px, 12cqw, 176px), var(--lw-px-step, 1px)) minmax(0, 1fr);
     align-items: center;
-    gap: clamp(12px, 1.6cqw, 22px);
+    gap: round(nearest, clamp(12px, 1.6cqw, 22px), var(--lw-px-step, 1px));
     width: 100%;
     max-width: 530px;
     border-radius: 12px;
@@ -785,7 +785,7 @@
 
   .latest-name {
     color: var(--lw-text-primary);
-    font-size: clamp(16px, 1.6cqw, 22px);
+    font-size: round(nearest, clamp(16px, 1.6cqw, 22px), var(--lw-px-step, 1px));
     font-weight: 700;
     line-height: 1.22;
     letter-spacing: -0.02em;
@@ -807,7 +807,7 @@
 
   .essential-albums {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, clamp(130px, 15cqw, 200px)), 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, round(nearest, clamp(130px, 15cqw, 200px), var(--lw-px-step, 1px))), 1fr));
     gap: 12px;
   }
 
@@ -851,14 +851,14 @@
 
   @container artist-page (max-width: 849px) {
     .artist-identity {
-      max-width: min(540px, 92%);
+      max-width: round(nearest, min(540px, 92%), var(--lw-px-step, 1px));
     }
   }
 
   @container artist-page (min-width: 850px) {
     .artist-split {
       grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-      column-gap: clamp(28px, 3.3cqw, 56px);
+      column-gap: round(nearest, clamp(28px, 3.3cqw, 56px), var(--lw-px-step, 1px));
     }
   }
 

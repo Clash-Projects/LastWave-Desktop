@@ -2364,7 +2364,7 @@
 <style>
   .settings-tile {
     display: flex;
-    width: calc(100% - 8px);
+    width: round(nearest, calc(100% - 8px), var(--lw-px-step, 1px));
     min-height: 40px;
     margin: 2px 4px;
     align-items: center;

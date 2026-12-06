@@ -921,7 +921,7 @@ impl AnimatedArtworkService {
 
     async fn resolve_playable_if_needed(&self, url: &str) -> String {
         if url.contains(".m3u8") {
-            self.resolve_playable_url(url, 640).await
+            self.resolve_playable_url(url, 1080).await
         } else {
             url.to_string()
         }

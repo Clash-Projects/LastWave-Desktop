@@ -150,11 +150,11 @@
 
 <style>
   .new-playlist-dialog {
-    width: min(440px, calc(100vw - 32px));
+    width: round(nearest, min(440px, calc(100vw - 32px)), var(--lw-px-step, 1px));
   }
 
   .playlist-dialog-body {
-    padding: 24px clamp(18px, 5vw, 26px) 22px;
+    padding: 24px round(nearest, clamp(18px, 5vw, 26px), var(--lw-px-step, 1px)) 22px;
   }
 
   .playlist-dialog-heading {
@@ -260,7 +260,7 @@
     flex-wrap: wrap;
     justify-content: flex-end;
     gap: 8px;
-    padding: 14px clamp(18px, 5vw, 26px);
+    padding: 14px round(nearest, clamp(18px, 5vw, 26px), var(--lw-px-step, 1px));
     border-top: 1px solid var(--lw-divider);
     background: color-mix(in srgb, var(--lw-surface) 40%, var(--lw-surface-raised));
   }

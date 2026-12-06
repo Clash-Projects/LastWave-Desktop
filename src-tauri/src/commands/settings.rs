@@ -541,6 +541,12 @@ pub fn window_set_mini_mode(
             if was_maximized {
                 let _ = window.unmaximize();
             }
+            // The full shell just unmounted; hand its freed pages back to the OS.
+            tauri::async_runtime::spawn(async {
+                tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+                crate::audio::windows_memory::trim_windows_working_set();
+                crate::audio::allocator_tuning::trim_linux_heap();
+            });
         } else if let Ok(pos) = window.outer_position() {
             // Keep right edge anchored when resizing live (e.g. lyrics line appearing).
             let w_logical = width.unwrap_or(380.0);

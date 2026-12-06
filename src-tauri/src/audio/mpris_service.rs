@@ -655,8 +655,26 @@ mod linux_dbus {
         let player = MprisPlayer { state, handler };
         conn.object_server().at(OBJECT_PATH, root).await?;
         conn.object_server().at(OBJECT_PATH, player).await?;
-        conn.request_name_with_flags(BUS_NAME, RequestNameFlags::DoNotQueue.into())
-            .await?;
+        // The spec allows an `.instance<pid>` suffix when the plain name is
+        // already owned (a second copy, or a process that has not exited yet).
+        let name = match conn
+            .request_name_with_flags(BUS_NAME, RequestNameFlags::DoNotQueue.into())
+            .await
+        {
+            Ok(_) => BUS_NAME.to_string(),
+            Err(err) => {
+                let fallback = format!("{BUS_NAME}.instance{}", std::process::id());
+                crate::storage::diagnostics_log::DiagnosticsLog::info(&format!(
+                    "MPRIS {BUS_NAME} unavailable ({err}), using {fallback}"
+                ));
+                conn.request_name_with_flags(fallback.as_str(), RequestNameFlags::DoNotQueue.into())
+                    .await?;
+                fallback
+            }
+        };
+        crate::storage::diagnostics_log::DiagnosticsLog::info(&format!(
+            "MPRIS registered on the session bus as {name}"
+        ));
         Ok(conn)
     }
 
@@ -714,7 +732,7 @@ mod linux_dbus {
             if diff.changed_volume {
                 changed.insert("Volume", Value::from(snap.volume));
             }
-            changed.insert("Position", Value::from((snap.position_ms as i64) * 1000));
+            // Position is polled by clients; the spec forbids it in PropertiesChanged.
 
             if let Ok(iface_name) = InterfaceName::try_from(PLAYER_IFACE) {
                 let _ = Properties::properties_changed(

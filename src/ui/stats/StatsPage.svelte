@@ -1564,7 +1564,7 @@
   }
   .genre-hero-name {
     margin-top: 2px;
-    font-size: clamp(26px, 3.4cqw, 36px);
+    font-size: round(nearest, clamp(26px, 3.4cqw, 36px), var(--lw-px-step, 1px));
     font-weight: 800;
     letter-spacing: -0.8px;
     line-height: 1.08;

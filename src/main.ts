@@ -4,6 +4,9 @@ import './app.css';
 import App from './App.svelte';
 import { startPixelGrid } from '$src/ui/theme/pixelGrid';
 import { startJumpLogger } from '$src/lib/jumpLogger';
+import { renderGovernor } from '$src/app/renderGovernor.svelte';
+
+renderGovernor.start();
 
 function installFrontendCrashReporting() {
   if (!isTauriRuntime() || typeof window === 'undefined') return;

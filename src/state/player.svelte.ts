@@ -1,6 +1,7 @@
 import { untrack } from 'svelte';
 import { ipcInvoke, ipcListen, isTauriRuntime } from '$src/lib/ipc';
 import type { RepeatMode, Track } from './types';
+import { renderGovernor } from '$src/app/renderGovernor.svelte';
 
 interface BackendPlayableTrack {
   title: string;
@@ -222,7 +223,9 @@ class PlayerStore {
           }
         }
       }
-      if (typeof snap.volume === 'number') {
+      // While the user is dragging, a snapshot carries an older volume and would
+      // pull the slider back; the local value wins until the last write lands.
+      if (typeof snap.volume === 'number' && Date.now() - this.volumeTouchedAt > 600) {
         this.volume = Math.max(0, Math.min(1, snap.volume));
         this.muted = this.volume === 0;
       }
@@ -272,8 +275,15 @@ class PlayerStore {
     }
     applySnap(initial);
 
+    let lastUnfocusedSync = 0;
     const syncInterpolatedPosition = () => {
       if (!this.isPlaying || this.isBuffering || this.seeking || this.snapAnchorTime === 0) return;
+      // Unfocused: the seek bar is glanced at, not watched; 1 Hz instead of 10 Hz.
+      if (!renderGovernor.focused) {
+        const now = performance.now();
+        if (now - lastUnfocusedSync < 1000) return;
+        lastUnfocusedSync = now;
+      }
       const elapsedSec = ((performance.now() - this.snapAnchorTime) / 1000) * this.speed;
       const next = this.snapAnchorMs / 1000 + elapsedSec;
       this.positionSec = this.durationSec > 0 ? Math.min(this.durationSec, next) : next;
@@ -451,16 +461,25 @@ class PlayerStore {
     this.emit('trackChange', this.currentTrack);
   }
 
+  private volumeTouchedAt = 0;
+  private volumeSendTimer: ReturnType<typeof setTimeout> | null = null;
+
   setVolume(val: number) {
     const clamped = Math.max(0, Math.min(1, val));
     this.volume = clamped;
     this.muted = clamped === 0;
     if (clamped > 0) this.preMuteVolume = clamped;
-    void ipcInvoke('audio_output_set_volume', { volume: clamped }).then(() => {
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new Event('lw:audio-path-refresh'));
-      }
-    });
+    this.volumeTouchedAt = Date.now();
+    // A drag fires hundreds of moves; each backend write rebuilds the audio
+    // path, so send only the latest value, at most every 50 ms.
+    this.volumeSendTimer ??= setTimeout(() => {
+      this.volumeSendTimer = null;
+      void ipcInvoke('audio_output_set_volume', { volume: this.muted ? 0 : this.volume }).then(() => {
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new Event('lw:audio-path-refresh'));
+        }
+      });
+    }, 50);
   }
 
   toggleMute() {

@@ -116,7 +116,7 @@
     inset-inline-end: 14px;
     bottom: calc(var(--lw-dock-h) + 14px);
     display: flex;
-    width: min(320px, calc(100% - 28px));
+    width: round(nearest, min(320px, calc(100% - 28px)), var(--lw-px-step, 1px));
     flex-direction: column;
     gap: 6px;
     pointer-events: none;

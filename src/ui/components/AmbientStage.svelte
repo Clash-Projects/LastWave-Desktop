@@ -30,6 +30,7 @@
   import { artworkPalette } from '$src/features/settings/artworkPalette.svelte';
   import { sizedArtworkUrl } from '$src/lib/artworkUrl';
   import { pluginManager } from '$src/lib/plugins/pluginManager.svelte';
+  import { renderGovernor } from '$src/app/renderGovernor.svelte';
   import { playerStore } from '$src/state/player.svelte';
   import { settingsStore } from '$src/state/settings.svelte';
   import { isLightBase, relativeLuminance } from '$src/ui/theme/tokens';
@@ -82,7 +83,10 @@
   let boost = $derived(scrimBoost(relativeLuminance(palette.light)));
   let reducedMotion = $derived(settingsStore.reduceMotion || prefersReducedMotion.current);
   // Drifts only while music plays (Flutter: paused holds the stage still); light orbs are static.
-  let animate = $derived(!disabled && mode !== 'light' && playerStore.isPlaying && !reducedMotion);
+  // Frozen while unfocused or scrolling: every drift frame also forces every glass panel above to re-blur.
+  let animate = $derived(
+    !disabled && mode !== 'light' && playerStore.isPlaying && !reducedMotion && renderGovernor.live
+  );
 
   // Flutter _AppleScrim / _StageScrim: contrast over pale covers. The light stage bakes its own.
   let scrim = $derived(

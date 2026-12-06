@@ -1,6 +1,7 @@
 <script lang="ts">
   import { fade } from 'svelte/transition';
   import { translateBrowseCategory } from '$src/core/l10n/appLocalizations.svelte';
+  import { renderGovernor } from '$src/app/renderGovernor.svelte';
   import { sizedArtworkUrl } from '$src/lib/artworkUrl';
   import { fetchMoodShelves, moodArtwork, moodTint, type MoodChip } from './moods';
 
@@ -19,9 +20,9 @@
       void fetchMoodShelves(target).then((shelves) => (pool = moodArtwork(shelves)));
     }, 200 + i * 250);
     const rotate = setTimeout(() => {
-      if (typeof document === 'undefined' || !document.hidden) step += 1;
+      if (renderGovernor.focused && renderGovernor.visible) step += 1;
       interval = setInterval(() => {
-        if (typeof document === 'undefined' || !document.hidden) step += 1;
+        if (renderGovernor.focused && renderGovernor.visible) step += 1;
       }, 10_000);
     }, 4000 + i * 700);
     return () => {

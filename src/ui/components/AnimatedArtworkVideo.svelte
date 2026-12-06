@@ -2,6 +2,7 @@
   import { onMount, untrack } from 'svelte';
   import { musicVideoStore } from '$src/state/musicVideo.svelte';
   import { playerStore } from '$src/state/player.svelte';
+  import { renderGovernor } from '$src/app/renderGovernor.svelte';
   import { settingsStore } from '$src/state/settings.svelte';
   import Artwork from './Artwork.svelte';
 
@@ -210,7 +211,9 @@
       }
     }
 
-    const shouldPlay = playbackActive && playerStore.isPlaying && !playerStore.isBuffering && !pastEnd;
+    // Video decode is the costliest thing on screen: hold the frame while nobody is looking.
+    const shouldPlay =
+      playbackActive && playerStore.isPlaying && !playerStore.isBuffering && !pastEnd && renderGovernor.focused && renderGovernor.visible;
     if (shouldPlay) {
       if (el.paused) {
         void el.play().catch(() => {});
@@ -220,6 +223,10 @@
     }
   }
 
+  // Drift check at 1 Hz, not on every 100 ms clock tick; seeks still sync at once via seekRevision.
+  // Looping artwork never reads the clock at all.
+  let syncTick = $derived(isSyncedVideo ? Math.floor(playerStore.positionSec) : 0);
+
   $effect(() => {
     const el = videoEl;
     const synced = isSyncedVideo;
@@ -227,9 +234,11 @@
     const playing = playerStore.isPlaying;
     const buffering = playerStore.isBuffering;
     const speed = playerStore.speed;
-    const pos = playerStore.positionSec;
+    const pos = syncTick;
     const seekRev = playerStore.seekRevision;
     const activeNow = playbackActive;
+    void renderGovernor.focused;
+    void renderGovernor.visible;
     void playing;
     void buffering;
     void speed;
@@ -240,6 +249,15 @@
     const forceSeek = seekRev !== lastSeekRevision || resumed;
     lastSeekRevision = seekRev;
     untrack(() => syncVideoWithPlayer(el, forceSeek));
+  });
+
+  // Looping (non-synced) artwork: hold the current frame while nobody is looking.
+  $effect(() => {
+    const el = videoEl;
+    const watched = renderGovernor.focused && renderGovernor.visible;
+    if (!el || isSyncedVideo || !activeUrl) return;
+    if (!watched) el.pause();
+    else if (el.paused) void el.play().catch(() => {});
   });
 
   function releaseVideo(node: HTMLVideoElement) {
@@ -284,7 +302,8 @@
       />
     </div>
   {/if}
-  {#if activeUrl}
+  <!-- Hidden window: drop the <video> so its decoder and frame buffers are freed, not just paused. -->
+  {#if activeUrl && renderGovernor.visible}
     {#key activeUrl}
       <video
         bind:this={videoEl}
