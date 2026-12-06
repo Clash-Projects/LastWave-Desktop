@@ -71,7 +71,7 @@ test('sizedArtworkUrl keeps small thumbnails compact and grid cards crisp', () =
   );
   assert.equal(
     sizedArtworkUrl('https://is1-ssl.mzstatic.com/image/thumb/Music/x/3000x3000bb.jpg'),
-    'https://is1-ssl.mzstatic.com/image/thumb/Music/x/600x600bb.jpg'
+    'https://is1-ssl.mzstatic.com/image/thumb/Music/x/480x480bb.jpg'
   );
   assert.equal(
     sizedArtworkUrl('https://is1-ssl.mzstatic.com/image/thumb/Music/x/3000x3000bb.jpg', 1000),

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
-  import { musicVideoStore } from '$src/state/musicVideo.svelte';
+  import { musicVideoStore, releaseWebviewMemory } from '$src/state/musicVideo.svelte';
   import { playerStore } from '$src/state/player.svelte';
   import { renderGovernor } from '$src/app/renderGovernor.svelte';
   import { settingsStore } from '$src/state/settings.svelte';
@@ -260,6 +260,24 @@
     else if (el.paused) void el.play().catch(() => {});
   });
 
+  // A music video is off while playback is paused: the <video> (decoder and frame buffers) is
+  // dropped and the cover shows instead; it reloads and re-syncs on play. The short delay keeps
+  // a quick pause/play from reloading. Looping cover art is not tied to playback.
+  let pausedOff = $state(false);
+  $effect(() => {
+    const watching = !isSyncedVideo || playerStore.isPlaying || playerStore.isBuffering;
+    if (watching) {
+      pausedOff = false;
+      return;
+    }
+    const timer = setTimeout(() => {
+      pausedOff = true;
+      musicVideoStore.clearPlaybackVisual();
+      releaseWebviewMemory();
+    }, 1500);
+    return () => clearTimeout(timer);
+  });
+
   function releaseVideo(node: HTMLVideoElement) {
     return {
       destroy() {
@@ -302,8 +320,8 @@
       />
     </div>
   {/if}
-  <!-- Hidden window: drop the <video> so its decoder and frame buffers are freed, not just paused. -->
-  {#if activeUrl && renderGovernor.visible}
+  <!-- Hidden window or paused music video: drop the <video> so its decoder and frame buffers are freed. -->
+  {#if activeUrl && renderGovernor.visible && !pausedOff}
     {#key activeUrl}
       <video
         bind:this={videoEl}

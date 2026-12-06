@@ -267,6 +267,7 @@ impl LyricsTranslator {
         let mut out = vec![None; lines.len()];
         if unique_texts.is_empty() {
             let mut guard = self.roman_memory.lock().await;
+            cap_memory(&mut guard);
             guard.insert(cache_key, out.clone());
             return out;
         }
@@ -388,6 +389,7 @@ impl LyricsTranslator {
 
         if out.iter().any(Option::is_some) {
             let mut guard = self.roman_memory.lock().await;
+            cap_memory(&mut guard);
             guard.insert(cache_key, out.clone());
         }
         out
@@ -660,6 +662,7 @@ impl LyricsTranslator {
 
         if out.iter().any(Option::is_some) {
             let mut guard = self.memory.lock().await;
+            cap_memory(&mut guard);
             guard.insert(cache_key, out.clone());
         } else {
             DiagnosticsLog::info(&format!(
@@ -1554,3 +1557,14 @@ mod tests {
         assert_eq!(parts, vec!["Kon'nichiwa sekai", "arigatō"]);
     }
 }
+
+/// Session caches hold one entry per track played; past this many the oldest are not worth keeping.
+const MEMORY_CAP: usize = 256;
+
+fn cap_memory<V>(map: &mut HashMap<String, V>) {
+    // shortcut: drops everything rather than the oldest entry; a HashMap keeps no order.
+    if map.len() >= MEMORY_CAP {
+        map.clear();
+    }
+}
+
