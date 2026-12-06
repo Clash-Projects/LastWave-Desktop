@@ -1,32 +1,37 @@
-//! Adaptive multi-connection fetcher for progressive addon streams.
+//! Multi-connection fetcher for progressive addon streams.
 //!
-//! A direct addon URL is first read one bounded range at a time while throughput
-//! is sampled. If it drops below real-time playback speed, a single range probe
-//! confirms the server honours `Range` (matching `Content-Range`), then the rest
-//! is fetched by 16..32 concurrent 256 KB range requests. Chunks land in a
-//! bounded, ordered window and are written to the loopback session's `.part`
-//! file as a contiguous prefix, so mpv never sees a gap and never waits on a
-//! hole. A 429/503 halves concurrency; at one connection the fetch resumes
-//! sequentially. `cancel` is checked by every worker and the writer.
+//! Addon hosts cap speed per connection, so one connection buffers. The first
+//! 256 KB range is fetched alone: it gives mpv its first bytes right away and
+//! reports the file size and whether `Range` is honoured. The rest is then
+//! fetched by 16 (rising to 32) concurrent 256 KB range requests. Chunks land
+//! out of order but are written to the loopback session's `.part` file only as
+//! a contiguous prefix, so mpv never reads a hole. A chunk that gets 429/503 or
+//! fails is fetched again, never dropped; 429/503 also halves concurrency. If
+//! the host stops cooperating the fetch carries on with one connection from the
+//! last written byte. `cancel` is checked by every worker and the writer.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::SeekFrom;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use reqwest::header::{CONTENT_RANGE, RANGE};
 use reqwest::StatusCode;
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
-use tokio::sync::{Mutex, Notify};
+use tokio::sync::Mutex;
 use tokio::task::JoinSet;
 
 const CHUNK_SIZE: u64 = 256 * 1024;
 const MIN_CONCURRENCY: usize = 16;
 const MAX_CONCURRENCY: usize = 32;
-const REALTIME_BYTES_PER_SEC: u64 = 250 * 1024;
-const SAMPLE_BYTES: u64 = 256 * 1024;
-const WINDOW_SLACK: usize = 4;
+/// Below this aggregate rate the pool grows from 16 to 32 connections.
+const RAMP_BYTES_PER_SEC: u64 = 1024 * 1024;
+const SAMPLE_BYTES: u64 = 1024 * 1024;
+/// Chunks held ahead of the write head, per connection, so one slow
+/// connection does not stall the others.
+const LOOKAHEAD_PER_CONNECTION: usize = 4;
+const CHUNK_ATTEMPTS: u32 = 4;
 const FETCH_TIMEOUT_SECS: u64 = 30;
 
 #[derive(Clone, Copy)]
@@ -44,13 +49,14 @@ impl Default for Config {
             chunk_size: CHUNK_SIZE,
             min_concurrency: MIN_CONCURRENCY,
             max_concurrency: MAX_CONCURRENCY,
-            realtime_bytes_per_sec: REALTIME_BYTES_PER_SEC,
+            realtime_bytes_per_sec: RAMP_BYTES_PER_SEC,
             sample_bytes: SAMPLE_BYTES,
         }
     }
 }
 
 enum ChunkResult {
+    /// Body, whether the server honoured the range, total size if reported.
     Data(Vec<u8>, bool, Option<u64>),
     Backpressure,
     End,
@@ -58,9 +64,21 @@ enum ChunkResult {
 
 type OnTotal = Arc<dyn Fn(u64) + Send + Sync>;
 
-enum ParallelExit {
-    Done(u64),
-    Fallback(u64),
+/// Per-track counters, logged as one summary line so a buffering report
+/// shows which of throttling, errors, a slow host or a fallback was the cause.
+struct Stats {
+    tag: String,
+    started: Instant,
+    retries: u32,
+    throttled: u32,
+    peak_connections: usize,
+    mode: &'static str,
+}
+
+impl Stats {
+    fn log(&self, line: &str) {
+        log(&format!("{} +{}ms {line}", self.tag, self.started.elapsed().as_millis()));
+    }
 }
 
 fn log(line: &str) {
@@ -87,26 +105,53 @@ async fn fetch_range(client: &reqwest::Client, url: &str, start: u64, len: u64) 
         .get(CONTENT_RANGE)
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned);
-    let honored = content_range
-        .as_deref()
-        .map(|value| {
-            let prefix = format!("bytes {start}-");
-            value.trim_start().to_ascii_lowercase().starts_with(&prefix)
-        })
-        .unwrap_or(false);
-    // On a 206, Content-Length is only the range size; the file size is in
-    // Content-Range. On a plain 200 there is no Content-Range, so Content-Length
-    // is the full file size.
-    let total_hint = content_range
-        .as_deref()
-        .and_then(|value| value.rsplit('/').next())
-        .and_then(|tail| tail.trim().parse::<u64>().ok())
-        .or_else(|| response.content_length());
+    let honored = response.status() == StatusCode::PARTIAL_CONTENT
+        && content_range
+            .as_deref()
+            .is_some_and(|value| value.trim_start().to_ascii_lowercase().starts_with(&format!("bytes {start}-")));
+    // On a 206 the file size is in Content-Range; on a plain 200 it is Content-Length.
+    let total_hint = if honored {
+        content_range
+            .as_deref()
+            .and_then(|value| value.rsplit('/').next())
+            .and_then(|tail| tail.trim().parse::<u64>().ok())
+    } else {
+        response.content_length()
+    };
     let bytes = response
         .bytes()
         .await
         .map_err(|e| format!("range body read failed: {e}"))?;
     Ok(ChunkResult::Data(bytes.to_vec(), honored, total_hint))
+}
+
+/// `fetch_range` with retries on network errors and 429/503.
+async fn fetch_range_retry(
+    client: &reqwest::Client,
+    url: &str,
+    start: u64,
+    len: u64,
+    cancel: &AtomicBool,
+    stats: &mut Stats,
+) -> Result<ChunkResult, String> {
+    let mut last_err = String::new();
+    for attempt in 1..=CHUNK_ATTEMPTS {
+        if cancel.load(Ordering::Acquire) {
+            return Ok(ChunkResult::End);
+        }
+        match fetch_range(client, url, start, len).await {
+            Ok(ChunkResult::Backpressure) => {
+                stats.throttled += 1;
+                last_err = "HTTP 429/503".into();
+            }
+            Ok(other) => return Ok(other),
+            Err(e) => last_err = e,
+        }
+        stats.retries += 1;
+        stats.log(&format!("range @{start} attempt {attempt}/{CHUNK_ATTEMPTS} failed: {last_err}"));
+        tokio::time::sleep(Duration::from_millis(250 * u64::from(attempt))).await;
+    }
+    Err(last_err)
 }
 
 async fn write_at(file: &Arc<Mutex<tokio::fs::File>>, offset: u64, bytes: &[u8]) -> Result<(), String> {
@@ -122,8 +167,8 @@ async fn write_at(file: &Arc<Mutex<tokio::fs::File>>, offset: u64, bytes: &[u8])
     Ok(())
 }
 
-/// Slow-path reader: bounded ranges until throughput recovers, Range is
-/// refused, or the stream ends. Returns the number of bytes written.
+/// One connection, one bounded range at a time. Used when the host does not
+/// honour `Range` or will not tolerate parallel requests. Returns bytes written.
 async fn fetch_sequential(
     client: &reqwest::Client,
     url: &str,
@@ -133,231 +178,218 @@ async fn fetch_sequential(
     cancel: &AtomicBool,
     on_total: &OnTotal,
     config: Config,
-    escalation_blocked: bool,
-) -> Result<SequentialExit, String> {
+    stats: &mut Stats,
+) -> Result<u64, String> {
+    stats.mode = "single";
+    stats.peak_connections = stats.peak_connections.max(1);
+    let mut total_reported = total.is_some();
     let mut sample_start = Instant::now();
-    let mut sample_bytes = 0u64;
-    let mut total_reported = false;
-
+    let mut sample_from = offset;
     loop {
-        if cancel.load(Ordering::Acquire) {
-            return Ok(SequentialExit::Done(offset));
+        if sample_start.elapsed() >= Duration::from_secs(2) {
+            let rate = (offset - sample_from) * 1_000 / sample_start.elapsed().as_millis().max(1) as u64;
+            stats.log(&format!("single conn {}KB/s, at {offset}/{total:?}", rate / 1024));
+            sample_start = Instant::now();
+            sample_from = offset;
         }
-        if let Some(total) = total {
-            if offset >= total {
-                return Ok(SequentialExit::Done(offset));
-            }
+        if cancel.load(Ordering::Acquire) || total.is_some_and(|t| offset >= t) {
+            return Ok(offset);
         }
-        let remaining = total.map(|t| t.saturating_sub(offset)).unwrap_or(config.chunk_size);
-        let len = config.chunk_size.min(remaining).max(1);
-        match fetch_range(client, url, offset, len).await? {
-            ChunkResult::End => return Ok(SequentialExit::Done(offset)),
-            ChunkResult::Backpressure => {
-                tokio::time::sleep(Duration::from_millis(200)).await;
-                continue;
-            }
+        let len = total
+            .map_or(config.chunk_size, |t| config.chunk_size.min(t - offset))
+            .max(1);
+        match fetch_range_retry(client, url, offset, len, cancel, stats).await? {
+            ChunkResult::End | ChunkResult::Backpressure => return Ok(offset),
             ChunkResult::Data(bytes, honored, total_hint) => {
                 if !total_reported {
-                    if let Some(len) = total_hint.filter(|&n| n > 0) {
-                        on_total(len);
+                    if let Some(n) = total_hint.filter(|&n| n > 0) {
+                        on_total(n);
                         total_reported = true;
                     }
                 }
                 if bytes.is_empty() {
-                    return Ok(SequentialExit::Done(offset));
+                    return Ok(offset);
                 }
-                // A server that ignores Range answered the first bounded request
-                // with the whole file. Writing it from zero is a clean fallback.
-                if !honored && bytes.len() as u64 > len {
-                    write_at(file, offset, &bytes).await?;
-                    return Ok(SequentialExit::Done(offset + bytes.len() as u64));
+                if !honored {
+                    // The server sent the whole file; it can only be used from zero.
+                    if offset != 0 {
+                        return Err("server stopped honouring Range mid-file".into());
+                    }
+                    write_at(file, 0, &bytes).await?;
+                    return Ok(bytes.len() as u64);
                 }
                 write_at(file, offset, &bytes).await?;
-                offset = offset.saturating_add(bytes.len() as u64);
-                sample_bytes = sample_bytes.saturating_add(bytes.len() as u64);
-
-                let elapsed_ms = sample_start.elapsed().as_millis().max(1) as u64;
-                if sample_bytes >= config.sample_bytes || elapsed_ms >= 1_000 {
-                    let rate = sample_bytes.saturating_mul(1_000) / elapsed_ms;
-                    sample_bytes = 0;
-                    sample_start = Instant::now();
-                    if rate < config.realtime_bytes_per_sec && honored && !escalation_blocked {
-                        log(&format!(
-                            "slow stream {rate}B/s, ramping from {base} with {} x {}KB ranges",
-                            config.min_concurrency,
-                            config.chunk_size / 1024,
-                            base = offset
-                        ));
-                        return Ok(SequentialExit::Escalate(offset));
-                    }
-                }
+                offset += bytes.len() as u64;
                 if (bytes.len() as u64) < len {
-                    return Ok(SequentialExit::Done(offset));
+                    return Ok(offset);
                 }
             }
         }
     }
 }
 
-enum SequentialExit {
+enum ParallelExit {
     Done(u64),
-    Escalate(u64),
+    /// Continue with one connection from this offset.
+    Fallback(u64),
 }
 
-/// Parallel phase. Chunks are fetched out of order but only ever written as a
-/// contiguous prefix, which is all the loopback server's live reader needs.
+/// Parallel phase over `[base, total)`. Chunks may arrive in any order but are
+/// written only as a contiguous prefix, which is all the live reader needs.
 async fn fetch_parallel(
     client: &reqwest::Client,
     url: &str,
     file: &Arc<Mutex<tokio::fs::File>>,
     base: u64,
-    total: Option<u64>,
-    cancel: Arc<AtomicBool>,
-    on_total: OnTotal,
+    total: u64,
+    cancel: &Arc<AtomicBool>,
     config: Config,
+    stats: &mut Stats,
 ) -> Result<ParallelExit, String> {
-    let next_index = Arc::new(AtomicU64::new(0));
-    let in_flight = Arc::new(AtomicUsize::new(0));
-    let last_index = Arc::new(AtomicU64::new(u64::MAX));
-    let concurrency = Arc::new(AtomicUsize::new(config.min_concurrency));
-    let ready: Arc<Mutex<BTreeMap<u64, Vec<u8>>>> = Arc::new(Mutex::new(BTreeMap::new()));
-    let notify = Arc::new(Notify::new());
-    let mut jobs: JoinSet<Result<(u64, ChunkResult), String>> = JoinSet::new();
-    let mut ramp_done = false;
-    let mut total_reported = false;
-    let mut committed = base;
+    stats.mode = "parallel";
+    let chunk_count = (total - base).div_ceil(config.chunk_size);
+    let chunk_start = |index: u64| base + index * config.chunk_size;
+    let chunk_len = |index: u64| config.chunk_size.min(total - chunk_start(index));
+
+    let mut jobs: JoinSet<(u64, Result<ChunkResult, String>)> = JoinSet::new();
+    let mut ready: BTreeMap<u64, Vec<u8>> = BTreeMap::new();
+    let mut requeue: VecDeque<u64> = VecDeque::new();
+    let mut attempts: HashMap<u64, u32> = HashMap::new();
+    let mut next_index = 0u64;
+    let mut write_index = 0u64;
+    let mut concurrency = config.min_concurrency.max(1);
+    let mut ramped = false;
+    let mut last_cut: Option<Instant> = None;
     let mut sample_start = Instant::now();
     let mut sample_bytes = 0u64;
+
+    // Drain the pool and hand the rest to the single-connection path.
+    macro_rules! fallback {
+        ($why:expr) => {{
+            jobs.abort_all();
+            stats.log(&format!("FALLBACK {}, continuing on one connection", $why));
+            return Ok(ParallelExit::Fallback(chunk_start(write_index).min(total)));
+        }};
+    }
 
     loop {
         if cancel.load(Ordering::Acquire) {
             jobs.abort_all();
-            return Ok(ParallelExit::Fallback(committed));
-        }
-        if concurrency.load(Ordering::Acquire) == 1 && !jobs.is_empty() {
-            // Backoff path: let the running workers finish, then resume single.
-            while jobs.join_next().await.is_some() {}
-            return Ok(ParallelExit::Fallback(committed));
+            return Ok(ParallelExit::Done(chunk_start(write_index).min(total)));
         }
 
-        let window = concurrency.load(Ordering::Acquire) + WINDOW_SLACK;
-        while in_flight.load(Ordering::Acquire) < window
-            && ready.lock().await.len() + in_flight.load(Ordering::Acquire) < window
-            && next_index.load(Ordering::Acquire) <= last_index.load(Ordering::Acquire)
-        {
-            let index = next_index.fetch_add(1, Ordering::AcqRel);
-            if index > last_index.load(Ordering::Acquire) {
+        // Fill the pool: retries first (they are the oldest gaps), then new chunks,
+        // never more than `concurrency` in flight nor too far ahead of the writer.
+        let lookahead = (concurrency * LOOKAHEAD_PER_CONNECTION) as u64;
+        stats.peak_connections = stats.peak_connections.max(concurrency);
+        while jobs.len() < concurrency {
+            let index = if let Some(i) = requeue.pop_front() {
+                i
+            } else if next_index < chunk_count && next_index < write_index + lookahead {
+                next_index += 1;
+                next_index - 1
+            } else {
                 break;
-            }
-            let start = base.saturating_add(index.saturating_mul(config.chunk_size));
-            if let Some(total) = total {
-                if start >= total {
-                    last_index.store(index.saturating_sub(1), Ordering::Release);
-                    break;
-                }
-            }
-            in_flight.fetch_add(1, Ordering::AcqRel);
+            };
             let client = client.clone();
             let url = url.to_string();
-            let cancel = Arc::clone(&cancel);
-            let len = config.chunk_size;
+            let (start, len) = (chunk_start(index), chunk_len(index));
+            let cancel = Arc::clone(cancel);
             jobs.spawn(async move {
                 if cancel.load(Ordering::Acquire) {
-                    return Ok((index, ChunkResult::End));
+                    return (index, Ok(ChunkResult::End));
                 }
-                fetch_range(&client, &url, start, len).await.map(|result| (index, result))
+                (index, fetch_range(&client, &url, start, len).await)
             });
         }
 
-        // Write the longest contiguous prefix that has arrived.
-        loop {
-            let index = committed.saturating_sub(base) / config.chunk_size;
-            let chunk = ready.lock().await.remove(&index);
-            let Some(chunk) = chunk else { break };
-            write_at(file, committed, &chunk).await?;
-            committed = committed.saturating_add(chunk.len() as u64);
-            sample_bytes = sample_bytes.saturating_add(chunk.len() as u64);
-            notify.notify_waiters();
+        // Write the contiguous prefix that has arrived.
+        while let Some(chunk) = ready.remove(&write_index) {
+            write_at(file, chunk_start(write_index), &chunk).await?;
+            sample_bytes += chunk.len() as u64;
+            write_index += 1;
+        }
+        if write_index >= chunk_count {
+            jobs.abort_all();
+            return Ok(ParallelExit::Done(total));
         }
 
         let elapsed_ms = sample_start.elapsed().as_millis().max(1) as u64;
         if sample_bytes >= config.sample_bytes || elapsed_ms >= 1_000 {
-            let rate = sample_bytes.saturating_mul(1_000) / elapsed_ms;
+            let rate = sample_bytes * 1_000 / elapsed_ms;
             sample_bytes = 0;
             sample_start = Instant::now();
-            if rate < config.realtime_bytes_per_sec && !ramp_done {
-                let current = concurrency.load(Ordering::Acquire);
-                if current < config.max_concurrency {
-                    let raised = (current * 2).min(config.max_concurrency);
-                    concurrency.store(raised, Ordering::Release);
-                    ramp_done = true;
-                    log(&format!("still slow, raised concurrency to {raised}"));
-                }
+            stats.log(&format!(
+                "{}KB/s, {} conns ({} in flight), written {}/{total}, {} ahead, {} queued for retry",
+                rate / 1024,
+                concurrency,
+                jobs.len(),
+                chunk_start(write_index).min(total),
+                ready.len(),
+                requeue.len()
+            ));
+            if !ramped && rate < config.realtime_bytes_per_sec && concurrency < config.max_concurrency {
+                concurrency = config.max_concurrency;
+                ramped = true;
+                stats.log(&format!("under {}KB/s, raising to {concurrency} conns", config.realtime_bytes_per_sec / 1024));
             }
+            stats.peak_connections = stats.peak_connections.max(concurrency);
         }
 
-        let finished = last_index.load(Ordering::Acquire) != u64::MAX
-            && next_index.load(Ordering::Acquire) > last_index.load(Ordering::Acquire)
-            && ready.lock().await.is_empty()
-            && in_flight.load(Ordering::Acquire) == 0;
-        if finished {
-            jobs.abort_all();
-            return Ok(ParallelExit::Done(committed));
-        }
-        if total.map(|t| committed >= t).unwrap_or(false) && in_flight.load(Ordering::Acquire) == 0 {
-            jobs.abort_all();
-            return Ok(ParallelExit::Done(committed));
-        }
-
-        tokio::select! {
-            Some(result) = jobs.join_next(), if !jobs.is_empty() => {
-                in_flight.fetch_sub(1, Ordering::AcqRel);
-                match result {
-                    Ok(Ok((index, ChunkResult::Data(bytes, _, hint)))) => {
-                        if !total_reported {
-                            if let Some(len) = hint.filter(|&n| n > 0) {
-                                on_total(len);
-                                total_reported = true;
-                            }
-                        }
-                        if !bytes.is_empty() {
-                            if (bytes.len() as u64) < config.chunk_size {
-                                last_index.store(index, Ordering::Release);
-                            }
-                            ready.lock().await.insert(index, bytes);
-                        } else {
-                            last_index.store(index.saturating_sub(1), Ordering::Release);
-                        }
-                        notify.notify_waiters();
-                    }
-                    Ok(Ok((index, ChunkResult::End))) => {
-                        last_index.store(index.saturating_sub(1), Ordering::Release);
-                        notify.notify_waiters();
-                    }
-                    Ok(Ok((_, ChunkResult::Backpressure))) => {
-                        let current = concurrency.load(Ordering::Acquire);
-                        let reduced = (current / 2).max(1);
-                        concurrency.store(reduced, Ordering::Release);
-                        log(&format!("server backpressure, concurrency now {reduced}"));
-                    }
-                    Ok(Err(err)) => {
-                        jobs.abort_all();
-                        return Err(err);
-                    }
-                    Err(err) => {
-                        jobs.abort_all();
-                        return Err(format!("range worker failed: {err}"));
-                    }
-                }
+        let Some(joined) = jobs.join_next().await else {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            continue;
+        };
+        let (index, result) = match joined {
+            Ok(pair) => pair,
+            Err(err) if err.is_cancelled() => continue,
+            Err(err) => return Err(format!("range worker failed: {err}")),
+        };
+        match result {
+            Ok(ChunkResult::Data(bytes, true, _)) if bytes.len() as u64 == chunk_len(index) => {
+                ready.insert(index, bytes);
             }
-            _ = tokio::time::sleep(Duration::from_millis(25)) => {}
+            Ok(ChunkResult::Data(_, false, _)) => fallback!("server ignored Range on a parallel request"),
+            Ok(ChunkResult::Backpressure) => {
+                // One burst of 429s from a pool of requests counts as one signal.
+                stats.throttled += 1;
+                if last_cut.map_or(true, |t| t.elapsed() >= Duration::from_secs(1)) {
+                    concurrency = (concurrency / 2).max(1);
+                    last_cut = Some(Instant::now());
+                    stats.log(&format!("HTTP 429/503 on chunk {index}, cutting to {concurrency} conns"));
+                }
+                if concurrency == 1 {
+                    fallback!("server refuses parallel requests");
+                }
+                requeue.push_front(index);
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            Ok(ChunkResult::End) if cancel.load(Ordering::Acquire) => {}
+            // Short body, early 416 or a network error: fetch that chunk again.
+            other => {
+                let n = attempts.entry(index).or_insert(0);
+                *n += 1;
+                stats.retries += 1;
+                stats.log(&format!("chunk {index} attempt {n} failed: {}", match &other {
+                    Err(e) => e.clone(),
+                    Ok(ChunkResult::Data(b, _, _)) => format!("short body {}B of {}B", b.len(), chunk_len(index)),
+                    _ => "range not satisfiable".to_string(),
+                }));
+                if *n >= CHUNK_ATTEMPTS {
+                    fallback!(format!("chunk {index} failed {n} times ({})", match other {
+                        Err(e) => e,
+                        _ => "short or empty body".to_string(),
+                    }));
+                }
+                requeue.push_front(index);
+            }
         }
     }
 }
 
 /// Fetches a direct addon URL into `file` and returns the total byte count.
-/// Non-addon callers should keep the plain `fetch_bytes` path.
 pub async fn fetch_adaptive(
+    tag: &str,
     client: &reqwest::Client,
     url: &str,
     file: Arc<Mutex<tokio::fs::File>>,
@@ -366,20 +398,158 @@ pub async fn fetch_adaptive(
     on_total: OnTotal,
     config: Config,
 ) -> Result<u64, String> {
-    let mut offset = 0u64;
-    let mut escalation_blocked = false;
-    loop {
-        match fetch_sequential(client, url, &file, offset, total, &cancel, &on_total, config, escalation_blocked).await? {
-            SequentialExit::Done(written) => return Ok(written),
-            SequentialExit::Escalate(from) => {
-                match fetch_parallel(client, url, &file, from, total, Arc::clone(&cancel), Arc::clone(&on_total), config).await? {
-                    ParallelExit::Done(written) => return Ok(written),
-                    ParallelExit::Fallback(resumed) => {
-                        escalation_blocked = true;
-                        offset = resumed;
-                    }
-                }
-            }
+    let mut stats = Stats {
+        tag: tag.to_string(),
+        started: Instant::now(),
+        retries: 0,
+        throttled: 0,
+        peak_connections: 1,
+        mode: "probe",
+    };
+    let result = fetch_adaptive_inner(client, url, &file, total, &cancel, &on_total, config, &mut stats).await;
+    let secs = stats.started.elapsed().as_secs_f64().max(0.001);
+    match &result {
+        Ok(n) => stats.log(&format!(
+            "DONE {n}B in {secs:.1}s ({}KB/s), mode {}, peak {} conns, {} retries, {} throttled{}",
+            (*n as f64 / secs / 1024.0) as u64,
+            stats.mode,
+            stats.peak_connections,
+            stats.retries,
+            stats.throttled,
+            if cancel.load(Ordering::Acquire) { ", cancelled" } else { "" }
+        )),
+        Err(e) => stats.log(&format!(
+            "FAILED after {secs:.1}s in mode {}: {e} ({} retries, {} throttled)",
+            stats.mode, stats.retries, stats.throttled
+        )),
+    }
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn fetch_adaptive_inner(
+    client: &reqwest::Client,
+    url: &str,
+    file: &Arc<Mutex<tokio::fs::File>>,
+    total: Option<u64>,
+    cancel: &Arc<AtomicBool>,
+    on_total: &OnTotal,
+    config: Config,
+    stats: &mut Stats,
+) -> Result<u64, String> {
+    // Probe: the first range alone, so playback can start on it immediately.
+    let probe_len = total.map_or(config.chunk_size, |t| config.chunk_size.min(t)).max(1);
+    let (bytes, honored, hint) = match fetch_range_retry(client, url, 0, probe_len, cancel, stats).await? {
+        ChunkResult::Data(bytes, honored, hint) => (bytes, honored, hint),
+        ChunkResult::End | ChunkResult::Backpressure => {
+            stats.log("probe: host says empty (416)");
+            return Ok(0);
         }
+    };
+    stats.log(&format!(
+        "probe: {}B, range {}, size {}",
+        bytes.len(),
+        if honored { "honoured" } else { "IGNORED (whole file sent, no parallel possible)" },
+        hint.map_or("unknown".to_string(), |n| n.to_string())
+    ));
+    let total = total.or(hint).filter(|&n| n > 0);
+    if let Some(n) = total {
+        on_total(n);
+    }
+    write_at(file, 0, &bytes).await?;
+    let written = bytes.len() as u64;
+    // No Range support (whole file came back) or the file fit in one range.
+    if !honored || written < probe_len || total.is_some_and(|t| written >= t) {
+        return Ok(written);
+    }
+    let Some(total) = total else {
+        stats.log("size unknown (no Content-Range total), single connection");
+        return fetch_sequential(client, url, file, written, None, cancel, on_total, config, stats).await;
+    };
+    stats.log(&format!(
+        "parallel: {} conns x {}KB ranges",
+        config.min_concurrency,
+        config.chunk_size / 1024
+    ));
+    match fetch_parallel(client, url, file, written, total, cancel, config, stats).await? {
+        ParallelExit::Done(n) => Ok(n),
+        ParallelExit::Fallback(from) => {
+            fetch_sequential(client, url, file, from, Some(total), cancel, on_total, config, stats).await
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt as _};
+    use tokio::net::TcpListener;
+
+    /// Tiny HTTP server that serves `body` with Range support and answers
+    /// every 5th request with 429, to prove a throttled chunk is not lost.
+    async fn serve(body: Arc<Vec<u8>>) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        tokio::spawn(async move {
+            loop {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let body = Arc::clone(&body);
+                let hits = Arc::clone(&hits);
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 4096];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+                    let hit = hits.fetch_add(1, Ordering::SeqCst);
+                    if hit > 0 && hit % 5 == 0 {
+                        let _ = sock
+                            .write_all(b"HTTP/1.1 429 Too Many Requests\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+                            .await;
+                        return;
+                    }
+                    let range = req.split("range: bytes=").nth(1).and_then(|r| r.lines().next()).unwrap();
+                    let (s, e) = range.trim().split_once('-').unwrap();
+                    let s: usize = s.parse().unwrap();
+                    let e: usize = e.parse::<usize>().unwrap().min(body.len() - 1);
+                    let head = format!(
+                        "HTTP/1.1 206 Partial Content\r\ncontent-range: bytes {s}-{e}/{}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                        body.len(),
+                        e - s + 1
+                    );
+                    let _ = sock.write_all(head.as_bytes()).await;
+                    let _ = sock.write_all(&body[s..=e]).await;
+                });
+            }
+        });
+        format!("http://{addr}/track")
+    }
+
+    #[tokio::test]
+    async fn parallel_fetch_is_complete_and_ordered_despite_429s() {
+        let body: Arc<Vec<u8>> = Arc::new((0..3_000_123u32).map(|i| (i % 251) as u8).collect());
+        let url = serve(Arc::clone(&body)).await;
+        let path = std::env::temp_dir().join(format!("lw-adaptive-{}.part", std::process::id()));
+        let file = Arc::new(Mutex::new(tokio::fs::File::create(&path).await.unwrap()));
+        let seen_total = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&seen_total);
+        let config = Config { chunk_size: 64 * 1024, min_concurrency: 8, max_concurrency: 16, ..Config::default() };
+        let written = fetch_adaptive(
+            "test",
+            &reqwest::Client::new(),
+            &url,
+            Arc::clone(&file),
+            None,
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(move |n| seen.store(n as usize, Ordering::SeqCst)),
+            config,
+        )
+        .await
+        .unwrap();
+        file.lock().await.flush().await.unwrap();
+        assert_eq!(written, body.len() as u64);
+        assert_eq!(seen_total.load(Ordering::SeqCst), body.len());
+        assert_eq!(tokio::fs::read(&path).await.unwrap(), *body);
+        let _ = tokio::fs::remove_file(&path).await;
     }
 }

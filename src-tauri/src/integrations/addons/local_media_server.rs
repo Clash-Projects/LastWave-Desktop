@@ -107,6 +107,8 @@ struct Session {
     open_readers: AtomicUsize,
     /// Set on eviction / cache clear so every in-flight range worker stops.
     cancel: Arc<AtomicBool>,
+    /// Upstream URL of a direct session, for ranges far past the download head.
+    direct_url: OnceLock<String>,
 }
 
 impl Session {
@@ -133,6 +135,7 @@ impl Session {
             completion: Notify::new(),
             open_readers: AtomicUsize::new(0),
             cancel: Arc::new(AtomicBool::new(false)),
+            direct_url: OnceLock::new(),
         })
     }
 
@@ -176,6 +179,7 @@ impl Session {
             completion: Notify::new(),
             open_readers: AtomicUsize::new(0),
             cancel: Arc::new(AtomicBool::new(false)),
+            direct_url: OnceLock::new(),
         })
     }
 
@@ -273,6 +277,7 @@ impl Session {
     }
 
     async fn run_direct(self: &Arc<Self>, url: String) -> Result<(), String> {
+        let _ = self.direct_url.set(url.clone());
         let part_path = self.part_path();
         if let Some(parent) = part_path.parent() {
             tokio::fs::create_dir_all(parent)
@@ -295,6 +300,7 @@ impl Session {
         });
         let file = Arc::new(Mutex::new(file));
         let written = fetch_adaptive(
+            &self.name,
             &self.client,
             &url,
             Arc::clone(&file),
@@ -825,8 +831,14 @@ impl Session {
     }
 
     async fn await_range_available(&self, offset: u64, need: u64) -> Option<PathBuf> {
-        let deadline = Instant::now() + Duration::from_secs(180);
+        let started = Instant::now();
+        let deadline = started + Duration::from_secs(180);
+        let mut logged = false;
         loop {
+            if !logged && started.elapsed() >= Duration::from_secs(1) {
+                logged = true;
+                slog(&format!("STALL {} range {offset}+{need} not downloaded yet", self.name));
+            }
             if self.failed.load(Ordering::Acquire) {
                 return None;
             }
@@ -840,6 +852,7 @@ impl Session {
                 }
             }
             if Instant::now() >= deadline {
+                slog(&format!("STALL {} range {offset}+{need} gave up after 180s", self.name));
                 return None;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -980,7 +993,20 @@ fn stream_live_session(session: Arc<Session>, start_offset: u64, live_total: Opt
     let s = stream::unfold(
         (session, start_offset, live_total),
         |(session, mut offset, live_total)| async move {
+            // When mpv is left waiting for bytes, that is the buffering the user sees.
+            let mut stall: Option<Instant> = None;
+            let mut stall_logged = false;
             loop {
+                let waited = stall.get_or_insert_with(Instant::now).elapsed();
+                if !stall_logged && waited >= Duration::from_secs(1) {
+                    stall_logged = true;
+                    let have = tokio::fs::metadata(session.part_path()).await.map_or(0, |m| m.len());
+                    slog(&format!(
+                        "STALL {} mpv waiting at {offset}, downloaded {have}/{}",
+                        session.name,
+                        session.total_bytes.load(Ordering::Acquire)
+                    ));
+                }
                 if let Some(tot) = live_total {
                     if offset >= tot {
                         return None;
@@ -1010,6 +1036,13 @@ fn stream_live_session(session: Arc<Session>, start_offset: u64, live_total: Opt
 
                     match chunk_res {
                         Ok(chunk) if !chunk.is_empty() => {
+                            if stall_logged {
+                                slog(&format!(
+                                    "STALL {} resumed at {offset} after {}ms",
+                                    session.name,
+                                    waited.as_millis()
+                                ));
+                            }
                             offset += chunk.len() as u64;
                             if !session.first_byte_logged.swap(true, Ordering::AcqRel) {
                                 slog(&format!("first-byte {}", session.name));
@@ -1108,6 +1141,9 @@ async fn serve_audio(
         }
         if session.failed.load(Ordering::Acquire) {
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+        if let Some(resp) = proxy_far_range(&session, start, end_opt).await {
+            return resp;
         }
         if let Some(end) = end_opt {
             return serve_range_progressive(&session, start, end).await;
@@ -1405,6 +1441,46 @@ async fn serve_range_from_complete_file(
         .header(header::CONTENT_LENGTH, chunk_len.to_string())
         .body(stream_file_range(file, start, chunk_len))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+/// How far past the downloaded prefix a range may start and still be served
+/// from the local file (the parallel fetcher covers that much in well under a second).
+const FAR_RANGE_BYTES: u64 = 2 * 1024 * 1024;
+
+/// A seek ahead, or a demuxer reading the file's tail (MP3 ID3v1), would
+/// otherwise wait for the whole download. Fetch that range from the host instead.
+async fn proxy_far_range(session: &Session, start: u64, end: Option<u64>) -> Option<Response> {
+    let url = session.direct_url.get()?;
+    let have = tokio::fs::metadata(session.part_path()).await.map_or(0, |m| m.len());
+    if start <= have.saturating_add(FAR_RANGE_BYTES) {
+        return None;
+    }
+    let range = end.map_or_else(|| format!("bytes={start}-"), |e| format!("bytes={start}-{e}"));
+    let upstream = match session.client.get(url).header(RANGE, &range).send().await {
+        Ok(r) => r,
+        Err(e) => {
+            slog(&format!("far-range {} {range} upstream failed: {e}", session.name));
+            return None;
+        }
+    };
+    slog(&format!(
+        "far-range {} {range} (downloaded {have}) -> host HTTP {}",
+        session.name,
+        upstream.status()
+    ));
+    if upstream.status() != reqwest::StatusCode::PARTIAL_CONTENT {
+        return None;
+    }
+    let mut builder = Response::builder()
+        .status(StatusCode::PARTIAL_CONTENT)
+        .header(header::CONTENT_TYPE, session.content_type)
+        .header(header::ACCEPT_RANGES, "bytes");
+    for name in [CONTENT_RANGE, CONTENT_LENGTH] {
+        if let Some(value) = upstream.headers().get(&name) {
+            builder = builder.header(name.as_str(), value.as_bytes());
+        }
+    }
+    builder.body(Body::from_stream(upstream.bytes_stream())).ok()
 }
 
 async fn serve_range_progressive(session: &Session, start: u64, end: u64) -> Response {
