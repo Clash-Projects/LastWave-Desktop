@@ -7232,6 +7232,10 @@ impl InnerTubeMusicApi {
             return None;
         }
 
+        // A client that only offers a muxed video file (itag 18, ~96 kbps AAC) is kept as a
+        // last resort; the next clients usually have audio-only Opus/AAC.
+        let mut muxed: Option<(&'static PlayerClient, StreamCandidate)> = None;
+        let mut chosen: Option<(&'static PlayerClient, StreamCandidate)> = None;
         for client in available {
             if client.requires_cipher() && !aux_ready {
                 aux_ready = true;
@@ -7279,41 +7283,14 @@ impl InnerTubeMusicApi {
             .await;
 
             match res {
+                Ok(Ok(candidate)) if candidate.is_audio_only => {
+                    chosen = Some((client, candidate));
+                    break;
+                }
                 Ok(Ok(candidate)) => {
-                    if let Ok(mut g) = self.last_successful_client_name.write() {
-                        *g = Some(client.name.to_string());
+                    if muxed.is_none() {
+                        muxed = Some((client, candidate));
                     }
-                    let ckey = client.key();
-                    self.cache_resolved_stream(
-                        video_id,
-                        &candidate,
-                        &ckey,
-                        auth_scope,
-                        now_unix_ms(),
-                        prefer_smallest,
-                    );
-                    if let Ok(mut g) = self.last_resolved.write() {
-                        g.insert_lru(
-                            video_id.to_string(),
-                            ResolvedRef {
-                                client_profile: ckey.clone(),
-                                auth_scope: auth_scope.to_string(),
-                            },
-                            MAX_LAST_RESOLVED_ENTRIES,
-                        );
-                    }
-                    log_stream(
-                        "resolved",
-                        video_id,
-                        &ckey,
-                        candidate.itag,
-                        &candidate.stream.mime_type,
-                        Self::expiry_state(candidate.stream.expires_at),
-                        0,
-                        0,
-                        "",
-                    );
-                    return Some(candidate.stream);
                 }
                 Ok(Err(InnerTubeError::ConfirmedUnplayable(msg))) => {
                     let ckey = client.key();
@@ -7372,7 +7349,41 @@ impl InnerTubeMusicApi {
             }
         }
 
-        None
+        let (client, candidate) = chosen.or(muxed)?;
+        if let Ok(mut g) = self.last_successful_client_name.write() {
+            *g = Some(client.name.to_string());
+        }
+        let ckey = client.key();
+        self.cache_resolved_stream(
+            video_id,
+            &candidate,
+            &ckey,
+            auth_scope,
+            now_unix_ms(),
+            prefer_smallest,
+        );
+        if let Ok(mut g) = self.last_resolved.write() {
+            g.insert_lru(
+                video_id.to_string(),
+                ResolvedRef {
+                    client_profile: ckey.clone(),
+                    auth_scope: auth_scope.to_string(),
+                },
+                MAX_LAST_RESOLVED_ENTRIES,
+            );
+        }
+        log_stream(
+            "resolved",
+            video_id,
+            &ckey,
+            candidate.itag,
+            &candidate.stream.mime_type,
+            Self::expiry_state(candidate.stream.expires_at),
+            0,
+            0,
+            "",
+        );
+        Some(candidate.stream)
     }
 
     pub async fn resolve_music_video(&self, video_id: &str) -> Vec<MusicVideoStream> {
@@ -8824,7 +8835,13 @@ impl InnerTubeMusicApi {
                 stream: ResolvedStream {
                     url: stream_url,
                     mime_type: clean_mime,
-                    bitrate_kbps: ((bitrate as f64) / 1000.0).round() as i32,
+                    // A muxed file's bitrate counts the picture too, so the badge would claim
+                    // ~370 kbps for ~96 kbps AAC; 0 hides it.
+                    bitrate_kbps: if is_audio_only {
+                        ((bitrate as f64) / 1000.0).round() as i32
+                    } else {
+                        0
+                    },
                     audio_codec: codec_label,
                     cache_key: format!(
                         "youtube:{video_id}:{client_key}:{itag}:{auth_scope}:{exp_ms}"

@@ -14,7 +14,7 @@
   import { formatVideoQualityLabel } from '$src/state/videoQuality';
   import { waveTooltip } from '$src/ui/components/tooltip';
   import LyricsShareCard from '$src/ui/lyrics/LyricsShareCard.svelte';
-  import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
+  import WaveIcon, { type WaveIconName } from '$src/ui/theme/WaveIcon.svelte';
   import { immersiveState } from './immersive.svelte';
   import { NOW_PLAYING_STYLES } from './nowPlayingStyle';
 
@@ -157,6 +157,16 @@
     shareLines = doc.lines.slice(0, 8).map((l) => l.text).filter(Boolean);
     closeMenu();
   }
+
+  let videoTileTitle = $derived(
+    settingsStore.musicVideoEnabled && musicVideoStore.loading && !musicVideoStore.resolved
+      ? 'Music video: searching…'
+      : settingsStore.musicVideoEnabled && musicVideoStore.resolved && !musicVideoStore.hasVideo
+        ? 'Music video: not found'
+        : musicVideoStore.enabled
+          ? 'Music video: on'
+          : 'Music video: off'
+  );
 </script>
 
 <div class="flex items-center gap-1.5">
@@ -211,9 +221,7 @@
           onpointerenter={scheduleCloseSubmenu}
           class="flex items-center justify-between gap-2 px-3 pt-1 pb-1"
         >
-          <div>
-            <div class="text-[13px] font-semibold text-[var(--lw-text-primary)]">Lyrics offset</div>
-          </div>
+          <div class="min-w-0 flex-1 text-[13px] font-semibold text-[var(--lw-text-primary)]">Lyrics offset</div>
           <div class="flex items-center gap-0.5 rounded-[10px] border border-white/12 bg-white/8 p-[3px] tabular-nums">
             <button
               type="button"
@@ -241,6 +249,15 @@
               </button>
             {/if}
           </div>
+          {#if featuresStore.getLyrics(track.id)?.lines.length}
+            <button
+              type="button"
+              onclick={openShareSongCard}
+              class="np-share-btn"
+              aria-label="Share song card"
+              use:waveTooltip={'Share song card'}
+            ><WaveIcon name="share" size={13} /></button>
+          {/if}
         </div>
         <div class="lw-menu-sep"></div>
       {/if}
@@ -515,80 +532,47 @@
 
       <div class="lw-menu-sep"></div>
 
-      <!-- 3. View & Mode Toggles -->
-      {#if onToggleLyrics}
+      <!-- 3. View toggles: one row of tiles instead of a row each -->
+      {#snippet tile(icon: WaveIconName, label: string, on: boolean, title: string, onclick: () => void, disabled = false)}
         <button
           type="button"
           onpointerenter={scheduleCloseSubmenu}
-          onclick={() => onToggleLyrics?.()}
-          class="lw-menu-row"
+          {onclick}
+          {disabled}
+          aria-pressed={on}
+          aria-label={title}
+          use:waveTooltip={title}
+          class="np-tile"
+          data-on={on}
         >
-          <WaveIcon name="lyrics" size={15} class={lyricsVisible ? 'text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-secondary)]'} />
-          <span class="min-w-0 flex-1 truncate font-medium">Lyrics</span>
-          <span class="text-[12px] {lyricsVisible ? 'font-semibold text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-tertiary)]'}">{lyricsVisible ? 'Visible' : 'Hidden'}</span>
+          <WaveIcon name={icon} size={16} />
+          <span>{label}</span>
         </button>
-      {/if}
-
-      {#if onToggleFocus}
-        <button
-          type="button"
-          onpointerenter={scheduleCloseSubmenu}
-          onclick={() => onToggleFocus?.()}
-          class="lw-menu-row"
-        >
-          <WaveIcon name={focusMode ? 'miniContract' : 'expand'} size={15} class={focusMode ? 'text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-secondary)]'} />
-          <span class="min-w-0 flex-1 truncate font-medium">Focus on lyrics</span>
-          <span class="text-[12px] {focusMode ? 'font-semibold text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-tertiary)]'}">{focusMode ? 'On' : 'Off'}</span>
-        </button>
-      {/if}
-
-      {#if showAmbientToggle && onToggleAmbient}
-        <button
-          type="button"
-          onpointerenter={scheduleCloseSubmenu}
-          onclick={() => onToggleAmbient?.()}
-          class="lw-menu-row"
-        >
-          <WaveIcon name="visualizer" size={15} class={ambientEnabled ? 'text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-secondary)]'} />
-          <span class="min-w-0 flex-1 truncate font-medium">Ambient</span>
-          <span class="text-[12px] {ambientEnabled ? 'font-semibold text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-tertiary)]'}">{ambientEnabled ? 'On' : 'Off'}</span>
-        </button>
-      {/if}
-
-      <button
-        type="button"
-        onpointerenter={scheduleCloseSubmenu}
-        onclick={() => {
+      {/snippet}
+      <div class="np-tiles" role="group" aria-label="View">
+        {#if onToggleLyrics}
+          {@render tile('lyrics', 'Lyrics', lyricsVisible, lyricsVisible ? 'Hide lyrics' : 'Show lyrics', () => onToggleLyrics?.())}
+        {/if}
+        {#if onToggleFocus}
+          {@render tile(focusMode ? 'miniContract' : 'expand', 'Focus', focusMode, focusMode ? 'Focus on lyrics: on' : 'Focus on lyrics: off', () => onToggleFocus?.())}
+        {/if}
+        {#if showAmbientToggle && onToggleAmbient}
+          {@render tile('visualizer', 'Ambient', ambientEnabled, ambientEnabled ? 'Ambient: on' : 'Ambient: off', () => onToggleAmbient?.())}
+        {/if}
+        {@render tile('sparkles', 'Motion', settingsStore.canvasEnabled, settingsStore.canvasEnabled ? 'Animated artwork: on' : 'Animated artwork: off', () => {
           const next = !settingsStore.canvasEnabled;
           settingsStore.canvasEnabled = next;
           settingsStore.saveBoolPref('lw_canvas_enabled', next);
-        }}
-        class="lw-menu-row"
-      >
-        <WaveIcon name="sparkles" size={15} class={settingsStore.canvasEnabled ? 'text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-secondary)]'} />
-        <span class="min-w-0 flex-1 truncate font-medium">Animated artwork</span>
-        <span class="text-[12px] {settingsStore.canvasEnabled ? 'font-semibold text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-tertiary)]'}">{settingsStore.canvasEnabled ? 'On' : 'Off'}</span>
-      </button>
-
-      <button
-        type="button"
-        onpointerenter={scheduleCloseSubmenu}
-        disabled={settingsStore.musicVideoEnabled && musicVideoStore.resolved && !musicVideoStore.hasVideo}
-        onclick={() => musicVideoStore.toggleVideo()}
-        class="lw-menu-row disabled:cursor-default disabled:opacity-50"
-      >
-        <WaveIcon name="video" size={15} class={musicVideoStore.enabled && musicVideoStore.hasVideo ? 'text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-secondary)]'} />
-        <span class="min-w-0 flex-1 truncate font-medium">Music video</span>
-        <span class="text-[12px] {musicVideoStore.enabled && musicVideoStore.hasVideo ? 'font-semibold text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-tertiary)]'}">
-          {#if settingsStore.musicVideoEnabled && musicVideoStore.loading && !musicVideoStore.resolved}
-            Searching…
-          {:else if settingsStore.musicVideoEnabled && musicVideoStore.resolved && !musicVideoStore.hasVideo}
-            Not found
-          {:else}
-            {musicVideoStore.enabled ? 'On' : 'Off'}
-          {/if}
-        </span>
-      </button>
+        })}
+        {@render tile(
+          'video',
+          'Video',
+          musicVideoStore.enabled && musicVideoStore.hasVideo,
+          videoTileTitle,
+          () => musicVideoStore.toggleVideo(),
+          settingsStore.musicVideoEnabled && musicVideoStore.resolved && !musicVideoStore.hasVideo
+        )}
+      </div>
 
       <!-- Video quality -->
       <div
@@ -678,44 +662,15 @@
         {/if}
       </div>
 
-      <button
-        type="button"
-        onpointerenter={scheduleCloseSubmenu}
-        onclick={() => {
-          closeMenu();
-          immersiveState.toggleImmersive();
-        }}
-        class="lw-menu-row"
-      >
-        <WaveIcon name={immersiveState.isImmersive ? 'miniContract' : 'expand'} size={15} class={immersiveState.isImmersive ? 'text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-secondary)]'} />
-        <span class="min-w-0 flex-1 truncate font-medium">Fullscreen</span>
-        <span class="lw-menu-hint">F11</span>
-      </button>
-
-      {#if track && featuresStore.getLyrics(track.id)?.lines.length}
-        <button
-          type="button"
-          onpointerenter={scheduleCloseSubmenu}
-          onclick={openShareSongCard}
-          class="lw-menu-row"
-        >
-          <WaveIcon name="share" size={15} class="text-[var(--lw-text-secondary)]" />
-          <span class="min-w-0 flex-1 truncate font-medium">Share song card</span>
-        </button>
-      {/if}
-
       <div class="lw-menu-sep"></div>
 
       <!-- 4. Inline NOW PLAYING STYLE segmented control -->
       <div
         role="presentation"
         onpointerenter={scheduleCloseSubmenu}
-        class="px-2.5 pt-0.5 pb-1"
+        class="px-2.5 pt-0.5 pb-1.5"
       >
-        <div class="mb-1 text-[10px] font-bold tracking-[0.8px] text-[var(--lw-text-tertiary)] uppercase">
-          NOW PLAYING STYLE
-        </div>
-        <div class="grid grid-cols-3 gap-0.5 rounded-[8px] border border-white/10 bg-white/8 p-[3px]">
+        <div aria-label="Now playing style" role="group" class="grid grid-cols-3 gap-0.5 rounded-[8px] border border-white/10 bg-white/8 p-[3px]">
           {#each NOW_PLAYING_STYLES as style (style.id)}
             {@const selected = settingsStore.nowPlayingStyle === style.id}
             <button
@@ -788,6 +743,70 @@
 
   .np-more-btn:hover {
     background: rgba(255, 255, 255, 0.16);
+    color: var(--lw-text-primary);
+  }
+
+  /* View toggles: icon tiles in one row, accent when on. */
+  .np-tiles {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    gap: 4px;
+    padding: 2px 6px 4px;
+  }
+  .np-tile {
+    display: flex;
+    height: 48px;
+    min-width: 0;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--lw-text-secondary);
+    font-size: 10.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition:
+      background-color 110ms var(--ease-native),
+      border-color 110ms var(--ease-native),
+      color 110ms var(--ease-native);
+  }
+  .np-tile span {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .np-tile:hover:enabled {
+    background: rgba(255, 255, 255, 0.1);
+    color: var(--lw-text-primary);
+  }
+  .np-tile[data-on="true"] {
+    border-color: color-mix(in srgb, var(--lw-accent) 45%, transparent);
+    background: color-mix(in srgb, var(--lw-accent) 16%, transparent);
+    color: var(--lw-accent-ink);
+    font-weight: 600;
+  }
+  .np-tile:disabled {
+    cursor: default;
+    opacity: 0.45;
+  }
+  .np-share-btn {
+    display: flex;
+    width: 30px;
+    height: 30px;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    border-radius: 9px;
+    color: var(--lw-text-secondary);
+    cursor: pointer;
+  }
+  .np-share-btn:hover {
+    background: var(--lw-wash-hover);
     color: var(--lw-text-primary);
   }
 

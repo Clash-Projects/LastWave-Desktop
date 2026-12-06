@@ -2,8 +2,9 @@
 //!
 //! Addon hosts cap speed per connection, so one connection buffers. The first
 //! 256 KB range is fetched alone: it gives mpv its first bytes right away and
-//! reports the file size and whether `Range` is honoured. The rest is then
-//! fetched by 16 (rising to 32) concurrent 256 KB range requests. Chunks land
+//! reports the file size and whether `Range` is honoured. The rest is first
+//! streamed over one connection; only if that is under realtime or stalls is
+//! the remainder fetched by 16 (rising to 32 while slow but moving) concurrent 256 KB range requests. Chunks land
 //! out of order but are written to the loopback session's `.part` file only as
 //! a contiguous prefix, so mpv never reads a hole. A chunk that gets 429/503 or
 //! fails is fetched again, never dropped; 429/503 also halves concurrency. If
@@ -32,7 +33,10 @@ const SAMPLE_BYTES: u64 = 1024 * 1024;
 /// connection does not stall the others.
 const LOOKAHEAD_PER_CONNECTION: usize = 4;
 const CHUNK_ATTEMPTS: u32 = 4;
-const FETCH_TIMEOUT_SECS: u64 = 30;
+/// A 256 KB range that takes longer than this means the host has stalled (it is
+/// ~21 KB/s on one connection); waiting the old 30 s per try let a dead host hold
+/// a track for minutes before playback fell back.
+const FETCH_TIMEOUT_SECS: u64 = 12;
 
 #[derive(Clone, Copy)]
 pub struct Config {
@@ -236,6 +240,77 @@ enum ParallelExit {
 
 /// Parallel phase over `[base, total)`. Chunks may arrive in any order but are
 /// written only as a contiguous prefix, which is all the live reader needs.
+/// Streams `bytes={base}-` over one connection while it keeps up with
+/// `realtime_bytes_per_sec`. Returns how far it got; anything short of `total`
+/// means it was too slow, stalled or failed, and the caller goes parallel from there.
+#[allow(clippy::too_many_arguments)]
+async fn fetch_open_ended(
+    client: &reqwest::Client,
+    url: &str,
+    file: &Arc<Mutex<tokio::fs::File>>,
+    base: u64,
+    total: u64,
+    cancel: &AtomicBool,
+    config: Config,
+    stats: &mut Stats,
+) -> Result<u64, String> {
+    stats.mode = "stream";
+    let started = Instant::now();
+    let mut offset = base;
+    let response = match tokio::time::timeout(
+        Duration::from_secs(FETCH_TIMEOUT_SECS),
+        client.get(url).header(RANGE, format!("bytes={base}-")).send(),
+    )
+    .await
+    {
+        Ok(Ok(r)) if r.status() == StatusCode::PARTIAL_CONTENT => r,
+        Ok(Ok(r)) => {
+            stats.log(&format!("stream: HTTP {}, going parallel", r.status()));
+            return Ok(offset);
+        }
+        Ok(Err(e)) => {
+            stats.log(&format!("stream: request failed ({e}), going parallel"));
+            return Ok(offset);
+        }
+        Err(_) => {
+            stats.log("stream: no response, going parallel");
+            return Ok(offset);
+        }
+    };
+    let mut response = response;
+    let mut checked = false;
+    while offset < total {
+        if cancel.load(Ordering::Acquire) {
+            return Ok(offset);
+        }
+        let chunk = match tokio::time::timeout(Duration::from_secs(FETCH_TIMEOUT_SECS), response.chunk()).await {
+            Ok(Ok(Some(bytes))) => bytes,
+            Ok(Ok(None)) => break,
+            Ok(Err(e)) => {
+                stats.log(&format!("stream: body failed at {offset} ({e}), going parallel"));
+                return Ok(offset);
+            }
+            Err(_) => {
+                stats.log(&format!("stream: stalled at {offset}, going parallel"));
+                return Ok(offset);
+            }
+        };
+        let take = chunk.len().min((total - offset) as usize);
+        write_at(file, offset, &chunk[..take]).await?;
+        offset += take as u64;
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        if !checked && elapsed_ms >= 3_000 {
+            checked = true;
+            let rate = (offset - base) * 1_000 / elapsed_ms;
+            stats.log(&format!("stream: {}KB/s on one connection", rate / 1024));
+            if rate < config.realtime_bytes_per_sec {
+                return Ok(offset);
+            }
+        }
+    }
+    Ok(offset)
+}
+
 async fn fetch_parallel(
     client: &reqwest::Client,
     url: &str,
@@ -328,7 +403,8 @@ async fn fetch_parallel(
                 ready.len(),
                 requeue.len()
             ));
-            if !ramped && rate < config.realtime_bytes_per_sec && concurrency < config.max_concurrency {
+            // 0 B/s means the host stalled on every connection at once: more connections only add load.
+            if !ramped && rate > 0 && rate < config.realtime_bytes_per_sec && concurrency < config.max_concurrency {
                 concurrency = config.max_concurrency;
                 ramped = true;
                 stats.log(&format!("under {}KB/s, raising to {concurrency} conns", config.realtime_bytes_per_sec / 1024));
@@ -466,8 +542,14 @@ async fn fetch_adaptive_inner(
         stats.log("size unknown (no Content-Range total), single connection");
         return fetch_sequential(client, url, file, written, None, cancel, on_total, config, stats).await;
     };
+    // One plain request first: some hosts re-fetch the whole track upstream for every range,
+    // so 16 ranges mean 16 full downloads and the host stalls all of them.
+    let written = fetch_open_ended(client, url, file, written, total, cancel, config, stats).await?;
+    if written >= total || cancel.load(Ordering::Acquire) {
+        return Ok(written);
+    }
     stats.log(&format!(
-        "parallel: {} conns x {}KB ranges",
+        "parallel: {} conns x {}KB ranges from {written}",
         config.min_concurrency,
         config.chunk_size / 1024
     ));
@@ -488,7 +570,8 @@ mod tests {
 
     /// Tiny HTTP server that serves `body` with Range support and answers
     /// every 5th request with 429, to prove a throttled chunk is not lost.
-    async fn serve(body: Arc<Vec<u8>>) -> String {
+    /// Open-ended ranges (`bytes=N-`) get 503 unless `open_ended_ok`, to force parallel mode.
+    async fn serve(body: Arc<Vec<u8>>, open_ended_ok: bool) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let hits = Arc::new(AtomicUsize::new(0));
@@ -510,8 +593,18 @@ mod tests {
                     }
                     let range = req.split("range: bytes=").nth(1).and_then(|r| r.lines().next()).unwrap();
                     let (s, e) = range.trim().split_once('-').unwrap();
+                    if e.is_empty() && !open_ended_ok {
+                        let _ = sock
+                            .write_all(b"HTTP/1.1 503 Service Unavailable
+content-length: 0
+connection: close
+
+")
+                            .await;
+                        return;
+                    }
                     let s: usize = s.parse().unwrap();
-                    let e: usize = e.parse::<usize>().unwrap().min(body.len() - 1);
+                    let e: usize = e.parse::<usize>().unwrap_or(usize::MAX).min(body.len() - 1);
                     let head = format!(
                         "HTTP/1.1 206 Partial Content\r\ncontent-range: bytes {s}-{e}/{}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
                         body.len(),
@@ -527,9 +620,18 @@ mod tests {
 
     #[tokio::test]
     async fn parallel_fetch_is_complete_and_ordered_despite_429s() {
+        fetch_is_complete(false, "par").await;
+    }
+
+    #[tokio::test]
+    async fn one_connection_stream_is_complete() {
+        fetch_is_complete(true, "one").await;
+    }
+
+    async fn fetch_is_complete(open_ended_ok: bool, name: &str) {
         let body: Arc<Vec<u8>> = Arc::new((0..3_000_123u32).map(|i| (i % 251) as u8).collect());
-        let url = serve(Arc::clone(&body)).await;
-        let path = std::env::temp_dir().join(format!("lw-adaptive-{}.part", std::process::id()));
+        let url = serve(Arc::clone(&body), open_ended_ok).await;
+        let path = std::env::temp_dir().join(format!("lw-adaptive-{name}-{}.part", std::process::id()));
         let file = Arc::new(Mutex::new(tokio::fs::File::create(&path).await.unwrap()));
         let seen_total = Arc::new(AtomicUsize::new(0));
         let seen = Arc::clone(&seen_total);
