@@ -814,10 +814,7 @@ pub fn spawn_yt_auto_recovery(app: tauri::AppHandle) {
         let Some(state) = app.try_state::<AppState>() else {
             return;
         };
-        if !state.tube.connection().connected
-            || state.session_keeper.auto_attempted()
-            || state.session_keeper.is_running()
-        {
+        if !state.tube.connection().connected || state.session_keeper.is_running() {
             return;
         }
         let Ok(login) = web_login_for(&state) else {
@@ -838,6 +835,40 @@ pub fn spawn_yt_auto_recovery(app: tauri::AppHandle) {
     });
 }
 
+pub fn spawn_yt_rotation_loop(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut interval =
+            tokio::time::interval(crate::extractor::yt_session_keeper::ROTATION_INTERVAL);
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        interval.tick().await;
+        loop {
+            interval.tick().await;
+            tokio::time::sleep(std::time::Duration::from_secs(rand::random::<u64>() % 30)).await;
+            let Some(state) = app.try_state::<AppState>() else {
+                return;
+            };
+            if !state.tube.connection().connected {
+                continue;
+            }
+            let Ok(login) = web_login_for(&state) else {
+                continue;
+            };
+            let providers = library_providers_for(&state);
+            let ok = if state.tube.auth_stale() {
+                state.session_keeper.auto_recover(&state.tube, &login, Some(&providers), None).await
+            } else {
+                state.session_keeper.refresh(&state.tube, &login, Some(&providers), None, false).await
+            };
+            if ok {
+                let pid = state.tube.connection().active_page_id;
+                let conn = enrich_and_persist_yt_profile(&state, &pid).await;
+                state.emit_event("yt-connection-changed", conn);
+                state.yt_library_sync.kick();
+            }
+            state.emit_event("yt-auth-stale", state.tube.auth_stale());
+        }
+    });
+}
 
 #[tauri::command]
 pub fn yt_library_sync_kick(state: State<'_, AppState>) {

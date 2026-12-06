@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::extract::{Path as AxumPath, State as AxumState};
@@ -1145,7 +1145,7 @@ pub struct InnerTubeMusicApi {
     persisted_cookies: RwLock<String>,
     rotation_lock: AsyncMutex<()>,
     /// One `rotate_session_cookies` at a time.
-    rotate_lock: AsyncMutex<()>,
+    rotate_lock: AsyncMutex<Option<Instant>>,
     on_cookies_rotated: RwLock<Option<CookieRotationCallback>>,
     auth_stale: AtomicBool,
     auth_retries: AtomicU32,
@@ -1189,7 +1189,7 @@ impl InnerTubeMusicApi {
             connection: RwLock::new(YtConnection::default()),
             persisted_cookies: RwLock::new(String::new()),
             rotation_lock: AsyncMutex::new(()),
-            rotate_lock: AsyncMutex::new(()),
+            rotate_lock: AsyncMutex::new(None),
             on_cookies_rotated: RwLock::new(None),
             auth_stale: AtomicBool::new(false),
             auth_retries: AtomicU32::new(0),
@@ -1676,7 +1676,7 @@ impl InnerTubeMusicApi {
     /// changed (or a concurrent call already rotated it).
     pub async fn rotate_session_cookies(&self) -> bool {
         let initial = self.connection().cookies;
-        let _guard = self.rotate_lock.lock().await;
+        let mut last_attempt = self.rotate_lock.lock().await;
         let conn = self.connection();
         if conn.cookies != initial {
             return true;
@@ -1684,6 +1684,10 @@ impl InnerTubeMusicApi {
         if !conn.connected || initial.is_empty() {
             return false;
         }
+        if last_attempt.is_some_and(|at| at.elapsed() < Duration::from_secs(60)) {
+            return false;
+        }
+        *last_attempt = Some(Instant::now());
         let timeout = Duration::from_secs(8);
 
         let page = self

@@ -127,7 +127,8 @@ mod native_crash {
         let fault = describe_addr((*rec).exception_address as usize);
 
         let mut frames = [ptr::null_mut::<c_void>(); 24];
-        let count = RtlCaptureStackBackTrace(0, frames.len() as u32, frames.as_mut_ptr(), ptr::null_mut());
+        let count =
+            RtlCaptureStackBackTrace(0, frames.len() as u32, frames.as_mut_ptr(), ptr::null_mut());
         let mut stack_lines = String::new();
         for (idx, &f) in frames[..count as usize].iter().enumerate() {
             stack_lines.push_str(&format!("  #{idx:02} {}\n", describe_addr(f as usize)));
@@ -137,9 +138,8 @@ mod native_crash {
             .name()
             .unwrap_or("<unnamed>")
             .to_string();
-        let summary = format!(
-            "thread={tname} exception=0x{code:08X} flags=0x{flags:08X} fault={fault}"
-        );
+        let summary =
+            format!("thread={tname} exception=0x{code:08X} flags=0x{flags:08X} fault={fault}");
         let details = format!("Native stack frames:\n{stack_lines}");
         DiagnosticsLog::record_crash("native", &summary, &details);
         EXCEPTION_CONTINUE_SEARCH
@@ -166,9 +166,10 @@ fn signal_existing_instance(app_support_dir: &Path) -> bool {
     for _ in 0..25 {
         if let Ok(raw) = std::fs::read_to_string(&port_path) {
             if let Ok(port) = raw.trim().parse::<u16>() {
-                if let Ok(mut stream) =
-                    TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_millis(400))
-                {
+                if let Ok(mut stream) = TcpStream::connect_timeout(
+                    &([127, 0, 0, 1], port).into(),
+                    Duration::from_millis(400),
+                ) {
                     let _ = stream.write_all(b"SHOW\n");
                     let _ = stream.flush();
                     return true;
@@ -216,10 +217,14 @@ fn acquire_single_instance(app_support_dir: &Path) -> Option<SingleInstanceGuard
             let already = unsafe { GetLastError() == ERROR_ALREADY_EXISTS };
             if already {
                 if signal_existing_instance(app_support_dir) {
-                    DiagnosticsLog::info("single-instance: activated existing background instance and exiting");
+                    DiagnosticsLog::info(
+                        "single-instance: activated existing background instance and exiting",
+                    );
                     return None;
                 }
-                DiagnosticsLog::info("single-instance: mutex present but wake socket unreachable; continuing");
+                DiagnosticsLog::info(
+                    "single-instance: mutex present but wake socket unreachable; continuing",
+                );
             }
             return Some(SingleInstanceGuard {
                 _handle: handle,
@@ -231,7 +236,9 @@ fn acquire_single_instance(app_support_dir: &Path) -> Option<SingleInstanceGuard
     #[cfg(not(windows))]
     {
         if signal_existing_instance(app_support_dir) {
-            DiagnosticsLog::info("single-instance: activated existing background instance and exiting");
+            DiagnosticsLog::info(
+                "single-instance: activated existing background instance and exiting",
+            );
             return None;
         }
     }
@@ -252,7 +259,10 @@ fn start_instance_wake_listener(app: tauri::AppHandle, port_path: PathBuf) {
         return;
     };
     let _ = std::fs::write(&port_path, addr.port().to_string());
-    DiagnosticsLog::info(&format!("single-instance: listening on 127.0.0.1:{}", addr.port()));
+    DiagnosticsLog::info(&format!(
+        "single-instance: listening on 127.0.0.1:{}",
+        addr.port()
+    ));
 
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
@@ -353,7 +363,8 @@ fn shutdown_audio_and_resources(app: &tauri::AppHandle) {
     if let Some(mpris) = app.try_state::<Arc<crate::audio::mpris_service::MprisService>>() {
         mpris.dispose();
     }
-    if let Some(tb) = app.try_state::<Arc<crate::audio::taskbar_controls::TaskbarControlsService>>() {
+    if let Some(tb) = app.try_state::<Arc<crate::audio::taskbar_controls::TaskbarControlsService>>()
+    {
         tb.dispose();
     }
 
@@ -369,8 +380,9 @@ fn shutdown_audio_and_resources(app: &tauri::AppHandle) {
             // Let an in-flight cookie rotation finish writing before exit
             // (close, quit, or handing over to the updater).
             tauri::async_runtime::block_on(async {
-                let _ = tokio::time::timeout(Duration::from_millis(300), tube.flush_pending_writes())
-                    .await;
+                let _ =
+                    tokio::time::timeout(Duration::from_millis(300), tube.flush_pending_writes())
+                        .await;
             });
             playback.shutdown_sync();
             audio_output.dispose();
@@ -430,11 +442,23 @@ pub fn run() {
                 && name.len() < 80
                 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '.')
                 && (name.ends_with(".jpg") || name.ends_with(".png"));
-            let body = if valid { std::fs::read(local_art_dir.join(name)).ok() } else { None };
-            let builder = tauri::http::Response::builder().header("Access-Control-Allow-Origin", "*");
+            let body = if valid {
+                std::fs::read(local_art_dir.join(name)).ok()
+            } else {
+                None
+            };
+            let builder =
+                tauri::http::Response::builder().header("Access-Control-Allow-Origin", "*");
             match body {
                 Some(bytes) => builder
-                    .header("Content-Type", if name.ends_with(".png") { "image/png" } else { "image/jpeg" })
+                    .header(
+                        "Content-Type",
+                        if name.ends_with(".png") {
+                            "image/png"
+                        } else {
+                            "image/jpeg"
+                        },
+                    )
                     .header("Cache-Control", "max-age=31536000")
                     .body(bytes),
                 None => builder.status(404).body(Vec::new()),
@@ -470,12 +494,14 @@ pub fn run() {
             });
             {
                 let stale_handle = handle.clone();
-                state.tube.set_on_auth_stale_changed(Some(move |stale: bool| {
-                    let _ = stale_handle.emit("yt-auth-stale", stale);
-                    if stale {
-                        commands::extractor::spawn_yt_auto_recovery(stale_handle.clone());
-                    }
-                }));
+                state
+                    .tube
+                    .set_on_auth_stale_changed(Some(move |stale: bool| {
+                        let _ = stale_handle.emit("yt-auth-stale", stale);
+                        if stale {
+                            commands::extractor::spawn_yt_auto_recovery(stale_handle.clone());
+                        }
+                    }));
             }
             if state.tube.connection().connected {
                 let startup_handle = handle.clone();
@@ -488,6 +514,7 @@ pub fn run() {
                     }
                 });
             }
+            commands::extractor::spawn_yt_rotation_loop(handle.clone());
             state.yt_library_sync.start();
             DiagnosticsLog::info("persisted auth loaded");
 
@@ -498,17 +525,19 @@ pub fn run() {
             let jam_sync = Arc::clone(&state.jam_sync);
             let playback_for_eq = Arc::clone(&state.playback);
             let eq_weak = Arc::downgrade(&state.equalizer);
-            state.equalizer.set_filter_sink(Some(Arc::new(move |_af: &str| {
-                let pb = Arc::clone(&playback_for_eq);
-                let eq = eq_weak.clone();
-                tauri::async_runtime::spawn(async move {
-                    // Spawned tasks can finish out of order while a slider drags;
-                    // read the live curve so a stale one never lands last.
-                    if let Some(eq) = eq.upgrade() {
-                        pb.set_audio_filter(eq.current_mpv_filter()).await;
-                    }
-                });
-            })));
+            state
+                .equalizer
+                .set_filter_sink(Some(Arc::new(move |_af: &str| {
+                    let pb = Arc::clone(&playback_for_eq);
+                    let eq = eq_weak.clone();
+                    tauri::async_runtime::spawn(async move {
+                        // Spawned tasks can finish out of order while a slider drags;
+                        // read the live curve so a stale one never lands last.
+                        if let Some(eq) = eq.upgrade() {
+                            pb.set_audio_filter(eq.current_mpv_filter()).await;
+                        }
+                    });
+                })));
 
             let smtc = Arc::new(crate::audio::smtc_service::SmtcService::new());
             smtc.set_macos_now_playing(state.prefs.macos_now_playing());
@@ -555,7 +584,8 @@ pub fn run() {
                 });
             }
 
-            let taskbar_controls = Arc::new(crate::audio::taskbar_controls::TaskbarControlsService::new());
+            let taskbar_controls =
+                Arc::new(crate::audio::taskbar_controls::TaskbarControlsService::new());
             {
                 let pb_tb = Arc::clone(&state.playback);
                 taskbar_controls.set_action_handler(Arc::new(move |action| {
@@ -572,7 +602,9 @@ pub fn run() {
                 let _ = window_vibrancy::apply_mica(&win, Some(true));
                 if let Ok(hwnd) = win.hwnd() {
                     let initial_snap = state.playback.snapshot();
-                    let _ = win.set_title(&crate::audio::taskbar_controls::format_window_title(&initial_snap));
+                    let _ = win.set_title(&crate::audio::taskbar_controls::format_window_title(
+                        &initial_snap,
+                    ));
                     taskbar_controls.attach_to_window(hwnd.0 as isize, Some(&initial_snap));
                 }
             }
@@ -606,11 +638,14 @@ pub fn run() {
                 let jam_sync_sess = Arc::clone(&jam_sync);
                 let jam_emit_handle = handle.clone();
                 tauri::async_runtime::spawn(async move {
-                    let mut prev_jam: Option<crate::integrations::jam::jam_client::JamSnapshot> = None;
+                    let mut prev_jam: Option<crate::integrations::jam::jam_client::JamSnapshot> =
+                        None;
                     loop {
                         match snap_rx.recv().await {
                             Ok(next) => {
-                                jam_sync_sess.on_session_changed(prev_jam.as_ref(), &next).await;
+                                jam_sync_sess
+                                    .on_session_changed(prev_jam.as_ref(), &next)
+                                    .await;
                                 let _ = jam_emit_handle.emit("jam:snapshot", &next);
                                 prev_jam = Some(next);
                             }
@@ -621,8 +656,9 @@ pub fn run() {
                 });
             }
 
-            let prev_player_snap: Arc<std::sync::Mutex<Option<crate::models::player_state::PlayerSnapshot>>> =
-                Arc::new(std::sync::Mutex::new(None));
+            let prev_player_snap: Arc<
+                std::sync::Mutex<Option<crate::models::player_state::PlayerSnapshot>>,
+            > = Arc::new(std::sync::Mutex::new(None));
             let last_window_title: Arc<std::sync::Mutex<String>> =
                 Arc::new(std::sync::Mutex::new(String::new()));
             let title_handle = handle.clone();
@@ -737,8 +773,16 @@ pub fn run() {
                     sample_rate_khz: f64,
                 }
                 let tick = PlayerSnapshotTick {
-                    current: if current_changed { snap.current.as_ref() } else { None },
-                    queue: if queue_changed { Some(snap.queue.as_slice()) } else { None },
+                    current: if current_changed {
+                        snap.current.as_ref()
+                    } else {
+                        None
+                    },
+                    queue: if queue_changed {
+                        Some(snap.queue.as_slice())
+                    } else {
+                        None
+                    },
                     current_index: snap.current_index,
                     is_playing: snap.is_playing,
                     is_buffering: snap.is_buffering,
@@ -762,8 +806,10 @@ pub fn run() {
             }));
 
             let tray_result = (|| -> tauri::Result<()> {
-                let open_item = MenuItem::with_id(app, "open", "Open LastWave", true, None::<&str>)?;
-                let quit_item = MenuItem::with_id(app, "quit", "Quit LastWave", true, None::<&str>)?;
+                let open_item =
+                    MenuItem::with_id(app, "open", "Open LastWave", true, None::<&str>)?;
+                let quit_item =
+                    MenuItem::with_id(app, "quit", "Quit LastWave", true, None::<&str>)?;
                 let menu = Menu::with_items(app, &[&open_item, &quit_item])?;
 
                 let mut builder = TrayIconBuilder::with_id("main-tray")
