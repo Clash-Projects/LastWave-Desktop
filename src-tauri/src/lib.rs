@@ -305,6 +305,31 @@ fn apply_low_memory_mode(window: &tauri::Window, purge_webkit_cache: bool) {
     });
 }
 
+/// A never-shown window owned by the backend, kept for the life of the process.
+#[cfg(windows)]
+fn media_controls_host_hwnd() -> isize {
+    use windows::Win32::Foundation::{HINSTANCE, HWND};
+    use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, HMENU, WS_EX_TOOLWINDOW, WS_POPUP};
+    unsafe {
+        CreateWindowExW(
+            WS_EX_TOOLWINDOW,
+            windows_core::w!("STATIC"),
+            windows_core::w!("LastWave"),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            HWND::default(),
+            HMENU::default(),
+            HINSTANCE::default(),
+            None,
+        )
+        .map(|h| h.0 as isize)
+        .unwrap_or(0)
+    }
+}
+
 fn show_or_recreate_main_window(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         crate::audio::windows_memory::suspend_webview(&win, false);
@@ -521,11 +546,17 @@ pub fn run() {
             state.playback.attach_smtc(Arc::clone(&smtc));
             #[cfg(windows)]
             {
-                let hwnd = app
-                    .get_webview_window("main")
-                    .and_then(|w| w.hwnd().ok())
-                    .map(|h| h.0 as isize)
-                    .unwrap_or(0);
+                // SMTC binds to a hidden window of its own, not the webview window: closing to
+                // tray destroys the webview window, and media keys must keep working.
+                let hwnd = media_controls_host_hwnd();
+                let hwnd = if hwnd != 0 {
+                    hwnd
+                } else {
+                    app.get_webview_window("main")
+                        .and_then(|w| w.hwnd().ok())
+                        .map(|h| h.0 as isize)
+                        .unwrap_or(0)
+                };
                 smtc.startup(hwnd, None);
             }
             #[cfg(target_os = "macos")]
@@ -824,9 +855,17 @@ pub fn run() {
                     let app = window.app_handle();
                     let close_to_tray = app.state::<AppState>().prefs.close_to_tray();
                     if close_to_tray && TRAY_READY.load(Ordering::SeqCst) {
-                        api.prevent_close();
-                        let _ = window.hide();
-                        apply_low_memory_mode(window, true);
+                        // Let the window close: its webview processes exit, so tray playback
+                        // costs no webview RAM/CPU. Playback, SMTC, MPRIS, Discord and the tray
+                        // run in Rust; RunEvent::ExitRequested keeps the app alive and the tray
+                        // rebuilds the window (show_or_recreate_main_window).
+                        let _ = api;
+                        DiagnosticsLog::info("closed main window to tray; webview released");
+                        tauri::async_runtime::spawn(async {
+                            tokio::time::sleep(Duration::from_millis(1500)).await;
+                            crate::audio::windows_memory::trim_windows_working_set();
+                            crate::audio::allocator_tuning::trim_linux_heap();
+                        });
                     } else {
                         quit_application(app);
                     }
