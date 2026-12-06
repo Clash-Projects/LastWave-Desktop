@@ -2937,19 +2937,11 @@ impl InnerTubeMusicApi {
 
     // Account Surfaces (Liked / History / Playlists / Identity / Channels)
 
-    pub async fn fetch_liked_songs(&self, limit: usize) -> Vec<YouTubeMusicTrack> {
-        if !self.connection().connected {
-            return Vec::new();
-        }
-        self.ensure_config().await;
-        let Ok(root) = self.browse_root(LIKED_BROWSE_ID, true).await else {
-            return Vec::new();
-        };
-        self.observe_authenticated_browse(&root);
-        let (tracks, _) = self
-            .collect_browse_song_pages(&root, Some(limit), true)
-            .await;
-        tracks
+    pub async fn fetch_liked_songs(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<YouTubeMusicTrack>, InnerTubeError> {
+        self.fetch_library_tracks(LIKED_BROWSE_ID, limit).await
     }
 
     pub async fn like_video(&self, video_id: &str) -> bool {
@@ -3197,19 +3189,63 @@ impl InnerTubeMusicApi {
         .is_ok()
     }
 
-    pub async fn fetch_yt_history(&self, limit: usize) -> Vec<YouTubeMusicTrack> {
+    pub async fn fetch_yt_history(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<YouTubeMusicTrack>, InnerTubeError> {
+        self.fetch_library_tracks(HISTORY_BROWSE_ID, limit).await
+    }
+
+    async fn fetch_library_tracks(
+        &self,
+        browse_id: &str,
+        limit: usize,
+    ) -> Result<Vec<YouTubeMusicTrack>, InnerTubeError> {
         if !self.connection().connected {
-            return Vec::new();
+            return Err(InnerTubeError::SignedOut);
         }
-        self.ensure_config().await;
-        let Ok(root) = self.browse_root(HISTORY_BROWSE_ID, true).await else {
-            return Vec::new();
+        let root = match self.browse_root(browse_id, true).await {
+            Ok(root) if Self::sign_in_observation(&root) != SignInObservation::Unknown => root,
+            Ok(_) | Err(InnerTubeError::UnexpectedResponse) => {
+                self.verify_connection(false).await?;
+                self.browse_root(browse_id, true).await?
+            }
+            Err(error) => return Err(error),
         };
-        self.observe_authenticated_browse(&root);
+        Self::validate_library_response(&root)?;
         let (tracks, _) = self
             .collect_browse_song_pages(&root, Some(limit), true)
-            .await;
-        tracks
+            .await?;
+        if tracks.is_empty() {
+            let mut rows = Vec::new();
+            collect_objects(&root, "musicResponsiveListItemRenderer", &mut rows);
+            if !rows.is_empty() {
+                return Err(InnerTubeError::UnexpectedResponse);
+            }
+        }
+        Ok(tracks)
+    }
+
+    fn validate_library_response(root: &Value) -> Result<(), InnerTubeError> {
+        if Self::sign_in_observation(root) == SignInObservation::SignedOut {
+            return Err(InnerTubeError::SignedOut);
+        }
+        let mut shelves = Vec::new();
+        for renderer in [
+            "musicPlaylistShelfRenderer",
+            "musicShelfRenderer",
+            "messageRenderer",
+            "musicDescriptionShelfRenderer",
+        ] {
+            collect_objects(root, renderer, &mut shelves);
+        }
+        if root.get("error").is_some()
+            || shelves.is_empty()
+            || Self::sign_in_observation(root) != SignInObservation::SignedIn
+        {
+            return Err(InnerTubeError::UnexpectedResponse);
+        }
+        Ok(())
     }
 
     pub async fn fetch_account_playlists(&self) -> Vec<YouTubePlaylistSummary> {
@@ -4464,7 +4500,10 @@ impl InnerTubeMusicApi {
                 None,
             )
             .await?;
-        let (tracks, _) = self.collect_browse_song_pages(&root, limit, false).await;
+        let (tracks, _) = self
+            .collect_browse_song_pages(&root, limit, false)
+            .await
+            .unwrap_or_default();
         if tracks.is_empty() && browse_id == CHARTS_BROWSE_ID {
             return Ok(self.chart_playlist_tracks(&root, limit).await);
         }
@@ -4558,7 +4597,10 @@ impl InnerTubeMusicApi {
             }
         }
 
-        let (raw_tracks, _) = self.collect_browse_song_pages(&root, limit, false).await;
+        let (raw_tracks, _) = self
+            .collect_browse_song_pages(&root, limit, false)
+            .await
+            .unwrap_or_default();
         let tracks = raw_tracks
             .into_iter()
             .map(|t| YouTubeMusicTrack {
@@ -4603,7 +4645,7 @@ impl InnerTubeMusicApi {
         root: &Value,
         limit: Option<usize>,
         authenticated: bool,
-    ) -> (Vec<YouTubeMusicTrack>, bool) {
+    ) -> Result<(Vec<YouTubeMusicTrack>, bool), InnerTubeError> {
         let mut shelves = Vec::new();
         collect_objects(root, "musicPlaylistShelfRenderer", &mut shelves);
         let has_playlist_shelf = !shelves.is_empty();
@@ -4657,7 +4699,7 @@ impl InnerTubeMusicApi {
         if shelves.is_empty() {
             let take = limit.unwrap_or(songs.len());
             songs.truncate(take);
-            return (songs, false);
+            return Ok((songs, false));
         }
 
         let mut token = if let Some(p) = primary {
@@ -4681,12 +4723,15 @@ impl InnerTubeMusicApi {
             {
                 break;
             }
-            let Ok(next_page) = self.browse_continuation(&tok, authenticated).await else {
-                break;
-            };
+            let next_page = self.browse_continuation(&tok, authenticated).await?;
+            if authenticated
+                && Self::sign_in_observation(&next_page) == SignInObservation::SignedOut
+            {
+                return Err(InnerTubeError::SignedOut);
+            }
             let containers = self.playlist_track_containers(&next_page);
             if containers.is_empty() {
-                break;
+                return Err(InnerTubeError::UnexpectedResponse);
             }
             for c in &containers {
                 for s in self.parse_song_renderers(c) {
@@ -4708,7 +4753,7 @@ impl InnerTubeMusicApi {
             None => songs,
         };
         let is_complete = token.is_none() && result.len() == total;
-        (result, is_complete)
+        Ok((result, is_complete))
     }
 
     pub async fn fetch_related_songs(
@@ -11441,6 +11486,21 @@ mod tests {
             api.observe_authenticated_browse(&response);
             assert_eq!(api.auth_stale(), expected == SignInObservation::SignedOut);
         }
+    }
+
+    #[test]
+    fn empty_library_is_distinct_from_signed_out_and_changed_response() {
+        let mut empty = auth_response("1");
+        empty["contents"] = json!({"musicShelfRenderer": {"contents": []}});
+        assert!(InnerTubeMusicApi::validate_library_response(&empty).is_ok());
+        assert!(matches!(
+            InnerTubeMusicApi::validate_library_response(&auth_response("0")),
+            Err(InnerTubeError::SignedOut)
+        ));
+        assert!(matches!(
+            InnerTubeMusicApi::validate_library_response(&json!({})),
+            Err(InnerTubeError::UnexpectedResponse)
+        ));
     }
 
     #[tokio::test]

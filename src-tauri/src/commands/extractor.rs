@@ -92,6 +92,22 @@ pub(crate) fn save_yt_profiles(
     durable && secure.is_persisted(crate::storage::secure_store::YT_PROFILES, &roster)
 }
 
+fn library_error(error: crate::extractor::innertube_api::InnerTubeError) -> String {
+    use crate::extractor::innertube_api::InnerTubeError;
+    match error {
+        InnerTubeError::SignedOut | InnerTubeError::Http(401) | InnerTubeError::Http(403) => {
+            "signedOut: Sign in to YouTube Music again".to_string()
+        }
+        InnerTubeError::Http(429) => {
+            "throttled: YouTube is limiting requests. Wait a moment, then retry".to_string()
+        }
+        InnerTubeError::Transport(_) => {
+            "transport: Could not reach YouTube. Check your connection and retry".to_string()
+        }
+        _ => "unexpectedResponse: Could not load your YouTube library. Retry later".to_string(),
+    }
+}
+
 static WEB_LOGIN: OnceLock<Arc<YtWebLogin>> = OnceLock::new();
 static LIBRARY_PROVIDERS: OnceLock<Arc<YtLibraryProviders>> = OnceLock::new();
 
@@ -713,10 +729,11 @@ pub async fn yt_fetch_liked_songs(
     state: State<'_, AppState>,
     limit: Option<usize>,
 ) -> Result<Vec<YouTubeMusicTrack>, String> {
-    Ok(state
+    state
         .tube
         .fetch_liked_songs(limit.unwrap_or(usize::MAX))
-        .await)
+        .await
+        .map_err(library_error)
 }
 
 #[tauri::command]
@@ -749,7 +766,11 @@ pub async fn yt_fetch_history(
     state: State<'_, AppState>,
     limit: Option<usize>,
 ) -> Result<Vec<YouTubeMusicTrack>, String> {
-    Ok(state.tube.fetch_yt_history(limit.unwrap_or(100)).await)
+    state
+        .tube
+        .fetch_yt_history(limit.unwrap_or(100))
+        .await
+        .map_err(library_error)
 }
 
 #[tauri::command]
@@ -1143,6 +1164,22 @@ mod yt_profile_store_tests {
     }
 
     #[test]
+    fn library_failures_have_distinct_actionable_codes() {
+        use crate::extractor::innertube_api::InnerTubeError;
+        for (error, prefix) in [
+            (InnerTubeError::SignedOut, "signedOut:"),
+            (InnerTubeError::Http(429), "throttled:"),
+            (
+                InnerTubeError::Transport("offline".to_string()),
+                "transport:",
+            ),
+            (InnerTubeError::UnexpectedResponse, "unexpectedResponse:"),
+        ] {
+            assert!(library_error(error).starts_with(prefix));
+        }
+    }
+
+    #[test]
     fn profile_roster_references_cookie_secret_without_serializing_it() {
         let secure = SecureStore::in_memory();
         let mut profiles = vec![YtProfile {
@@ -1176,7 +1213,10 @@ pub async fn yt_swr_liked_songs(
     force_fresh: Option<bool>,
 ) -> Result<Vec<YouTubeMusicTrack>, String> {
     let providers = library_providers_for(&state);
-    Ok(providers.yt_liked_songs(force_fresh.unwrap_or(false)).await)
+    providers
+        .yt_liked_songs(force_fresh.unwrap_or(false))
+        .await
+        .map_err(library_error)
 }
 
 #[tauri::command]
@@ -1185,7 +1225,10 @@ pub async fn yt_swr_history(
     force_fresh: Option<bool>,
 ) -> Result<Vec<YouTubeMusicTrack>, String> {
     let providers = library_providers_for(&state);
-    Ok(providers.yt_history(force_fresh.unwrap_or(false)).await)
+    providers
+        .yt_history(force_fresh.unwrap_or(false))
+        .await
+        .map_err(library_error)
 }
 
 #[tauri::command]

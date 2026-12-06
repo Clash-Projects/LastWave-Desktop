@@ -1,13 +1,13 @@
 <script module lang="ts">
   import type { Track as HistoryTrack } from '$src/state/types';
-  let historyCache: { tracks: HistoryTrack[]; at: number } | null = null;
+  let historyCache: { identity: string; tracks: HistoryTrack[]; at: number } | null = null;
   const HISTORY_CACHE_TTL_MS = 45_000;
 </script>
 
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { untrack } from 'svelte';
   import type { PlayLog } from '$src/features/stats/statsEngine';
-  import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
+  import { ipcInvoke, ipcInvokeOrThrow, isTauriRuntime } from '$src/lib/ipc';
   import { libraryStore, mapYtTrack } from '$src/state/library.svelte';
   import { settingsStore } from '$src/state/settings.svelte';
   import type { Track } from '$src/state/types';
@@ -22,8 +22,11 @@
     type ScrobblerRecentTrack,
   } from './historyMerger';
 
-  let mergedTracks = $state<Track[]>(historyCache?.tracks ?? []);
+  let mergedTracks = $state<Track[]>([]);
+  let loadSequence = 0;
+  const currentIdentity = () => `${settingsStore.ytConnected}|${settingsStore.ytAccountId}|${settingsStore.ytPageId}`;
   let loading = $state(false);
+  let loadError = $state('');
 
   let hasScrobbler = $derived(
     settingsStore.lastfmConnected ||
@@ -41,8 +44,11 @@
   });
 
   async function loadHistory(forceFresh = false) {
-    if (!isTauriRuntime() || loading) return;
+    if (!isTauriRuntime()) return;
+    const sequence = ++loadSequence;
+    const identity = currentIdentity();
     loading = true;
+    loadError = '';
     try {
       const [logRes, artRes, ytRes, scrobblerRes] = await Promise.allSettled([
         ipcInvoke<PlayLog>('stats_play_log'),
@@ -50,7 +56,7 @@
           period: 'allTime',
         }),
         settingsStore.ytConnected
-          ? ipcInvoke<Parameters<typeof mapYtTrack>[0][]>('yt_swr_history', { forceFresh })
+          ? ipcInvokeOrThrow<Parameters<typeof mapYtTrack>[0][]>('yt_swr_history', { forceFresh })
           : Promise.resolve(null),
         hasScrobbler
           ? ipcInvoke<ScrobblerRecentTrack[]>('scrobbler_swr_recent_tracks', {
@@ -60,6 +66,11 @@
           : Promise.resolve(null),
       ]);
 
+      if (sequence !== loadSequence || identity !== currentIdentity()) return;
+      if (ytRes.status === 'rejected') {
+        loadError = String(ytRes.reason).replace(/^[a-zA-Z]+:\s*/, '');
+        return;
+      }
       const playLog = logRes.status === 'fulfilled' ? logRes.value : null;
       const cachedArtworks =
         artRes.status === 'fulfilled' ? (artRes.value?.recentPlays ?? []) : [];
@@ -86,21 +97,23 @@
       }
       libraryStore.historyIds = merged.map((t) => t.id);
       mergedTracks = merged;
-      historyCache = { tracks: merged, at: Date.now() };
+      historyCache = { identity, tracks: merged, at: Date.now() };
     } finally {
-      loading = false;
+      if (sequence === loadSequence) loading = false;
     }
   }
 
-  onMount(() => {
-    if (!historyCache || Date.now() - historyCache.at > HISTORY_CACHE_TTL_MS) {
-      void loadHistory(false);
-    }
+  $effect(() => {
+    const identity = currentIdentity();
+    untrack(() => {
+      mergedTracks = historyCache?.identity === identity ? historyCache.tracks : [];
+      if (!historyCache || historyCache.identity !== identity || Date.now() - historyCache.at > HISTORY_CACHE_TTL_MS) {
+        void loadHistory(false);
+      }
+    });
   });
 
-  let tracks = $derived(
-    mergedTracks.length > 0 ? mergedTracks : libraryStore.tracksByIds(libraryStore.historyIds)
-  );
+  let tracks = $derived(mergedTracks);
 </script>
 
 <div class="w-full space-y-5 px-6 py-4 pb-10 md:px-8">
@@ -119,7 +132,12 @@
       {/if}
     {/snippet}
   </CommandBar>
-  {#if tracks.length === 0 && !loading}
+  {#if loadError}
+    <div role="alert" class="text-[13px] text-[var(--lw-warn)]">{loadError}</div>
+  {/if}
+  {#if tracks.length === 0 && loadError}
+    <States icon="history" title="Could not load listening history" description="Refresh to retry, or reconnect in Settings if your session expired." />
+  {:else if tracks.length === 0 && !loading}
     <States
       icon="history"
       title="No listening history yet"
