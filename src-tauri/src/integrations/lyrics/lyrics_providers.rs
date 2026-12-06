@@ -942,6 +942,7 @@ pub async fn fetch_lrc_red(
     isrc: Option<&str>,
 ) -> Option<LyricsResult> {
     let hit = identify_lrc_red(client, title, artist, album, duration_seconds, isrc).await?;
+    super::lyrics_collector::remember_isrc(title, artist, hit.isrc.as_deref());
     let (raw_lines, doc_has_words) = fetch_lrc_red_document(client, &hit).await?;
     if !lyrics_plausible_duration(&raw_lines, duration_seconds) {
         return None;
@@ -1683,7 +1684,9 @@ pub async fn fetch_bini_lyrics(
         }
     }
 
-    let lyrics_url = best?
+    let best = best?;
+    super::lyrics_collector::remember_isrc(title, artist, best.get("isrc").and_then(Value::as_str));
+    let lyrics_url = best
         .get("lyricsUrl")
         .and_then(Value::as_str)
         .map(str::trim)

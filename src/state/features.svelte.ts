@@ -806,7 +806,8 @@ class FeaturesStore {
 
   async fetchLyricsForTrack(
     track: Track,
-    opts?: { forceRefresh?: boolean; providerId?: string; durationOverrideSec?: number }
+    // silent: a background prefetch of an upcoming song; it must not show the loading spinner.
+    opts?: { forceRefresh?: boolean; providerId?: string; durationOverrideSec?: number; silent?: boolean }
   ) {
     const prep = untrack(() => {
       if (!isTauriRuntime() || !track.id || track.isPodcast) return null;
@@ -835,7 +836,7 @@ class FeaturesStore {
       setBoundedKey(this.lyricsRequestIds, track.id, reqId, 120, this.lyricsReqOrder);
       this.lyricsInFlight.add(track.id);
       this.lyricsInFlightSig.set(track.id, inflightSig);
-      this.lyricsLoading = true;
+      if (!opts?.silent) this.lyricsLoading = true;
       if (durSec > 0 && this.lyricsFetchedDurationSec[track.id] !== durSec) {
         this.lyricsFetchedDurationSec = setBoundedRecord(this.lyricsFetchedDurationSec, track.id, durSec, 80, this.lyricsDurationOrder);
       }

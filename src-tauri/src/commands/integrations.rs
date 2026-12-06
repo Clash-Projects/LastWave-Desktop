@@ -274,6 +274,9 @@ pub async fn lyrics_fetch(
             },
         )
         .await;
+    if local_path.is_none() {
+        crate::integrations::lyrics::lyrics_collector::offer(&title, &artist, &album, duration_seconds, &online);
+    }
     if online.is_empty() {
         if let Some(res) = local_path
             .as_deref()

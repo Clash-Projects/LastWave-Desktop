@@ -86,7 +86,15 @@
     const current = playerStore.currentTrack;
     if (current) {
       untrack(() => {
-        void featuresStore.fetchLyricsForTrack(current);
+        void (async () => {
+          await featuresStore.fetchLyricsForTrack(current);
+          // Next 5 queued songs, one at a time, so a skip shows lyrics at once; stops when the song changes.
+          const { queue, currentIndex } = playerStore;
+          for (const next of queue.slice(currentIndex + 1, currentIndex + 6)) {
+            if (playerStore.currentTrack?.id !== current.id) break;
+            await featuresStore.fetchLyricsForTrack(next, { silent: true });
+          }
+        })();
       });
     }
   });
