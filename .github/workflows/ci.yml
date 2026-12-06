@@ -510,7 +510,7 @@ jobs:
   publish-update-manifest:
     name: Publish update manifest
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-windows, build-windows-arm64, build-linux, build-linux-arm64, build-macos]
+    needs: [build-windows, build-windows-arm64, build-linux, build-macos]
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
