@@ -159,6 +159,11 @@ fn log_stream(
 
 #[derive(Debug, Error)]
 pub enum InnerTubeError {
+    #[error("signedOut: Sign in to YouTube Music again")]
+    SignedOut,
+
+    #[error("unexpectedResponse: YouTube returned an unrecognized response; retry later")]
+    UnexpectedResponse,
     #[error("InnerTube HTTP {0}")]
     Http(u16),
 
@@ -177,6 +182,14 @@ pub enum InnerTubeError {
     #[error("Transport error: {0}")]
     Transport(String),
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignInObservation {
+    SignedIn,
+    SignedOut,
+    Unknown,
+}
+
 
 // Public Models
 
@@ -1748,13 +1761,16 @@ impl InnerTubeMusicApi {
     /// again before declaring the session dead.
     async fn try_rotate_then_verify(self: &Arc<Self>) -> bool {
         self.auth_retries.store(0, Ordering::Relaxed);
+        let session = self.connection();
         if !self.rotate_session_cookies().await {
-            self.set_auth_stale(true);
+            if self.is_current_session(&session) {
+                self.set_auth_stale(true);
+            }
             return false;
         }
         match self.verify_connection(true).await {
             Ok(()) => true,
-            Err(InnerTubeError::InvalidFormat(_)) | Err(InnerTubeError::Http(401)) => {
+            Err(InnerTubeError::SignedOut) => {
                 self.set_auth_stale(true);
                 false
             }
@@ -1976,7 +1992,7 @@ impl InnerTubeMusicApi {
         };
         let candidate = self.candidate_api(next.clone());
         if let Err(error) = candidate.verify_connection(false).await {
-            if !matches!(error, InnerTubeError::InvalidFormat(_) | InnerTubeError::Http(401))
+            if !matches!(error, InnerTubeError::SignedOut | InnerTubeError::Http(401))
                 || !candidate.rotate_session_cookies().await
             {
                 return Err(error);
@@ -2052,22 +2068,40 @@ impl InnerTubeMusicApi {
 
     pub async fn verify_connection(&self, mark_stale: bool) -> Result<(), InnerTubeError> {
         if !self.connection().connected {
-            return Err(InnerTubeError::InvalidState("Not connected".to_string()));
+            return Err(InnerTubeError::SignedOut);
         }
-        let root = self.browse_root(LIBRARY_PLAYLISTS_BROWSE_ID, true).await?;
-        if Self::looks_signed_out(&root) {
-            if mark_stale {
-                self.set_auth_stale(true);
+        let session = self.connection();
+        for attempt in 0..2 {
+            let root = match self.browse_root(LIBRARY_PLAYLISTS_BROWSE_ID, true).await {
+                Ok(root) => root,
+                Err(InnerTubeError::UnexpectedResponse) if attempt == 0 => continue,
+                Err(error) => return Err(error),
+            };
+            if !self.is_current_session(&session) {
+                return Err(InnerTubeError::InvalidState(
+                    "account session changed".to_string(),
+                ));
             }
-            return Err(InnerTubeError::InvalidFormat(
-                "YouTube rejected the cookies (signed out) — re-export from music.youtube.com while signed in"
-                    .to_string(),
-            ));
+            match Self::sign_in_observation(&root) {
+                SignInObservation::SignedIn => {
+                    if mark_stale {
+                        self.set_auth_stale(false);
+                    }
+                    return Ok(());
+                }
+                SignInObservation::SignedOut => {
+                    if mark_stale {
+                        self.set_auth_stale(true);
+                    }
+                    return Err(InnerTubeError::SignedOut);
+                }
+                SignInObservation::Unknown if attempt == 0 => {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+                SignInObservation::Unknown => return Err(InnerTubeError::UnexpectedResponse),
+            }
         }
-        if mark_stale {
-            self.set_auth_stale(false);
-        }
-        Ok(())
+        Err(InnerTubeError::UnexpectedResponse)
     }
 
     pub async fn check_auth(self: &Arc<Self>) -> bool {
@@ -2082,9 +2116,7 @@ impl InnerTubeMusicApi {
                 true
             }
             // Signed out or 401: usually just expired short-lived cookies.
-            Err(InnerTubeError::InvalidFormat(_)) | Err(InnerTubeError::Http(401)) => {
-                self.try_rotate_then_verify().await
-            }
+            Err(InnerTubeError::SignedOut) => self.try_rotate_then_verify().await,
             Err(_) => {
                 self.schedule_auth_retry();
                 !self.auth_stale()
@@ -2146,19 +2178,20 @@ impl InnerTubeMusicApi {
         None
     }
 
-    pub fn looks_signed_out(root: &Value) -> bool {
-        if let Some(flag) = Self::logged_in_flag(root) {
-            return !flag;
+    pub fn sign_in_observation(root: &Value) -> SignInObservation {
+        match Self::logged_in_flag(root) {
+            Some(true) => SignInObservation::SignedIn,
+            Some(false) => SignInObservation::SignedOut,
+            None => SignInObservation::Unknown,
         }
-        if root.get("contents").map_or(true, Value::is_null) {
-            return true;
-        }
-        let text = root.to_string();
-        text.contains("SIGN_IN") && !text.contains("music_liked_playlists")
     }
 
     fn observe_authenticated_browse(&self, root: &Value) {
-        self.set_auth_stale(Self::looks_signed_out(root));
+        match Self::sign_in_observation(root) {
+            SignInObservation::SignedIn => self.set_auth_stale(false),
+            SignInObservation::SignedOut => self.set_auth_stale(true),
+            SignInObservation::Unknown => {}
+        }
     }
 
     fn cookie_value(&self, name: &str) -> Option<String> {
@@ -2522,20 +2555,20 @@ impl InnerTubeMusicApi {
 
                     let status = res.status().as_u16();
                     if status >= 200 && status < 300 {
-                        let text = res.text().await.unwrap_or_default();
+                        let text = res
+                            .text()
+                            .await
+                            .map_err(|error| InnerTubeError::Transport(error.to_string()))?;
                         if authenticated && !self.is_current_session(&conn) {
                             return Err(InnerTubeError::InvalidState("account session changed".to_string()));
                         }
-                        if text.is_empty() {
-                            return Ok(json!({}));
-                        }
-                        let parsed =
-                            serde_json::from_str::<Value>(&text).unwrap_or_else(|_| json!({}));
-                        return Ok(if parsed.is_object() {
-                            parsed
+                        let parsed = serde_json::from_str::<Value>(&text)
+                            .map_err(|_| InnerTubeError::UnexpectedResponse)?;
+                        return if parsed.is_object() {
+                            Ok(parsed)
                         } else {
-                            json!({})
-                        });
+                            Err(InnerTubeError::UnexpectedResponse)
+                        };
                     }
 
                     if matches!(status, 400 | 403 | 429) {
@@ -10998,6 +11031,39 @@ mod tests {
             None,
         )
     }
+
+    fn auth_response(flag: &str) -> Value {
+        json!({"responseContext": {"serviceTrackingParams": [{"params": [{"key": "logged_in", "value": flag}]}]}})
+    }
+
+    #[test]
+    fn signed_in_observations_require_explicit_flags() {
+        for (response, expected) in [
+            (auth_response("1"), SignInObservation::SignedIn),
+            (auth_response("0"), SignInObservation::SignedOut),
+            (auth_response("unknown"), SignInObservation::Unknown),
+            (json!({}), SignInObservation::Unknown),
+            (Value::Null, SignInObservation::Unknown),
+            (
+                json!({"contents": {"text": "SIGN_IN"}}),
+                SignInObservation::Unknown,
+            ),
+            (
+                json!({"error": {"message": "consent required"}}),
+                SignInObservation::Unknown,
+            ),
+            (
+                json!("malformed or changed payload"),
+                SignInObservation::Unknown,
+            ),
+        ] {
+            assert_eq!(InnerTubeMusicApi::sign_in_observation(&response), expected);
+            let api = test_api();
+            api.observe_authenticated_browse(&response);
+            assert_eq!(api.auth_stale(), expected == SignInObservation::SignedOut);
+        }
+    }
+
 
     #[test]
     fn top_result_parses_artist_and_song_cards() {
