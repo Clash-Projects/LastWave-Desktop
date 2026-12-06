@@ -607,12 +607,34 @@ pub async fn yt_connect_cookies(
 #[tauri::command]
 pub async fn yt_sign_out(state: State<'_, AppState>) -> Result<(), String> {
     if let Ok(login) = web_login_for(&state) {
-        login.sign_out_webview().await;
+        login.hide_window().await;
     }
     state.tube.sign_out().await;
     library_providers_for(&state).invalidate_account_surfaces();
     state.emit_event("yt-connection-changed", state.tube.connection());
     Ok(())
+}
+
+#[tauri::command]
+pub async fn yt_remove_account(
+    state: State<'_, AppState>,
+    account_id: String,
+) -> Result<YtConnection, String> {
+    let replacement = state
+        .tube
+        .remove_account(&account_id)
+        .await
+        .map_err(|error| error.to_string())?;
+    if let Some(profile) = replacement {
+        let _ = state.tube.activate_saved_account(&profile).await;
+    }
+    library_providers_for(&state).invalidate_account_surfaces();
+    let connection = state.tube.connection();
+    state.emit_event("yt-connection-changed", connection.clone());
+    if connection.connected {
+        state.yt_library_sync.kick();
+    }
+    Ok(connection)
 }
 
 #[tauri::command]

@@ -2111,8 +2111,22 @@ impl InnerTubeMusicApi {
         }
 
         let _rotation = self.rotation_lock.lock().await;
+        let _profiles = crate::commands::extractor::YT_PROFILE_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         if !self.is_current_session(&previous) {
-            return Err(InnerTubeError::InvalidState("account session changed during sign-in".to_string()));
+            return Err(InnerTubeError::InvalidState(
+                "account session changed during sign-in".to_string(),
+            ));
+        }
+        if !next.legacy_account_id.is_empty()
+            && !crate::commands::extractor::load_yt_profiles(&self.secure)
+                .iter()
+                .any(|profile| profile.account_id == next.legacy_account_id)
+        {
+            return Err(InnerTubeError::InvalidState(
+                "account was removed during sign-in".to_string(),
+            ));
         }
         let mut active = candidate.connection();
         let normalized = active.cookies.clone();
@@ -2325,16 +2339,137 @@ impl InnerTubeMusicApi {
 
     pub async fn sign_out(&self) {
         let _rotation = self.rotation_lock.lock().await;
+        let _profiles = crate::commands::extractor::YT_PROFILE_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        for profile in crate::commands::extractor::load_yt_profiles(&self.secure) {
+            self.secure
+                .delete(&crate::commands::extractor::yt_profile_cookie_key(
+                    &profile.account_id,
+                ));
+        }
         if let Ok(mut p) = self.persisted_cookies.write() {
             p.clear();
         }
         self.secure.write_yt_cookies(None);
         self.secure.write_yt_profiles(None);
         self.secure.write_yt_active(None);
+        self.auth_store.clear();
+        if let Some(store) = self
+            .po_tokens
+            .as_ref()
+            .and_then(|engine| engine.auth_store())
+        {
+            store.clear();
+        }
         let generation = self.connection().generation.wrapping_add(1);
         self.set_connection(YtConnection { generation, ..Default::default() });
         self.clear_account_cache();
+        if let Some(disk) = self.disk.read().ok().and_then(|disk| disk.clone()) {
+            for group in ["library", "home", "playlist"] {
+                disk.cache_clear(Some(group));
+            }
+        }
         self.set_auth_stale(false);
+    }
+
+    pub async fn remove_account(
+        &self,
+        account_id: &str,
+    ) -> Result<Option<YtProfile>, InnerTubeError> {
+        let _rotation = self.rotation_lock.lock().await;
+        let _profiles = crate::commands::extractor::YT_PROFILE_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let mut profiles = crate::commands::extractor::load_yt_profiles(&self.secure);
+        if !profiles
+            .iter()
+            .any(|profile| profile.account_id == account_id)
+        {
+            return Err(InnerTubeError::InvalidState(
+                "Profile not found".to_string(),
+            ));
+        }
+        profiles.retain(|profile| profile.account_id != account_id);
+        if let Some(disk) = self.disk.read().ok().and_then(|disk| disk.clone()) {
+            disk.cache_delete_identity(account_id);
+        }
+        self.secure
+            .write_yt_profiles(Some(&YtProfile::list_to_json(&profiles)));
+        self.secure
+            .delete(&crate::commands::extractor::yt_profile_cookie_key(
+                account_id,
+            ));
+        if self.connection().account_id != account_id {
+            return Ok(None);
+        }
+        let generation = self.connection().generation.wrapping_add(1);
+        self.set_connection(YtConnection {
+            generation,
+            ..Default::default()
+        });
+        self.secure.write_yt_active(None);
+        self.secure.write_yt_cookies(None);
+        self.auth_store.clear();
+        if let Some(store) = self
+            .po_tokens
+            .as_ref()
+            .and_then(|engine| engine.auth_store())
+        {
+            store.clear();
+        }
+        if let Ok(mut persisted) = self.persisted_cookies.write() {
+            persisted.clear();
+        }
+        self.clear_account_cache();
+        self.set_auth_stale(false);
+        Ok(profiles
+            .into_iter()
+            .filter(|profile| !profile.cookies.is_empty())
+            .max_by_key(|profile| profile.last_used_millis))
+    }
+
+    pub async fn activate_saved_account(&self, profile: &YtProfile) -> Result<(), InnerTubeError> {
+        let _rotation = self.rotation_lock.lock().await;
+        let _profiles = crate::commands::extractor::YT_PROFILE_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if self.connection().connected
+            || !crate::commands::extractor::load_yt_profiles(&self.secure)
+                .iter()
+                .any(|saved| {
+                    saved.account_id == profile.account_id && saved.cookies == profile.cookies
+                })
+        {
+            return Err(InnerTubeError::InvalidState(
+                "account session changed".to_string(),
+            ));
+        }
+        let generation = self.connection().generation.wrapping_add(1);
+        self.set_connection(YtConnection {
+            connected: true,
+            account_id: profile.account_id.clone(),
+            session_metadata: profile.session_metadata.clone(),
+            cookies: profile.cookies.clone(),
+            account_name: profile.account_name.clone(),
+            photo_url: profile.photo_url.clone(),
+            profile_email: profile.email.clone(),
+            active_page_id: profile.active_page_id.clone(),
+            webview_profile: profile.webview_profile.clone(),
+            connected_at_millis: now_unix_ms(),
+            generation,
+            credentials_persisted: self.secure.is_persisted(
+                &crate::commands::extractor::yt_profile_cookie_key(&profile.account_id),
+                &profile.cookies,
+            ),
+            ..Default::default()
+        });
+        if let Ok(mut persisted) = self.persisted_cookies.write() {
+            *persisted = profile.cookies.clone();
+        }
+        self.persist_active_pointer();
+        self.auth_store.update_cookies(profile.cookies.clone());
+        Ok(())
     }
 
     pub fn logged_in_flag(root: &Value) -> Option<bool> {
@@ -11391,6 +11526,85 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn account_removal_and_sign_out_reject_late_rotations() {
+        let api = test_api();
+        let mut profiles = vec![
+            YtProfile {
+                account_id: "one".to_string(),
+                cookies: "SID=test-one".to_string(),
+                ..Default::default()
+            },
+            YtProfile {
+                account_id: "two".to_string(),
+                cookies: "SID=test-two".to_string(),
+                ..Default::default()
+            },
+        ];
+        crate::commands::extractor::save_yt_profiles(&api.secure, &mut profiles);
+        let previous = YtConnection {
+            connected: true,
+            account_id: "one".to_string(),
+            cookies: "SID=test-one".to_string(),
+            ..Default::default()
+        };
+        api.set_connection(previous.clone());
+        let replacement = api.remove_account("one").await.unwrap().unwrap();
+        assert_eq!(replacement.account_id, "two");
+        assert!(!api.connection().connected);
+        assert_eq!(
+            crate::commands::extractor::load_yt_profiles(&api.secure).len(),
+            1
+        );
+        assert_eq!(
+            api.secure
+                .read(&crate::commands::extractor::yt_profile_cookie_key("two"))
+                .as_deref(),
+            Some("SID=test-two")
+        );
+        assert!(api
+            .secure
+            .read(&crate::commands::extractor::yt_profile_cookie_key("one"))
+            .is_none());
+        api.apply_rotated_set_cookies(
+            &["SID=late; Domain=.youtube.com".to_string()],
+            "music.youtube.com",
+            &previous,
+        )
+        .await;
+        assert!(!api.connection().connected);
+        api.sign_out().await;
+        api.apply_rotated_set_cookies(
+            &["SID=late; Domain=.youtube.com".to_string()],
+            "music.youtube.com",
+            &previous,
+        )
+        .await;
+        assert!(api.secure.read_yt_profiles().is_none());
+        assert!(api.secure.read_yt_cookies().is_none());
+        assert!(api
+            .secure
+            .read(&crate::commands::extractor::yt_profile_cookie_key("two"))
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn removing_an_inactive_account_preserves_the_active_session() {
+        let api = test_api();
+        let mut profiles = vec![YtProfile {
+            account_id: "inactive".to_string(),
+            ..Default::default()
+        }];
+        crate::commands::extractor::save_yt_profiles(&api.secure, &mut profiles);
+        let session = YtConnection {
+            connected: true,
+            account_id: "active".to_string(),
+            ..Default::default()
+        };
+        api.set_connection(session.clone());
+        assert!(api.remove_account("inactive").await.unwrap().is_none());
+        assert_eq!(api.connection(), session);
+    }
 
     #[test]
     fn top_result_parses_artist_and_song_cards() {

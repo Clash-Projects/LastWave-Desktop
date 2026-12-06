@@ -249,11 +249,17 @@
     }
   }
 
-  async function handleSignOut() {
+  async function handleSignOut(removeAccountId?: string) {
     if (busy) return;
     busy = true;
     try {
-      await ipcInvoke('yt_sign_out');
+      const connection = removeAccountId
+        ? await ipcInvokeOrThrow<YtConnectionResult>('yt_remove_account', { accountId: removeAccountId })
+        : await ipcInvokeOrThrow<YtConnectionResult>('yt_sign_out');
+      if (connection?.connected) {
+        applyConnected(connection);
+        return;
+      }
       settingsStore.ytConnected = false;
       settingsStore.ytAccountId = '';
       settingsStore.ytPageId = '';
@@ -267,6 +273,8 @@
       activePhotoUrl = '';
       channels = [];
       void refreshProfiles();
+    } catch (error) {
+      featuresStore.showToast({ title: 'Could not remove account', subtitle: String(error), severity: 'error' });
     } finally {
       busy = false;
     }
@@ -301,8 +309,11 @@
         <Buttons variant="secondary" size="sm" disabled={busy} onclick={() => addDialog?.showModal()}>
           Add
         </Buttons>
+        <Buttons variant="secondary" size="sm" disabled={busy} onclick={() => void handleSignOut(activeAccountId)}>
+          Remove this account
+        </Buttons>
         <Buttons variant="secondary" size="sm" disabled={busy} onclick={() => void handleSignOut()}>
-          Disconnect
+          Sign out all accounts
         </Buttons>
       </div>
     </div>

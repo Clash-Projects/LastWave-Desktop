@@ -1032,6 +1032,7 @@ pub fn run() {
             commands::extractor::yt_check_auth,
             commands::extractor::yt_connect_cookies,
             commands::extractor::yt_sign_out,
+            commands::extractor::yt_remove_account,
             commands::extractor::yt_fetch_account_info,
             commands::extractor::yt_fetch_available_channels,
             commands::extractor::yt_list_profiles,

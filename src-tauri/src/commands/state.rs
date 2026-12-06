@@ -169,6 +169,9 @@ impl AppState {
             let rotation_secure = Arc::clone(&secure);
             tube.set_on_cookies_rotated(Some(
                 move |previous: &crate::extractor::innertube_api::YtConnection, next: &str| {
+                    let _profiles = crate::commands::extractor::YT_PROFILE_LOCK
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner());
                     let mut profiles =
                         crate::commands::extractor::load_yt_profiles(&rotation_secure);
                     if !crate::extractor::innertube_api::YtProfile::update_rotated_cookies(
