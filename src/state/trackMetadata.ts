@@ -83,13 +83,27 @@ function schedulePersist() {
   persistTimer = setTimeout(flushMetadataCache, 1000);
 }
 
-function remember(videoId: string, metadata: TrackMetadata) {
-  if (trackMetadataCache.size >= cacheLimit) {
-    const oldest = trackMetadataCache.keys().next().value;
-    if (oldest !== undefined) trackMetadataCache.delete(oldest);
+// Every cache write re-derives every open track list, so results are applied
+// in one batch instead of one list rebuild per lookup.
+const queued = new Map<string, TrackMetadata>();
+let applyTimer: ReturnType<typeof setTimeout> | null = null;
+
+function applyQueued() {
+  applyTimer = null;
+  for (const [videoId, metadata] of queued) {
+    if (trackMetadataCache.size >= cacheLimit) {
+      const oldest = trackMetadataCache.keys().next().value;
+      if (oldest !== undefined) trackMetadataCache.delete(oldest);
+    }
+    trackMetadataCache.set(videoId, metadata);
   }
-  trackMetadataCache.set(videoId, metadata);
+  queued.clear();
   schedulePersist();
+}
+
+function remember(videoId: string, metadata: TrackMetadata) {
+  queued.set(videoId, metadata);
+  applyTimer ??= setTimeout(applyQueued, 250);
 }
 
 function normalize(value: string) {
@@ -168,7 +182,7 @@ function startPendingLookups() {
 
 function canLookup(track: Track) {
   const { videoId } = track;
-  if (!videoId || track.album || track.isLocal || trackMetadataCache.has(videoId) || !isTauriRuntime()) return false;
+  if (!videoId || track.album || track.isLocal || trackMetadataCache.has(videoId) || queued.has(videoId) || !isTauriRuntime()) return false;
   const previous = attempted.get(videoId);
   return previous === undefined || Date.now() - previous >= retryAfterMs;
 }
