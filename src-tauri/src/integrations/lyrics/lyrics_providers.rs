@@ -77,6 +77,8 @@ static HTML_TAG_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]+>").ex
 #[serde(rename_all = "snake_case")]
 pub enum LyricsProviderId {
     Auto,
+    #[serde(rename = "lastwave")]
+    LastWave,
     LrcRed,
     AppleMusic,
     BetterLyrics,
@@ -95,6 +97,7 @@ pub enum LyricsProviderId {
 impl LyricsProviderId {
     pub const ALL: &'static [Self] = &[
         Self::Auto,
+        Self::LastWave,
         Self::LrcRed,
         Self::AppleMusic,
         Self::BetterLyrics,
@@ -113,6 +116,7 @@ impl LyricsProviderId {
     pub const fn id(&self) -> &'static str {
         match self {
             Self::Auto => "auto",
+            Self::LastWave => "lastwave",
             Self::LrcRed => "lrc_red",
             Self::AppleMusic => "apple_music",
             Self::BetterLyrics => "better_lyrics",
@@ -132,6 +136,7 @@ impl LyricsProviderId {
     pub const fn title(&self) -> &'static str {
         match self {
             Self::Auto => "Auto",
+            Self::LastWave => "LastWave",
             Self::LrcRed => "lrc.red",
             Self::AppleMusic => "Apple Music",
             Self::BetterLyrics => "BetterLyrics",
@@ -151,6 +156,7 @@ impl LyricsProviderId {
     pub const fn subtitle(&self) -> &'static str {
         match self {
             Self::Auto => "Fastest word-sync wins, LRCLIB fallback",
+            Self::LastWave => "LastWave lyrics catalogue first",
             Self::LrcRed => "ISRC-indexed syllable TTML & LRC first",
             Self::AppleMusic => "Syllable-synced Apple Music lyrics first",
             Self::BetterLyrics => "Word-synced lyrics first",
@@ -196,6 +202,9 @@ impl LyricsProviderId {
 /// Map a result `source` label back to its provider id.
 pub fn lyrics_source_to_provider_id(source: &str) -> Option<&'static str> {
     let s = source.to_ascii_lowercase();
+    if s.starts_with("lastwave") {
+        return Some(LyricsProviderId::LastWave.id());
+    }
     if s.starts_with("lrc.red") {
         return Some(LyricsProviderId::LrcRed.id());
     }
@@ -967,6 +976,121 @@ pub async fn fetch_lrc_red(
             "Lrc.Red (Line-Sync)".to_string()
         },
     })
+}
+
+// -- LastWave lyrics catalogue ------------------------------------------------
+
+const LASTWAVE_LYRICS_BASE: &str = "https://clashgram.org/v1/lyrics";
+
+#[derive(Deserialize)]
+struct LastWaveWord {
+    text: String,
+    start: i64,
+    end: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct LastWaveLine {
+    start: i64,
+    end: Option<i64>,
+    text: String,
+    #[serde(rename = "isBg", default)]
+    is_bg: bool,
+    vocalist: Option<String>,
+    romanized: Option<String>,
+    words: Option<Vec<LastWaveWord>>,
+}
+
+#[derive(Deserialize)]
+struct LastWaveTrack {
+    #[serde(rename = "syncType", default)]
+    sync_type: String,
+    #[serde(default)]
+    lines: Vec<LastWaveLine>,
+}
+
+fn lastwave_to_result(track: LastWaveTrack) -> Option<LyricsResult> {
+    let word_synced = track.sync_type.eq_ignore_ascii_case("word");
+    let lines: Vec<LyricLine> = track
+        .lines
+        .into_iter()
+        .filter(|l| !l.text.trim().is_empty())
+        .map(|l| {
+            let syllables = if word_synced {
+                l.words
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|w| LyricSyllable {
+                        time_ms: w.start,
+                        duration_ms: w.end.map_or(0, |e| (e - w.start).max(0)),
+                        text: w.text,
+                        is_background: l.is_bg,
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            LyricLine {
+                time_ms: l.start,
+                duration_ms: l.end.map_or(0, |e| (e - l.start).max(0)),
+                text: l.text,
+                syllables,
+                transliteration: l.romanized.unwrap_or_default(),
+                agent: l.vocalist,
+            }
+        })
+        .collect();
+    if lines.is_empty() {
+        return None;
+    }
+    let plain_lyrics = lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n");
+    Some(LyricsResult {
+        lines,
+        is_synced: true,
+        is_word_synced: word_synced,
+        plain_lyrics,
+        is_instrumental: false,
+        source: if word_synced {
+            "LastWave (Word-Sync)".to_string()
+        } else {
+            "LastWave (Line-Sync)".to_string()
+        },
+    })
+}
+
+pub async fn fetch_lastwave(
+    client: &Client,
+    title: &str,
+    artist: &str,
+    duration_seconds: Option<i64>,
+    video_id: Option<&str>,
+) -> Option<LyricsResult> {
+    if title.trim().is_empty() || artist.trim().is_empty() {
+        return None;
+    }
+    let mut params = vec![
+        ("title", title.trim().to_string()),
+        ("artist", artist.trim().to_string()),
+    ];
+    if let Some(d) = duration_seconds.filter(|&d| d > 0) {
+        params.push(("duration", d.to_string()));
+    }
+    if let Some(v) = video_id.map(str::trim).filter(|v| !v.is_empty()) {
+        params.push(("yt_id", v.to_string()));
+    }
+    let resp = client
+        .get(LASTWAVE_LYRICS_BASE)
+        .query(&params)
+        .header(USER_AGENT, LASTWAVE_UA)
+        .header(ACCEPT, "application/json")
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let result = lastwave_to_result(resp.json::<LastWaveTrack>().await.ok()?)?;
+    lyrics_plausible_duration(&result.lines, duration_seconds).then_some(result)
 }
 
 // -- Kugou KRC (lyrics.kugou.com) ---------------------------------------------
@@ -2306,6 +2430,22 @@ mod tests {
             "[ti:Song (Mixed)]\n[1000,2000]hi",
             "Song"
         ));
+    }
+
+    #[test]
+    fn lastwave_response_maps_to_word_synced_lines() {
+        let track: LastWaveTrack = serde_json::from_str(
+            r#"{"syncType":"word","lines":[
+                {"start":1000,"end":2000,"text":"Hello world","isBg":false,
+                 "words":[{"text":"Hello ","start":1000,"end":1500},{"text":"world","start":1500}]},
+                {"start":2500,"text":"(ooh)","isBg":true,"words":[{"text":"ooh","start":2500,"end":3000}]}]}"#,
+        )
+        .unwrap();
+        let res = lastwave_to_result(track).unwrap();
+        assert!(res.is_word_synced);
+        assert_eq!(lyrics_source_to_provider_id(&res.source), Some("lastwave"));
+        assert_eq!(res.lines[0].syllables[0].duration_ms, 500);
+        assert!(res.lines[1].syllables.iter().all(|s| s.is_background));
     }
 
     #[test]

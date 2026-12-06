@@ -17,6 +17,7 @@ import type {
 
 export const LYRICS_PROVIDERS: ReadonlyArray<{ id: string; label: string; subtitle: string }> = [
   { id: 'auto', label: 'Auto', subtitle: 'Fastest word-sync wins, LRCLIB fallback' },
+  { id: 'lastwave', label: 'LastWave', subtitle: 'LastWave lyrics catalogue first' },
   { id: 'lrc_red', label: 'lrc.red', subtitle: 'ISRC-indexed syllable TTML & LRC first' },
   { id: 'apple_music', label: 'Apple Music', subtitle: 'Syllable-synced Apple Music lyrics first' },
   { id: 'better_lyrics', label: 'BetterLyrics', subtitle: 'Word-synced lyrics first' },
@@ -76,6 +77,7 @@ export const LYRICS_AUTO_HIDE_OPTIONS: ReadonlyArray<{ seconds: number; label: s
 export function lyricsSourceToProviderId(source: string): string | null {
   const s = source.trim().toLowerCase();
   if (!s) return null;
+  if (s.startsWith('lastwave')) return 'lastwave';
   if (s.startsWith('lrc.red')) return 'lrc_red';
   if (s.startsWith('apple music') || s.includes('apple')) return 'apple_music';
   if (s.startsWith('qq karaoke') || s.startsWith('portato')) return 'better_lyrics_portato';
