@@ -1107,13 +1107,23 @@
     color: var(--lw-text-primary);
     font-family: var(--lw-font-family);
     font-size: 13px;
-    line-height: 1.5;
+    /* 20px exactly: whole device pixels at 100/125/150/175/200%. 1.5 gave 19.5px rows. */
+    line-height: calc(20 / 13);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
     user-select: none;
     -webkit-user-select: none;
     cursor: default;
+  }
+
+  /* Same fix as Now Playing (lyrics line-height, full-bleed widths): arbitrary sizes such as
+     text-[13.5px] kept a unitless line-height, so line boxes were 20.25px and every row below
+     sat on a half device pixel; hover layers there were rounded differently each frame and the
+     page shook. Snap those line boxes to --lw-px-step. An explicit leading-* utility still wins. */
+  :where([class*="text-[1"], [class*="text-[2"], [class*="text-[3"], [class*="text-[4"],
+    [class*="text-[5"], [class*="text-[6"], [class*="text-[7"], [class*="text-[8"], [class*="text-[9"]) {
+    line-height: round(nearest, 1.5em, var(--lw-px-step, 1px));
   }
 
   input,
