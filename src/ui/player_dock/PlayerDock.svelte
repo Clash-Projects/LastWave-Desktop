@@ -22,6 +22,7 @@
   let track = $derived(playerStore.currentTrack);
   let liked = $derived(track ? libraryStore.isLiked(track.id, track) : false);
   let glass = $derived(!settingsStore.performanceMode && settingsStore.glassmorphism);
+  let shortcutMod = $derived(settingsStore.platform === 'macos' ? 'Cmd' : 'Ctrl');
 
   let seekDragging = $state(false);
   let seekDragSec = $state<number | null>(null);
@@ -150,6 +151,7 @@
   }
 
   function onSeekKeyDown(e: KeyboardEvent) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (!track || duration <= 0) return;
     const step = e.shiftKey ? 15 : 5;
     if (e.key === 'ArrowRight') {
@@ -180,6 +182,7 @@
   }
 
   function onVolKeyDown(e: KeyboardEvent) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
       e.preventDefault();
       playerStore.setVolume(Math.min(1, playerStore.volume + 0.05));
@@ -289,8 +292,9 @@
         type="button"
         class="dock-glyph dock-large dock-press"
         onclick={() => playerStore.previous()}
-        use:waveTooltip={'Previous'}
+        use:waveTooltip={`Previous (${shortcutMod}+←)`}
         aria-label="Previous"
+        aria-keyshortcuts={settingsStore.platform === 'macos' ? 'Meta+ArrowLeft' : 'Control+ArrowLeft'}
         disabled={!track}
       >
         <WaveIcon name="prev" size={18} />
@@ -315,8 +319,9 @@
         type="button"
         class="dock-glyph dock-large dock-press"
         onclick={() => playerStore.next()}
-        use:waveTooltip={'Next'}
+        use:waveTooltip={`Next (${shortcutMod}+→)`}
         aria-label="Next"
+        aria-keyshortcuts={settingsStore.platform === 'macos' ? 'Meta+ArrowRight' : 'Control+ArrowRight'}
         disabled={!track}
       >
         <WaveIcon name="next" size={18} />

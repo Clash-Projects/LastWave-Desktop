@@ -53,6 +53,10 @@ export function resolveHotkeyCommand(
 
   // Palette, search focus, and UI zoom shortcuts work across the shell.
   if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+    if (!e.shiftKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+      if (options.isTyping || options.hasModalOpen || e.repeat) return null;
+      return { type: e.key === 'ArrowRight' ? 'next' : 'previous' };
+    }
     if (!e.shiftKey && lower === 'k') return { type: 'toggleCommandPalette' };
     if (!e.shiftKey && lower === 'f') return { type: 'focusSearch' };
     if (e.key === '+' || e.key === '=' || e.code === 'Equal' || e.code === 'NumpadAdd') {
