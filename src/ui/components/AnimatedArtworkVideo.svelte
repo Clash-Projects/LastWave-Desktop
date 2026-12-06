@@ -298,7 +298,8 @@
       />
     </div>
   {/if}
-  {#if activeUrl}
+  <!-- Hidden window: drop the <video> so its decoder and frame buffers are freed, not just paused. -->
+  {#if activeUrl && renderGovernor.visible}
     {#key activeUrl}
       <video
         bind:this={videoEl}
