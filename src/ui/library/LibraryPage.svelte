@@ -2,6 +2,7 @@
   import { router } from '$src/app/router.svelte';
   import { libraryStore } from '$src/state/library.svelte';
   import Artwork from '$src/ui/components/Artwork.svelte';
+  import { contextMenu } from '$src/ui/components/contextMenuState.svelte';
   import DesktopTable from '$src/ui/components/DesktopTable.svelte';
   import States from '$src/ui/components/States.svelte';
   import DownloadsPage from '$src/ui/collections/DownloadsPage.svelte';
@@ -61,7 +62,7 @@
     {:else if tab === 'albums'}
       <div class="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
         {#each libraryStore.albums as album (album.id)}
-          <button type="button" onclick={() => goAlbum(album.id)} class="group cursor-pointer rounded-[12px] p-1.5 text-left transition-colors hover:bg-[var(--lw-wash-hover)]">
+          <button type="button" onclick={() => goAlbum(album.id)} oncontextmenu={(e) => contextMenu.showForAlbum(e, album)} class="group cursor-pointer rounded-[12px] p-1.5 text-left transition-colors hover:bg-[var(--lw-wash-hover)]">
             <Artwork src={album.artworkUrl} label={album.title} artist={album.artist} kind="album" alt={album.title} radius={10} shadow="lift" class="aspect-square w-full" />
             <div class="mt-2 truncate text-[13px] font-semibold">{album.title}</div>
             <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">{album.artist}</div>

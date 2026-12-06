@@ -1,4 +1,4 @@
-import type { Track } from '$src/state/types';
+import type { Album, Track } from '$src/state/types';
 
 export interface TrackContextMenuOptions {
   removeLabel?: string;
@@ -11,6 +11,7 @@ class ContextMenuState {
   x = $state(0);
   y = $state(0);
   track = $state<Track | null>(null);
+  album = $state<Album | null>(null);
   removeLabel = $state<string | undefined>(undefined);
   onRemove = $state<(() => void) | undefined>(undefined);
   propertiesTrack = $state<Track | null>(null);
@@ -25,6 +26,22 @@ class ContextMenuState {
   }
 
   showForTrack(e: MouseEvent, track: Track, options?: TrackContextMenuOptions) {
+    this.album = null;
+    this.track = track;
+    this.removeLabel = options?.removeLabel;
+    this.onRemove = options?.onRemove;
+    this.show(e);
+  }
+
+  showForAlbum(e: MouseEvent, album: Album) {
+    this.track = null;
+    this.album = album;
+    this.removeLabel = undefined;
+    this.onRemove = undefined;
+    this.show(e);
+  }
+
+  private show(e: MouseEvent) {
     e.preventDefault();
     e.stopPropagation();
     const scale = this.getUiScale();
@@ -40,9 +57,6 @@ class ContextMenuState {
     const rawX = anchor ? anchor.left / scale : e.clientX / scale;
     const rawY = anchor ? anchor.bottom / scale : e.clientY / scale;
 
-    this.track = track;
-    this.removeLabel = options?.removeLabel;
-    this.onRemove = options?.onRemove;
     this.x = Math.max(8, Math.min(rawX, vw - 248));
     this.y = Math.max(8, Math.min(rawY, vh - 360));
     this.revision += 1;

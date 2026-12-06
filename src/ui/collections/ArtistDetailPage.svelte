@@ -10,6 +10,7 @@
   import AnimatedArtworkVideo from '$src/ui/components/AnimatedArtworkVideo.svelte';
   import Artwork from '$src/ui/components/Artwork.svelte';
   import Buttons from '$src/ui/components/Buttons.svelte';
+  import { contextMenu } from '$src/ui/components/contextMenuState.svelte';
   import ShelfRail from '$src/ui/components/ShelfRail.svelte';
   import Skeletons from '$src/ui/components/Skeletons.svelte';
   import States from '$src/ui/components/States.svelte';
@@ -289,7 +290,7 @@
 </script>
 
 {#snippet releaseTile(album: Album)}
-  <button type="button" onclick={() => goAlbum(album.id)} class="release">
+  <button type="button" onclick={() => goAlbum(album.id)} oncontextmenu={(e) => contextMenu.showForAlbum(e, album)} class="release">
     <Artwork src={album.artworkUrl} label={album.title} artist={album.artist} kind="album" upgrade={false} radius={10} class="aspect-square w-full" />
     <span class="release-title" title={album.title}>{album.title}</span>
     <span class="release-details">{album.year ? album.year + ' · ' : ''}{album.type}</span>
@@ -367,7 +368,7 @@
         {#if latestRelease}
           <section aria-labelledby={id + '-latest-title'}>
             <div class="section-header"><h2 id={id + '-latest-title'}>Latest release</h2></div>
-            <button type="button" class="latest-release" onclick={openLatestRelease}>
+            <button type="button" class="latest-release" onclick={openLatestRelease} oncontextmenu={(e) => latestAlbum && contextMenu.showForAlbum(e, latestAlbum)}>
               <Artwork
                 src={latestRelease.artworkUrl}
                 label={latestRelease.title}

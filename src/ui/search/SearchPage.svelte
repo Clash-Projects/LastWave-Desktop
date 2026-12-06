@@ -207,7 +207,7 @@
 {#snippet albumGrid(limit: number)}
   <div class="result-grid">
     {#each albums.slice(0, limit) as album (album.id)}
-      <button type="button" onclick={() => openSearchResult({ kind: 'album', item: album }, q)} class="cursor-pointer rounded-[12px] p-1.5 text-left transition-colors hover:bg-[var(--lw-wash-hover)]">
+      <button type="button" onclick={() => openSearchResult({ kind: 'album', item: album }, q)} oncontextmenu={(e) => contextMenu.showForAlbum(e, album)} class="cursor-pointer rounded-[12px] p-1.5 text-left transition-colors hover:bg-[var(--lw-wash-hover)]">
         <Artwork src={album.artworkUrl} label={album.title} artist={album.artist} kind="album" radius={10} class="aspect-square w-full" />
         <div class="mt-2 truncate text-[13px] font-semibold">{album.title}</div>
         <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">{album.artist || t('searchBadgeAlbum', 'Album')}</div>
@@ -348,7 +348,10 @@
                   class="top-card group"
                   onclick={openTop}
                   onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), openTop())}
-                  oncontextmenu={(e) => topEntity?.kind === 'track' && (e.preventDefault(), contextMenu.showForTrack(e, topEntity.item))}
+                  oncontextmenu={(e) => {
+                    if (topEntity?.kind === 'track') contextMenu.showForTrack(e, topEntity.item);
+                    else if (topEntity?.kind === 'album') contextMenu.showForAlbum(e, topEntity.item);
+                  }}
                 >
                   <Artwork
                     src={top.artworkUrl}

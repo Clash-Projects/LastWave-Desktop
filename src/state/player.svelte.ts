@@ -492,6 +492,22 @@ class PlayerStore {
     this.emit('queueUpdate', this.queue);
   }
 
+  playNextAll(tracks: Track[]) {
+    if (tracks.length === 0) return;
+    const copy = [...this.queue];
+    copy.splice(this.currentIndex + 1, 0, ...tracks);
+    this.queue = copy;
+    void ipcInvoke('player_play_next_all', { tracks: tracks.map(toPlayableTrack) });
+    this.emit('queueUpdate', this.queue);
+  }
+
+  addToQueueAll(tracks: Track[]) {
+    if (tracks.length === 0) return;
+    this.queue = [...this.queue, ...tracks];
+    void ipcInvoke('player_add_to_queue_all', { tracks: tracks.map(toPlayableTrack) });
+    this.emit('queueUpdate', this.queue);
+  }
+
   removeFromQueue(index: number) {
     if (index < 0 || index >= this.queue.length) return;
     const copy = [...this.queue];
