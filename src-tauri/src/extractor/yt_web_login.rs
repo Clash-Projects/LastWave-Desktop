@@ -27,48 +27,25 @@ pub const DEFAULT_LOGIN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 pub const SILENT_REFRESH_TIMEOUT: Duration = Duration::from_secs(75);
 pub const WINDOW_TITLE: &str = YT_SIGN_IN_TITLE;
 
-const MAC_CHROME_SUFFIX: &str =
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/605.1.15";
+// Keep the native WebKit browser identity consistent in requests and JavaScript.
+#[cfg(target_os = "macos")]
+const MAC_SAFARI_USER_AGENT: &str =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
 
-const MAC_COMPAT_SHIM: &str = r#"
-(function () {
-  try {
-    var ua = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) '
-      + 'AppleWebKit/537.36 (KHTML, like Gecko) '
-      + 'Chrome/131.0.0.0 Safari/537.36';
-    Object.defineProperty(navigator, 'userAgent', { get: function () { return ua; } });
-    if (!navigator.userAgentData) {
-      var brands = [
-        { brand: 'Chromium', version: '131' },
-        { brand: 'Google Chrome', version: '131' },
-        { brand: 'Not_A Brand', version: '24' }
-      ];
-      Object.defineProperty(navigator, 'userAgentData', {
-        get: function () {
-          return {
-            brands: brands,
-            mobile: false,
-            platform: 'macOS',
-            getHighEntropyValues: function () {
-              return Promise.resolve({
-                brands: brands,
-                mobile: false,
-                platform: 'macOS',
-                platformVersion: '14.0.0',
-                architecture: 'arm',
-                bitness: '64',
-                uaFullVersion: '131.0.0.0'
-              });
-            }
-          };
-        }
-      });
-    }
-    if (!window.chrome) { window.chrome = { runtime: {} }; }
-    Object.defineProperty(navigator, 'webdriver', { get: function () { return undefined; } });
-  } catch (e) {}
-})();
-"#;
+/// Derive a stable WebKit store ID from the saved account key. Keep this namespace
+/// unchanged so app upgrades continue to open the same persistent stores.
+#[cfg(any(target_os = "macos", test))]
+fn mac_login_store_identifier(profile_key: &str) -> [u8; 16] {
+    use sha2::{Digest, Sha256};
+
+    let mut hash = Sha256::new();
+    hash.update(b"com.lastwave.lastwave_desktop/yt-login/v1/");
+    hash.update(profile_key.as_bytes());
+    let digest = hash.finalize();
+    let mut identifier = [0; 16];
+    identifier.copy_from_slice(&digest[..16]);
+    identifier
+}
 
 const SAPISID_NAMES: &[&str] = &[
     "__Secure-3PAPISID",
@@ -264,13 +241,12 @@ impl TauriLoginWebviewSession {
 
         #[cfg(target_os = "macos")]
         {
+            // Named persistent stores isolate accounts on macOS 14+. Older macOS
+            // versions fall back to WebKit's default persistent store.
             builder = builder
-                .initialization_script(MAC_COMPAT_SHIM)
-                .user_agent(MAC_CHROME_SUFFIX);
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = (MAC_COMPAT_SHIM, MAC_CHROME_SUFFIX);
+                .user_agent(MAC_SAFARI_USER_AGENT)
+                .profile_identifier(mac_login_store_identifier(profile_key))
+                .incognito(false);
         }
 
         let window = builder
@@ -1253,6 +1229,22 @@ impl YtWebLogin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mac_login_store_is_stable_and_isolates_profile_keys() {
+        assert_eq!(
+            mac_login_store_identifier("account-one"),
+            mac_login_store_identifier(&String::from("account-one"))
+        );
+        assert_ne!(
+            mac_login_store_identifier("account-one"),
+            mac_login_store_identifier("account-two")
+        );
+        assert_ne!(
+            mac_login_store_identifier("legacy"),
+            mac_login_store_identifier("account-one")
+        );
+    }
 
     struct TestLoginHost;
 
