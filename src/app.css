@@ -1,4 +1,9 @@
-@import "tailwindcss";
+/* Scan only the UI for class names. The default scans the whole repo (Rust, the iOS app, docs),
+   and every word there that looks like a utility ("flex", "hidden", "border"...) shipped as dead
+   CSS that each style recalc still matched. */
+@import "tailwindcss" source(none);
+@source "./";
+@source "../index.html";
 
 @font-face {
   font-family: "Space Grotesk";
