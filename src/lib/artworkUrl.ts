@@ -2,9 +2,18 @@ function bucketPx(target: number): number {
   if (target <= 96) return 96;
   if (target <= 160) return 160;
   if (target <= 320) return 320;
+  if (target <= 480) return 480;
   if (target <= 600) return 600;
   if (target <= 1024) return 1024;
   return target <= 1400 ? 1400 : 2000;
+}
+
+/** Device pixels per CSS pixel (screen scale x UI zoom); 2 outside a browser. */
+function deviceScale(): number {
+  if (typeof window === 'undefined' || !window.devicePixelRatio) return 2;
+  const zoom = parseFloat(document.documentElement.style.getPropertyValue('--lw-ui-scale')) || 1;
+  // Decoded size grows with the square of the edge: fetch what the screen shows, not a fixed 2x.
+  return Math.max(1, window.devicePixelRatio * zoom);
 }
 
 /**
@@ -14,7 +23,7 @@ function bucketPx(target: number): number {
 export function sizedArtworkUrl(raw: string, displaySize?: number): string {
   const url = localArtworkUrl(raw.trim());
   if (!url) return '';
-  const px = bucketPx((displaySize ?? 240) * 2);
+  const px = bucketPx((displaySize ?? 240) * deviceScale());
   if (url.includes('mzstatic.com') || url.includes('apple.com')) {
     return url
       .replace(/\d+x\d+bb/, `${px}x${px}bb`)

@@ -29,7 +29,10 @@ export function pickVideoStreamForQuality<T extends Pick<MusicVideoStreamOption,
   });
 
   if (preferredHeight <= 0) {
-    return sorted[0];
+    // Auto: the largest stream the screen can show; 4K on a 1080p panel is 4x the decode for nothing.
+    if (typeof window === 'undefined' || !window.screen?.height) return sorted[0];
+    const screenH = Math.round(Math.min(window.screen.width, window.screen.height) * (window.devicePixelRatio || 1));
+    return sorted.find((s) => s.height <= screenH + 16) ?? sorted[sorted.length - 1];
   }
 
   const exactOrLower = sorted.find((s) => s.height <= preferredHeight);

@@ -521,6 +521,19 @@ struct MiniWindowLayout {
 
 static SAVED_WINDOW_BOUNDS: OnceLock<Mutex<Option<SavedWindowBounds>>> = OnceLock::new();
 
+/// Hands memory the UI just let go of (e.g. a music video it unmounted) back to the OS now
+/// instead of whenever WebView2 gets round to it.
+#[tauri::command]
+pub async fn app_release_memory(window: WebviewWindow) {
+    crate::audio::windows_memory::set_webview_memory_usage_low(&window, true);
+    tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+    if window.is_focused().unwrap_or(false) {
+        crate::audio::windows_memory::set_webview_memory_usage_low(&window, false);
+    }
+    crate::audio::windows_memory::trim_windows_working_set();
+    crate::audio::allocator_tuning::trim_linux_heap();
+}
+
 #[tauri::command]
 pub fn window_set_mini_mode(
     state: State<'_, AppState>,
@@ -560,6 +573,12 @@ pub fn window_set_mini_mode(
             if was_maximized {
                 let _ = window.unmaximize();
             }
+            // The full shell just unmounted; hand its freed pages back to the OS.
+            tauri::async_runtime::spawn(async {
+                tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+                crate::audio::windows_memory::trim_windows_working_set();
+                crate::audio::allocator_tuning::trim_linux_heap();
+            });
         } else {
             if let Some(saved) = guard.as_mut() {
                 saved.mini_layout = layout;

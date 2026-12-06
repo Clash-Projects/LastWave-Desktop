@@ -315,6 +315,76 @@ fn apply_low_memory_mode(window: &tauri::Window, purge_webkit_cache: bool) {
     });
 }
 
+/// At fractional scaling (125%, 150%...), WebView2's GPU tile rasterizer (GaneshGL), Skia Graphite
+/// and DirectComposition DelegatedCompositing snap panes and translucent UI differently when
+/// neighbouring surfaces tick or hover (1-2px jitter), so those run disabled. GPU rasterization is
+/// the single largest CPU saving, so it stays on when every monitor, times the UI zoom, is a whole
+/// scale (100%, 200%): there is no half pixel to round. wry's own --disable-features entries are
+/// kept (only one --disable-features survives). The spare renderer is never used by this app.
+#[cfg(windows)]
+fn configure_webview2_args(ui_scale: f64) {
+    if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_some() {
+        return;
+    }
+    let raster = if all_monitors_whole_scale(ui_scale) { "" } else { "--disable-gpu-rasterization " };
+    std::env::set_var(
+        "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+        format!("{raster}--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,SkiaGraphite,DelegatedCompositing,SpareRendererForSitePerProcess"),
+    );
+    DiagnosticsLog::info(&format!("webview2 gpu rasterization {}", if raster.is_empty() { "on" } else { "off (fractional scale)" }));
+}
+
+/// True when every connected monitor's scale times the UI zoom is a whole number.
+/// Unknown scales count as fractional, which keeps the jitter-safe path.
+// shortcut: decided once at launch; a fractional monitor plugged in (or zoom changed) later
+// keeps GPU rasterization until the next start.
+#[cfg(windows)]
+fn all_monitors_whole_scale(ui_scale: f64) -> bool {
+    use windows::Win32::Foundation::{BOOL, LPARAM, RECT};
+    use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR};
+    use windows::Win32::UI::Shell::GetScaleFactorForMonitor;
+
+    unsafe extern "system" fn collect(monitor: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> BOOL {
+        let scales = &mut *(data.0 as *mut Vec<u32>);
+        scales.push(GetScaleFactorForMonitor(monitor).map(|s| s.0 as u32).unwrap_or(0));
+        BOOL(1)
+    }
+    let mut scales: Vec<u32> = Vec::new();
+    let ok = unsafe { EnumDisplayMonitors(None, None, Some(collect), LPARAM(&mut scales as *mut _ as isize)) };
+    if !ok.as_bool() || scales.is_empty() {
+        return false;
+    }
+    scales.iter().all(|&pct| {
+        let device = pct as f64 / 100.0 * ui_scale;
+        pct > 0 && (device - device.round()).abs() < 0.01
+    })
+}
+
+/// A never-shown window owned by the backend, kept for the life of the process.
+#[cfg(windows)]
+fn media_controls_host_hwnd() -> isize {
+    use windows::Win32::Foundation::{HINSTANCE, HWND};
+    use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, HMENU, WS_EX_TOOLWINDOW, WS_POPUP};
+    unsafe {
+        CreateWindowExW(
+            WS_EX_TOOLWINDOW,
+            windows_core::w!("STATIC"),
+            windows_core::w!("LastWave"),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            HWND::default(),
+            HMENU::default(),
+            HINSTANCE::default(),
+            None,
+        )
+        .map(|h| h.0 as isize)
+        .unwrap_or(0)
+    }
+}
+
 fn show_or_recreate_main_window(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         crate::audio::windows_memory::suspend_webview(&win, false);
@@ -418,6 +488,8 @@ pub fn run() {
     let support_dir = AppState::default_app_support_dir();
     crate::audio::app_identity::install(&support_dir);
     let app_state = AppState::new(support_dir.clone());
+    #[cfg(windows)]
+    configure_webview2_args(app_state.prefs.ui_scale());
     crate::integrations::addons::dash_assembler::set_audio_cache_max_bytes(
         (app_state.prefs.audio_cache_limit_mb() as u64) * 1024 * 1024,
     );
@@ -550,11 +622,17 @@ pub fn run() {
             state.playback.attach_smtc(Arc::clone(&smtc));
             #[cfg(windows)]
             {
-                let hwnd = app
-                    .get_webview_window("main")
-                    .and_then(|w| w.hwnd().ok())
-                    .map(|h| h.0 as isize)
-                    .unwrap_or(0);
+                // SMTC binds to a hidden window of its own, not the webview window: closing to
+                // tray destroys the webview window, and media keys must keep working.
+                let hwnd = media_controls_host_hwnd();
+                let hwnd = if hwnd != 0 {
+                    hwnd
+                } else {
+                    app.get_webview_window("main")
+                        .and_then(|w| w.hwnd().ok())
+                        .map(|h| h.0 as isize)
+                        .unwrap_or(0)
+                };
                 smtc.startup(hwnd, None);
             }
             #[cfg(target_os = "macos")]
@@ -870,9 +948,17 @@ pub fn run() {
                     let app = window.app_handle();
                     let close_to_tray = app.state::<AppState>().prefs.close_to_tray();
                     if close_to_tray && TRAY_READY.load(Ordering::SeqCst) {
-                        api.prevent_close();
-                        let _ = window.hide();
-                        apply_low_memory_mode(window, true);
+                        // Let the window close: its webview processes exit, so tray playback
+                        // costs no webview RAM/CPU. Playback, SMTC, MPRIS, Discord and the tray
+                        // run in Rust; RunEvent::ExitRequested keeps the app alive and the tray
+                        // rebuilds the window (show_or_recreate_main_window).
+                        let _ = api;
+                        DiagnosticsLog::info("closed main window to tray; webview released");
+                        tauri::async_runtime::spawn(async {
+                            tokio::time::sleep(Duration::from_millis(1500)).await;
+                            crate::audio::windows_memory::trim_windows_working_set();
+                            crate::audio::allocator_tuning::trim_linux_heap();
+                        });
                     } else {
                         quit_application(app);
                     }
@@ -996,6 +1082,7 @@ pub fn run() {
             commands::settings::diagnostics_open_log_folder,
             commands::settings::dialog_pick_folder,
             commands::settings::window_set_mini_mode,
+            commands::settings::app_release_memory,
             commands::settings::addons_check_manifest,
             commands::settings::addons_status,
             commands::settings::audio_cache_stats,

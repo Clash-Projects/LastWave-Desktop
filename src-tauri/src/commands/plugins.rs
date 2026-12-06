@@ -318,7 +318,7 @@ pub async fn plugins_fetch_remote_text(
     let resp = state
         .http
         .get(&url)
-        .header("User-Agent", "LastWave-Desktop/2.6")
+        .header("User-Agent", concat!("LastWave-Desktop/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(12))
         .send()
         .await

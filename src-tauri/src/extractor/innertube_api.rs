@@ -4712,7 +4712,8 @@ impl InnerTubeMusicApi {
                 .or_else(|| self.playlist_track_continuation_token(root))
         };
         let mut seen_tokens = HashSet::new();
-        let max_pages = limit.map(|l| (l / 20 + 1).min(8)).unwrap_or(6);
+        // Was capped at 8 pages, which cut Liked songs (limit = all) to about 900 tracks.
+        let max_pages = limit.map(|l| (l / 20 + 1).min(MAX_CONTINUATION_PAGES)).unwrap_or(6);
         let mut page = 0;
 
         while let Some(tok) = token.take() {

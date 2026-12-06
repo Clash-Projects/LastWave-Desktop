@@ -84,7 +84,7 @@
   });
 </script>
 
-<section aria-labelledby={`${id}-title`} class="min-w-0 space-y-2.5">
+<section aria-labelledby={`${id}-title`} class="lw-offscreen-skip min-w-0 space-y-2.5">
   <div class="flex items-end justify-between gap-3">
     <div class="min-w-0">
       {#if eyebrow}
@@ -153,6 +153,14 @@
     scroll-behavior: auto;
   }
   .shelf-viewport:active { cursor: grabbing; }
+  /* Cards scrolled out of the rail skip layout and paint. The grid column fixes their width;
+     the 1px height placeholder lets visible cards set the row height. */
+  .shelf-track > :global(*) {
+    content-visibility: auto;
+    contain-intrinsic-size: auto var(--shelf-card-width) auto 1px;
+    /* content-visibility implies paint containment; leave room for hover scale and shadows. */
+    overflow-clip-margin: 8px;
+  }
   .shelf-track {
     display: grid;
     grid-auto-flow: column;

@@ -2,6 +2,18 @@ import { setBoundedMap } from '$src/lib/boundedCache';
 import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
 import { settingsStore } from './settings.svelte';
 import type { Track } from './types';
+
+let releaseTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Ask the backend to return freed webview memory to the OS, once the unmount has happened. */
+export function releaseWebviewMemory() {
+  if (!isTauriRuntime()) return;
+  if (releaseTimer) clearTimeout(releaseTimer);
+  releaseTimer = setTimeout(() => {
+    releaseTimer = null;
+    void ipcInvoke('app_release_memory').catch(() => {});
+  }, 400);
+}
 import {
   formatVideoQualityLabel,
   pickVideoStreamForQuality,
@@ -163,6 +175,8 @@ class MusicVideoStore {
       this.playingUrl = '';
       this.videoDimensions = null;
       this.letterboxCrop = 0;
+      // The <video> unmounts with activeStream; return its decoder memory to the OS right away.
+      releaseWebviewMemory();
     }
   }
 

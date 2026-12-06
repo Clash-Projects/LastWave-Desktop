@@ -20,8 +20,12 @@ use crate::models::lyrics_models::{
 };
 use crate::models::match_vocab::MatchVocab;
 
-const LASTWAVE_UA: &str =
-    "LastWave-Desktop/1.0 (https://github.com/clash-projects/lastwave-desktop)";
+// Version comes from Cargo.toml so the UA always matches the release (3.0.0 today).
+const LASTWAVE_UA: &str = concat!(
+    "LastWave-Desktop/",
+    env!("CARGO_PKG_VERSION"),
+    " (https://github.com/clash-projects/lastwave-desktop)"
+);
 const KUGOU_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
 const GENIUS_UA: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko)";

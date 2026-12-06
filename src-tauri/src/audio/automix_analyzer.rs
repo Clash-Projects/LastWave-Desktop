@@ -591,6 +591,9 @@ impl AutomixAnalyzer {
         }
         if let Some(m) = loudness {
             if let Ok(mut map) = self.loudness.lock() {
+                if map.len() >= 512 {
+                    map.clear(); // per-track session cache; a cleared entry is just re-measured
+                }
                 map.insert(key.to_string(), m);
             }
             (self.log)(&format!("loudness key={key} lufs={:.1} peak={:.3}", m.lufs, m.peak));
@@ -604,6 +607,9 @@ impl AutomixAnalyzer {
                 c.notches.len()
             ));
             if let Ok(mut map) = self.clarity.lock() {
+                if map.len() >= 512 {
+                    map.clear(); // per-track session cache; a cleared entry is just re-measured
+                }
                 map.insert(key.to_string(), c.clone());
             }
         }

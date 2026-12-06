@@ -340,7 +340,7 @@
     </div>
 
     <div data-lw="player-seekbar" class="dock-progress tabular-nums">
-      <span class="dock-time dock-time-pos">{formatDuration(position)}</span>
+      <span class="lw-live-text dock-time dock-time-pos">{formatDuration(position)}</span>
 
       <div
         bind:this={seekBarEl}
@@ -389,7 +389,7 @@
         {/if}
       </div>
 
-      <span class="dock-time dock-time-dur">{duration > 0 ? formatDuration(duration) : '--:--'}</span>
+      <span class="lw-live-text dock-time dock-time-dur">{duration > 0 ? formatDuration(duration) : '--:--'}</span>
     </div>
   </div>
 
@@ -1120,6 +1120,8 @@
   }
 
   .dock-slider {
+    /* Thumb and fill move every tick; keep their layout local. No paint containment: the tooltip overflows. */
+    contain: layout style;
     position: relative;
     display: flex;
     height: 16px;

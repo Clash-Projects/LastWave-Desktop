@@ -501,9 +501,9 @@
 
 <style>
   .plugin-detail-dialog {
-    width: min(820px, calc(100vw - 32px));
-    max-width: min(820px, calc(100vw - 32px));
-    max-height: min(90vh, calc(100vh - 32px));
+    width: round(nearest, min(820px, calc(100vw - 32px)), var(--lw-px-step, 1px));
+    max-width: round(nearest, min(820px, calc(100vw - 32px)), var(--lw-px-step, 1px));
+    max-height: round(nearest, min(90vh, calc(100vh - 32px)), var(--lw-px-step, 1px));
     flex-direction: column;
     overflow: hidden;
   }

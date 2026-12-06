@@ -1,5 +1,7 @@
 <script lang="ts">
   import { createVirtualizer } from '@tanstack/svelte-virtual';
+  import { untrack } from 'svelte';
+  import { get } from 'svelte/store';
   import { enqueueTrack, playTrackNow } from '$src/app/trackActions';
   import { libraryStore } from '$src/state/library.svelte';
   import type { Track } from '$src/state/types';
@@ -168,17 +170,35 @@
     return () => ro?.disconnect();
   });
 
+  // Created once per scroll element. Rebuilding it whenever the rows changed
+  // (every album lookup that landed) re-rendered and re-measured the whole
+  // table, which froze large playlists.
   let virtualizer = $derived(
     useVirtual && effectiveScrollEl
-      ? createVirtualizer<HTMLDivElement, HTMLDivElement>({
-          count: sortedEntries.length,
-          getScrollElement: () => effectiveScrollEl,
-          estimateSize: () => 54,
-          overscan: 8,
-          scrollMargin: maxHeight ? 0 : scrollMargin,
-        })
+      ? untrack(() =>
+          createVirtualizer<HTMLDivElement, HTMLDivElement>({
+            count: sortedEntries.length,
+            getScrollElement: () => effectiveScrollEl,
+            estimateSize: () => 54,
+            overscan: 8,
+            scrollMargin: maxHeight ? 0 : scrollMargin,
+          })
+        )
       : null
   );
+
+  $effect(() => {
+    const v = virtualizer;
+    const count = sortedEntries.length;
+    const margin = maxHeight ? 0 : scrollMargin;
+    if (!v) return;
+    untrack(() => {
+      const inst = get(v);
+      if (inst.options.count !== count || inst.options.scrollMargin !== margin) {
+        inst.setOptions({ count, scrollMargin: margin });
+      }
+    });
+  });
 </script>
 
 <div

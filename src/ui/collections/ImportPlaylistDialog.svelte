@@ -297,11 +297,11 @@
 
 <style>
   .import-playlist-dialog {
-    width: min(500px, calc(100vw - 32px));
+    width: round(nearest, min(500px, calc(100vw - 32px)), var(--lw-px-step, 1px));
   }
 
   .import-dialog-body {
-    padding: 24px clamp(18px, 5vw, 26px) 20px;
+    padding: 24px round(nearest, clamp(18px, 5vw, 26px), var(--lw-px-step, 1px)) 20px;
   }
 
   .import-dialog-heading {
@@ -543,7 +543,7 @@
     flex-wrap: wrap;
     justify-content: flex-end;
     gap: 8px;
-    padding: 14px clamp(18px, 5vw, 26px);
+    padding: 14px round(nearest, clamp(18px, 5vw, 26px), var(--lw-px-step, 1px));
     border-top: 1px solid var(--lw-divider);
     background: color-mix(in srgb, var(--lw-surface) 40%, var(--lw-surface-raised));
   }

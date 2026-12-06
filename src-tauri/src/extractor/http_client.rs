@@ -9,7 +9,7 @@ use thiserror::Error;
 
 /// Desktop User-Agent string shared across LastWave HTTP clients.
 pub const DESKTOP_USER_AGENT: &str =
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0 LastWave-Desktop/1.0";
+    concat!("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0 LastWave-Desktop/", env!("CARGO_PKG_VERSION"));
 
 /// Default connect and request timeout matching `DioFactory`.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(15);

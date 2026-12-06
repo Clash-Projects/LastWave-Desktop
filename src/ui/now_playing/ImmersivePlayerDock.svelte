@@ -147,7 +147,7 @@
         </div>
 
         <div data-lw="player-seekbar" class="immersive-progress tabular-nums">
-          <span class="immersive-time text-right">{formatDuration(position)}</span>
+          <span class="lw-live-text immersive-time text-right">{formatDuration(position)}</span>
           <div class="min-w-0 flex-1">
             <WaveSlider
               value={position}
@@ -168,7 +168,7 @@
               }}
             />
           </div>
-          <span class="immersive-time">{duration > 0 ? formatDuration(duration) : '--:--'}</span>
+          <span class="lw-live-text immersive-time">{duration > 0 ? formatDuration(duration) : '--:--'}</span>
         </div>
       </div>
 

@@ -1,5 +1,14 @@
 <script lang="ts">
   import { router } from '$src/app/router.svelte';
+  // Rarely visited pages load on first visit instead of at startup (smaller parse + heap).
+  const once = <T,>(load: () => Promise<T>) => { let p: Promise<T> | undefined; return () => (p ??= load()); };
+  const loadHistoryPage = once(() => import('$src/ui/collections/HistoryPage.svelte'));
+  const loadJamPage = once(() => import('$src/ui/jam/JamPage.svelte'));
+  const loadSupportPages = once(() => import('$src/ui/misc/SupportPages.svelte'));
+  const loadPodcastsPage = once(() => import('$src/ui/podcasts/PodcastsPage.svelte'));
+  const loadSettingsPage = once(() => import('$src/ui/settings/SettingsPage.svelte'));
+  const loadStatsPage = once(() => import('$src/ui/stats/StatsPage.svelte'));
+  const loadStorePage = once(() => import('$src/ui/store/StorePage.svelte'));
   import { windowState } from '$src/app/window.svelte';
   import OutputPathSheet from '$src/features/audio_output/OutputPathSheet.svelte';
   import EqualizerPanel from '$src/features/equalizer/EqualizerPanel.svelte';
@@ -10,11 +19,10 @@
   import { settingsStore } from '$src/state/settings.svelte';
   import AlbumDetailPage from '$src/ui/collections/AlbumDetailPage.svelte';
   import AlbumsPage from '$src/ui/collections/AlbumsPage.svelte';
+  import DownloadsPage from '$src/ui/collections/DownloadsPage.svelte';
   import ArtistDetailPage from '$src/ui/collections/ArtistDetailPage.svelte';
   import ArtistsPage from '$src/ui/collections/ArtistsPage.svelte';
-  import DownloadsPage from '$src/ui/collections/DownloadsPage.svelte';
   import GenreDetailPage from '$src/ui/collections/GenreDetailPage.svelte';
-  import HistoryPage from '$src/ui/collections/HistoryPage.svelte';
   import LikedPage from '$src/ui/collections/LikedPage.svelte';
   import PlaylistDetailPage from '$src/ui/collections/PlaylistDetailPage.svelte';
   import PlaylistsPage from '$src/ui/collections/PlaylistsPage.svelte';
@@ -26,21 +34,15 @@
   import InfobarHost from '$src/ui/components/InfobarHost.svelte';
   import GenresPage from '$src/ui/genres/GenresPage.svelte';
   import HomePage from '$src/ui/home/HomePage.svelte';
-  import JamPage from '$src/ui/jam/JamPage.svelte';
   import LibraryPage from '$src/ui/library/LibraryPage.svelte';
   import MiniPlayer from '$src/ui/mini_player/MiniPlayer.svelte';
-  import SupportPages from '$src/ui/misc/SupportPages.svelte';
   import SideRail from '$src/ui/navigation/SideRail.svelte';
   import NowPlayingPage from '$src/ui/now_playing/NowPlayingPage.svelte';
   import { immersiveState } from '$src/ui/now_playing/immersive.svelte';
   import PlayerDock from '$src/ui/player_dock/PlayerDock.svelte';
-  import PodcastsPage from '$src/ui/podcasts/PodcastsPage.svelte';
   import QueuePanel from '$src/ui/queue/QueuePanel.svelte';
   import MoodPage from '$src/ui/moods/MoodPage.svelte';
   import SearchPage from '$src/ui/search/SearchPage.svelte';
-  import SettingsPage from '$src/ui/settings/SettingsPage.svelte';
-  import StatsPage from '$src/ui/stats/StatsPage.svelte';
-  import StorePage from '$src/ui/store/StorePage.svelte';
   import UpdateDialog from '$src/ui/updates/UpdateDialog.svelte';
   import { waveSmoothScroll } from '$src/ui/theme/smoothScroll';
   import BranchSwitcher from './BranchSwitcher.svelte';
@@ -250,7 +252,7 @@
             {:else if router.matches('/genre')}
               <GenreDetailPage genreId={router.segment(1)} />
             {:else if router.path === '/podcasts'}
-              <PodcastsPage />
+              {#await loadPodcastsPage() then { default: PodcastsPage }}<PodcastsPage />{/await}
             {:else if router.path === '/library'}
               <!-- Warm-cached above -->
             {:else if router.path === '/playlists'}
@@ -278,17 +280,17 @@
             {:else if router.path === '/downloads'}
               <DownloadsPage />
             {:else if router.path === '/history'}
-              <HistoryPage />
+              {#await loadHistoryPage() then { default: HistoryPage }}<HistoryPage />{/await}
             {:else if router.path === '/jam'}
-              <JamPage />
+              {#await loadJamPage() then { default: JamPage }}<JamPage />{/await}
             {:else if router.path === '/store'}
-              <StorePage />
+              {#await loadStorePage() then { default: StorePage }}<StorePage />{/await}
             {:else if router.path === '/stats'}
-              <StatsPage />
+              {#await loadStatsPage() then { default: StatsPage }}<StatsPage />{/await}
             {:else if router.matches('/settings')}
-              <SettingsPage initialSection={router.segment(1) || 'general'} />
+              {#await loadSettingsPage() then { default: SettingsPage }}<SettingsPage initialSection={router.segment(1) || 'general'} />{/await}
             {:else if router.path === '/support'}
-              <SupportPages />
+              {#await loadSupportPages() then { default: SupportPages }}<SupportPages />{/await}
             {/if}
           </BranchSwitcher>
           </div>

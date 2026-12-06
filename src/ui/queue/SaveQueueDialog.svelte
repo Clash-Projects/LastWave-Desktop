@@ -166,10 +166,10 @@
 
 <style>
   .save-queue-dialog {
-    width: min(440px, calc(100vw - 32px));
+    width: round(nearest, min(440px, calc(100vw - 32px)), var(--lw-px-step, 1px));
   }
   .save-dialog-body {
-    padding: 22px clamp(18px, 5vw, 24px) 18px;
+    padding: 22px round(nearest, clamp(18px, 5vw, 24px), var(--lw-px-step, 1px)) 18px;
   }
   .save-dialog-heading {
     display: flex;
@@ -198,7 +198,7 @@
     display: flex;
     justify-content: flex-end;
     gap: 8px;
-    padding: 12px clamp(18px, 5vw, 24px);
+    padding: 12px round(nearest, clamp(18px, 5vw, 24px), var(--lw-px-step, 1px));
     border-top: 1px solid var(--lw-divider);
     background: color-mix(in srgb, var(--lw-surface) 40%, var(--lw-surface-raised));
   }
