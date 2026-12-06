@@ -223,6 +223,10 @@
     }
   }
 
+  // Drift check at 1 Hz, not on every 100 ms clock tick; seeks still sync at once via seekRevision.
+  // Looping artwork never reads the clock at all.
+  let syncTick = $derived(isSyncedVideo ? Math.floor(playerStore.positionSec) : 0);
+
   $effect(() => {
     const el = videoEl;
     const synced = isSyncedVideo;
@@ -230,7 +234,7 @@
     const playing = playerStore.isPlaying;
     const buffering = playerStore.isBuffering;
     const speed = playerStore.speed;
-    const pos = playerStore.positionSec;
+    const pos = syncTick;
     const seekRev = playerStore.seekRevision;
     const activeNow = playbackActive;
     void renderGovernor.focused;
