@@ -3876,7 +3876,9 @@ impl PlaybackService {
                 let _ = player.set_property("ao", "pipewire,pulse,alsa");
             }
             let _ = player.set_property("audio-exclusive", "no");
-            let _ = player.set_property("audio-format", "no");
+            // libmpv rejects "no" ("unknown format name"), which left the exclusive format forced on the
+            // next device; float is what every shared output mixes in.
+            let _ = player.set_property("audio-format", "float");
             let _ = player.set_audio_device("auto");
             let _ = player.set_volume(full_vol);
         }
@@ -3956,7 +3958,7 @@ impl PlaybackService {
                     }
                 }
             } else {
-                let _ = player.set_property("audio-format", "no");
+                let _ = player.set_property("audio-format", "float");
             }
 
             #[cfg(windows)]

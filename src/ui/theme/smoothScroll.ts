@@ -338,6 +338,20 @@ export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
     return Math.max(0, bottom - rect.top);
   };
 
+  // :root has CSS zoom (UI scale), and engines disagree on whether rects are zoomed (WebKitGTK at
+  // 150% put the thumb mid-window). Measure rect px per style px once per scale instead of assuming.
+  let pxScale = 0;
+  let pxScaleFor = '';
+  const rectPerStylePx = (t: HTMLElement) => {
+    const scale = document.documentElement.style.getPropertyValue('--lw-ui-scale');
+    if (pxScale && pxScaleFor === scale) return pxScale;
+    t.style.top = '0px';
+    t.style.left = '1000px';
+    pxScale = t.getBoundingClientRect().left / 1000 || 1;
+    pxScaleFor = scale;
+    return pxScale;
+  };
+
   const updateThumb = () => {
     if (!thumb) return;
     const ch = node.clientHeight;
@@ -352,15 +366,16 @@ export function waveSmoothScroll(node: HTMLElement, opts: ScrollOptions = {}) {
       return;
     }
     thumb.style.display = 'block';
+    const k = rectPerStylePx(thumb);
     const pad = 4;
     const trackH = Math.max(1, visibleHeight(rect) - pad * 2);
     const thumbH = Math.max(40, Math.round((ch / sh) * trackH));
     const maxScroll = Math.max(1, sh - ch);
     const ratio = Math.min(1, Math.max(0, node.scrollTop / maxScroll));
     const top = rect.top + pad + ratio * Math.max(0, trackH - thumbH);
-    thumb.style.height = `${thumbH}px`;
-    thumb.style.top = `${Math.round(top)}px`;
-    thumb.style.right = `${Math.round(window.innerWidth - rect.right + 4)}px`;
+    thumb.style.height = `${thumbH / k}px`;
+    thumb.style.top = `${top / k}px`;
+    thumb.style.left = `${(rect.right - pad) / k - thumb.offsetWidth}px`;
   };
 
   const revealThumb = () => {
