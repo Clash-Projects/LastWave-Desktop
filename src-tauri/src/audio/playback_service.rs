@@ -61,6 +61,8 @@ use crate::storage::trace_crumb::TraceCrumb;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
+const PLAYBACK_FADE_DURATION: Duration = Duration::from_millis(200);
+
 // ---- Injection Traits & Adapters ------------------------------------------
 
 #[derive(Debug, Clone)]
@@ -1009,6 +1011,9 @@ fn out_format_regex() -> &'static Regex {
 
 struct PlaybackData {
     snapshot: PlayerSnapshot,
+    playback_fade_generation: u64,
+    playback_gain: f64,
+    fade_in_pending: bool,
     player: Option<Arc<dyn MpvDeck>>,
     standby_player: Option<Arc<dyn MpvDeck>>,
     deck_event_tasks: Vec<JoinHandle<()>>,
@@ -1125,6 +1130,9 @@ impl Default for PlaybackData {
     fn default() -> Self {
         Self {
             snapshot: PlayerSnapshot::default(),
+            playback_fade_generation: 0,
+            playback_gain: 1.0,
+            fade_in_pending: false,
             player: None,
             standby_player: None,
             deck_event_tasks: Vec::new(),
@@ -1683,6 +1691,18 @@ impl PlaybackService {
                         });
                     }
                     DeckEvent::Position(v) => {
+                        let fade_in = {
+                            let mut d = this.data.lock().expect("playback lock poisoned");
+                            if !v.is_zero() && !d.user_paused && d.fade_in_pending {
+                                d.fade_in_pending = false;
+                                true
+                            } else {
+                                false
+                            }
+                        };
+                        if fade_in {
+                            this.fade_playback(true).await;
+                        }
                         this.maybe_log_first_audio(v);
                         let should_emit = {
                             let mut d = this.data.lock().expect("playback lock poisoned");
@@ -2997,7 +3017,7 @@ impl PlaybackService {
                 mixing: d.crossfading,
                 armed: d.standby_armed,
                 ramping: d.rate_ramp_task.is_some(),
-                full_volume: Self::full_deck_volume_from(&d),
+                full_volume: Self::full_deck_volume_from(&d) * d.playback_gain,
                 expected_rate: Self::expected_deck_rate_from(&d),
                 primary: DeckReading {
                     volume: ps.volume,
@@ -3025,7 +3045,7 @@ impl PlaybackService {
                 confirmed,
                 sb,
                 p,
-                Self::full_deck_volume_from(&d),
+                Self::full_deck_volume_from(&d) * d.playback_gain,
                 d.exclusive_applied,
                 d.standby_ready,
                 d.standby_track.is_some(),
@@ -3708,13 +3728,15 @@ impl PlaybackService {
         {
             self.cancel_crossfade();
         }
-        let player = {
-            let mut d = self.data.lock().expect("playback lock poisoned");
-            d.user_paused = d.snapshot.is_playing;
-            d.player.clone()
-        };
-        if let Some(p) = player {
-            let _ = p.play_or_pause();
+        let paused = self
+            .data
+            .lock()
+            .expect("playback lock poisoned")
+            .user_paused;
+        if snap.is_playing && !paused {
+            self.pause().await;
+        } else {
+            self.play_resume().await;
         }
     }
 
@@ -3735,10 +3757,7 @@ impl PlaybackService {
             }
             return;
         }
-        let p = self.data.lock().ok().and_then(|d| d.player.clone());
-        if let Some(player) = p {
-            let _ = player.play();
-        }
+        self.fade_playback(true).await;
     }
 
     pub async fn pause(&self) {
@@ -3746,11 +3765,50 @@ impl PlaybackService {
             d.user_paused = true;
         }
         self.cancel_crossfade();
-        let p = self.data.lock().ok().and_then(|d| d.player.clone());
-        if let Some(player) = p {
-            let _ = player.pause();
-        }
+        self.fade_playback(false).await;
         self.schedule_persist();
+    }
+
+    async fn fade_playback(&self, playing: bool) -> bool {
+        let (player, generation, from) = {
+            let mut d = self.data.lock().expect("playback lock poisoned");
+            let Some(player) = d.player.clone() else {
+                return true;
+            };
+            d.playback_fade_generation = d.playback_fade_generation.wrapping_add(1);
+            d.fade_in_pending = false;
+            d.user_paused = !playing;
+            if playing && !player.state().playing {
+                d.playback_gain = 0.0;
+                let _ = player.set_volume(0.0);
+                let _ = player.play();
+            }
+            (player, d.playback_fade_generation, d.playback_gain)
+        };
+        let target = if playing { 1.0 } else { 0.0 };
+        let started = Instant::now();
+        loop {
+            {
+                let mut d = self.data.lock().expect("playback lock poisoned");
+                if d.playback_fade_generation != generation
+                    || d.player.as_ref().is_none_or(|p| p.id() != player.id())
+                {
+                    return false;
+                }
+                let progress = (started.elapsed().as_secs_f64()
+                    / PLAYBACK_FADE_DURATION.as_secs_f64())
+                    .min(1.0);
+                d.playback_gain = from + (target - from) * progress;
+                let _ = player.set_volume(Self::full_deck_volume_from(&d) * d.playback_gain);
+                if progress >= 1.0 || (!playing && !player.state().playing) {
+                    if !playing {
+                        let _ = player.pause();
+                    }
+                    return true;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
     }
 
     pub async fn seek(&self, position: Duration) {
@@ -3771,7 +3829,7 @@ impl PlaybackService {
 
     pub async fn set_volume(&self, volume: f64, software: bool) {
         let v = volume.clamp(0.0, 1.0);
-        let (player, set_100, full_vol) = {
+        {
             let mut d = self.data.lock().expect("playback lock poisoned");
             d.snapshot.volume = v;
             d.hardware_volume = !software;
@@ -3783,12 +3841,11 @@ impl PlaybackService {
                 self.emit_snapshot(self.snapshot());
                 return;
             }
-            (d.player.clone(), set_100, full)
-        };
-        self.emit_snapshot(self.snapshot());
-        if let Some(p) = player {
-            let _ = p.set_volume(if set_100 { 100.0 } else { full_vol });
+            if let Some(p) = &d.player {
+                let _ = p.set_volume(full * d.playback_gain);
+            }
         }
+        self.emit_snapshot(self.snapshot());
     }
 
     async fn recover_audio_device(&self) {
@@ -4729,19 +4786,29 @@ impl PlaybackService {
 
     pub async fn stop_and_clear(self: &Arc<Self>) {
         self.cancel_crossfade();
-        self.flush_scrobble(false);
-        let (player, standby) = {
+        {
             let mut d = self.data.lock().expect("playback lock poisoned");
             d.resolve_generation += 1;
             d.resolving = false;
             d.resolving_index = -1;
             d.active_queue_key.clear();
+        }
+        if !self.fade_playback(false).await {
+            return;
+        }
+        self.flush_scrobble(false);
+        let (player, standby) = {
+            let d = self.data.lock().expect("playback lock poisoned");
             (d.player.clone(), d.standby_player.clone())
         };
         self.crumb("stop requested (stopAndClear)");
         {
             let _guard = self.mpv_lock.lock().await;
             if let Some(ref p) = player {
+                if let Ok(mut d) = self.data.lock() {
+                    d.playback_fade_generation = d.playback_fade_generation.wrapping_add(1);
+                    d.fade_in_pending = false;
+                }
                 let _ = p.stop();
             }
             if let Some(ref sb) = standby {
@@ -4825,6 +4892,8 @@ impl PlaybackService {
                     d.resume_at = None;
                 }
                 d.resolve_generation += 1;
+                d.playback_fade_generation = d.playback_fade_generation.wrapping_add(1);
+                d.fade_in_pending = false;
                 let generation = d.resolve_generation;
                 d.resolving = true;
                 d.resolving_index = index as i32;
@@ -5672,7 +5741,13 @@ impl PlaybackService {
                     let d = self.data.lock().expect("playback lock poisoned");
                     (Self::full_deck_volume_from(&d), d.exclusive_applied)
                 };
-                let _ = p.set_volume(full_vol);
+                {
+                    let mut d = self.data.lock().expect("playback lock poisoned");
+                    d.playback_fade_generation = d.playback_fade_generation.wrapping_add(1);
+                    d.playback_gain = 0.0;
+                    d.fade_in_pending = true;
+                }
+                let _ = p.set_volume(0.0);
                 if full_vol > 0.0 {
                     let _ = p.set_property("mute", "no");
                 }
@@ -7767,8 +7842,62 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn playback_fades_follow_volume_and_pause_only_at_silence() {
+        let (svc, factory, dir) = test_service();
+        assert!(svc.ensure_player().await);
+        let deck = factory.decks.lock().unwrap()[0].clone();
+        svc.set_volume(0.8, true).await;
+        deck.play().unwrap();
+
+        let pause_service = Arc::clone(&svc);
+        let pause = tokio::spawn(async move { pause_service.pause().await });
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert!(deck.state().playing);
+        assert!(deck.state().volume > 0.0 && deck.state().volume < 80.0);
+        pause.await.unwrap();
+        assert!(!deck.state().playing);
+        assert_eq!(deck.state().volume, 0.0);
+        assert_eq!(svc.snapshot().volume, 0.8);
+
+        let resume_service = Arc::clone(&svc);
+        let resume = tokio::spawn(async move { resume_service.play_resume().await });
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert!(deck.state().playing);
+        assert!(deck.state().volume > 0.0 && deck.state().volume < 80.0);
+        svc.set_volume(0.4, true).await;
+        resume.await.unwrap();
+        assert_eq!(deck.state().volume, 40.0);
+
+        svc.dispose_player().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn resuming_during_pause_fade_cancels_the_pending_pause() {
+        let (svc, factory, dir) = test_service();
+        assert!(svc.ensure_player().await);
+        let deck = factory.decks.lock().unwrap()[0].clone();
+        deck.play().unwrap();
+        let pause_service = Arc::clone(&svc);
+        let pause = tokio::spawn(async move { pause_service.pause().await });
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        svc.play_resume().await;
+        pause.await.unwrap();
+        assert!(deck.state().playing);
+        assert_eq!(deck.state().volume, svc.snapshot().volume * 100.0);
+        assert!(!svc.data.lock().unwrap().user_paused);
+
+        svc.stop_and_clear().await;
+        assert!(!deck.state().playing);
+        assert_eq!(deck.state().volume, 0.0);
+        assert!(svc.snapshot().queue.is_empty());
+        svc.dispose_player().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
     async fn open_and_cancel_crossfade_restore_primary_volume_after_fade_zero() {
-        let (svc, _factory, dir) = test_service();
+        let (svc, factory, dir) = test_service();
         let file_path = dir.join("challa.mp3");
         std::fs::write(&file_path, b"ID3test").unwrap();
 
@@ -7801,6 +7930,12 @@ mod tests {
         let _ = deck.set_volume(0.0);
         let _ = deck.set_property("mute", "yes");
         svc.resolve_and_open(0, false, false, 0).await;
+        assert_eq!(deck.state().volume, 0.0);
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        assert_eq!(deck.state().volume, 0.0);
+        factory.decks.lock().unwrap()[0]
+            .emit(DeckEvent::Position(Duration::from_millis(100)));
+        tokio::time::sleep(Duration::from_millis(250)).await;
         assert!((deck.state().volume - 80.0).abs() < 1e-6);
         assert_eq!(deck.get_property("mute").as_deref(), Some("no"));
 
