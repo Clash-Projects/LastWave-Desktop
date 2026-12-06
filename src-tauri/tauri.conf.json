@@ -29,6 +29,7 @@
   },
   "bundle": {
     "active": true,
+    "category": "Music",
     "icon": [
       "icons/icon.ico",
       "icons/icon.png"
