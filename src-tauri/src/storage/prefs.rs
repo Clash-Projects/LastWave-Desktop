@@ -585,6 +585,11 @@ impl Prefs {
         Self::clamp_quality(self.get_int("lw_download_quality").unwrap_or(27))
     }
 
+    /// Native JioSaavn 320 kbps source (on by default).
+    pub fn jiosaavn_enabled(&self) -> bool {
+        self.get_bool("lw_jiosaavn_enabled").unwrap_or(true)
+    }
+
     pub fn set_prefer_lossless(&self, v: bool) {
         self.set_bool("lw_prefer_lossless_streaming", v);
     }

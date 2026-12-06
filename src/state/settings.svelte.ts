@@ -78,6 +78,7 @@ class SettingsStore {
   downloadQuality = $state(27);
   audioCacheLimitMb = $state(1024);
   preferLossless = $state(true);
+  jiosaavnEnabled = $state(true);
   loudnessMode = $state<'off' | 'track' | 'album'>('track');
   exclusiveMode = $state(false);
   bitPerfectEnabled = $state(false);
@@ -280,6 +281,7 @@ class SettingsStore {
       if (typeof all.wasapiExclusive === 'boolean') this.exclusiveMode = all.wasapiExclusive;
       if (typeof all.bitPerfect === 'boolean') this.bitPerfectEnabled = all.bitPerfect;
       if (typeof all.preferLossless === 'boolean') this.preferLossless = all.preferLossless;
+      if (typeof all.jiosaavnEnabled === 'boolean') this.jiosaavnEnabled = all.jiosaavnEnabled;
       if (typeof all.losslessQuality === 'number') {
         const q = all.losslessQuality;
         this.losslessQuality = q;

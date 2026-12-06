@@ -42,7 +42,7 @@ pub fn prefs_set_bool(
         smtc.set_macos_now_playing(value);
         smtc.refresh(&state.playback.snapshot());
     }
-    if key == "lw_addons_enabled" || key == "lw_prefer_lossless" {
+    if key == "lw_addons_enabled" || key == "lw_prefer_lossless" || key == "lw_jiosaavn_enabled" {
         state.addons.clear_stream_cache();
     }
     if key == "lw_discord_rich_presence" {
@@ -167,6 +167,7 @@ pub fn prefs_get_all_settings(state: State<'_, AppState>) -> Value {
     m.insert("closeToTray".into(), Value::Bool(p.close_to_tray()));
     m.insert("miniPlayerStyle".into(), Value::String(p.mini_player_style()));
     m.insert("preferLossless".into(), Value::Bool(p.prefer_lossless()));
+    m.insert("jiosaavnEnabled".into(), Value::Bool(p.jiosaavn_enabled()));
     m.insert("losslessQuality".into(), Value::from(p.lossless_quality()));
     m.insert("audioCacheLimitMb".into(), Value::from(p.audio_cache_limit_mb()));
     m.insert("downloadQuality".into(), Value::from(p.download_quality()));

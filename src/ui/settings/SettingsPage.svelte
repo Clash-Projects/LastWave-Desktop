@@ -1138,6 +1138,23 @@
               }}
             />
           </div>
+
+          <div class="flex items-center justify-between gap-3 py-1">
+            <div class="min-w-0 flex-1">
+              <div class="text-[13.5px] font-semibold">JioSaavn</div>
+              <div class="text-[12px] text-[var(--lw-text-secondary)]">
+                Play songs from JioSaavn at 320 kbps before falling back to YouTube
+              </div>
+            </div>
+            <Switch
+              label="JioSaavn"
+              checked={settingsStore.jiosaavnEnabled}
+              onchange={(v) => {
+                settingsStore.jiosaavnEnabled = v;
+                settingsStore.saveBoolPref('lw_jiosaavn_enabled', v);
+              }}
+            />
+          </div>
         </div>
       </div>
 

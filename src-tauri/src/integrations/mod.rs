@@ -7,6 +7,7 @@ pub mod feed;
 pub mod home;
 pub mod importers;
 pub mod jam;
+pub mod jiosaavn;
 pub mod lastfm;
 pub mod lyrics;
 pub mod network_monitor;

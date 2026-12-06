@@ -135,6 +135,9 @@ impl PrefsHandle {
     pub fn lossless_quality(&self) -> i64 {
         self.prefs.lossless_quality()
     }
+    pub fn jiosaavn_enabled(&self) -> bool {
+        self.prefs.jiosaavn_enabled()
+    }
     pub fn scrobble_percent(&self) -> i64 {
         self.prefs.scrobble_percent()
     }
@@ -5004,7 +5007,10 @@ impl PlaybackService {
                     self.release_resolving(generation);
                     return;
                 }
-                if attempt == 0 && !force_youtube && self.would_try_lossless(&track, false) {
+                if attempt == 0
+                    && !force_youtube
+                    && (self.would_try_lossless(&track, false) || self.would_try_jiosaavn(&track, false))
+                {
                     self.resolve_and_open(index, true, false, 1).await;
                     self.release_resolving(generation);
                     return;
@@ -5095,10 +5101,11 @@ impl PlaybackService {
             format!("{}|yt|{}", track.queue_key(), self.prefs.prefer_lossless())
         } else {
             format!(
-                "{}|{}|{}",
+                "{}|{}|{}|{}",
                 track.queue_key(),
                 self.prefs.lossless_quality(),
-                self.prefs.prefer_lossless()
+                self.prefs.prefer_lossless(),
+                self.prefs.jiosaavn_enabled()
             )
         }
     }
@@ -5192,6 +5199,49 @@ impl PlaybackService {
             && track.artist.to_lowercase() != "unknown artist"
     }
 
+    /// JioSaavn plays for every preset except YouTube-only, independent of addons.
+    fn would_try_jiosaavn(&self, track: &PlayableTrack, force_youtube: bool) -> bool {
+        let bypassed = self
+            .data
+            .lock()
+            .is_ok_and(|d| d.lossless_bypass.contains(&track.queue_key()));
+        !force_youtube
+            && !bypassed
+            && !track.is_podcast
+            && self.prefs.jiosaavn_enabled()
+            && self.prefs.lossless_quality() != AudioQualityTiers::YOUTUBE_ONLY as i64
+            && !track.artist.is_empty()
+            && track.artist.to_lowercase() != "unknown artist"
+    }
+
+    async fn resolve_jiosaavn(&self, track: &PlayableTrack) -> Option<ResolvedStream> {
+        let q = self.prefs.lossless_quality();
+        let max_kbps = if q == AudioQualityTiers::DATA_SAVER as i64 {
+            Some(crate::integrations::jiosaavn::DATA_SAVER_MAX_KBPS)
+        } else if q == AudioQualityTiers::MP3_320 as i64 {
+            Some(320)
+        } else {
+            None
+        };
+        let secs = track.duration().as_secs() as i64;
+        let sw = Instant::now();
+        let res = crate::integrations::jiosaavn::resolve_stream(
+            &track.title,
+            &track.artist,
+            &track.album,
+            (secs > 0).then_some(secs),
+            max_kbps,
+        )
+        .await;
+        self.log_timing(&format!(
+            "resolve key={} path=jiosaavn ms={} hit={}",
+            track.queue_key(),
+            sw.elapsed().as_millis(),
+            res.is_some()
+        ));
+        res
+    }
+
     async fn resolve_remote_uncached(
         self: &Arc<Self>,
         track: &PlayableTrack,
@@ -5199,8 +5249,23 @@ impl PlaybackService {
         force_refresh: bool,
     ) -> Option<ResolvedStream> {
         let allow_lossless = self.would_try_lossless(track, force_youtube);
+        let allow_saavn = self.would_try_jiosaavn(track, force_youtube);
+        let q = self.prefs.lossless_quality();
+        // Lossy presets go to JioSaavn first; lossless presets keep addons first and use it as fallback.
+        let saavn_first = allow_saavn
+            && (q == AudioQualityTiers::DATA_SAVER as i64 || q == AudioQualityTiers::MP3_320 as i64);
+        if saavn_first {
+            if let Some(s) = self.resolve_jiosaavn(track).await {
+                return Some(s);
+            }
+        }
         let key = track.queue_key();
         if !allow_lossless {
+            if allow_saavn && !saavn_first {
+                if let Some(s) = self.resolve_jiosaavn(track).await {
+                    return Some(s);
+                }
+            }
             let yt_sw = Instant::now();
             let yt = self
                 .resolve_youtube(track, &HashSet::new(), force_refresh)
@@ -5237,6 +5302,11 @@ impl PlaybackService {
                 }
             }
             Ok(None) | Err(LosslessResolveError::Other(_)) => {}
+        }
+        if allow_saavn && !saavn_first {
+            if let Some(s) = self.resolve_jiosaavn(track).await {
+                return Some(s);
+            }
         }
         let yt_sw = Instant::now();
         let yt = self
