@@ -324,7 +324,7 @@
     --lw-dialog-entry-transform: scale(calc(1 - 0.04 * var(--lw-motion-factor)));
     position: fixed;
     inset: 0;
-    width: min(460px, calc(100% - 32px));
+    width: round(nearest, min(460px, calc(100% - 32px)), var(--lw-px-step, 1px));
     height: fit-content;
     margin: auto;
     overflow: hidden;

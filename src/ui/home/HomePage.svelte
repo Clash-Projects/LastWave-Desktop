@@ -346,7 +346,7 @@
     grid-template-columns: minmax(0, 1fr);
     grid-auto-rows: max-content;
     gap: 22px;
-    padding: 20px clamp(18px, 2.5vw, 32px) 44px;
+    padding: 20px round(nearest, clamp(18px, 2.5vw, 32px), var(--lw-px-step, 1px)) 44px;
     container-type: inline-size;
     contain: layout style;
   }

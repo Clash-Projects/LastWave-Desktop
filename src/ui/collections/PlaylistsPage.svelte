@@ -283,7 +283,7 @@
   .playlists-page {
     box-sizing: border-box;
     width: 100%;
-    padding: clamp(24px, 3.5vw, 54px) clamp(20px, 3.6vw, 56px) 56px;
+    padding: round(nearest, clamp(24px, 3.5vw, 54px), var(--lw-px-step, 1px)) round(nearest, clamp(20px, 3.6vw, 56px), var(--lw-px-step, 1px)) 56px;
     container: playlists / inline-size;
   }
 
@@ -303,7 +303,7 @@
   }
 
   .playlists-heading h1 {
-    font-size: clamp(34px, 5cqw, 62px);
+    font-size: round(nearest, clamp(34px, 5cqw, 62px), var(--lw-px-step, 1px));
     font-weight: 750;
     letter-spacing: -0.055em;
     line-height: 1.03;
@@ -322,7 +322,7 @@
     grid-template-columns: minmax(0, 1fr) minmax(220px, 0.8fr);
     align-items: center;
     gap: 22px 32px;
-    padding: clamp(26px, 4.4cqw, 62px);
+    padding: round(nearest, clamp(26px, 4.4cqw, 62px), var(--lw-px-step, 1px));
     border: 1px solid var(--lw-outline-soft);
     border-radius: 18px;
     background: radial-gradient(ellipse at 82% 58%, color-mix(in srgb, var(--sleeve-tint) 13%, transparent), transparent 53%),
@@ -330,7 +330,7 @@
   }
 
   .starter-copy h2 {
-    font-size: clamp(24px, 3.2cqw, 40px);
+    font-size: round(nearest, clamp(24px, 3.2cqw, 40px), var(--lw-px-step, 1px));
     font-weight: 700;
     line-height: 1.12;
     letter-spacing: -0.045em;
