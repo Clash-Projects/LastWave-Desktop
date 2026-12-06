@@ -77,7 +77,8 @@ static HTML_TAG_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]+>").ex
 #[serde(rename_all = "snake_case")]
 pub enum LyricsProviderId {
     Auto,
-    Clashgram,
+    #[serde(rename = "lastwave")]
+    LastWave,
     LrcRed,
     AppleMusic,
     BetterLyrics,
@@ -96,7 +97,7 @@ pub enum LyricsProviderId {
 impl LyricsProviderId {
     pub const ALL: &'static [Self] = &[
         Self::Auto,
-        Self::Clashgram,
+        Self::LastWave,
         Self::LrcRed,
         Self::AppleMusic,
         Self::BetterLyrics,
@@ -115,7 +116,7 @@ impl LyricsProviderId {
     pub const fn id(&self) -> &'static str {
         match self {
             Self::Auto => "auto",
-            Self::Clashgram => "clashgram",
+            Self::LastWave => "lastwave",
             Self::LrcRed => "lrc_red",
             Self::AppleMusic => "apple_music",
             Self::BetterLyrics => "better_lyrics",
@@ -135,7 +136,7 @@ impl LyricsProviderId {
     pub const fn title(&self) -> &'static str {
         match self {
             Self::Auto => "Auto",
-            Self::Clashgram => "LastWave",
+            Self::LastWave => "LastWave",
             Self::LrcRed => "lrc.red",
             Self::AppleMusic => "Apple Music",
             Self::BetterLyrics => "BetterLyrics",
@@ -155,7 +156,7 @@ impl LyricsProviderId {
     pub const fn subtitle(&self) -> &'static str {
         match self {
             Self::Auto => "Fastest word-sync wins, LRCLIB fallback",
-            Self::Clashgram => "LastWave catalogue (clashgram.org) first",
+            Self::LastWave => "LastWave lyrics catalogue first",
             Self::LrcRed => "ISRC-indexed syllable TTML & LRC first",
             Self::AppleMusic => "Syllable-synced Apple Music lyrics first",
             Self::BetterLyrics => "Word-synced lyrics first",
@@ -202,7 +203,7 @@ impl LyricsProviderId {
 pub fn lyrics_source_to_provider_id(source: &str) -> Option<&'static str> {
     let s = source.to_ascii_lowercase();
     if s.starts_with("lastwave") {
-        return Some(LyricsProviderId::Clashgram.id());
+        return Some(LyricsProviderId::LastWave.id());
     }
     if s.starts_with("lrc.red") {
         return Some(LyricsProviderId::LrcRed.id());
@@ -977,19 +978,19 @@ pub async fn fetch_lrc_red(
     })
 }
 
-// -- LastWave catalogue (clashgram.org) ---------------------------------------
+// -- LastWave lyrics catalogue ------------------------------------------------
 
-const CLASHGRAM_BASE: &str = "https://clashgram.org/v1/lyrics";
+const LASTWAVE_LYRICS_BASE: &str = "https://clashgram.org/v1/lyrics";
 
 #[derive(Deserialize)]
-struct ClashgramWord {
+struct LastWaveWord {
     text: String,
     start: i64,
     end: Option<i64>,
 }
 
 #[derive(Deserialize)]
-struct ClashgramLine {
+struct LastWaveLine {
     start: i64,
     end: Option<i64>,
     text: String,
@@ -997,18 +998,18 @@ struct ClashgramLine {
     is_bg: bool,
     vocalist: Option<String>,
     romanized: Option<String>,
-    words: Option<Vec<ClashgramWord>>,
+    words: Option<Vec<LastWaveWord>>,
 }
 
 #[derive(Deserialize)]
-struct ClashgramTrack {
+struct LastWaveTrack {
     #[serde(rename = "syncType", default)]
     sync_type: String,
     #[serde(default)]
-    lines: Vec<ClashgramLine>,
+    lines: Vec<LastWaveLine>,
 }
 
-fn clashgram_to_result(track: ClashgramTrack) -> Option<LyricsResult> {
+fn lastwave_to_result(track: LastWaveTrack) -> Option<LyricsResult> {
     let word_synced = track.sync_type.eq_ignore_ascii_case("word");
     let lines: Vec<LyricLine> = track
         .lines
@@ -1057,7 +1058,7 @@ fn clashgram_to_result(track: ClashgramTrack) -> Option<LyricsResult> {
     })
 }
 
-pub async fn fetch_clashgram(
+pub async fn fetch_lastwave(
     client: &Client,
     title: &str,
     artist: &str,
@@ -1078,7 +1079,7 @@ pub async fn fetch_clashgram(
         params.push(("yt_id", v.to_string()));
     }
     let resp = client
-        .get(CLASHGRAM_BASE)
+        .get(LASTWAVE_LYRICS_BASE)
         .query(&params)
         .header(USER_AGENT, LASTWAVE_UA)
         .header(ACCEPT, "application/json")
@@ -1088,7 +1089,7 @@ pub async fn fetch_clashgram(
     if !resp.status().is_success() {
         return None;
     }
-    let result = clashgram_to_result(resp.json::<ClashgramTrack>().await.ok()?)?;
+    let result = lastwave_to_result(resp.json::<LastWaveTrack>().await.ok()?)?;
     lyrics_plausible_duration(&result.lines, duration_seconds).then_some(result)
 }
 
@@ -2432,17 +2433,17 @@ mod tests {
     }
 
     #[test]
-    fn clashgram_response_maps_to_word_synced_lines() {
-        let track: ClashgramTrack = serde_json::from_str(
+    fn lastwave_response_maps_to_word_synced_lines() {
+        let track: LastWaveTrack = serde_json::from_str(
             r#"{"syncType":"word","lines":[
                 {"start":1000,"end":2000,"text":"Hello world","isBg":false,
                  "words":[{"text":"Hello ","start":1000,"end":1500},{"text":"world","start":1500}]},
                 {"start":2500,"text":"(ooh)","isBg":true,"words":[{"text":"ooh","start":2500,"end":3000}]}]}"#,
         )
         .unwrap();
-        let res = clashgram_to_result(track).unwrap();
+        let res = lastwave_to_result(track).unwrap();
         assert!(res.is_word_synced);
-        assert_eq!(lyrics_source_to_provider_id(&res.source), Some("clashgram"));
+        assert_eq!(lyrics_source_to_provider_id(&res.source), Some("lastwave"));
         assert_eq!(res.lines[0].syllables[0].duration_ms, 500);
         assert!(res.lines[1].syllables.iter().all(|s| s.is_background));
     }
