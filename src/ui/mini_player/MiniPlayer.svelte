@@ -80,7 +80,7 @@
 
 {#snippet seekSlider()}
   <div class="mini-seek flex min-w-0 flex-1 items-center gap-1.5 text-[10px] text-white/75 tabular-nums">
-    <span>{formatDuration(seekPosition)}</span>
+    <span class="lw-live-text">{formatDuration(seekPosition)}</span>
     <div role="group" class="min-w-0 flex-1" onpointercancel={() => (seekPreview = null)} onfocusout={() => (seekPreview = null)}>
       <WaveSlider
         label="Seek track position"
@@ -93,7 +93,7 @@
         onchange={commitSeek}
       />
     </div>
-    <span>{formatDuration(duration)}</span>
+    <span class="lw-live-text">{formatDuration(duration)}</span>
   </div>
 {/snippet}
 
