@@ -2,28 +2,35 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Default Tauri application support directory (`<data_dir>/com.lastwave.lastwave_desktop`).
+/// Browser profile root; Linux shares the application support directory with CEF.
 pub fn default_app_support_dir() -> Option<PathBuf> {
-    dirs::data_dir().map(|base| base.join("com.lastwave.lastwave_desktop"))
+    #[cfg(target_os = "linux")]
+    {
+        Some(crate::commands::state::AppState::default_app_support_dir())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        dirs::data_dir().map(|base| base.join("com.lastwave.lastwave_desktop"))
+    }
 }
 
-/// Absolute WebView2 user-data folder for a window `slot` (`auth`, `botguard`, etc.)
+/// Absolute browser user-data folder for a window `slot` (`auth`, `botguard`, etc.)
 /// under [`default_app_support_dir`], creating it if needed.
 ///
-/// Distinct slots must never share a folder because two live WebView2 environments
-/// pointed at the same user-data directory conflict.
+/// Distinct slots isolate browser sessions. Linux profiles live under the CEF root
+/// so profile reset operates on the actual directory used by Chromium.
 pub fn webview_user_data_folder(slot: &str) -> Option<PathBuf> {
     let base = default_app_support_dir()?;
     webview_user_data_folder_in(&base, slot)
 }
 
-/// Absolute WebView2 user-data folder for `slot` rooted inside `app_support_dir`.
+/// Absolute browser user-data folder for `slot` rooted inside `app_support_dir`.
 pub fn webview_user_data_folder_in(app_support_dir: &Path, slot: &str) -> Option<PathBuf> {
     let sanitized = sanitize_slot(slot);
     if sanitized.is_empty() {
         return None;
     }
-    let dir = app_support_dir.join("webview2").join(sanitized);
+    let dir = profile_parent(app_support_dir).join(sanitized);
     if fs::create_dir_all(&dir).is_err() {
         return None;
     }
@@ -45,7 +52,7 @@ pub fn reset_webview_profile_in(app_support_dir: &Path, slot: &str) {
     if sanitized.is_empty() {
         return;
     }
-    let parent = app_support_dir.join("webview2");
+    let parent = profile_parent(app_support_dir);
     let dir = parent.join(&sanitized);
     if !dir.exists() {
         return;
@@ -70,6 +77,17 @@ pub fn reset_webview_profile_in(app_support_dir: &Path, slot: &str) {
         .unwrap_or(0);
     let target = parent.join(format!("{sanitized}_broken_{stamp}"));
     let _ = fs::rename(&dir, &target);
+}
+
+fn profile_parent(app_support_dir: &Path) -> PathBuf {
+    #[cfg(target_os = "linux")]
+    {
+        app_support_dir.join("cef").join("profiles")
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        app_support_dir.join("webview2")
+    }
 }
 
 fn sanitize_slot(slot: &str) -> String {
@@ -99,14 +117,14 @@ mod tests {
         fs::write(folder.join("Cookies"), b"data").expect("write marker");
 
         // Pre-existing broken folder should be pruned during reset.
-        let old_broken = tmp.join("webview2").join("botguard_broken_1");
+        let old_broken = profile_parent(&tmp).join("botguard_broken_1");
         fs::create_dir_all(&old_broken).expect("create old broken");
 
         reset_webview_profile_in(&tmp, "botguard");
         assert!(!folder.exists());
         assert!(!old_broken.exists());
 
-        let renamed_count = fs::read_dir(tmp.join("webview2"))
+        let renamed_count = fs::read_dir(profile_parent(&tmp))
             .expect("read parent")
             .flatten()
             .filter(|e| {

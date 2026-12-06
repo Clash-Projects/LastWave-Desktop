@@ -157,7 +157,6 @@ impl TauriBotGuardSession {
         let window = builder
             .build()
             .map_err(|e| format!("create BotGuard webview window: {e}"))?;
-        crate::audio::allocator_tuning::tune_linux_webview(&window);
         let _ = window.hide();
         let _ = YtWebviewGuard::hide_botguard();
 
@@ -224,7 +223,6 @@ impl BotGuardWebviewSession for TauriBotGuardSession {
                 if let Ok(blank) = url::Url::parse("about:blank") {
                     let _ = self.window.navigate(blank);
                 }
-                crate::audio::allocator_tuning::clear_linux_webview_cache(&self.window);
                 crate::audio::allocator_tuning::trim_linux_heap_default();
             } else {
                 let _ = YtWebviewGuard::hide_botguard();

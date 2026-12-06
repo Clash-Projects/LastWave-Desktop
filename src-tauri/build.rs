@@ -34,6 +34,12 @@ fn main() {
             println!("cargo:rustc-link-arg=-Wl,-rpath,{}", frameworks.display());
         }
     }
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+        // cef-dll-sys stages Chromium beside the executable, including for dev
+        // and portable builds. Resolve libcef without a global loader override.
+        println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN");
+        stage_linux_cef();
+    }
     tauri_build::build();
 }
 
@@ -87,4 +93,38 @@ fn fetch_mpv_frameworks(out: &Path) {
 fn run(cmd: &mut Command, what: &str) {
     let status = cmd.status().unwrap_or_else(|e| panic!("{what}: {e}"));
     assert!(status.success(), "{what} failed: {status}");
+}
+
+/// CEF's alpha build script assumes Cargo's older OUT_DIR layout. Stage its
+/// distribution beside our executable on both old and new Cargo versions.
+fn stage_linux_cef() {
+    let source = std::env::var_os("DEP_TAURI_RUNTIME_CEF_CEF_DIR")
+        .expect("CEF runtime must expose its binary distribution");
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    let destination = out.ancestors()
+        .find(|p| p.file_name().is_some_and(|n| n == "build"))
+        .and_then(Path::parent)
+        .expect("Cargo build directory");
+    stage_cef_directory(Path::new(&source), destination);
+}
+
+fn stage_cef_directory(source: &Path, destination: &Path) {
+    std::fs::create_dir_all(destination).expect("create CEF runtime directory");
+    for entry in std::fs::read_dir(source).expect("read CEF distribution") {
+        let entry = entry.expect("CEF distribution entry");
+        let path = entry.path();
+        let target = destination.join(entry.file_name());
+        if path.is_file() {
+            println!("cargo:rerun-if-changed={}", path.display());
+            if target.exists() {
+                std::fs::remove_file(&target).expect("replace staged CEF file");
+            }
+            // Avoid duplicating the large Chromium library on the same filesystem.
+            if std::fs::hard_link(&path, &target).is_err() {
+                std::fs::copy(&path, &target).expect("stage CEF runtime file");
+            }
+        } else if entry.file_name() == "locales" {
+            stage_cef_directory(&path, &target);
+        }
+    }
 }

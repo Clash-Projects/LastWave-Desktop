@@ -250,14 +250,13 @@ impl TauriLoginWebviewSession {
             // versions fall back to WebKit's default persistent store.
             builder = builder
                 .user_agent(MAC_SAFARI_USER_AGENT)
-                .profile_identifier(mac_login_store_identifier(profile_key))
+                .data_store_identifier(mac_login_store_identifier(profile_key))
                 .incognito(false);
         }
 
         let window = builder
             .build()
             .map_err(|e| format!("create sign-in webview: {e}"))?;
-        crate::audio::allocator_tuning::tune_linux_webview(&window);
 
         let closed_clone = Arc::clone(&closed);
         let win_clone = window.clone();
@@ -272,7 +271,6 @@ impl TauriLoginWebviewSession {
                     if let Ok(blank) = Url::parse("about:blank") {
                         let _ = win_clone.navigate(blank);
                     }
-                    crate::audio::allocator_tuning::clear_linux_webview_cache(&win_clone);
                 }
             } else if let WindowEvent::Destroyed = event {
                 closed_clone.store(true, Ordering::Release);
@@ -462,7 +460,6 @@ impl LoginWebviewSession for TauriLoginWebviewSession {
                 if let Ok(blank) = Url::parse("about:blank") {
                     let _ = self.window.navigate(blank);
                 }
-                crate::audio::allocator_tuning::clear_linux_webview_cache(&self.window);
                 crate::audio::allocator_tuning::trim_linux_heap_default();
             }
             #[cfg(not(target_os = "linux"))]

@@ -54,6 +54,9 @@ pub fn set_webview_memory_usage_low(window: &tauri::WebviewWindow, low: bool) {
         use windows_core_062::Interface;
 
         let _ = window.with_webview(move |webview| unsafe {
+            let Some(webview) = webview.downcast_ref::<tauri_runtime_wry::Webview>() else {
+                return;
+            };
             if let Ok(core) = webview.controller().CoreWebView2() {
                 if let Ok(core19) = core.cast::<ICoreWebView2_19>() {
                     let level = if low {
@@ -82,6 +85,9 @@ pub fn suspend_webview(window: &tauri::WebviewWindow, suspend: bool) {
         use windows_core_062::{Interface, BOOL};
 
         let _ = window.with_webview(move |webview| unsafe {
+            let Some(webview) = webview.downcast_ref::<tauri_runtime_wry::Webview>() else {
+                return;
+            };
             if let Ok(core) = webview.controller().CoreWebView2() {
                 if let Ok(core3) = core.cast::<ICoreWebView2_3>() {
                     if suspend {

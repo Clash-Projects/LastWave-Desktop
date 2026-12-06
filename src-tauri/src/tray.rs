@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{Manager, Wry};
+use tauri::{Manager, DynRuntime};
 
 use crate::commands::state::AppState;
 use crate::models::player_state::PlayerSnapshot;
@@ -37,14 +37,14 @@ impl From<&PlayerSnapshot> for TrayState {
 }
 
 struct PlaybackItems {
-    title: MenuItem<Wry>,
-    play: MenuItem<Wry>,
-    pause: MenuItem<Wry>,
-    previous: MenuItem<Wry>,
-    next: MenuItem<Wry>,
-    mute: CheckMenuItem<Wry>,
-    shuffle: CheckMenuItem<Wry>,
-    repeat: MenuItem<Wry>,
+    title: MenuItem<DynRuntime>,
+    play: MenuItem<DynRuntime>,
+    pause: MenuItem<DynRuntime>,
+    previous: MenuItem<DynRuntime>,
+    next: MenuItem<DynRuntime>,
+    mute: CheckMenuItem<DynRuntime>,
+    shuffle: CheckMenuItem<DynRuntime>,
+    repeat: MenuItem<DynRuntime>,
 }
 
 impl PlaybackItems {

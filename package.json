@@ -12,8 +12,8 @@
   },
   "dependencies": {
     "@tanstack/svelte-virtual": "^3.13.6",
-    "@tauri-apps/api": "^2.13.0",
-    "@tauri-apps/plugin-opener": "~2",
+    "@tauri-apps/api": "3.0.0-alpha.3",
+    "@tauri-apps/plugin-opener": "3.0.0-alpha.3",
     "@uimaxbai/am-lyrics": "1.9.2",
     "lucide-svelte": "^0.511.0",
     "markdown-it": "^15.0.3"
@@ -21,7 +21,7 @@
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^5.0.3",
     "@tailwindcss/vite": "^4.1.4",
-    "@tauri-apps/cli": "^2.13.0",
+    "@tauri-apps/cli": "3.0.0-alpha.6",
     "svelte": "^5.28.1",
     "svelte-check": "^4.1.6",
     "tailwindcss": "^4.1.4",

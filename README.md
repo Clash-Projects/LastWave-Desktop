@@ -147,7 +147,25 @@ LastWave Desktop is built for **infinite customization** through its plugin and 
 ### Prerequisites
 - **Rust:** Stable toolchain via [rustup](https://rustup.rs/)
 - **Bun:** Latest version via [bun.sh](https://bun.sh/)
-- **System Dependencies:** Visual Studio C++ Build Tools (Windows), `libwebkit2gtk-4.1-dev` & `libmpv-dev` (Linux), or Xcode Command Line Tools (macOS)
+- **System Dependencies:** Visual Studio C++ Build Tools (Windows), GTK 4.14+ development files, CMake, Ninja & `libmpv-dev` (Linux; Ubuntu 24.04+ or equivalent), or Xcode Command Line Tools (macOS)
+
+### Experimental Linux CEF runtime
+
+This branch uses the official `tauri-runtime-cef` with pinned Tauri 3 alpha
+packages on Linux. Windows and macOS select the Wry runtime. Linux no longer
+uses WebKitGTK memory-pressure or cache hooks. The first Rust build downloads
+CEF and requires network access and additional disk space.
+
+On Fedora, install `gtk4-devel cmake ninja-build` alongside the existing audio
+and D-Bus development dependencies. Run `bun run tauri dev` for development,
+or `bun run tauri build` for a bundle containing the Chromium runtime. Copying
+only the executable is insufficient: CEF libraries, resource packs, snapshots,
+and locales must accompany it.
+
+Existing Linux login profiles come from WebKitGTK and may require signing in
+again under Chromium. Playback, sign-in, tray/window lifecycle, scaling,
+transparency, and X11/XWayland sessions require runtime validation before release.
+The pinned CEF runtime forces X11; Wayland desktops need XWayland.
 
 ### Build Instructions
 

@@ -5,8 +5,8 @@ fn main() {
     // WebView2 browser flags are set in lastwave_lib::run() once the UI zoom pref is loaded.
     #[cfg(target_os = "linux")]
     {
-        // Cap glibc per-thread arenas across host + WebKit child processes so Tokio,
-        // libmpv, and WebKitWebProcess do not fragment freed buffers across dozens of arenas.
+        // Cap glibc per-thread arenas across host + Chromium child processes so Tokio,
+        // libmpv, and browser processes do not fragment freed buffers across dozens of arenas.
         if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
             std::env::set_var("MALLOC_ARENA_MAX", "2");
         }

@@ -50,7 +50,7 @@ jobs:
 
   check-linux:
     name: Check & Test Linux (x64)
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -62,11 +62,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev \
+            libgtk-4-dev \
+            cmake \
+            ninja-build \
             libappindicator3-dev \
             librsvg2-dev \
             patchelf \
-            libmpv1 \
+            libmpv2 \
             libdbus-1-dev
       - name: Cargo check (workspace)
         run: cargo check --workspace
@@ -282,7 +284,7 @@ jobs:
 
   build-linux:
     name: Build Linux (x64)
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     env:
       ADDON_CLIENT_SECRET: ${{ secrets.ADDON_CLIENT_SECRET }}
     steps:
@@ -315,7 +317,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev \
+            libgtk-4-dev \
+            cmake \
+            ninja-build \
             libappindicator3-dev \
             librsvg2-dev \
             patchelf \
@@ -368,6 +372,21 @@ jobs:
         run: |
           mkdir -p portable/lastwave
           cp target/release/lastwave portable/lastwave/
+          # cef-dll-sys stages Chromium beside the executable; keep its runtime
+          # libraries, resource packs and locales in the portable artifact.
+          cp target/release/*.so* target/release/*.pak target/release/icudtl.dat portable/lastwave/
+          cp target/release/*snapshot*.bin portable/lastwave/
+          cp -r target/release/locales portable/lastwave/locales
+          for file in LICENSE.txt credits.html CREDITS.html; do
+            if [ -f "target/release/$file" ]; then
+              cp "target/release/$file" portable/lastwave/
+            fi
+          done
+          for file in chrome-sandbox vk_swiftshader_icd.json; do
+            if [ -f "target/release/$file" ]; then
+              cp "target/release/$file" portable/lastwave/
+            fi
+          done
           cp -r src-tauri/assets portable/lastwave/assets
           cp -r src-tauri/resources/libmpv portable/lastwave/libmpv
 

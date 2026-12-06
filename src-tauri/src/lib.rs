@@ -278,21 +278,20 @@ fn start_instance_wake_listener(app: tauri::AppHandle, port_path: PathBuf) {
     });
 }
 
-fn apply_low_memory_mode(window: &tauri::Window, purge_webkit_cache: bool) {
+fn apply_low_memory_mode(window: &tauri::Window, reclaim_hidden_window: bool) {
     if let Some(wv) = window.app_handle().get_webview_window("main") {
         crate::audio::windows_memory::set_webview_memory_usage_low(&wv, true);
-        if purge_webkit_cache {
+        if reclaim_hidden_window {
             crate::audio::windows_memory::suspend_webview(&wv, true);
-            crate::audio::allocator_tuning::clear_linux_webview_cache(&wv);
         }
     }
     crate::audio::windows_memory::trim_windows_working_set();
-    if purge_webkit_cache {
+    if reclaim_hidden_window {
         crate::audio::allocator_tuning::trim_linux_heap();
     } else {
         crate::audio::allocator_tuning::trim_linux_heap_default();
     }
-    let delayed_app = if purge_webkit_cache {
+    let delayed_app = if reclaim_hidden_window {
         Some(window.app_handle().clone())
     } else {
         None
@@ -308,7 +307,7 @@ fn apply_low_memory_mode(window: &tauri::Window, purge_webkit_cache: bool) {
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
         crate::audio::windows_memory::trim_windows_working_set();
-        if purge_webkit_cache {
+        if reclaim_hidden_window {
             crate::audio::allocator_tuning::trim_linux_heap();
         }
     });
@@ -396,7 +395,6 @@ fn show_or_recreate_main_window(app: &tauri::AppHandle) {
     if let Some(cfg) = app.config().app.windows.first() {
         match WebviewWindowBuilder::from_config(app, cfg).and_then(|b| b.build()) {
             Ok(win) => {
-                crate::audio::allocator_tuning::tune_linux_webview(&win);
                 #[cfg(windows)]
                 let _ = window_vibrancy::apply_mica(&win, Some(true));
                 let _ = win.set_always_on_top(false);
@@ -475,10 +473,10 @@ fn quit_application(app: &tauri::AppHandle) {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+#[cfg_attr(target_os = "linux", tauri_runtime_cef::cef_entry_point)]
 pub fn run() {
     #[cfg(target_os = "linux")]
     {
-        gtk::init().expect("failed to initialize GTK");
         unsafe {
             libc::setlocale(libc::LC_NUMERIC, b"C\0".as_ptr().cast());
         }
@@ -499,12 +497,17 @@ pub fn run() {
         DiagnosticsLog::mark_clean_exit();
         return;
     };
-    crate::audio::allocator_tuning::install_webkit_memory_pressure();
 
     let wake_port_path = instance_port_path(&support_dir);
 
     let local_art_dir = support_dir.join("local_art");
-    let app = tauri::Builder::default()
+    #[cfg(target_os = "linux")]
+    let builder = tauri::Builder::default().runtime(
+        tauri_runtime_cef::Cef::default().root_cache_path(support_dir.join("cef")),
+    );
+    #[cfg(not(target_os = "linux"))]
+    let builder = tauri::Builder::default().runtime(tauri_runtime_wry::Wry::default());
+    let app = builder
         .plugin(tauri_plugin_opener::init())
         // Covers pulled out of local files live in local_art/; the webview can't load raw paths.
         .register_uri_scheme_protocol("lwart", move |_ctx, request| {
@@ -670,9 +673,6 @@ pub fn run() {
                 }));
             }
             app.manage(Arc::clone(&taskbar_controls));
-            if let Some(win) = app.get_webview_window("main") {
-                crate::audio::allocator_tuning::tune_linux_webview(&win);
-            }
             #[cfg(windows)]
             if let Some(win) = app.get_webview_window("main") {
                 // Dark Mica from the first frame; the theme retints it via set_window_material.
