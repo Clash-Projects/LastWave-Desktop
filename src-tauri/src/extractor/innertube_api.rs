@@ -606,7 +606,9 @@ impl YtProfile {
     ) -> bool {
         let profile = profiles.iter_mut().find(|profile| {
             profile.cookies == previous.cookies
-                && if !previous.webview_profile.is_empty() {
+                && if !previous.account_id.is_empty() {
+                    profile.account_id == previous.account_id
+                } else if !previous.webview_profile.is_empty() {
                     profile.webview_profile == previous.webview_profile
                 } else {
                     profile.email == previous.profile_email
@@ -1693,13 +1695,15 @@ impl InnerTubeMusicApi {
         if let Ok(mut pers_g) = self.persisted_cookies.write() {
             *pers_g = next.clone();
         }
-        self.secure.write_yt_cookies(Some(&next));
-        self.auth_store.update_cookies(next.clone());
+        if current.account_id.is_empty() {
+            self.secure.write_yt_cookies(Some(&next));
+        }
         if let Ok(cb_guard) = self.on_cookies_rotated.read() {
             if let Some(cb) = cb_guard.as_ref() {
                 cb(&current, &next);
             }
         }
+        self.auth_store.update_cookies(next.clone());
     }
 
     pub async fn flush_pending_writes(&self) {
@@ -2112,6 +2116,12 @@ impl InnerTubeMusicApi {
         }
         let mut active = candidate.connection();
         let normalized = active.cookies.clone();
+        if active.account_id != previous.account_id {
+            self.auth_store.clear();
+            if let Some(store) = self.po_tokens.as_ref().and_then(|engine| engine.auth_store()) {
+                store.clear();
+            }
+        }
         let mut current = self.connection.write().map_err(|_| {
             InnerTubeError::InvalidState("connection lock unavailable".to_string())
         })?;

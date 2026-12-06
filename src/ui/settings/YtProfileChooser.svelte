@@ -28,6 +28,8 @@
   }
 
   interface YtProfileItem {
+    accountId: string;
+    accountName?: string;
     email: string;
     activePageId?: string;
   }
@@ -38,6 +40,7 @@
   let cookiesInput = $state('');
   let cookieError = $state('');
   let activePageId = $state('');
+  let activeAccountId = $state('');
   let activePhotoUrl = $state('');
   let channels = $state<YtChannelItem[]>([]);
   let profiles = $state<YtProfileItem[]>([]);
@@ -100,6 +103,7 @@
       });
       void ipcInvoke<YtConnectionResult>('yt_get_connection').then((conn) => {
         if (conn?.connected) {
+          activeAccountId = conn.accountId ?? '';
           activePageId = conn.activePageId ?? '';
           activePhotoUrl = conn.photoUrl || settingsStore.ytAccountAvatar || '';
           if (activePhotoUrl) settingsStore.ytAccountAvatar = activePhotoUrl;
@@ -128,9 +132,13 @@
 
   function applyConnected(conn: YtConnectionResult | null) {
     if (!conn?.connected) return;
+    settingsStore.ytAccountId = conn.accountId || '';
+    settingsStore.ytPageId = conn.activePageId || '';
+    libraryStore.setYtIdentity(settingsStore.ytAccountId, settingsStore.ytPageId);
     settingsStore.ytConnected = true;
     settingsStore.ytAccountName = conn.accountName || '';
     settingsStore.ytAccountEmail = conn.profileEmail || '';
+    activeAccountId = conn.accountId ?? '';
     activePageId = conn.activePageId ?? '';
     activePhotoUrl = conn.photoUrl ?? '';
     settingsStore.ytAccountAvatar = activePhotoUrl;
@@ -195,18 +203,22 @@
     }
   }
 
-  async function handleSwitchIdentity(email: string, pageId: string) {
+  async function handleSwitchIdentity(accountId: string, pageId: string) {
     if (busy) return;
     busy = true;
     try {
-      const conn = await ipcInvoke<YtConnectionResult>('yt_switch_identity', {
-        profileEmail: email,
+      const conn = await ipcInvokeOrThrow<YtConnectionResult>('yt_switch_identity', {
+        accountId,
         pageId,
       });
       if (conn?.connected) {
+        settingsStore.ytAccountId = conn.accountId || '';
+        settingsStore.ytPageId = conn.activePageId || '';
+        libraryStore.setYtIdentity(settingsStore.ytAccountId, settingsStore.ytPageId);
         settingsStore.ytConnected = true;
         settingsStore.ytAccountName = conn.accountName || '';
         settingsStore.ytAccountEmail = conn.profileEmail || settingsStore.ytAccountEmail;
+        activeAccountId = conn.accountId ?? accountId;
         activePageId = conn.activePageId ?? pageId;
         activePhotoUrl =
           conn.photoUrl ||
@@ -243,10 +255,14 @@
     try {
       await ipcInvoke('yt_sign_out');
       settingsStore.ytConnected = false;
+      settingsStore.ytAccountId = '';
+      settingsStore.ytPageId = '';
+      libraryStore.setYtIdentity('', '');
       settingsStore.ytAccountName = '';
       settingsStore.ytAccountEmail = '';
       settingsStore.ytAccountAvatar = '';
       libraryStore.clearYtLikedSongs();
+      activeAccountId = '';
       activePageId = '';
       activePhotoUrl = '';
       channels = [];
@@ -356,7 +372,7 @@
             variant="secondary"
             size="sm"
             disabled={busy}
-            onclick={() => void handleSwitchIdentity(p.email, p.activePageId ?? '')}
+            onclick={() => void handleSwitchIdentity(p.accountId, p.activePageId ?? '')}
           >
             {p.email}
           </Buttons>
@@ -433,7 +449,7 @@
       {@const channelName = ch.name || (ch.pageId ? 'YouTube channel' : 'Primary account')}
       <button
         type="button"
-        onclick={() => void handleSwitchIdentity(settingsStore.ytAccountEmail, ch.pageId)}
+        onclick={() => void handleSwitchIdentity(activeAccountId, ch.pageId)}
         class="flex w-full cursor-pointer items-center gap-3 rounded-[10px] px-3 py-2 text-left transition {isCurrent
           ? 'bg-[var(--lw-wash-pressed)] font-semibold'
           : 'hover:bg-[var(--lw-wash-hover)]'}"
@@ -450,14 +466,14 @@
         {/if}
       </button>
     {/each}
-    {#each profiles.filter((p) => p.email !== settingsStore.ytAccountEmail) as p (p.email)}
+    {#each profiles.filter((p) => p.accountId !== activeAccountId) as p (p.accountId)}
       <button
         type="button"
-        onclick={() => void handleSwitchIdentity(p.email, p.activePageId ?? '')}
+        onclick={() => void handleSwitchIdentity(p.accountId, p.activePageId ?? '')}
         class="flex w-full cursor-pointer items-center gap-3 rounded-[10px] px-3 py-2 text-left hover:bg-[var(--lw-wash-hover)]"
       >
         <WaveIcon name="contact" size={20} />
-        <span class="min-w-0 flex-1 truncate text-[13px] font-medium">{p.email}</span>
+        <span class="min-w-0 flex-1 truncate text-[13px] font-medium">{p.email || p.accountName || 'Saved Google account'}</span>
       </button>
     {/each}
   </div>

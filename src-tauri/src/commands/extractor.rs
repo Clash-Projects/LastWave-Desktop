@@ -508,38 +508,76 @@ async fn enrich_and_persist_yt_profile(state: &AppState, pid: &str) -> YtConnect
     persist_enriched_yt_profile(state, conn)
 }
 
+fn merge_yt_profile(profiles: &mut Vec<YtProfile>, conn: &YtConnection) -> Vec<String> {
+    let mut merged = YtProfile {
+        account_id: conn.account_id.clone(),
+        account_name: conn.account_name.clone(),
+        photo_url: conn.photo_url.clone(),
+        email: conn.profile_email.clone(),
+        session_metadata: conn.session_metadata.clone(),
+        webview_profile: conn.webview_profile.clone(),
+        cookies: conn.cookies.clone(),
+        active_page_id: conn.active_page_id.clone(),
+        last_used_millis: chrono::Utc::now().timestamp_millis(),
+        ..Default::default()
+    };
+    let mut obsolete_ids = Vec::new();
+    profiles.retain(|profile| {
+        let same = profile.account_id == conn.account_id
+            || (!profile.session_metadata.datasync_id.is_empty()
+                && profile.session_metadata.account_id() == conn.account_id)
+            || (profile.session_metadata.datasync_id.is_empty()
+                && ((!conn.legacy_account_id.is_empty()
+                    && profile.account_id == conn.legacy_account_id)
+                    || (!conn.webview_profile.is_empty()
+                        && profile.webview_profile == conn.webview_profile)
+                    || (!conn.profile_email.is_empty() && profile.email == conn.profile_email)
+                    || (!conn.cookies.is_empty() && profile.cookies == conn.cookies)));
+        if !same {
+            return true;
+        }
+        if profile.account_id != conn.account_id {
+            obsolete_ids.push(profile.account_id.clone());
+        }
+        if merged.email.is_empty() {
+            merged.email = profile.email.clone();
+        }
+        for channel in &profile.channels {
+            if !merged
+                .channels
+                .iter()
+                .any(|existing| existing.page_id == channel.page_id)
+            {
+                merged.channels.push(channel.clone());
+            }
+        }
+        false
+    });
+    profiles.push(merged);
+    obsolete_ids
+}
+
 fn persist_enriched_yt_profile(state: &AppState, mut conn: YtConnection) -> YtConnection {
+    let _profiles = YT_PROFILE_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     if !state.tube.is_current_session(&conn) {
         return state.tube.connection();
     }
     conn.cookies = state.tube.connection().cookies;
-    if !conn.profile_email.is_empty() || !conn.webview_profile.is_empty() {
+    if !conn.account_id.is_empty() {
         let mut profiles = load_yt_profiles(&state.secure);
-        let now = chrono::Utc::now().timestamp_millis();
-        if let Some(existing) = profiles.iter_mut().find(|p| {
-            (!conn.webview_profile.is_empty() && p.webview_profile == conn.webview_profile)
-                || (!conn.profile_email.is_empty() && p.email == conn.profile_email)
-        }) {
-            existing.cookies = conn.cookies.clone();
-            existing.email = conn.profile_email.clone();
-            existing.active_page_id = conn.active_page_id.clone();
-            if !conn.webview_profile.is_empty() {
-                existing.webview_profile = conn.webview_profile.clone();
+        let obsolete_ids = merge_yt_profile(&mut profiles, &conn);
+        conn.credentials_persisted = save_yt_profiles(&state.secure, &mut profiles);
+        if conn.credentials_persisted {
+            for account_id in obsolete_ids {
+                state.secure.delete(&yt_profile_cookie_key(&account_id));
             }
-            existing.last_used_millis = now;
-        } else {
-            profiles.push(YtProfile {
-                email: conn.profile_email.clone(),
-                account_id: format!("account-{}", uuid::Uuid::new_v4().simple()),
-                webview_profile: conn.webview_profile.clone(),
-                cookies: conn.cookies.clone(),
-                channels: Vec::new(),
-                active_page_id: conn.active_page_id.clone(),
-                last_used_millis: now,
-                ..Default::default()
-            });
         }
-        save_yt_profiles(&state.secure, &mut profiles);
+        if conn.credentials_persisted {
+            state.secure.write_yt_cookies(None);
+            state.tube.auth_store.update_cookies(conn.cookies.clone());
+        }
     }
     state.tube.update_enriched_connection(conn.clone());
     state.tube.connection()
@@ -611,27 +649,22 @@ pub fn yt_list_profiles(state: State<'_, AppState>) -> Vec<YtProfile> {
 #[tauri::command]
 pub async fn yt_switch_identity(
     state: State<'_, AppState>,
-    profile_email: String,
+    account_id: String,
     page_id: String,
 ) -> Result<YtConnection, String> {
     let profiles = yt_list_profiles(state.clone());
     let (cookies, email, webview_profile) =
-        if let Some(target) = profiles.into_iter().find(|p| p.email == profile_email) {
+        if let Some(target) = profiles.into_iter().find(|p| p.account_id == account_id) {
             (target.cookies, target.email, target.webview_profile)
         } else {
             let active = state.tube.connection();
-            if !active.connected || active.cookies.is_empty() {
-                return Err(format!("Profile not found: {profile_email}"));
+            if !active.connected || active.cookies.is_empty() || active.account_id != account_id {
+                return Err("Profile not found".to_string());
             }
-            let resolved_email = if active.profile_email.is_empty() {
-                profile_email
-            } else {
-                active.profile_email
-            };
-            (active.cookies, resolved_email, active.webview_profile)
+            (active.cookies, active.profile_email, active.webview_profile)
         };
     let active = state.tube.connection();
-    if active.connected && active.profile_email == email && active.cookies == cookies {
+    if active.connected && active.account_id == account_id && active.cookies == cookies {
         state
             .tube
             .switch_channel(&page_id)
@@ -1039,6 +1072,52 @@ mod yt_profile_store_tests {
 
         enrich_yt_identity(&mut conn, YtAccount::default());
         assert_eq!(conn.profile_email, "current@example.test");
+    }
+
+    #[test]
+    fn verified_identity_merges_legacy_duplicates_and_preserves_unresolved_accounts() {
+        let mut profiles = vec![
+            YtProfile {
+                email: "old@example.test".to_string(),
+                account_id: "legacy-one".to_string(),
+                cookies: "synthetic-old".to_string(),
+                channels: vec![YtChannel {
+                    page_id: "brand-one".to_string(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            YtProfile {
+                email: "old@example.test".to_string(),
+                account_id: "legacy-two".to_string(),
+                ..Default::default()
+            },
+            YtProfile {
+                account_id: "unresolved".to_string(),
+                cookies: "synthetic-unresolved".to_string(),
+                ..Default::default()
+            },
+        ];
+        let mut connection = YtConnection {
+            connected: true,
+            account_id: "verified-one".to_string(),
+            profile_email: "old@example.test".to_string(),
+            cookies: "synthetic-new".to_string(),
+            active_page_id: "brand-one".to_string(),
+            ..Default::default()
+        };
+        let obsolete = merge_yt_profile(&mut profiles, &connection);
+        assert_eq!(obsolete, vec!["legacy-one", "legacy-two"]);
+        assert_eq!(profiles.len(), 2);
+        assert_eq!(profiles[1].channels[0].page_id, "brand-one");
+        assert_eq!(profiles[1].active_page_id, "brand-one");
+        connection.profile_email.clear();
+        merge_yt_profile(&mut profiles, &connection);
+        connection.profile_email = "changed@example.test".to_string();
+        merge_yt_profile(&mut profiles, &connection);
+        assert_eq!(profiles.len(), 2);
+        assert_eq!(profiles[1].email, "changed@example.test");
+        assert_eq!(profiles[0].cookies, "synthetic-unresolved");
     }
 
     #[test]

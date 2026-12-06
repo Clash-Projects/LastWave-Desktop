@@ -108,6 +108,8 @@ class SettingsStore {
   libreFmServer = $state('');
 
   ytConnected = $state(false);
+  ytAccountId = $state('');
+  ytPageId = $state('');
   ytAccountName = $state('');
   ytAccountEmail = $state('');
   ytAccountAvatar = $state('');

@@ -207,6 +207,7 @@ class LibraryStore {
   ytLikedIds = $state<string[]>([]);
   ytLikedLoading = $state(false);
   private ytLikedLoadSeq = 0;
+  private ytIdentityKey = '';
   private ytLikedIdSet = $derived(new Set(this.ytLikedIds));
   private ytLikedKeySet = $derived.by(() => {
     const keys = new Set<string>();
@@ -406,6 +407,13 @@ class LibraryStore {
     this.ytLikedLoadSeq += 1;
     this.ytLikedIds = [];
     this.ytLikedLoading = false;
+  }
+
+  setYtIdentity(accountId: string, pageId: string) {
+    const key = `${accountId}|${pageId}`;
+    if (key === this.ytIdentityKey) return;
+    this.ytIdentityKey = key;
+    this.clearYtLikedSongs();
   }
 
   async loadYtLikedSongs(forceFresh = false) {

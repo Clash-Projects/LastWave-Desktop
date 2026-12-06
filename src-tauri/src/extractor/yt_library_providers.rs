@@ -25,7 +25,11 @@ const SNAPSHOT_VERSION: i64 = 1;
 pub fn yt_identity_key(conn: &YtConnection) -> String {
     format!(
         "{}|{}",
-        conn.profile_email.trim().to_lowercase(),
+        if conn.account_id.is_empty() {
+            conn.profile_email.trim().to_lowercase()
+        } else {
+            conn.account_id.clone()
+        },
         conn.active_page_id
     )
 }
@@ -456,7 +460,11 @@ impl YtLibraryProviders {
         }
         let key = home_shelves_snapshot_key(
             conn.connected,
-            &conn.profile_email,
+            if conn.account_id.is_empty() {
+                &conn.profile_email
+            } else {
+                &conn.account_id
+            },
             &conn.active_page_id,
         );
         let tube = Arc::clone(&self.tube);
@@ -590,6 +598,20 @@ pub fn read_snapshot<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identity_cache_key_does_not_depend_on_email() {
+        let mut connection = YtConnection {
+            connected: true,
+            account_id: "opaque-one".to_string(),
+            ..Default::default()
+        };
+        let key = library_cache_key("liked", &connection);
+        connection.profile_email = "changed@example.test".to_string();
+        assert_eq!(library_cache_key("liked", &connection), key);
+        connection.account_id = "opaque-two".to_string();
+        assert_ne!(library_cache_key("liked", &connection), key);
+    }
 
     #[test]
     fn cache_keys_scope_to_identity() {
