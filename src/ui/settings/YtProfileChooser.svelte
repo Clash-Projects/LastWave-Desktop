@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { dismissDialogOnBackdrop } from '$src/app/accessibility';
-  import { ipcInvoke, ipcListen, isTauriRuntime } from '$src/lib/ipc';
+  import { ipcInvoke, ipcInvokeOrThrow, ipcListen, isTauriRuntime } from '$src/lib/ipc';
   import { featuresStore } from '$src/state/features.svelte';
   import { libraryStore } from '$src/state/library.svelte';
   import { settingsStore } from '$src/state/settings.svelte';
@@ -11,6 +11,8 @@
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
 
   interface YtConnectionResult {
+    credentialsPersisted?: boolean;
+    accountId?: string;
     connected?: boolean;
     accountName?: string;
     profileEmail?: string;
@@ -141,7 +143,9 @@
     void libraryStore.loadYtLikedSongs(true);
     void refreshProfiles();
     void refreshChannels();
-    featuresStore.showToast({ title: 'YouTube Music connected', severity: 'success' });
+    featuresStore.showToast(conn.credentialsPersisted === false
+      ? { title: 'YouTube Music connected for this session', subtitle: 'Secure storage is unavailable. Reconnect after restarting LastWave.', severity: 'warning' }
+      : { title: 'YouTube Music connected', severity: 'success' });
   }
 
   async function handleWebSignIn(fresh = false) {
@@ -150,7 +154,7 @@
     busy = true;
     cookieError = '';
     try {
-      const conn = await ipcInvoke<YtConnectionResult>('yt_web_sign_in', { fresh });
+      const conn = await ipcInvokeOrThrow<YtConnectionResult>('yt_web_sign_in', { fresh });
       applyConnected(conn);
     } catch (err) {
       featuresStore.showToast({
@@ -169,7 +173,7 @@
     busy = true;
     cookieError = '';
     try {
-      const conn = await ipcInvoke<YtConnectionResult>('yt_connect_cookies', { cookies: raw });
+      const conn = await ipcInvokeOrThrow<YtConnectionResult>('yt_connect_cookies', { cookies: raw });
       applyConnected(conn);
     } catch (err) {
       cookieError = err instanceof Error ? err.message : String(err);

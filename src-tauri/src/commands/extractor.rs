@@ -21,7 +21,9 @@ use crate::models::stream_models::{MusicVideoStream, ResolvedStream};
 
 use super::state::AppState;
 
-fn yt_profile_cookie_key(account_id: &str) -> String {
+pub(crate) static YT_PROFILE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub(crate) fn yt_profile_cookie_key(account_id: &str) -> String {
     let safe_id: String = account_id
         .chars()
         .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '-' || *ch == '_')
@@ -51,7 +53,14 @@ pub(crate) fn load_yt_profiles(
             migrated = true;
         }
     }
-    if migrated {
+    if migrated
+        && profiles.iter().all(|profile| {
+            secure.is_persisted(
+                &yt_profile_cookie_key(&profile.account_id),
+                &profile.cookies,
+            )
+        })
+    {
         secure.write_yt_profiles(Some(&YtProfile::list_to_json(&profiles)));
     }
     profiles
@@ -60,7 +69,8 @@ pub(crate) fn load_yt_profiles(
 pub(crate) fn save_yt_profiles(
     secure: &crate::storage::secure_store::SecureStore,
     profiles: &mut [YtProfile],
-) {
+) -> bool {
+    let mut durable = true;
     for profile in profiles.iter_mut() {
         if profile.account_id.is_empty() {
             profile.account_id = format!("account-{}", uuid::Uuid::new_v4().simple());
@@ -68,11 +78,18 @@ pub(crate) fn save_yt_profiles(
         let cookie_key = yt_profile_cookie_key(&profile.account_id);
         if !profile.cookies.is_empty() {
             secure.write(&cookie_key, Some(&profile.cookies));
+            durable &= secure.is_persisted(&cookie_key, &profile.cookies);
         } else {
             profile.cookies = secure.read(&cookie_key).unwrap_or_default();
         }
     }
-    secure.write_yt_profiles(Some(&YtProfile::list_to_json(profiles)));
+    let roster = YtProfile::list_to_json(profiles);
+    if durable {
+        secure.write_yt_profiles(Some(&roster));
+    } else {
+        secure.write_session_only(crate::storage::secure_store::YT_PROFILES, &roster);
+    }
+    durable && secure.is_persisted(crate::storage::secure_store::YT_PROFILES, &roster)
 }
 
 static WEB_LOGIN: OnceLock<Arc<YtWebLogin>> = OnceLock::new();

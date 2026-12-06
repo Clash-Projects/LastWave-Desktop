@@ -149,25 +149,92 @@ fn unprotect(sealed: &[u8]) -> Option<Vec<u8>> {
     Some(plain)
 }
 
-// shortcut: plain JSON (owner-only permissions) off Windows, where the
-// keyring normally works; add platform encryption if it's ever needed there.
 #[cfg(not(target_os = "windows"))]
 fn protect(plain: &[u8]) -> Option<Vec<u8>> {
-    Some(plain.to_vec())
+    seal_fallback(plain, &fallback_key(true)?)
 }
 
 #[cfg(not(target_os = "windows"))]
 fn unprotect(sealed: &[u8]) -> Option<Vec<u8>> {
-    Some(sealed.to_vec())
+    if sealed.starts_with(b"LWSEC1") {
+        open_fallback(sealed, &fallback_key(false)?)
+    } else {
+        Some(sealed.to_vec())
+    }
 }
 
-fn load_fallback(path: &Path) -> HashMap<String, String> {
-    std::fs::read(path)
-        .ok()
-        .filter(|b| !b.is_empty())
-        .and_then(|b| unprotect(&b))
-        .and_then(|plain| serde_json::from_slice(&plain).ok())
-        .unwrap_or_default()
+#[cfg(not(target_os = "windows"))]
+fn fallback_key(create: bool) -> Option<Vec<u8>> {
+    use rand::RngCore;
+    static KEY_LOCK: Mutex<()> = Mutex::new(());
+    let _guard = KEY_LOCK.lock().ok()?;
+    let entry = keyring::Entry::new(KEYRING_SERVICE, "lastwave.fallback_key.v1").ok()?;
+    match entry.get_password() {
+        Ok(value) => hex::decode(value).ok().filter(|key| key.len() == 64),
+        Err(keyring::Error::NoEntry) if create => {
+            let mut key = vec![0; 64];
+            rand::thread_rng().fill_bytes(&mut key);
+            entry.set_password(&hex::encode(&key)).ok()?;
+            Some(key)
+        }
+        _ => None,
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn seal_fallback(plain: &[u8], key: &[u8]) -> Option<Vec<u8>> {
+    use ctr::cipher::{KeyIvInit, StreamCipher};
+    use hmac::{Hmac, Mac};
+    use rand::RngCore;
+    if key.len() != 64 {
+        return None;
+    }
+    let mut nonce = [0; 16];
+    rand::thread_rng().fill_bytes(&mut nonce);
+    let mut ciphertext = plain.to_vec();
+    ctr::Ctr128BE::<aes::Aes256>::new_from_slices(&key[..32], &nonce)
+        .ok()?
+        .apply_keystream(&mut ciphertext);
+    let mut sealed = b"LWSEC1".to_vec();
+    sealed.extend_from_slice(&nonce);
+    sealed.extend_from_slice(&ciphertext);
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&key[32..]).ok()?;
+    mac.update(&sealed);
+    sealed.extend_from_slice(&mac.finalize().into_bytes());
+    Some(sealed)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn open_fallback(sealed: &[u8], key: &[u8]) -> Option<Vec<u8>> {
+    use ctr::cipher::{KeyIvInit, StreamCipher};
+    use hmac::{Hmac, Mac};
+    if key.len() != 64 || sealed.len() < 54 || !sealed.starts_with(b"LWSEC1") {
+        return None;
+    }
+    let (payload, tag) = sealed.split_at(sealed.len() - 32);
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&key[32..]).ok()?;
+    mac.update(payload);
+    mac.verify_slice(tag).ok()?;
+    let mut plain = payload[22..].to_vec();
+    ctr::Ctr128BE::<aes::Aes256>::new_from_slices(&key[..32], &payload[6..22])
+        .ok()?
+        .apply_keystream(&mut plain);
+    Some(plain)
+}
+
+fn load_fallback(path: &Path) -> Option<HashMap<String, String>> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(HashMap::new()),
+        Err(_) => return None,
+    };
+    let plain = unprotect(&bytes)?;
+    let values = serde_json::from_slice(&plain).ok()?;
+    #[cfg(not(target_os = "windows"))]
+    if !bytes.starts_with(b"LWSEC1") {
+        save_fallback(path, &values);
+    }
+    Some(values)
 }
 
 /// Writes atomically (temp file + rename); an empty map removes the file.
@@ -182,17 +249,37 @@ fn save_fallback(path: &Path, map: &HashMap<String, String>) {
     let Some(sealed) = protect(&json) else {
         return;
     };
+    write_sealed_fallback(path, &sealed);
+}
+
+fn write_sealed_fallback(path: &Path, sealed: &[u8]) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
     let tmp = path.with_extension("tmp");
-    if std::fs::write(&tmp, sealed).is_err() {
-        return;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
+    let Ok(mut file) = options.open(&tmp) else {
+        return;
+    };
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+        if file
+            .set_permissions(std::fs::Permissions::from_mode(0o600))
+            .is_err()
+        {
+            return;
+        }
+    }
+    use std::io::Write;
+    if file.write_all(sealed).is_err() || file.sync_all().is_err() {
+        return;
     }
     if std::fs::rename(&tmp, path).is_err() {
         let _ = std::fs::remove_file(&tmp);
@@ -265,9 +352,12 @@ impl SecureStore {
     fn with_disk<R>(&self, f: impl FnOnce(&mut HashMap<String, String>) -> (R, bool)) -> Option<R> {
         let path = self.fallback_path.as_ref()?;
         let mut guard = self.disk.lock().ok()?;
-        let map = guard.get_or_insert_with(|| load_fallback(path));
+        if guard.is_none() {
+            *guard = load_fallback(path);
+        }
+        let map = guard.as_mut()?;
         let (out, dirty) = f(map);
-        if dirty {
+        if dirty && (self.use_keyring || cfg!(target_os = "windows")) {
             save_fallback(path, map);
         }
         Some(out)
@@ -361,6 +451,32 @@ impl SecureStore {
         self.write_internal(key, value);
     }
 
+    pub fn write_session_only(&self, key: &str, value: &str) {
+        self.track_key(key);
+        if let Ok(mut values) = self.memory_fallback.lock() {
+            values.insert(key.to_string(), value.to_string());
+        }
+    }
+
+    pub fn is_persisted(&self, key: &str, value: &str) -> bool {
+        if !self.use_keyring && self.fallback_path.is_none() {
+            return self.read(key).as_deref() == Some(value);
+        }
+        if self.use_keyring
+            && keyring::Entry::new(&self.service, key)
+                .ok()
+                .and_then(|entry| entry.get_password().ok())
+                .as_deref()
+                == Some(value)
+        {
+            return true;
+        }
+        self.fallback_path
+            .as_ref()
+            .and_then(|path| load_fallback(path))
+            .is_some_and(|values| values.get(key).map(String::as_str) == Some(value))
+    }
+
     pub fn delete(&self, key: &str) {
         self.write_internal(key, None);
     }
@@ -440,6 +556,64 @@ impl SecureStore {
 mod tests {
     use super::*;
 
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn encrypted_fallback_roundtrip_rejects_tampering_and_wrong_keys() {
+        let key = vec![42; 64];
+        let plaintext = b"synthetic secret";
+        let mut sealed = seal_fallback(plaintext, &key).unwrap();
+        assert!(!sealed
+            .windows(plaintext.len())
+            .any(|window| window == plaintext));
+        assert_eq!(
+            open_fallback(&sealed, &key).as_deref(),
+            Some(plaintext.as_slice())
+        );
+        assert!(open_fallback(&sealed, &[43; 64]).is_none());
+        sealed[22] ^= 1;
+        assert!(open_fallback(&sealed, &key).is_none());
+        assert!(open_fallback(b"LWSEC1", &key).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn encrypted_files_are_private_and_recoverable_after_restart() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("lw-sealed-{}", uuid::Uuid::new_v4()));
+        let path = dir.join(FALLBACK_FILE);
+        let key = vec![42; 64];
+        let plaintext =
+            serde_json::to_vec(&HashMap::from([(YT_COOKIES, "synthetic-secret")])).unwrap();
+        let sealed = seal_fallback(&plaintext, &key).unwrap();
+        write_sealed_fallback(&path, &sealed);
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let reopened = std::fs::read(&path).unwrap();
+        assert_eq!(open_fallback(&reopened, &key), Some(plaintext));
+        std::fs::write(path.with_extension("tmp"), b"interrupted update").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), sealed);
+        write_sealed_fallback(&path, &sealed);
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn unavailable_keyring_keeps_new_credentials_in_memory() {
+        let dir = std::env::temp_dir().join(format!("lw-memory-{}", uuid::Uuid::new_v4()));
+        let store = SecureStore::disk_only(&dir);
+        store.write_yt_cookies(Some("synthetic-secret"));
+        assert_eq!(store.read_yt_cookies().as_deref(), Some("synthetic-secret"));
+        assert!(!dir.join(FALLBACK_FILE).exists());
+        assert!(!store.is_persisted(YT_COOKIES, "synthetic-secret"));
+        assert!(SecureStore::disk_only(&dir).read_yt_cookies().is_none());
+    }
+
     #[test]
     fn in_memory_roundtrip_and_clear() {
         let store = SecureStore::in_memory();
@@ -471,6 +645,7 @@ mod tests {
         assert_eq!(store.read_spotify_sp_dc(), None);
     }
 
+    #[cfg(target_os = "windows")]
     #[test]
     fn large_values_survive_a_restart_through_the_disk_fallback() {
         let dir = std::env::temp_dir().join(format!("lw-secure-{}", std::process::id()));
