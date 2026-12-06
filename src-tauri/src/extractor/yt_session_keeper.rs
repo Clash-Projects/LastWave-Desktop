@@ -1,9 +1,14 @@
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use super::innertube_api::{InnerTubeMusicApi, YtConnection};
 use super::yt_library_providers::YtLibraryProviders;
 use super::yt_web_login::{YtWebLogin, SILENT_REFRESH_TIMEOUT};
+
+pub const ROTATION_INTERVAL: Duration = Duration::from_secs(10 * 60);
+pub const MIN_ROTATION_GAP: Duration = Duration::from_secs(60);
+const AUTO_RECOVERY_COOLDOWN: Duration = Duration::from_secs(30 * 60);
 
 struct RunningGuard<'a>(&'a AtomicBool);
 
@@ -24,6 +29,8 @@ pub type CaptureSyncCallback = dyn Fn(&str, &str, &YtConnection) + Send + Sync;
 pub struct YtSessionKeeper {
     running: AtomicBool,
     auto_attempted: AtomicBool,
+    auto_attempted_at: Mutex<Option<Instant>>,
+    last_rotation_attempt: Mutex<Option<Instant>>,
 }
 
 impl Default for YtSessionKeeper {
@@ -37,6 +44,8 @@ impl YtSessionKeeper {
         Self {
             running: AtomicBool::new(false),
             auto_attempted: AtomicBool::new(false),
+            auto_attempted_at: Mutex::new(None),
+            last_rotation_attempt: Mutex::new(None),
         }
     }
 
@@ -49,8 +58,7 @@ impl YtSessionKeeper {
         self.auto_attempted.load(Ordering::Acquire)
     }
 
-    /// One automatic, zero-UI recovery per app run. Only the first call
-    /// performs work; subsequent calls return `false` immediately.
+    /// One automatic, zero-UI recovery per cooldown window.
     pub async fn auto_recover(
         &self,
         api: &Arc<InnerTubeMusicApi>,
@@ -58,11 +66,20 @@ impl YtSessionKeeper {
         library_providers: Option<&YtLibraryProviders>,
         on_capture: Option<&CaptureSyncCallback>,
     ) -> bool {
-        if self.auto_attempted.load(Ordering::Acquire) || self.running.load(Ordering::Acquire) {
+        if self.running.load(Ordering::Acquire) {
             return false;
+        }
+        if let Ok(mut attempted_at) = self.auto_attempted_at.lock() {
+            if attempted_at.is_some_and(|at| at.elapsed() >= AUTO_RECOVERY_COOLDOWN) {
+                *attempted_at = None;
+                self.auto_attempted.store(false, Ordering::Release);
+            }
         }
         if self.auto_attempted.swap(true, Ordering::AcqRel) {
             return false;
+        }
+        if let Ok(mut attempted_at) = self.auto_attempted_at.lock() {
+            *attempted_at = Some(Instant::now());
         }
         self.refresh(api, web_login, library_providers, on_capture, true)
             .await
@@ -89,6 +106,13 @@ impl YtSessionKeeper {
             return false;
         }
         let _guard = RunningGuard(&self.running);
+        let now = Instant::now();
+        if let Ok(mut last_attempt) = self.last_rotation_attempt.lock() {
+            if last_attempt.is_some_and(|at| now.duration_since(at) < MIN_ROTATION_GAP) {
+                return false;
+            }
+            *last_attempt = Some(now);
+        }
 
         // Pure-HTTP cookie rotation first: no WebView, works for pasted
         // cookies too, and keeps the saved session alive across restarts.
@@ -98,12 +122,27 @@ impl YtSessionKeeper {
             }
             return true;
         }
+        let current = api.connection();
+        if current.generation != conn.generation || !current.connected {
+            return false;
+        }
+        if api.verify_connection(false).await.is_ok() {
+            return true;
+        }
+        if conn.webview_profile.is_empty() {
+            return false;
+        }
         if !allow_create_window && !web_login.has_cached_window().await {
             return false;
         }
 
         let Some(header) = web_login
-            .refresh_silently(SILENT_REFRESH_TIMEOUT, allow_create_window)
+            .refresh_silently(
+                SILENT_REFRESH_TIMEOUT,
+                allow_create_window,
+                &conn.webview_profile,
+                &current.cookies,
+            )
             .await
         else {
             return false;
@@ -111,9 +150,18 @@ impl YtSessionKeeper {
         if header.is_empty() {
             return false;
         }
+        if api.connection().generation != conn.generation {
+            return false;
+        }
 
         if api
-            .connect_as(&header, &conn.profile_email, &conn.active_page_id)
+            .connect_with_metadata(
+                &header,
+                &conn.profile_email,
+                &conn.active_page_id,
+                &conn.webview_profile,
+                (!conn.session_metadata.datasync_id.is_empty()).then(|| conn.session_metadata.clone()),
+            )
             .await
             .is_err()
         {
@@ -150,6 +198,7 @@ mod tests {
         fn create_window(
             &self,
             _show: bool,
+            _profile_key: &str,
         ) -> BoxFuture<'_, Result<Arc<dyn LoginWebviewSession>, String>> {
             Box::pin(async { Err("unavailable".to_string()) })
         }

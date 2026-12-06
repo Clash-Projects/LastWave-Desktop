@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
+import { ipcInvoke, ipcInvokeOrThrow, isTauriRuntime } from '$src/lib/ipc';
 import type { PlaylistImportPreview } from '$src/ui/collections/playlistTransfer';
 import { settingsStore } from './settings.svelte';
 import {
@@ -206,7 +206,9 @@ class LibraryStore {
   });
   ytLikedIds = $state<string[]>([]);
   ytLikedLoading = $state(false);
+  ytLikedError = $state('');
   private ytLikedLoadSeq = 0;
+  private ytIdentityKey = '';
   private ytLikedIdSet = $derived(new Set(this.ytLikedIds));
   private ytLikedKeySet = $derived.by(() => {
     const keys = new Set<string>();
@@ -405,7 +407,15 @@ class LibraryStore {
   clearYtLikedSongs() {
     this.ytLikedLoadSeq += 1;
     this.ytLikedIds = [];
+    this.ytLikedError = '';
     this.ytLikedLoading = false;
+  }
+
+  setYtIdentity(accountId: string, pageId: string) {
+    const key = `${accountId}|${pageId}`;
+    if (key === this.ytIdentityKey) return;
+    this.ytIdentityKey = key;
+    this.clearYtLikedSongs();
   }
 
   async loadYtLikedSongs(forceFresh = false) {
@@ -415,16 +425,18 @@ class LibraryStore {
     }
     const seq = ++this.ytLikedLoadSeq;
     this.ytLikedLoading = true;
+    this.ytLikedError = '';
     try {
-      let raw = await ipcInvoke<BackendYtTrack[]>('yt_swr_liked_songs', { forceFresh });
-      if ((!Array.isArray(raw) || raw.length === 0) && !forceFresh) {
-        raw = await ipcInvoke<BackendYtTrack[]>('yt_fetch_liked_songs', {});
-      }
+      const raw = await ipcInvokeOrThrow<BackendYtTrack[]>('yt_swr_liked_songs', { forceFresh });
       if (seq !== this.ytLikedLoadSeq || !settingsStore.ytConnected) return;
       if (Array.isArray(raw)) {
         const mapped = raw.map(mapYtTrack);
         this.upsertTracks(mapped);
         this.ytLikedIds = mapped.map((t) => t.id);
+      }
+    } catch (error) {
+      if (seq === this.ytLikedLoadSeq && settingsStore.ytConnected) {
+        this.ytLikedError = String(error).replace(/^[a-zA-Z]+:\s*/, '');
       }
     } finally {
       if (seq === this.ytLikedLoadSeq) {

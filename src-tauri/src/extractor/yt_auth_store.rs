@@ -129,12 +129,36 @@ impl YtAuthStore {
 
     /// Loads the persisted session bundle from [`SecureStore`] into memory.
     pub fn load(&self) -> YtSessionBundle {
-        let loaded = self
+        let mut loaded = self
             .secure_store
             .read(Self::SESSION_KEY)
             .filter(|raw| !raw.is_empty())
             .and_then(|raw| serde_json::from_str::<YtSessionBundle>(&raw).ok())
             .unwrap_or_default();
+
+        if !loaded.cookies.is_empty() && self.secure_store.read_yt_cookies().is_none() {
+            self.secure_store.write_yt_cookies(Some(&loaded.cookies));
+        }
+        if loaded.cookies.is_empty() {
+            loaded.cookies = self
+                .secure_store
+                .read_yt_active()
+                .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+                .and_then(|pointer| {
+                    pointer
+                        .get("accountId")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_owned)
+                })
+                .and_then(|account_id| {
+                    self.secure_store
+                        .read(&crate::commands::extractor::yt_profile_cookie_key(
+                            &account_id,
+                        ))
+                })
+                .or_else(|| self.secure_store.read_yt_cookies())
+                .unwrap_or_default();
+        }
 
         if let Ok(mut guard) = self.cached.lock() {
             *guard = loaded.clone();
@@ -147,7 +171,9 @@ impl YtAuthStore {
         if let Ok(mut guard) = self.cached.lock() {
             *guard = bundle.clone();
         }
-        if let Ok(json_str) = serde_json::to_string(&bundle) {
+        let mut persisted = bundle.clone();
+        persisted.cookies.clear();
+        if let Ok(json_str) = serde_json::to_string(&persisted) {
             self.secure_store.write(Self::SESSION_KEY, Some(&json_str));
         }
     }
@@ -215,11 +241,13 @@ mod tests {
         assert!(!bundle.is_expired_at(2_000_000));
         assert!(bundle.is_expired_at(2_000_001));
 
+        auth.secure_store.write_yt_cookies(Some(&bundle.cookies));
         auth.save(bundle.clone());
         let auth2 = YtAuthStore::new(Arc::clone(&auth.secure_store));
         assert_eq!(auth2.load(), bundle);
 
         auth.clear();
+        auth.secure_store.write_yt_cookies(None);
         assert_eq!(auth2.load(), YtSessionBundle::default());
     }
 }

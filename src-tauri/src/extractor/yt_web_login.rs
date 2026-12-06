@@ -1,25 +1,26 @@
 use std::collections::{BTreeMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use tauri::webview::PageLoadEvent;
 use tauri::{
     AppHandle, LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, WindowEvent,
 };
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
-use tokio::sync::{oneshot, Mutex as AsyncMutex};
+use tokio::sync::{oneshot, Mutex as AsyncMutex, Notify};
 use url::Url;
 
 use super::webview_profile::{reset_webview_profile, webview_user_data_folder};
+use super::innertube_api::YtSessionMetadata;
 use super::yt_webview_guard::{YtWebviewGuard, YT_SIGN_IN_TITLE};
 
 pub const LOGIN_URL: &str = "https://music.youtube.com/";
+pub const SIGN_IN_URL: &str = "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F";
 pub const LOGOUT_URL: &str = "https://accounts.google.com/Logout";
 pub const POLL_INTERVAL: Duration = Duration::from_secs(2);
 pub const DEFAULT_LOGIN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
@@ -75,9 +76,6 @@ const SAPISID_NAMES: &[&str] = &[
     "SAPISID",
     "APISID",
 ];
-const PSID_NAMES: &[&str] = &["__Secure-3PSID", "__Secure-1PSID", "SID"];
-const FRESH_NAMES: &[&str] = &["__Secure-3PSIDTS", "__Secure-1PSIDTS"];
-const LOGIN_NAMES: &[&str] = &["LOGIN_INFO"];
 
 /// Why the last [`YtWebLogin::sign_in`] attempt produced no session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -108,6 +106,12 @@ pub struct YtPageState {
     pub signed_in: Option<bool>,
 }
 
+impl YtPageState {
+    fn allows_cookie_capture(&self) -> bool {
+        self.signed_in != Some(false) && YtWebLogin::is_acceptable_host(self.url.as_deref())
+    }
+}
+
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Abstract handle over an interactive login WebView window (backed by Tauri
@@ -120,6 +124,21 @@ pub trait LoginWebviewSession: Send + Sync {
     fn bring_to_foreground(&self) -> BoxFuture<'_, Result<(), String>>;
     fn unpark_centered(&self) -> BoxFuture<'_, Result<(), String>>;
     fn is_closed(&self) -> bool;
+    fn current_url(&self) -> Option<String> {
+        None
+    }
+    fn loaded_url(&self) -> Option<String> {
+        self.current_url()
+    }
+    fn wait_for_page_load(&self, timeout: Duration) -> BoxFuture<'_, bool> {
+        Box::pin(async move {
+            tokio::time::sleep(timeout).await;
+            false
+        })
+    }
+    fn sync_cookies(&self, _header: &str) -> BoxFuture<'_, Result<(), String>> {
+        Box::pin(async { Err("cookie synchronization unavailable".to_string()) })
+    }
     fn release_hidden(&self) -> BoxFuture<'_, ()> {
         Box::pin(async {})
     }
@@ -131,6 +150,7 @@ pub trait LoginWebviewHost: Send + Sync {
     fn create_window(
         &self,
         show: bool,
+        profile_key: &str,
     ) -> BoxFuture<'_, Result<Arc<dyn LoginWebviewSession>, String>>;
 }
 
@@ -154,48 +174,61 @@ impl LoginWebviewHost for TauriLoginWebviewHost {
     fn create_window(
         &self,
         show: bool,
+        profile_key: &str,
     ) -> BoxFuture<'_, Result<Arc<dyn LoginWebviewSession>, String>> {
+        let profile_key = profile_key.to_string();
         Box::pin(async move {
-            let session = TauriLoginWebviewSession::spawn(&self.app, show).await?;
+            let session = TauriLoginWebviewSession::spawn(&self.app, show, &profile_key).await?;
             Ok(Arc::new(session) as Arc<dyn LoginWebviewSession>)
         })
     }
 }
 
+#[derive(Default)]
+struct LoginPageLoad {
+    url: RwLock<Option<String>>,
+    changed: Notify,
+}
+
+impl LoginPageLoad {
+    fn update(&self, url: &str, finished: bool) {
+        if let Ok(mut loaded) = self.url.write() {
+            *loaded = finished.then(|| url.to_string());
+        }
+        if finished {
+            self.changed.notify_one();
+        }
+    }
+
+    fn loaded_url(&self) -> Option<String> {
+        self.url.read().ok().and_then(|url| url.clone())
+    }
+}
+
 pub struct TauriLoginWebviewSession {
     window: WebviewWindow,
-    callback_port: u16,
-    pending_evals: Arc<Mutex<std::collections::HashMap<u64, oneshot::Sender<Option<String>>>>>,
-    next_eval_id: AtomicU64,
     closed: Arc<AtomicBool>,
     parked: Arc<AtomicBool>,
-    shutdown: Arc<AtomicBool>,
+    page_load: Arc<LoginPageLoad>,
 }
 
 impl TauriLoginWebviewSession {
-    async fn spawn(app: &AppHandle, show: bool) -> Result<Self, String> {
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .await
-            .map_err(|e| format!("bind login loopback bridge: {e}"))?;
-        let callback_port = listener
-            .local_addr()
-            .map_err(|e| format!("read login loopback addr: {e}"))?
-            .port();
-
-        let pending_evals: Arc<
-            Mutex<std::collections::HashMap<u64, oneshot::Sender<Option<String>>>>,
-        > = Arc::new(Mutex::new(std::collections::HashMap::new()));
-        let shutdown = Arc::new(AtomicBool::new(false));
+    async fn spawn(app: &AppHandle, show: bool, profile_key: &str) -> Result<Self, String> {
         let closed = Arc::new(AtomicBool::new(false));
+        let page_load = Arc::new(LoginPageLoad::default());
+        let page_load_handler = Arc::clone(&page_load);
 
-        let p_clone = Arc::clone(&pending_evals);
-        let s_clone = Arc::clone(&shutdown);
-        tokio::spawn(async move {
-            run_login_loopback(listener, p_clone, s_clone).await;
-        });
-
-        let label = "yt_sign_in_webview";
-        if let Some(existing) = app.get_webview_window(label) {
+        let profile_suffix: String = profile_key
+            .chars()
+            .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '_' || *ch == '-')
+            .collect();
+        let profile_suffix = if profile_suffix.is_empty() {
+            "legacy".to_string()
+        } else {
+            profile_suffix
+        };
+        let label = format!("yt_sign_in_{profile_suffix}");
+        if let Some(existing) = app.get_webview_window(&label) {
             let _ = existing.destroy();
         }
 
@@ -206,7 +239,13 @@ impl TauriLoginWebviewSession {
         let mut builder = WebviewWindowBuilder::new(app, label, initial)
             .title(WINDOW_TITLE)
             .inner_size(480.0, 760.0)
-            .visible(show && !park);
+            .visible(show && !park)
+            .on_page_load(move |_, payload| {
+                page_load_handler.update(
+                    payload.url().as_str(),
+                    matches!(payload.event(), PageLoadEvent::Finished),
+                );
+            });
 
         if park {
             builder = builder.position(-32000.0, -32000.0);
@@ -214,7 +253,12 @@ impl TauriLoginWebviewSession {
             builder = builder.center();
         }
 
-        if let Some(folder) = webview_user_data_folder("auth") {
+        let folder_slot = if profile_key == "legacy" {
+            "auth".to_string()
+        } else {
+            format!("auth_{profile_suffix}")
+        };
+        if let Some(folder) = webview_user_data_folder(&folder_slot) {
             builder = builder.data_directory(folder);
         }
 
@@ -243,6 +287,7 @@ impl TauriLoginWebviewSession {
                     // Hide, never destroy (upstream Linux GTK/EGL segfault protection).
                     api.prevent_close();
                     let _ = YtWebviewGuard::hide();
+                    let _ = win_clone.hide();
                     if let Ok(blank) = Url::parse("about:blank") {
                         let _ = win_clone.navigate(blank);
                     }
@@ -256,12 +301,15 @@ impl TauriLoginWebviewSession {
         if !show {
             if cfg!(target_os = "linux") {
                 let _ = YtWebviewGuard::hide();
+                let _ = window.hide();
             } else {
                 let _ = window.hide();
                 crate::audio::windows_memory::set_webview_memory_usage_low(&window, true);
             }
         } else if cfg!(target_os = "linux") {
             let _ = YtWebviewGuard::show();
+            let _ = window.show();
+            let _ = window.set_focus();
         } else {
             crate::audio::windows_memory::suspend_webview(&window, false);
             crate::audio::windows_memory::set_webview_memory_usage_low(&window, false);
@@ -271,28 +319,52 @@ impl TauriLoginWebviewSession {
 
         Ok(Self {
             window,
-            callback_port,
-            pending_evals,
-            next_eval_id: AtomicU64::new(1),
             closed,
             parked: Arc::new(AtomicBool::new(park)),
-            shutdown,
+            page_load,
         })
     }
-}
 
-impl Drop for TauriLoginWebviewSession {
-    fn drop(&mut self) {
-        self.shutdown.store(true, Ordering::Release);
+    fn parse_eval_result(raw: &str) -> Result<Option<String>, String> {
+        if raw.len() > 262_144 {
+            return Err("eval result too large".to_string());
+        }
+        serde_json::from_str(raw).map_err(|error| format!("invalid eval result: {error}"))
     }
 }
 
 impl LoginWebviewSession for TauriLoginWebviewSession {
+    fn sync_cookies(&self, header: &str) -> BoxFuture<'_, Result<(), String>> {
+        let pairs: Vec<(String, String)> = header
+            .split(';')
+            .filter_map(|pair| pair.trim().split_once('='))
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect();
+        Box::pin(async move {
+            for existing in self.window.cookies().map_err(|error| error.to_string())? {
+                let domain = existing.domain().unwrap_or("").trim_start_matches('.');
+                if domain == "youtube.com" || domain.ends_with(".youtube.com") {
+                    self.window.delete_cookie(existing).map_err(|error| error.to_string())?;
+                }
+            }
+            for (name, value) in pairs {
+                let cookie = tauri::webview::Cookie::build((name, value))
+                    .domain(".youtube.com")
+                    .path("/")
+                    .secure(true)
+                    .build();
+                self.window.set_cookie(cookie).map_err(|error| error.to_string())?;
+            }
+            Ok(())
+        })
+    }
+
     fn launch(&self, url: &str, _trigger_url_request: bool) -> BoxFuture<'_, Result<(), String>> {
         let target = url.to_string();
         Box::pin(async move {
             let parsed = Url::parse(&target).map_err(|e| format!("invalid url: {e}"))?;
             self.closed.store(false, Ordering::Release);
+            self.page_load.update(&target, false);
             self.window
                 .navigate(parsed)
                 .map_err(|e| format!("navigate failed: {e}"))
@@ -302,47 +374,42 @@ impl LoginWebviewSession for TauriLoginWebviewSession {
     fn eval_js(&self, script: &str) -> BoxFuture<'_, Result<Option<String>, String>> {
         let expr = script.to_string();
         Box::pin(async move {
-            let eval_id = self.next_eval_id.fetch_add(1, Ordering::Relaxed);
             let (tx, rx) = oneshot::channel();
-            if let Ok(mut map) = self.pending_evals.lock() {
-                map.insert(eval_id, tx);
-            }
-            let expr_json = serde_json::to_string(&expr).unwrap_or_else(|_| "\"\"".to_string());
+            let sender = Mutex::new(Some(tx));
             let wrapped = format!(
-                "(function(){{var __v=null;try{{__v=eval({expr_json});}}catch(_e){{__v=null;}}\
-                 var __payload=(__v===undefined||__v===null)?null:String(__v);\
-                 fetch('http://127.0.0.1:{port}/cb?id={eval_id}',{{\
-                   method:'POST',headers:{{'Content-Type':'application/json'}},\
-                   body:JSON.stringify({{value:__payload}})\
-                 }}).catch(function(){{}});}})();",
-                port = self.callback_port,
+                "(function(){{try{{var value=(function(){{return {expr};}})();\
+                 return value==null?null:String(value);}}catch(_error){{return null;}}}})()"
             );
-
-            if let Err(e) = self.window.eval(&wrapped) {
-                if let Ok(mut map) = self.pending_evals.lock() {
-                    map.remove(&eval_id);
-                }
-                return Err(format!("eval failed: {e}"));
-            }
+            self.window
+                .eval_with_callback(wrapped, move |raw| {
+                    if let Some(tx) = sender.lock().ok().and_then(|mut sender| sender.take()) {
+                        let _ = tx.send(Self::parse_eval_result(&raw));
+                    }
+                })
+                .map_err(|error| format!("eval failed: {error}"))?;
 
             match tokio::time::timeout(Duration::from_secs(5), rx).await {
-                Ok(Ok(val)) => Ok(val),
-                Ok(Err(_)) => Ok(None),
-                Err(_) => {
-                    if let Ok(mut map) = self.pending_evals.lock() {
-                        map.remove(&eval_id);
-                    }
-                    Err("eval_js timeout".to_string())
-                }
+                Ok(Ok(result)) => result,
+                Ok(Err(_)) => Err("eval callback dropped".to_string()),
+                Err(_) => Err("eval_js timeout".to_string()),
             }
         })
     }
 
     fn read_cookies(&self) -> BoxFuture<'_, Option<Vec<YtJarCookie>>> {
         Box::pin(async move {
+            #[cfg(not(target_os = "macos"))]
+            let raw = self
+                .window
+                .cookies_for_url(Url::parse(LOGIN_URL).ok()?)
+                .ok()?;
+            #[cfg(target_os = "macos")]
             let raw = self.window.cookies().ok()?;
             let mut out = Vec::with_capacity(raw.len());
             for c in raw {
+                if !YtWebLogin::is_music_cookie_domain(c.domain().unwrap_or("")) {
+                    continue;
+                }
                 out.push(YtJarCookie {
                     name: YtWebLogin::norm_name(c.name()),
                     value: YtWebLogin::norm_value(c.value()),
@@ -361,7 +428,6 @@ impl LoginWebviewSession for TauriLoginWebviewSession {
                 } else {
                     YtWebviewGuard::hide();
                 }
-                return Ok(());
             }
             if visible {
                 self.window.show().map_err(|e| e.to_string())
@@ -372,9 +438,7 @@ impl LoginWebviewSession for TauriLoginWebviewSession {
     }
 
     fn bring_to_foreground(&self) -> BoxFuture<'_, Result<(), String>> {
-        Box::pin(async move {
-            self.window.set_focus().map_err(|e| e.to_string())
-        })
+        Box::pin(async move { self.window.set_focus().map_err(|e| e.to_string()) })
     }
 
     fn unpark_centered(&self) -> BoxFuture<'_, Result<(), String>> {
@@ -393,10 +457,27 @@ impl LoginWebviewSession for TauriLoginWebviewSession {
         self.closed.load(Ordering::Acquire)
     }
 
+    fn current_url(&self) -> Option<String> {
+        self.window.url().ok().map(|url| url.to_string())
+    }
+
+    fn loaded_url(&self) -> Option<String> {
+        self.page_load.loaded_url()
+    }
+
+    fn wait_for_page_load(&self, timeout: Duration) -> BoxFuture<'_, bool> {
+        Box::pin(async move {
+            tokio::time::timeout(timeout, self.page_load.changed.notified())
+                .await
+                .is_ok()
+        })
+    }
+
     fn release_hidden(&self) -> BoxFuture<'_, ()> {
         Box::pin(async move {
             #[cfg(target_os = "linux")]
             {
+                let _ = self.set_visible(false).await;
                 if let Ok(blank) = Url::parse("about:blank") {
                     let _ = self.window.navigate(blank);
                 }
@@ -408,56 +489,9 @@ impl LoginWebviewSession for TauriLoginWebviewSession {
                 // Destroy the secondary auth WebView2/WKWebView process tree once login
                 // or silent cookie refresh finishes so it does not sit idle at ~190 MB.
                 self.closed.store(true, Ordering::Release);
-                self.shutdown.store(true, Ordering::Release);
                 let _ = self.window.destroy();
             }
         })
-    }
-}
-
-async fn run_login_loopback(
-    listener: TcpListener,
-    pending: Arc<Mutex<std::collections::HashMap<u64, oneshot::Sender<Option<String>>>>>,
-    shutdown: Arc<AtomicBool>,
-) {
-    while !shutdown.load(Ordering::Acquire) {
-        let Ok((mut stream, _)) = listener.accept().await else {
-            break;
-        };
-        let p_clone = Arc::clone(&pending);
-        tokio::spawn(async move {
-            let mut buf = vec![0u8; 64 * 1024];
-            let Ok(n) = stream.read(&mut buf).await else {
-                return;
-            };
-            let req = String::from_utf8_lossy(&buf[..n]);
-            let first_line = req.lines().next().unwrap_or("");
-            let path = first_line.split_whitespace().nth(1).unwrap_or("");
-            let eval_id = path
-                .split("id=")
-                .nth(1)
-                .and_then(|s| s.split('&').next())
-                .and_then(|s| s.parse::<u64>().ok());
-
-            if let Some(id) = eval_id {
-                let value = req
-                    .split("\r\n\r\n")
-                    .nth(1)
-                    .or_else(|| req.split("\n\n").nth(1))
-                    .and_then(|body| serde_json::from_str::<serde_json::Value>(body.trim()).ok())
-                    .and_then(|v| {
-                        v.get("value")
-                            .and_then(|inner| inner.as_str().map(str::to_string))
-                    });
-                if let Ok(mut map) = p_clone.lock() {
-                    if let Some(tx) = map.remove(&id) {
-                        let _ = tx.send(value);
-                    }
-                }
-            }
-            let resp = "HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Content-Type\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
-            let _ = stream.write_all(resp.as_bytes()).await;
-        });
     }
 }
 
@@ -467,11 +501,15 @@ async fn run_login_loopback(
 pub struct YtWebLogin {
     host: Arc<dyn LoginWebviewHost>,
     cached_window: AsyncMutex<Option<Arc<dyn LoginWebviewSession>>>,
+    cached_profile_key: AsyncMutex<Option<String>>,
+    profile_key: RwLock<String>,
+    last_profile_key: RwLock<Option<String>>,
     inflight: AtomicBool,
     expect_visible: AtomicBool,
     last_failure: RwLock<YtSignInFailure>,
     window_failure: RwLock<YtSignInFailure>,
     last_captured_page_id: RwLock<Option<String>>,
+    last_session_metadata: RwLock<Option<YtSessionMetadata>>,
 }
 
 impl YtWebLogin {
@@ -479,11 +517,15 @@ impl YtWebLogin {
         Self {
             host,
             cached_window: AsyncMutex::new(None),
+            cached_profile_key: AsyncMutex::new(None),
+            profile_key: RwLock::new("legacy".to_string()),
+            last_profile_key: RwLock::new(None),
             inflight: AtomicBool::new(false),
             expect_visible: AtomicBool::new(false),
             last_failure: RwLock::new(YtSignInFailure::None),
             window_failure: RwLock::new(YtSignInFailure::Unavailable),
             last_captured_page_id: RwLock::new(None),
+            last_session_metadata: RwLock::new(None),
         }
     }
 
@@ -503,6 +545,44 @@ impl YtWebLogin {
             .read()
             .ok()
             .and_then(|g| g.clone())
+    }
+
+    pub fn last_profile_key(&self) -> String {
+        self.last_profile_key
+            .read()
+            .ok()
+            .and_then(|g| g.clone())
+            .unwrap_or_else(|| "legacy".to_string())
+    }
+
+    pub fn last_session_metadata(&self) -> Option<YtSessionMetadata> {
+        self.last_session_metadata.read().ok().and_then(|metadata| metadata.clone())
+    }
+
+    pub fn select_profile_key(&self, profile_key: &str) {
+        let profile_key = if profile_key.trim().is_empty() {
+            "legacy"
+        } else {
+            profile_key.trim()
+        };
+        if let Ok(mut selected) = self.profile_key.write() {
+            *selected = profile_key.to_string();
+        }
+    }
+
+    fn begin_new_profile(&self) {
+        let key = format!("account-{}", uuid::Uuid::new_v4().simple());
+        self.select_profile_key(&key);
+        if let Ok(mut last) = self.last_profile_key.write() {
+            *last = Some(key);
+        }
+    }
+
+    fn selected_profile_key(&self) -> String {
+        self.profile_key
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| "legacy".to_string())
     }
 
     pub async fn has_cached_window(&self) -> bool {
@@ -532,19 +612,13 @@ impl YtWebLogin {
         if self.inflight.swap(true, Ordering::AcqRel) {
             return None;
         }
+        self.begin_new_profile();
         let res = self.run().await;
         self.inflight.store(false, Ordering::Release);
         res
     }
 
     pub async fn sign_in_fresh(self: &Arc<Self>) -> Option<String> {
-        let Some(w) = self.ensure_window(true).await else {
-            self.set_last_failure(self.get_window_failure());
-            return None;
-        };
-        let _ = w.launch(LOGOUT_URL, false).await;
-        self.foreground(&w).await;
-        tokio::time::sleep(Duration::from_secs(4)).await;
         self.sign_in().await
     }
 
@@ -571,31 +645,32 @@ impl YtWebLogin {
     pub async fn reload_login_page(self: &Arc<Self>) {
         let w = self.cached_window.lock().await.clone();
         if let Some(win) = w {
-            let _ = win.launch(LOGIN_URL, false).await;
+            let _ = win.launch(SIGN_IN_URL, false).await;
             self.foreground(&win).await;
         }
     }
 
     pub async fn ensure_window(&self, show: bool) -> Option<Arc<dyn LoginWebviewSession>> {
+        let profile_key = self.selected_profile_key();
         {
             let mut guard = self.cached_window.lock().await;
             if let Some(cached) = guard.clone() {
-                if !cached.is_closed() {
+                let cached_key = self.cached_profile_key.lock().await.clone();
+                if cached_key.as_deref() == Some(profile_key.as_str()) && !cached.is_closed() {
                     if !show {
                         return Some(cached);
                     }
-                    if cfg!(target_os = "linux") {
-                        if YtWebviewGuard::show() {
-                            return Some(cached);
-                        }
-                    } else if cached.set_visible(true).await.is_ok() {
+                    if cached.set_visible(true).await.is_ok() {
                         self.expect_visible.store(true, Ordering::Release);
                         let _ = cached.unpark_centered().await;
                         let _ = cached.bring_to_foreground().await;
                         return Some(cached);
                     }
                 }
+                let _ = cached.set_visible(false).await;
+                cached.release_hidden().await;
                 *guard = None;
+                *self.cached_profile_key.lock().await = None;
             }
         }
 
@@ -605,9 +680,10 @@ impl YtWebLogin {
         }
 
         for attempt in 1..=2 {
-            if let Ok(created) = self.host.create_window(show).await {
+            if let Ok(created) = self.host.create_window(show, &profile_key).await {
                 let mut guard = self.cached_window.lock().await;
                 *guard = Some(Arc::clone(&created));
+                *self.cached_profile_key.lock().await = Some(profile_key.clone());
                 if show {
                     self.expect_visible.store(true, Ordering::Release);
                 }
@@ -618,7 +694,7 @@ impl YtWebLogin {
                 // background refresh must never wipe the saved Google login
                 // over a transient WebView2 lock.
                 if cfg!(target_os = "windows") && show {
-                    reset_webview_profile("auth");
+                    reset_webview_profile(&format!("auth_{profile_key}"));
                 }
                 tokio::time::sleep(Duration::from_millis(800)).await;
             }
@@ -631,7 +707,7 @@ impl YtWebLogin {
     async fn foreground(self: &Arc<Self>, w: &Arc<dyn LoginWebviewSession>) {
         self.expect_visible.store(true, Ordering::Release);
         if cfg!(target_os = "linux") {
-            YtWebviewGuard::show();
+            self.foreground_once(w).await;
             return;
         }
         self.foreground_once(w).await;
@@ -664,19 +740,28 @@ impl YtWebLogin {
         self: &Arc<Self>,
         timeout: Duration,
         allow_create: bool,
+        profile_key: &str,
+        cookies: &str,
     ) -> Option<String> {
         if self.inflight.swap(true, Ordering::AcqRel) {
             return None;
         }
+        self.select_profile_key(profile_key);
+        let profile_key = self.selected_profile_key();
         let result = async {
             let existing = self.cached_window.lock().await.clone();
-            let w = match existing {
-                Some(w) => w,
-                None if allow_create => self.ensure_window(false).await?,
-                None => return None,
+            let cached_key = self.cached_profile_key.lock().await.clone();
+            let w = match existing.filter(|_| cached_key.as_deref() == Some(profile_key.as_str())) {
+                Some(w) if !w.is_closed() => w,
+                _ if allow_create => self.ensure_window(false).await?,
+                _ => return None,
             };
             self.expect_visible.store(false, Ordering::Release);
             let _ = w.set_visible(false).await;
+            if w.sync_cookies(cookies).await.is_err() {
+                w.release_hidden().await;
+                return None;
+            }
             tokio::time::sleep(Duration::from_millis(300)).await;
             if w.launch(LOGIN_URL, false).await.is_err() {
                 return None;
@@ -688,6 +773,7 @@ impl YtWebLogin {
             #[cfg(not(target_os = "linux"))]
             {
                 *self.cached_window.lock().await = None;
+                *self.cached_profile_key.lock().await = None;
             }
             r.0
         }
@@ -719,6 +805,7 @@ impl YtWebLogin {
 
     async fn run(self: &Arc<Self>) -> Option<String> {
         self.set_last_failure(YtSignInFailure::None);
+        if let Ok(mut metadata) = self.last_session_metadata.write() { *metadata = None; }
         if let Ok(mut g) = self.last_captured_page_id.write() {
             *g = None;
         }
@@ -728,7 +815,7 @@ impl YtWebLogin {
         };
 
         tokio::time::sleep(Duration::from_millis(300)).await;
-        let _ = w.launch(LOGIN_URL, false).await;
+        let _ = w.launch(SIGN_IN_URL, false).await;
         self.foreground(&w).await;
 
         let (header, failure) =
@@ -745,19 +832,30 @@ impl YtWebLogin {
         };
         self.set_last_failure(resolved_fail);
 
+        self.expect_visible.store(false, Ordering::Release);
+        let _ = w.set_visible(false).await;
         if header.is_some() {
+            let raw = w.eval_js("JSON.stringify({sessionIndex:Number(ytcfg.get('SESSION_INDEX')),datasyncId:ytcfg.get('DATASYNC_ID')||ytcfg.get('datasyncId')||'',visitorData:ytcfg.get('VISITOR_DATA')||''})")
+                .await.ok().flatten();
+            let captured = raw.and_then(|raw| serde_json::from_str::<YtSessionMetadata>(&raw).ok())
+                .filter(|metadata| !metadata.account_id().is_empty() && !metadata.visitor_data.is_empty());
+            if let Ok(mut metadata) = self.last_session_metadata.write() { *metadata = captured; }
             let pid = Self::read_delegated_page_id(&*w).await;
             if let Ok(mut g) = self.last_captured_page_id.write() {
                 *g = pid;
             }
         }
+        if header.is_none() {
+            if let Ok(mut last) = self.last_profile_key.write() {
+                *last = None;
+            }
+        }
 
-        self.expect_visible.store(false, Ordering::Release);
-        let _ = w.set_visible(false).await;
         w.release_hidden().await;
         #[cfg(not(target_os = "linux"))]
         {
             *self.cached_window.lock().await = None;
+            *self.cached_profile_key.lock().await = None;
         }
         header
     }
@@ -767,8 +865,6 @@ impl YtWebLogin {
         webview: &Arc<dyn LoginWebviewSession>,
         silent: bool,
     ) -> (Option<String>, YtSignInFailure) {
-        tokio::time::sleep(Duration::from_secs(4)).await;
-
         let gone = || async {
             if webview.is_closed() {
                 return true;
@@ -795,7 +891,13 @@ impl YtWebLogin {
 
             let cookies = webview.read_cookies().await;
             let header = cookies.as_deref().and_then(Self::build_cookie_header);
-            let page = Self::page_state(&**webview).await;
+            let page = match webview.current_url() {
+                Some(url) => YtPageState {
+                    url: Some(url),
+                    signed_in: None,
+                },
+                None => Self::page_state(&**webview).await,
+            };
             let url = page.url.as_deref();
 
             if gone().await {
@@ -811,9 +913,10 @@ impl YtWebLogin {
                     if blank_reloads > 3 {
                         return (None, YtSignInFailure::BlankPage);
                     }
-                    let _ = webview.launch(LOGIN_URL, false).await;
+                    let retry_url = Self::retry_login_url(silent);
+                    let _ = webview.launch(retry_url, false).await;
                     let _ = webview
-                        .eval_js(&format!("window.location.href = \"{LOGIN_URL}\";"))
+                        .eval_js(&format!("window.location.href = \"{retry_url}\";"))
                         .await;
                     if !silent && !gone().await {
                         self.foreground(webview).await;
@@ -828,7 +931,11 @@ impl YtWebLogin {
             let on_google = url.is_none_or(|u| u.contains("google.com"));
             let mut text: Option<String> = None;
             if (header.is_none() || on_google) && !silent {
-                text = Self::page_text(&**webview).await;
+                text =
+                    tokio::time::timeout(Duration::from_millis(250), Self::page_text(&**webview))
+                        .await
+                        .ok()
+                        .flatten();
                 if on_google {
                     if let Some(ref t) = text {
                         if Self::is_browser_blocked_page(t) {
@@ -842,10 +949,15 @@ impl YtWebLogin {
             }
 
             if let Some(ref h) = header {
-                if Self::is_acceptable_host(url) {
+                if page.allows_cookie_capture()
+                    && Self::is_acceptable_host(webview.loaded_url().as_deref())
+                {
                     return (Some(h.clone()), YtSignInFailure::None);
                 }
-            } else if silent && Self::is_acceptable_host(url) {
+            } else if silent
+                && Self::is_acceptable_host(url)
+                && Self::is_acceptable_host(webview.loaded_url().as_deref())
+            {
                 // Silent background refresh landed on music.youtube.com without an active
                 // SAPISID session; bail early instead of holding the hidden WebView open.
                 silent_miss_cycles += 1;
@@ -867,7 +979,7 @@ impl YtWebLogin {
                 if stuck_cycles >= 5 && auto_reloads < 2 {
                     auto_reloads += 1;
                     stuck_cycles = 0;
-                    let _ = webview.launch(LOGIN_URL, false).await;
+                    let _ = webview.launch(Self::retry_login_url(silent), false).await;
                     self.foreground(webview).await;
                     tokio::time::sleep(Duration::from_secs(8)).await;
                     continue;
@@ -881,7 +993,9 @@ impl YtWebLogin {
                 if webview.is_closed() {
                     return (None, YtSignInFailure::WindowClosed);
                 }
-                tokio::time::sleep(Duration::from_millis(250)).await;
+                if webview.wait_for_page_load(Duration::from_millis(250)).await {
+                    break;
+                }
             }
         }
 
@@ -919,9 +1033,7 @@ impl YtWebLogin {
     async fn page_text(webview: &dyn LoginWebviewSession) -> Option<String> {
         let raw = tokio::time::timeout(
             Duration::from_secs(4),
-            webview.eval_js(
-                "document.body ? document.body.innerText.slice(0, 1200) : \"\"",
-            ),
+            webview.eval_js("document.body ? document.body.innerText.slice(0, 1200) : \"\""),
         )
         .await
         .ok()?
@@ -933,20 +1045,29 @@ impl YtWebLogin {
         let res = tokio::time::timeout(
             Duration::from_secs(4),
             webview.eval_js(
-                "(window.ytcfg && window.ytcfg.data_ && \
-                 (window.ytcfg.data_.LOGGED_IN === true || \
-                 window.ytcfg.data_.LOGGED_IN === \"true\") ? \"1\" : \"0\") \
-                 + \"|\" + window.location.href",
+                "(function(){var config=window.ytcfg;\
+                 var loggedIn=config && typeof config.get===\"function\"\
+                 ?config.get(\"LOGGED_IN\"):config && config.data_ && config.data_.LOGGED_IN;\
+                 var flag=loggedIn===true || loggedIn===\"true\"?\"1\"\
+                 :loggedIn===false || loggedIn===\"false\"?\"0\":\"\";\
+                 return flag+\"|\"+window.location.href;})()",
             ),
         )
         .await;
-        let Ok(Ok(Some(raw))) = res else {
-            return YtPageState {
+        let mut page = match res {
+            Ok(Ok(Some(raw))) => Self::parse_page_state(&raw),
+            _ => YtPageState {
                 url: None,
                 signed_in: None,
-            };
+            },
         };
-        Self::parse_page_state(&raw)
+        if let Some(url) = webview.current_url() {
+            if page.url.as_deref() != Some(url.as_str()) {
+                page.signed_in = None;
+            }
+            page.url = Some(url);
+        }
+        page
     }
 
     pub fn parse_page_state(raw: &str) -> YtPageState {
@@ -1005,6 +1126,14 @@ impl YtWebLogin {
         u.is_empty() || u == "about:blank" || u.starts_with("data:,")
     }
 
+    fn retry_login_url(silent: bool) -> &'static str {
+        if silent {
+            LOGIN_URL
+        } else {
+            SIGN_IN_URL
+        }
+    }
+
     pub fn is_error_url(url: &str) -> bool {
         let u = url.trim().to_lowercase();
         u.starts_with("chrome-error:")
@@ -1015,36 +1144,19 @@ impl YtWebLogin {
 
     pub fn is_acceptable_host(url: Option<&str>) -> bool {
         let Some(u) = url.map(str::trim).filter(|s| !s.is_empty()) else {
-            return true;
+            return false;
         };
-        let host = Url::parse(u)
-            .ok()
-            .and_then(|parsed| parsed.host_str().map(str::to_lowercase))
-            .unwrap_or_default();
-        host == "music.youtube.com" || host == "www.youtube.com"
+        Url::parse(u).ok().is_some_and(|parsed| {
+            parsed.scheme() == "https" && parsed.host_str() == Some("music.youtube.com")
+        })
     }
 
-    fn keep_name(name: &str) -> bool {
-        if name.starts_with("__Secure-")
-            && (name.contains("PSID") || name.contains("PAPISID"))
-        {
-            return true;
-        }
-        matches!(
-            name,
-            "SID"
-                | "HSID"
-                | "SSID"
-                | "APISID"
-                | "SAPISID"
-                | "LOGIN_INFO"
-                | "VISITOR_INFO1_LIVE"
-                | "VISITOR_DATA"
-                | "__Secure-YEC"
-                | "__Secure-YEN"
-                | "SOCS"
-                | "PREF"
-        )
+    fn is_music_cookie_domain(domain: &str) -> bool {
+        let domain = Self::norm_name(domain).to_ascii_lowercase();
+        let domain = domain.trim_start_matches('.');
+        !domain.is_empty()
+            && (domain == "music.youtube.com"
+                || "music.youtube.com".ends_with(&format!(".{domain}")))
     }
 
     pub fn missing_marker_names<'a, I>(names: I) -> Vec<&'static str>
@@ -1055,14 +1167,6 @@ impl YtWebLogin {
         let mut out = Vec::new();
         if !SAPISID_NAMES.iter().any(|n| set.contains(*n)) {
             out.push("SAPISID or __Secure-3PAPISID");
-        }
-        if !PSID_NAMES.iter().any(|n| set.contains(*n)) {
-            out.push("SID or __Secure-3PSID");
-        }
-        if !LOGIN_NAMES.iter().any(|n| set.contains(*n))
-            && !FRESH_NAMES.iter().any(|n| set.contains(*n))
-        {
-            out.push("LOGIN_INFO or __Secure-*PSIDTS");
         }
         out
     }
@@ -1101,15 +1205,15 @@ impl YtWebLogin {
             if name.is_empty() || value.is_empty() {
                 continue;
             }
+            if !Self::is_music_cookie_domain(&c.domain) {
+                continue;
+            }
             let rank = Self::domain_rank(&c.domain);
             if rank < 0 {
                 continue;
             }
             if rank <= 1 {
                 has_youtube_scoped = true;
-            }
-            if !Self::keep_name(&name) {
-                continue;
             }
             match best.get(&name) {
                 Some((prev_rank, _)) if *prev_rank <= rank => {}
@@ -1150,6 +1254,246 @@ impl YtWebLogin {
 mod tests {
     use super::*;
 
+    struct TestLoginHost;
+
+    impl LoginWebviewHost for TestLoginHost {
+        fn is_available(&self) -> BoxFuture<'_, bool> {
+            Box::pin(async { false })
+        }
+
+        fn create_window(
+            &self,
+            _show: bool,
+            _profile_key: &str,
+        ) -> BoxFuture<'_, Result<Arc<dyn LoginWebviewSession>, String>> {
+            Box::pin(async { Err("no native window in tests".to_string()) })
+        }
+    }
+
+    struct TestLoginSession {
+        page_result: Result<Option<String>, String>,
+        url: String,
+        cookies: Vec<YtJarCookie>,
+        page_load: Option<Arc<LoginPageLoad>>,
+        script_evaluated: AtomicBool,
+    }
+
+    impl LoginWebviewSession for TestLoginSession {
+        fn launch(
+            &self,
+            _url: &str,
+            _trigger_url_request: bool,
+        ) -> BoxFuture<'_, Result<(), String>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn eval_js(&self, _script: &str) -> BoxFuture<'_, Result<Option<String>, String>> {
+            Box::pin(async {
+                self.script_evaluated.store(true, Ordering::Release);
+                self.page_result.clone()
+            })
+        }
+
+        fn read_cookies(&self) -> BoxFuture<'_, Option<Vec<YtJarCookie>>> {
+            Box::pin(async { Some(self.cookies.clone()) })
+        }
+
+        fn set_visible(&self, _visible: bool) -> BoxFuture<'_, Result<(), String>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn bring_to_foreground(&self) -> BoxFuture<'_, Result<(), String>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn unpark_centered(&self) -> BoxFuture<'_, Result<(), String>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn is_closed(&self) -> bool {
+            false
+        }
+
+        fn current_url(&self) -> Option<String> {
+            Some(self.url.clone())
+        }
+
+        fn loaded_url(&self) -> Option<String> {
+            match &self.page_load {
+                Some(page_load) => page_load.loaded_url(),
+                None => self.current_url(),
+            }
+        }
+
+        fn wait_for_page_load(&self, timeout: Duration) -> BoxFuture<'_, bool> {
+            Box::pin(async move {
+                match &self.page_load {
+                    Some(page_load) => tokio::time::timeout(timeout, page_load.changed.notified())
+                        .await
+                        .is_ok(),
+                    None => {
+                        tokio::time::sleep(timeout).await;
+                        false
+                    }
+                }
+            })
+        }
+    }
+
+    fn signed_in_cookies() -> Vec<YtJarCookie> {
+        vec![
+            YtJarCookie {
+                name: "SAPISID".to_string(),
+                value: "test-sapisid".to_string(),
+                domain: ".youtube.com".to_string(),
+            },
+            YtJarCookie {
+                name: "SID".to_string(),
+                value: "test-sid".to_string(),
+                domain: ".youtube.com".to_string(),
+            },
+        ]
+    }
+
+    #[tokio::test]
+    async fn auto_captures_cookies_when_script_callback_is_unavailable() {
+        let login = Arc::new(YtWebLogin::new(Arc::new(TestLoginHost)));
+        let session = Arc::new(TestLoginSession {
+            page_result: Err("script callback unavailable".to_string()),
+            url: LOGIN_URL.to_string(),
+            cookies: signed_in_cookies(),
+            page_load: None,
+            script_evaluated: AtomicBool::new(false),
+        });
+        let webview: Arc<dyn LoginWebviewSession> = session.clone();
+
+        let captured = login
+            .wait_for_login_session(&webview, Duration::from_secs(1))
+            .await;
+
+        assert_eq!(
+            captured.as_deref(),
+            Some("SAPISID=test-sapisid; SID=test-sid")
+        );
+        assert_eq!(login.last_failure(), YtSignInFailure::None);
+        assert!(!session.script_evaluated.load(Ordering::Acquire));
+    }
+
+    #[tokio::test]
+    async fn page_finished_wakes_cookie_capture_without_waiting_for_poll_interval() {
+        let login = Arc::new(YtWebLogin::new(Arc::new(TestLoginHost)));
+        let page_load = Arc::new(LoginPageLoad::default());
+        page_load.update(LOGIN_URL, false);
+        let session = Arc::new(TestLoginSession {
+            page_result: Err("page scripts must not be required".to_string()),
+            url: LOGIN_URL.to_string(),
+            cookies: signed_in_cookies()[..1].to_vec(),
+            page_load: Some(Arc::clone(&page_load)),
+            script_evaluated: AtomicBool::new(false),
+        });
+        let webview: Arc<dyn LoginWebviewSession> = session.clone();
+        let finish_page = async {
+            tokio::task::yield_now().await;
+            page_load.update(LOGIN_URL, true);
+        };
+
+        let (captured, ()) = tokio::join!(
+            login.wait_for_login_session(&webview, Duration::from_secs(1)),
+            finish_page,
+        );
+
+        assert_eq!(captured.as_deref(), Some("SAPISID=test-sapisid"));
+        assert!(!session.script_evaluated.load(Ordering::Acquire));
+    }
+
+    #[tokio::test]
+    async fn page_load_notification_survives_until_capture_starts_waiting() {
+        let page_load = LoginPageLoad::default();
+        page_load.update(LOGIN_URL, true);
+
+        assert_eq!(page_load.loaded_url().as_deref(), Some(LOGIN_URL));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), page_load.changed.notified())
+                .await
+                .is_ok()
+        );
+
+        page_load.update(SIGN_IN_URL, false);
+        assert_eq!(page_load.loaded_url(), None);
+    }
+
+    #[tokio::test]
+    async fn page_state_uses_native_url_after_navigation() {
+        let session = TestLoginSession {
+            page_result: Ok(Some("1|https://music.youtube.com/".to_string())),
+            url: "https://accounts.google.com/".to_string(),
+            cookies: signed_in_cookies(),
+            page_load: None,
+            script_evaluated: AtomicBool::new(false),
+        };
+
+        let page = YtWebLogin::page_state(&session).await;
+
+        assert_eq!(page.url.as_deref(), Some("https://accounts.google.com/"));
+        assert!(!page.allows_cookie_capture());
+    }
+
+    #[tokio::test]
+    async fn page_state_preserves_explicit_signed_out_status() {
+        let session = TestLoginSession {
+            page_result: Ok(Some(format!("0|{LOGIN_URL}"))),
+            url: LOGIN_URL.to_string(),
+            cookies: signed_in_cookies(),
+            page_load: None,
+            script_evaluated: AtomicBool::new(false),
+        };
+
+        let page = YtWebLogin::page_state(&session).await;
+
+        assert_eq!(page.signed_in, Some(false));
+        assert!(!page.allows_cookie_capture());
+    }
+
+    #[test]
+    fn native_eval_result_decodes_json_strings_and_null() {
+        let expected = "line one\n\"quoted\" and \\ slash";
+        let raw = serde_json::to_string(expected).expect("JSON string");
+        assert_eq!(
+            TauriLoginWebviewSession::parse_eval_result(&raw).expect("decoded string"),
+            Some(expected.to_string())
+        );
+        assert_eq!(
+            TauriLoginWebviewSession::parse_eval_result("null"),
+            Ok(None)
+        );
+        assert_eq!(
+            TauriLoginWebviewSession::parse_eval_result("\"\""),
+            Ok(Some(String::new()))
+        );
+        assert!(TauriLoginWebviewSession::parse_eval_result("not JSON").is_err());
+        assert!(
+            TauriLoginWebviewSession::parse_eval_result("{\"value\":\"unsolicited\"}").is_err()
+        );
+        assert!(TauriLoginWebviewSession::parse_eval_result(&format!(
+            "\"{}\"",
+            "x".repeat(262_144)
+        ))
+        .is_err());
+    }
+
+    #[test]
+    fn build_cookie_header_accepts_session_without_optional_login_info() {
+        assert_eq!(
+            YtWebLogin::build_cookie_header(&signed_in_cookies()).as_deref(),
+            Some("SAPISID=test-sapisid; SID=test-sid")
+        );
+        assert_eq!(
+            YtWebLogin::build_cookie_header(&signed_in_cookies()[..1]).as_deref(),
+            Some("SAPISID=test-sapisid")
+        );
+        assert!(YtWebLogin::build_cookie_header(&signed_in_cookies()[1..]).is_none());
+    }
+
     #[test]
     fn build_cookie_header_prefers_youtube_scope_and_strips_nuls() {
         let cookies = vec![
@@ -1181,12 +1525,15 @@ mod tests {
         ];
 
         let header = YtWebLogin::build_cookie_header(&cookies).expect("complete session");
-        assert_eq!(header, "LOGIN_INFO=li=val==; SAPISID=yt_sapi; __Secure-3PSID=psid3");
+        assert_eq!(
+            header,
+            "LOGIN_INFO=li=val==; SAPISID=yt_sapi; UNRELATED=drop; __Secure-3PSID=psid3"
+        );
     }
 
     #[test]
     fn build_cookie_header_rejects_google_only_or_missing_markers() {
-        let google_only = vec![
+        let mut google_only = vec![
             YtJarCookie {
                 name: "SAPISID".to_string(),
                 value: "a".to_string(),
@@ -1204,9 +1551,15 @@ mod tests {
             },
         ];
         assert!(YtWebLogin::build_cookie_header(&google_only).is_none());
+        google_only.push(YtJarCookie {
+            name: "PREF".to_string(),
+            value: "unrelated-preference".to_string(),
+            domain: ".youtube.com".to_string(),
+        });
+        assert!(YtWebLogin::build_cookie_header(&google_only).is_none());
 
-        let missing = YtWebLogin::missing_marker_names(["SAPISID"]);
-        assert_eq!(missing.len(), 2);
+        let missing = YtWebLogin::missing_marker_names(["SID"]);
+        assert_eq!(missing, ["SAPISID or __Secure-3PAPISID"]);
     }
 
     #[test]
@@ -1219,12 +1572,51 @@ mod tests {
         ));
         assert!(YtWebLogin::is_blank_url("about:blank"));
         assert!(YtWebLogin::is_error_url("chrome-error://chromewebdata/"));
-        assert!(YtWebLogin::is_acceptable_host(Some("https://music.youtube.com/")));
-        assert!(!YtWebLogin::is_acceptable_host(Some("https://accounts.google.com/")));
+        assert!(YtWebLogin::is_acceptable_host(Some(
+            "https://music.youtube.com/"
+        )));
+        assert!(!YtWebLogin::is_acceptable_host(Some(
+            "https://accounts.google.com/"
+        )));
         assert_eq!(
             YtWebLogin::parse_delegated_page_id("\"108456789012345678901\""),
             Some("108456789012345678901".to_string())
         );
         assert_eq!(YtWebLogin::parse_delegated_page_id("\"null\""), None);
+    }
+
+    #[test]
+    fn cookie_capture_accepts_unknown_config_but_rejects_signed_out_or_wrong_host() {
+        for raw in [
+            "",
+            "1|",
+            "0|https://music.youtube.com/",
+            "1|https://accounts.google.com/",
+            "1|https://www.youtube.com/accounts/SetSID",
+            "1|http://music.youtube.com/",
+            "1|https://music.youtube.com.example.test/",
+            "1|about:blank",
+        ] {
+            assert!(
+                !YtWebLogin::parse_page_state(raw).allows_cookie_capture(),
+                "{raw}"
+            );
+        }
+        for raw in [
+            "https://music.youtube.com/",
+            "|https://music.youtube.com/",
+            "1|https://music.youtube.com/",
+        ] {
+            assert!(
+                YtWebLogin::parse_page_state(raw).allows_cookie_capture(),
+                "{raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn interactive_and_silent_login_retries_use_their_respective_urls() {
+        assert_eq!(YtWebLogin::retry_login_url(false), SIGN_IN_URL);
+        assert_eq!(YtWebLogin::retry_login_url(true), LOGIN_URL);
     }
 }

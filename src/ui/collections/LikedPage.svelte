@@ -79,6 +79,9 @@
     {/snippet}
   </HeroHeader>
 
+  {#if isYoutube && libraryStore.ytLikedError}
+    <div role="alert" class="text-[13px] text-[var(--lw-warn)]">{libraryStore.ytLikedError}</div>
+  {/if}
   {#if allTracks.length > 0}
     <div class="max-w-[340px]">
       <Input type="search" bind:value={filter} placeholder="Filter liked songs…" />
@@ -91,6 +94,8 @@
           ? libraryStore.unlikeYtOnly(track.id, track)
           : libraryStore.unlikeLocalOnly(track.id, track)}
     />
+  {:else if isYoutube && libraryStore.ytLikedError}
+    <States icon="heart" title="Could not load YouTube Music likes" description="Retry using Sync, or reconnect in Settings if your session expired." />
   {:else if isYoutube && libraryStore.ytLikedLoading}
     <States icon="heart" title="Syncing YouTube Music likes…" description="Fetching your liked songs from YouTube Music." />
   {:else}

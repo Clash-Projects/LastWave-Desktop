@@ -508,6 +508,15 @@ struct SavedWindowBounds {
     height: u32,
     x: i32,
     y: i32,
+    mini_layout: MiniWindowLayout,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct MiniWindowLayout {
+    width: f64,
+    height: f64,
+    min_width: f64,
+    min_height: f64,
 }
 
 static SAVED_WINDOW_BOUNDS: OnceLock<Mutex<Option<SavedWindowBounds>>> = OnceLock::new();
@@ -526,7 +535,16 @@ pub fn window_set_mini_mode(
     let scale = window.scale_factor().unwrap_or(1.0).max(0.5);
 
     if enabled {
+        let layout = MiniWindowLayout {
+            width: width.unwrap_or(380.0),
+            height: height.unwrap_or(78.0),
+            min_width: min_width.unwrap_or(260.0),
+            min_height: min_height.unwrap_or(48.0),
+        };
         let mut guard = store.lock().map_err(|e| e.to_string())?;
+        if guard.as_ref().is_some_and(|saved| saved.mini_layout == layout) {
+            return Ok(());
+        }
         if guard.is_none() {
             let was_maximized = window.is_maximized().unwrap_or(false);
             let inner = window.inner_size().unwrap_or(PhysicalSize::new(1280, 800));
@@ -537,6 +555,7 @@ pub fn window_set_mini_mode(
                 height: inner.height,
                 x: pos.x,
                 y: pos.y,
+                mini_layout: layout,
             });
             if was_maximized {
                 let _ = window.unmaximize();
@@ -547,31 +566,33 @@ pub fn window_set_mini_mode(
                 crate::audio::windows_memory::trim_windows_working_set();
                 crate::audio::allocator_tuning::trim_linux_heap();
             });
-        } else if let Ok(pos) = window.outer_position() {
-            // Keep right edge anchored when resizing live (e.g. lyrics line appearing).
-            let w_logical = width.unwrap_or(380.0);
-            let h_logical = height.unwrap_or(78.0);
-            let min_w = min_width.unwrap_or(260.0);
-            let min_h = min_height.unwrap_or(48.0);
-            let prev_size = window.inner_size().unwrap_or(PhysicalSize::new(380, 78));
-            let next_phys_w = (w_logical * scale).round() as i32;
-            let _ = window.set_min_size(Some(Size::Logical(LogicalSize::new(min_w, min_h))));
-            let _ = window.set_size(Size::Logical(LogicalSize::new(w_logical, h_logical)));
-            let new_x = pos.x + prev_size.width as i32 - next_phys_w;
-            let _ = window.set_position(Position::Physical(PhysicalPosition::new(new_x.max(0), pos.y.max(0))));
-            return Ok(());
+        } else {
+            if let Some(saved) = guard.as_mut() {
+                saved.mini_layout = layout;
+            }
+            if let Ok(pos) = window.outer_position() {
+                // Keep right edge anchored when resizing live (e.g. lyrics line appearing).
+                let prev_size = window.inner_size().unwrap_or(PhysicalSize::new(380, 78));
+                let next_phys_w = (layout.width * scale).round() as i32;
+                let _ = window.set_min_size(Some(Size::Logical(LogicalSize::new(
+                    layout.min_width,
+                    layout.min_height,
+                ))));
+                let _ = window.set_size(Size::Logical(LogicalSize::new(layout.width, layout.height)));
+                let new_x = pos.x + prev_size.width as i32 - next_phys_w;
+                let _ = window.set_position(Position::Physical(PhysicalPosition::new(new_x.max(0), pos.y.max(0))));
+                return Ok(());
+            }
         }
 
-        let w_logical = width.unwrap_or(380.0);
-        let h_logical = height.unwrap_or(78.0);
-        let min_w = min_width.unwrap_or(260.0);
-        let min_h = min_height.unwrap_or(48.0);
+        let _ = window.set_min_size(Some(Size::Logical(LogicalSize::new(
+            layout.min_width,
+            layout.min_height,
+        ))));
+        let _ = window.set_size(Size::Logical(LogicalSize::new(layout.width, layout.height)));
 
-        let _ = window.set_min_size(Some(Size::Logical(LogicalSize::new(min_w, min_h))));
-        let _ = window.set_size(Size::Logical(LogicalSize::new(w_logical, h_logical)));
-
-        let phys_w = (w_logical * scale).round() as i32;
-        let phys_h = (h_logical * scale).round() as i32;
+        let phys_w = (layout.width * scale).round() as i32;
+        let phys_h = (layout.height * scale).round() as i32;
         if let Ok(Some(mon)) = window.current_monitor() {
             let work = mon.work_area();
             let min_x = work.position.x;

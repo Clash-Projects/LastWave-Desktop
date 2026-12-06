@@ -1,16 +1,19 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { dismissDialogOnBackdrop } from '$src/app/accessibility';
-  import { ipcInvoke, ipcListen, isTauriRuntime } from '$src/lib/ipc';
+  import { ipcInvoke, ipcInvokeOrThrow, ipcListen, isTauriRuntime } from '$src/lib/ipc';
   import { featuresStore } from '$src/state/features.svelte';
   import { libraryStore } from '$src/state/library.svelte';
   import { settingsStore } from '$src/state/settings.svelte';
   import Artwork from '$src/ui/components/Artwork.svelte';
   import Buttons from '$src/ui/components/Buttons.svelte';
+  import Select from '$src/ui/components/Select.svelte';
   import Switch from '$src/ui/components/Switch.svelte';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
 
   interface YtConnectionResult {
+    credentialsPersisted?: boolean;
+    accountId?: string;
     connected?: boolean;
     accountName?: string;
     profileEmail?: string;
@@ -26,6 +29,8 @@
   }
 
   interface YtProfileItem {
+    accountId: string;
+    accountName?: string;
     email: string;
     activePageId?: string;
   }
@@ -36,13 +41,13 @@
   let cookiesInput = $state('');
   let cookieError = $state('');
   let activePageId = $state('');
+  let activeAccountId = $state('');
   let activePhotoUrl = $state('');
   let channels = $state<YtChannelItem[]>([]);
   let profiles = $state<YtProfileItem[]>([]);
   let isStale = $state(false);
   let cookieFileInput: HTMLInputElement | undefined = $state();
   let cookieDialog = $state<HTMLDialogElement | null>(null);
-  let switchDialog = $state<HTMLDialogElement | null>(null);
   let addDialog = $state<HTMLDialogElement | null>(null);
 
   let detectedMissing = $derived.by(() => {
@@ -98,6 +103,7 @@
       });
       void ipcInvoke<YtConnectionResult>('yt_get_connection').then((conn) => {
         if (conn?.connected) {
+          activeAccountId = conn.accountId ?? '';
           activePageId = conn.activePageId ?? '';
           activePhotoUrl = conn.photoUrl || settingsStore.ytAccountAvatar || '';
           if (activePhotoUrl) settingsStore.ytAccountAvatar = activePhotoUrl;
@@ -107,7 +113,7 @@
               { forceRefresh: false, pageId: activePageId }
             ).then((acc) => {
               if (acc?.name && !settingsStore.ytAccountName) settingsStore.ytAccountName = acc.name;
-              if (acc?.email && !settingsStore.ytAccountEmail) settingsStore.ytAccountEmail = acc.email;
+              if (acc?.email) settingsStore.ytAccountEmail = acc.email;
               if (acc?.photoUrl) {
                 activePhotoUrl = acc.photoUrl;
                 settingsStore.ytAccountAvatar = acc.photoUrl;
@@ -126,9 +132,13 @@
 
   function applyConnected(conn: YtConnectionResult | null) {
     if (!conn?.connected) return;
+    settingsStore.ytAccountId = conn.accountId || '';
+    settingsStore.ytPageId = conn.activePageId || '';
+    libraryStore.setYtIdentity(settingsStore.ytAccountId, settingsStore.ytPageId);
     settingsStore.ytConnected = true;
     settingsStore.ytAccountName = conn.accountName || '';
     settingsStore.ytAccountEmail = conn.profileEmail || '';
+    activeAccountId = conn.accountId ?? '';
     activePageId = conn.activePageId ?? '';
     activePhotoUrl = conn.photoUrl ?? '';
     settingsStore.ytAccountAvatar = activePhotoUrl;
@@ -141,7 +151,9 @@
     void libraryStore.loadYtLikedSongs(true);
     void refreshProfiles();
     void refreshChannels();
-    featuresStore.showToast({ title: 'YouTube Music connected', severity: 'success' });
+    featuresStore.showToast(conn.credentialsPersisted === false
+      ? { title: 'YouTube Music connected for this session', subtitle: 'Secure storage is unavailable. Reconnect after restarting LastWave.', severity: 'warning' }
+      : { title: 'YouTube Music connected', severity: 'success' });
   }
 
   async function handleWebSignIn(fresh = false) {
@@ -150,7 +162,7 @@
     busy = true;
     cookieError = '';
     try {
-      const conn = await ipcInvoke<YtConnectionResult>('yt_web_sign_in', { fresh });
+      const conn = await ipcInvokeOrThrow<YtConnectionResult>('yt_web_sign_in', { fresh });
       applyConnected(conn);
     } catch (err) {
       featuresStore.showToast({
@@ -169,7 +181,7 @@
     busy = true;
     cookieError = '';
     try {
-      const conn = await ipcInvoke<YtConnectionResult>('yt_connect_cookies', { cookies: raw });
+      const conn = await ipcInvokeOrThrow<YtConnectionResult>('yt_connect_cookies', { cookies: raw });
       applyConnected(conn);
     } catch (err) {
       cookieError = err instanceof Error ? err.message : String(err);
@@ -191,18 +203,22 @@
     }
   }
 
-  async function handleSwitchIdentity(email: string, pageId: string) {
+  async function handleSwitchIdentity(accountId: string, pageId: string) {
     if (busy) return;
     busy = true;
     try {
-      const conn = await ipcInvoke<YtConnectionResult>('yt_switch_identity', {
-        profileEmail: email,
+      const conn = await ipcInvokeOrThrow<YtConnectionResult>('yt_switch_identity', {
+        accountId,
         pageId,
       });
       if (conn?.connected) {
+        settingsStore.ytAccountId = conn.accountId || '';
+        settingsStore.ytPageId = conn.activePageId || '';
+        libraryStore.setYtIdentity(settingsStore.ytAccountId, settingsStore.ytPageId);
         settingsStore.ytConnected = true;
         settingsStore.ytAccountName = conn.accountName || '';
         settingsStore.ytAccountEmail = conn.profileEmail || settingsStore.ytAccountEmail;
+        activeAccountId = conn.accountId ?? accountId;
         activePageId = conn.activePageId ?? pageId;
         activePhotoUrl =
           conn.photoUrl ||
@@ -221,7 +237,6 @@
           severity: 'success',
         });
       }
-      switchDialog?.close();
     } catch (err) {
       featuresStore.showToast({
         title: 'Could not switch identity',
@@ -233,56 +248,119 @@
     }
   }
 
-  async function handleSignOut() {
+  async function handleSignOut(removeAccountId?: string) {
     if (busy) return;
     busy = true;
     try {
-      await ipcInvoke('yt_sign_out');
+      const connection = removeAccountId
+        ? await ipcInvokeOrThrow<YtConnectionResult>('yt_remove_account', { accountId: removeAccountId })
+        : await ipcInvokeOrThrow<YtConnectionResult>('yt_sign_out');
+      if (connection?.connected) {
+        applyConnected(connection);
+        return;
+      }
       settingsStore.ytConnected = false;
+      settingsStore.ytAccountId = '';
+      settingsStore.ytPageId = '';
+      libraryStore.setYtIdentity('', '');
       settingsStore.ytAccountName = '';
       settingsStore.ytAccountEmail = '';
       settingsStore.ytAccountAvatar = '';
       libraryStore.clearYtLikedSongs();
+      activeAccountId = '';
       activePageId = '';
       activePhotoUrl = '';
       channels = [];
       void refreshProfiles();
+    } catch (error) {
+      featuresStore.showToast({ title: 'Could not remove account', subtitle: String(error), severity: 'error' });
     } finally {
       busy = false;
     }
   }
 
-  let hasMultipleIdentities = $derived(profiles.length > 1 || channels.length > 1);
+  let selectedIdentity = $derived(JSON.stringify([activeAccountId, activePageId]));
+  let identityOptions = $derived.by(() => {
+    const currentChannels: YtChannelItem[] = channels.some((channel) => channel.pageId === activePageId)
+      ? channels
+      : [
+          {
+            pageId: activePageId,
+            name: settingsStore.ytAccountName || (activePageId ? 'YouTube channel' : 'Primary account'),
+          },
+          ...channels,
+        ];
+    return [
+      ...currentChannels.map((channel) => ({
+        value: JSON.stringify([activeAccountId, channel.pageId]),
+        label: channel.name || (channel.pageId ? 'YouTube channel' : 'Primary account'),
+        hint: channel.handle,
+        accountId: activeAccountId,
+        pageId: channel.pageId,
+      })),
+      ...profiles.filter((profile) => profile.accountId !== activeAccountId).map((profile) => ({
+        value: JSON.stringify([profile.accountId, profile.activePageId ?? '']),
+        label: profile.email || profile.accountName || 'Saved Google account',
+        accountId: profile.accountId,
+        pageId: profile.activePageId ?? '',
+      })),
+    ];
+  });
   let displayAvatar = $derived(activePhotoUrl || settingsStore.ytAccountAvatar);
 </script>
 
 <div>
   {#if settingsStore.ytConnected}
-    <div class="flex items-center gap-3">
-      {#if displayAvatar}
-        <Artwork src={displayAvatar} alt={settingsStore.ytAccountName || 'YouTube Music'} label={settingsStore.ytAccountName || 'YouTube'} size={40} circle />
-      {:else}
-        <WaveIcon name="video" size={18} />
-      {/if}
-      <div class="min-w-0 flex-1">
-        <div class="truncate text-[13.5px] font-semibold">
-          {settingsStore.ytAccountName || settingsStore.ytAccountEmail || 'Connected'}
+    <div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-4">
+      <div class="flex min-w-0 flex-1 basis-[180px] items-center gap-3">
+        <div class="grid h-12 w-12 shrink-0 place-items-center rounded-full border border-[var(--lw-outline-soft)] bg-[var(--lw-surface)]">
+          {#if displayAvatar}
+            <Artwork src={displayAvatar} alt={settingsStore.ytAccountName || 'YouTube Music'} label={settingsStore.ytAccountName || 'YouTube'} size={44} circle />
+          {:else}
+            <WaveIcon name="video" size={20} class="text-[var(--lw-text-secondary)]" />
+          {/if}
         </div>
-        <div class="truncate text-[12px] text-[var(--lw-text-secondary)]">
-          {settingsStore.ytAccountEmail ? `${settingsStore.ytAccountEmail} · Connected` : 'Connected'}
+        <div class="min-w-0">
+          <div class="truncate text-[14px] font-semibold leading-snug">
+            {settingsStore.ytAccountName || settingsStore.ytAccountEmail || 'YouTube account'}
+          </div>
+          {#if settingsStore.ytAccountEmail}
+            <div class="mt-0.5 truncate text-[12px] text-[var(--lw-text-secondary)]">
+              {settingsStore.ytAccountEmail}
+            </div>
+          {/if}
+          <div class="mt-1.5 flex items-center gap-1.5 text-[11px] font-medium text-[var(--lw-text-secondary)]">
+            <span class="h-1.5 w-1.5 shrink-0 rounded-full {isStale ? 'bg-[var(--lw-warn)]' : 'bg-[var(--lw-accent)]'}" aria-hidden="true"></span>
+            {isStale ? 'Reconnect needed' : 'Connected'}
+          </div>
         </div>
       </div>
-      <div class="flex items-center gap-2">
-        {#if hasMultipleIdentities}
-          <Buttons variant="secondary" size="sm" disabled={busy} onclick={() => switchDialog?.showModal()}>
-            Switch
-          </Buttons>
-        {/if}
-        <Buttons variant="secondary" size="sm" disabled={busy} onclick={() => addDialog?.showModal()}>
-          Add
+      <div class="min-w-0 flex-1 basis-[220px] sm:max-w-[260px]">
+        <div class="mb-1.5 text-[11px] font-medium text-[var(--lw-text-secondary)]">Channel / account</div>
+        <Select
+          expanded
+          label="YouTube channel or account"
+          value={selectedIdentity}
+          options={identityOptions}
+          disabled={busy}
+          onchange={(value) => {
+            const identity = identityOptions.find((option) => option.value === value);
+            if (identity) void handleSwitchIdentity(identity.accountId, identity.pageId);
+          }}
+        />
+      </div>
+    </div>
+    <div class="mt-4 flex flex-wrap items-center gap-x-1 gap-y-2">
+      <Buttons variant="secondary" size="sm" disabled={busy} onclick={() => addDialog?.showModal()}>
+        <WaveIcon name="plus" size={13} />
+        Add account
+      </Buttons>
+      <div class="ml-auto flex flex-wrap items-center gap-1">
+        <Buttons variant="ghost" size="sm" class="!border-[var(--lw-outline-soft)]" disabled={busy} onclick={() => void handleSignOut(activeAccountId)}>
+          Remove account
         </Buttons>
-        <Buttons variant="secondary" size="sm" disabled={busy} onclick={() => void handleSignOut()}>
-          Disconnect
+        <Buttons variant="ghost" size="sm" class="!border-[var(--lw-outline-soft)]" disabled={busy} onclick={() => void handleSignOut()}>
+          Sign out all accounts
         </Buttons>
       </div>
     </div>
@@ -308,7 +386,7 @@
       </div>
     {/if}
 
-    <div class="mt-3 flex items-center justify-between gap-3 py-1">
+    <div class="mt-4 flex items-center justify-between gap-5 border-t border-[var(--lw-divider)] pt-4 pb-1">
       <div class="min-w-0 flex-1">
         <div class="text-[13.5px] font-semibold">Sync listening history</div>
         <div class="text-[12px] text-[var(--lw-text-secondary)]">
@@ -352,7 +430,7 @@
             variant="secondary"
             size="sm"
             disabled={busy}
-            onclick={() => void handleSwitchIdentity(p.email, p.activePageId ?? '')}
+            onclick={() => void handleSwitchIdentity(p.accountId, p.activePageId ?? '')}
           >
             {p.email}
           </Buttons>
@@ -411,53 +489,6 @@
   </div>
   <div class="mt-5 flex justify-end">
     <Buttons variant="secondary" size="sm" onclick={() => addDialog?.close()}>Cancel</Buttons>
-  </div>
-</dialog>
-
-<!-- Switch channel / account dialog -->
-<dialog
-  bind:this={switchDialog}
-  closedby="any"
-  use:dismissDialogOnBackdrop={() => switchDialog?.close()}
-  aria-label="Switch channel"
-  class="w-[min(440px,calc(100vw-32px))] p-6 text-[var(--lw-text-primary)]"
->
-  <h2 class="text-[18px] font-semibold">Switch channel</h2>
-  <div class="mt-3 space-y-1.5">
-    {#each channels as ch (ch.pageId)}
-      {@const isCurrent = ch.pageId === activePageId}
-      <button
-        type="button"
-        onclick={() => void handleSwitchIdentity(settingsStore.ytAccountEmail, ch.pageId)}
-        class="flex w-full cursor-pointer items-center gap-3 rounded-[10px] px-3 py-2 text-left transition {isCurrent
-          ? 'bg-[var(--lw-wash-pressed)] font-semibold'
-          : 'hover:bg-[var(--lw-wash-hover)]'}"
-      >
-        <Artwork src={ch.photoUrl} label={ch.name} size={30} circle />
-        <div class="min-w-0 flex-1">
-          <div class="truncate text-[13px] font-semibold">{ch.name}</div>
-          {#if ch.handle}
-            <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">{ch.handle}</div>
-          {/if}
-        </div>
-        {#if isCurrent}
-          <WaveIcon name="check" size={14} class="text-[var(--lw-accent-ink)]" />
-        {/if}
-      </button>
-    {/each}
-    {#each profiles.filter((p) => p.email !== settingsStore.ytAccountEmail) as p (p.email)}
-      <button
-        type="button"
-        onclick={() => void handleSwitchIdentity(p.email, p.activePageId ?? '')}
-        class="flex w-full cursor-pointer items-center gap-3 rounded-[10px] px-3 py-2 text-left hover:bg-[var(--lw-wash-hover)]"
-      >
-        <WaveIcon name="contact" size={20} />
-        <span class="min-w-0 flex-1 truncate text-[13px] font-medium">{p.email}</span>
-      </button>
-    {/each}
-  </div>
-  <div class="mt-5 flex justify-end">
-    <Buttons variant="secondary" size="sm" onclick={() => switchDialog?.close()}>Cancel</Buttons>
   </div>
 </dialog>
 

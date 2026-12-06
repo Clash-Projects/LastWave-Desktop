@@ -480,7 +480,19 @@ impl YtLibrarySync {
         let mut state = self.load_state();
         let conn = self.tube.connection();
         let key = Self::account_key(&conn);
-        Self::adopt_legacy_empty_email_key(&mut state, &key);
+        if conn.account_id.is_empty() {
+            Self::adopt_legacy_empty_email_key(&mut state, &key);
+        } else if !conn.profile_email.is_empty() {
+            let legacy_key = format!("{}|{}", conn.profile_email, conn.active_page_id);
+            if !state.accounts.contains_key(&key) {
+                if let Some(previous) = state.accounts.remove(&legacy_key) {
+                    state.accounts.insert(key.clone(), previous);
+                }
+            }
+            if state.last_account.as_deref() == Some(&legacy_key) {
+                state.last_account = Some(key.clone());
+            }
+        }
         state.accounts.entry(key.clone()).or_default();
         let switched_stripped = self.handle_account_switch(&mut state, &key);
         state.last_account = Some(key.clone());
@@ -1022,7 +1034,9 @@ impl YtLibrarySync {
     }
 
     fn account_key(c: &YtConnection) -> String {
-        let who = if !c.profile_email.is_empty() {
+        let who = if !c.account_id.is_empty() {
+            &c.account_id
+        } else if !c.profile_email.is_empty() {
             &c.profile_email
         } else {
             &c.account_name

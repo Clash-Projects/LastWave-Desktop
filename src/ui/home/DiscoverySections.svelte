@@ -2,6 +2,7 @@
   import { playTrackRadio } from '$src/app/trackActions';
   import { libraryStore } from '$src/state/library.svelte';
   import Artwork from '$src/ui/components/Artwork.svelte';
+  import { contextMenu } from '$src/ui/components/contextMenuState.svelte';
   import Shelf from '$src/ui/components/Shelf.svelte';
   import { goAlbum, goGenre } from '$src/ui/navigation/waveNav';
 </script>
@@ -13,6 +14,7 @@
         <button
           type="button"
           onclick={() => goAlbum(album.id)}
+          oncontextmenu={(e) => contextMenu.showForAlbum(e, album)}
           class="group cursor-pointer rounded-[14px] p-2 text-left transition-colors hover:bg-[var(--lw-wash-hover)]"
         >
           <Artwork src={album.artworkUrl} alt={album.title} radius={12} shadow="lift" class="aspect-square w-full" />

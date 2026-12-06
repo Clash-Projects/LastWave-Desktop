@@ -18,6 +18,8 @@
   import { syncThemeDocument } from './themeController.svelte';
 
   interface BackendYtConnection {
+    accountId?: string;
+    activePageId?: string;
     connected?: boolean;
     accountName?: string;
     profileEmail?: string;
@@ -26,6 +28,9 @@
 
   function applyYtConnection(conn: BackendYtConnection | null) {
     if (!conn) return;
+    settingsStore.ytAccountId = conn.accountId || '';
+    settingsStore.ytPageId = conn.activePageId || '';
+    libraryStore.setYtIdentity(settingsStore.ytAccountId, settingsStore.ytPageId);
     settingsStore.ytConnected = Boolean(conn.connected);
     settingsStore.ytAccountName = conn.accountName || '';
     settingsStore.ytAccountEmail = conn.profileEmail || '';
@@ -154,7 +159,7 @@
             { forceRefresh: false }
           ).then((acc) => {
             if (acc?.name) settingsStore.ytAccountName = acc.name;
-            if (acc?.email && !settingsStore.ytAccountEmail) settingsStore.ytAccountEmail = acc.email;
+            if (acc?.email) settingsStore.ytAccountEmail = acc.email;
             if (acc?.photoUrl) settingsStore.ytAccountAvatar = acc.photoUrl;
           });
         }

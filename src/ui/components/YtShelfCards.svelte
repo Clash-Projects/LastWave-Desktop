@@ -1,5 +1,6 @@
 <script lang="ts">
   import { playTrackRadio } from '$src/app/trackActions';
+  import { mapYtAlbum } from '$src/state/library.svelte';
   import type { HomeShelfItem } from '$src/state/types';
   import Artwork from '$src/ui/components/Artwork.svelte';
   import { contextMenu } from '$src/ui/components/contextMenuState.svelte';
@@ -48,6 +49,7 @@
       type="button"
       onclick={() => openHomeEntity(entity)}
       class="group min-w-0 cursor-pointer text-left"
+      oncontextmenu={(e) => entity.kind === 'album' && contextMenu.showForAlbum(e, mapYtAlbum(entity))}
     >
       <div class="relative aspect-square overflow-hidden rounded-[12px] transition-transform duration-[110ms] ease-[var(--ease-wave)] group-hover:scale-[1.012]">
         <Artwork

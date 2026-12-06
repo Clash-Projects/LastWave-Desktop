@@ -990,6 +990,15 @@ impl AppDatabase {
         });
     }
 
+    pub fn cache_delete_identity(&self, identity: &str) {
+        self.with_conn(|connection| {
+            let _ = connection.execute(
+                "DELETE FROM snapshot_cache WHERE instr(k || '|', ?) > 0;",
+                [format!("|{identity}|")],
+            );
+        });
+    }
+
     pub fn cache_clear(&self, group: Option<&str>) {
         self.with_conn(|conn| match group {
             None => {

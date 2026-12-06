@@ -12,11 +12,11 @@ use crate::audio::ear_calibration::EarCalibrationService;
 use crate::audio::equalizer_controller::EqualizerController;
 use crate::audio::output_controller::AudioOutputController;
 use crate::audio::playback_service::PlaybackServiceOutputSink;
-use crate::audio::wasapi_engine::WasapiEngine;
 use crate::audio::playback_service::{
     AddonQuotaNoticeFn, PlaybackService, PrefsHandle, SessionStore,
 };
 use crate::audio::spectrum_stream::SpectrumStreamController;
+use crate::audio::wasapi_engine::WasapiEngine;
 use crate::extractor::http_client::HttpClientFactory;
 use crate::extractor::innertube_api::InnerTubeMusicApi;
 use crate::extractor::potoken_engine::PoTokenEngine;
@@ -55,15 +55,24 @@ use crate::storage::secure_store::SecureStore;
 /// com.lastwave.lastwaveDesktop`), not `Clash-Projects/LastWave`. While the new folder holds no
 /// library yet, keep using the Flutter one in place, so an upgrade keeps library, stats and prefs.
 /// Windows already shares `%APPDATA%\Clash-Projects\LastWave` with Flutter, so this never applies.
-fn legacy_flutter_support_dir(data: &std::path::Path, current: &std::path::Path) -> Option<PathBuf> {
-    let has_data = |d: &std::path::Path| d.join("lastwave.db").exists() || d.join("shared_preferences.json").exists();
+fn legacy_flutter_support_dir(
+    data: &std::path::Path,
+    current: &std::path::Path,
+) -> Option<PathBuf> {
+    let has_data = |d: &std::path::Path| {
+        d.join("lastwave.db").exists() || d.join("shared_preferences.json").exists()
+    };
     if has_data(current) {
         return None;
     }
-    ["com.lastwave.lastwave_desktop", "lastwave_desktop", "com.lastwave.lastwaveDesktop"]
-        .iter()
-        .map(|id| data.join(id))
-        .find(|d| has_data(d))
+    [
+        "com.lastwave.lastwave_desktop",
+        "lastwave_desktop",
+        "com.lastwave.lastwaveDesktop",
+    ]
+    .iter()
+    .map(|id| data.join(id))
+    .find(|d| has_data(d))
 }
 
 /// Central Tauri managed state holding all backend services and stores.
@@ -143,20 +152,39 @@ impl AppState {
 
         let http = HttpClientFactory::create().unwrap_or_else(|_| reqwest::Client::new());
         let prefs = Arc::new(Prefs::load(&app_support_dir));
-        crate::storage::diagnostics_log::DiagnosticsLog::init(
-            &app_support_dir.join("logs"),
-            false,
-        );
+        crate::storage::diagnostics_log::DiagnosticsLog::init(&app_support_dir.join("logs"), false);
         let db = Arc::new(AppDatabase::open(&app_support_dir));
         let secure = Arc::new(SecureStore::from_app_support_dir(&app_support_dir));
 
-        let auth_store = Arc::new(crate::extractor::yt_auth_store::YtAuthStore::new(Arc::clone(&secure)));
+        let auth_store = Arc::new(crate::extractor::yt_auth_store::YtAuthStore::new(
+            Arc::clone(&secure),
+        ));
         let po_tokens = Arc::new(PoTokenEngine::new(http.clone(), Some(auth_store), None));
         let tube = Arc::new(InnerTubeMusicApi::new(
             http.clone(),
             Arc::clone(&secure),
             Some(Arc::clone(&po_tokens)),
         ));
+        {
+            let rotation_secure = Arc::clone(&secure);
+            tube.set_on_cookies_rotated(Some(
+                move |previous: &crate::extractor::innertube_api::YtConnection, next: &str| {
+                    let _profiles = crate::commands::extractor::YT_PROFILE_LOCK
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner());
+                    let mut profiles =
+                        crate::commands::extractor::load_yt_profiles(&rotation_secure);
+                    if !crate::extractor::innertube_api::YtProfile::update_rotated_cookies(
+                        &mut profiles,
+                        previous,
+                        next,
+                    ) {
+                        return;
+                    }
+                    crate::commands::extractor::save_yt_profiles(&rotation_secure, &mut profiles);
+                },
+            ));
+        }
         tube.attach_disk_cache(Arc::clone(&db));
         let lang_tag = prefs.app_language_tag();
         let app_lang = crate::models::app_language::AppLanguage::from_tag(if lang_tag.is_empty() {
@@ -223,10 +251,7 @@ impl AppState {
             Some(Arc::clone(&db)),
         ));
         let lyrics_translator = Arc::new(LyricsTranslator::with_client(http.clone()));
-        let search_repo = Arc::new(SearchRepository::new(
-            Arc::clone(&tube),
-            Arc::clone(&db),
-        ));
+        let search_repo = Arc::new(SearchRepository::new(Arc::clone(&tube), Arc::clone(&db)));
         let feed_repo = Arc::new(FeedRepository::new(
             Arc::clone(&lastfm_api),
             Arc::clone(&tube),
@@ -319,10 +344,7 @@ impl AppState {
                 }
             }));
         }
-        let jam_sync = Arc::new(JamSyncBridge::new(
-            Arc::clone(&jam),
-            Arc::clone(&playback),
-        ));
+        let jam_sync = Arc::new(JamSyncBridge::new(Arc::clone(&jam), Arc::clone(&playback)));
 
         Self {
             app_support_dir,
@@ -373,9 +395,10 @@ impl AppState {
             crate::extractor::ephemeral_webview_broker::TauriBotGuardHost::new(handle.clone()),
         ));
         let emit_handle = handle.clone();
-        self.yt_library_sync.set_on_synced(Some(Arc::new(move |playlists_changed| {
-            let _ = emit_handle.emit("yt-library-synced", playlists_changed);
-        })));
+        self.yt_library_sync
+            .set_on_synced(Some(Arc::new(move |playlists_changed| {
+                let _ = emit_handle.emit("yt-library-synced", playlists_changed);
+            })));
         if let Ok(mut guard) = self.app_handle.lock() {
             *guard = Some(handle);
         }
@@ -404,14 +427,25 @@ mod tests {
         let current = root.join("Clash-Projects").join("LastWave");
         let flutter = root.join("com.lastwave.lastwave_desktop");
         std::fs::create_dir_all(&flutter).unwrap();
-        assert_eq!(legacy_flutter_support_dir(&root, &current), None, "no Flutter data yet");
+        assert_eq!(
+            legacy_flutter_support_dir(&root, &current),
+            None,
+            "no Flutter data yet"
+        );
 
         std::fs::write(flutter.join("lastwave.db"), b"").unwrap();
-        assert_eq!(legacy_flutter_support_dir(&root, &current), Some(flutter.clone()));
+        assert_eq!(
+            legacy_flutter_support_dir(&root, &current),
+            Some(flutter.clone())
+        );
 
         std::fs::create_dir_all(&current).unwrap();
         std::fs::write(current.join("shared_preferences.json"), b"{}").unwrap();
-        assert_eq!(legacy_flutter_support_dir(&root, &current), None, "new folder wins once used");
+        assert_eq!(
+            legacy_flutter_support_dir(&root, &current),
+            None,
+            "new folder wins once used"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }

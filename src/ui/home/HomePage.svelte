@@ -264,6 +264,7 @@
               <button
                 type="button"
                 onclick={() => goAlbum(album.id)}
+                oncontextmenu={(e) => contextMenu.showForAlbum(e, album)}
                 class="lw-press group min-w-0 cursor-pointer text-left"
               >
                 <div class="relative aspect-square overflow-hidden rounded-[12px]">

@@ -7,8 +7,8 @@ use tauri::{ipc::JavaScriptChannelId, Manager, State, Webview};
 use crate::extractor::album_match::resolve_album_browse_id;
 use crate::extractor::innertube_api::{
     TranscriptCue, YouTubeAlbumResult, YouTubeMusicEntity, YouTubeMusicTrack,
-    YouTubePlaylistResult, YouTubePlaylistSummary, YtAccount, YtArtistPage, YtArtistPageUpdate, YtChannel,
-    YtConnection, YtHomeShelf, YtMoodChip, YtProfile,
+    YouTubePlaylistResult, YouTubePlaylistSummary, YtAccount, YtArtistPage, YtArtistPageUpdate,
+    YtChannel, YtConnection, YtHomeShelf, YtMoodChip, YtProfile,
 };
 use crate::extractor::yt_auth_store::YtSessionBundle;
 use crate::extractor::yt_library_providers::YtLibraryProviders;
@@ -20,6 +20,93 @@ use crate::models::podcast_models::{
 use crate::models::stream_models::{MusicVideoStream, ResolvedStream};
 
 use super::state::AppState;
+
+pub(crate) static YT_PROFILE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub(crate) fn yt_profile_cookie_key(account_id: &str) -> String {
+    let safe_id: String = account_id
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '-' || *ch == '_')
+        .collect();
+    format!("lastwave.yt_profile_cookie.{safe_id}")
+}
+
+pub(crate) fn load_yt_profiles(
+    secure: &crate::storage::secure_store::SecureStore,
+) -> Vec<YtProfile> {
+    let raw = secure.read_yt_profiles().unwrap_or_default();
+    if raw.is_empty() {
+        return Vec::new();
+    }
+    let mut profiles = YtProfile::list_from_json(&raw);
+    let mut migrated = false;
+    for profile in &mut profiles {
+        if profile.account_id.is_empty() {
+            profile.account_id = format!("account-{}", uuid::Uuid::new_v4().simple());
+            migrated = true;
+        }
+        let cookie_key = yt_profile_cookie_key(&profile.account_id);
+        if profile.cookies.is_empty() {
+            profile.cookies = secure.read(&cookie_key).unwrap_or_default();
+        } else {
+            secure.write(&cookie_key, Some(&profile.cookies));
+            migrated = true;
+        }
+    }
+    if migrated
+        && profiles.iter().all(|profile| {
+            secure.is_persisted(
+                &yt_profile_cookie_key(&profile.account_id),
+                &profile.cookies,
+            )
+        })
+    {
+        secure.write_yt_profiles(Some(&YtProfile::list_to_json(&profiles)));
+    }
+    profiles
+}
+
+pub(crate) fn save_yt_profiles(
+    secure: &crate::storage::secure_store::SecureStore,
+    profiles: &mut [YtProfile],
+) -> bool {
+    let mut durable = true;
+    for profile in profiles.iter_mut() {
+        if profile.account_id.is_empty() {
+            profile.account_id = format!("account-{}", uuid::Uuid::new_v4().simple());
+        }
+        let cookie_key = yt_profile_cookie_key(&profile.account_id);
+        if !profile.cookies.is_empty() {
+            secure.write(&cookie_key, Some(&profile.cookies));
+            durable &= secure.is_persisted(&cookie_key, &profile.cookies);
+        } else {
+            profile.cookies = secure.read(&cookie_key).unwrap_or_default();
+        }
+    }
+    let roster = YtProfile::list_to_json(profiles);
+    if durable {
+        secure.write_yt_profiles(Some(&roster));
+    } else {
+        secure.write_session_only(crate::storage::secure_store::YT_PROFILES, &roster);
+    }
+    durable && secure.is_persisted(crate::storage::secure_store::YT_PROFILES, &roster)
+}
+
+fn library_error(error: crate::extractor::innertube_api::InnerTubeError) -> String {
+    use crate::extractor::innertube_api::InnerTubeError;
+    match error {
+        InnerTubeError::SignedOut | InnerTubeError::Http(401) | InnerTubeError::Http(403) => {
+            "signedOut: Sign in to YouTube Music again".to_string()
+        }
+        InnerTubeError::Http(429) => {
+            "throttled: YouTube is limiting requests. Wait a moment, then retry".to_string()
+        }
+        InnerTubeError::Transport(_) => {
+            "transport: Could not reach YouTube. Check your connection and retry".to_string()
+        }
+        _ => "unexpectedResponse: Could not load your YouTube library. Retry later".to_string(),
+    }
+}
 
 static WEB_LOGIN: OnceLock<Arc<YtWebLogin>> = OnceLock::new();
 static LIBRARY_PROVIDERS: OnceLock<Arc<YtLibraryProviders>> = OnceLock::new();
@@ -169,16 +256,23 @@ pub async fn yt_fetch_artist_page(
     updates: Option<JavaScriptChannelId>,
 ) -> Result<Option<YtArtistPage>, String> {
     let updates = updates.map(|id| id.channel_on::<_, YtArtistPageUpdate>(webview));
-    Ok(state.tube.fetch_artist_page(&browse_id, |update| {
-        if let Some(channel) = &updates {
-            let _ = channel.send(update);
-        }
-    }).await)
+    Ok(state
+        .tube
+        .fetch_artist_page(&browse_id, |update| {
+            if let Some(channel) = &updates {
+                let _ = channel.send(update);
+            }
+        })
+        .await)
 }
 
 #[tauri::command]
 pub async fn yt_mood_chips(state: State<'_, AppState>) -> Result<Vec<YtMoodChip>, String> {
-    state.tube.fetch_mood_chips().await.map_err(|e| e.to_string())
+    state
+        .tube
+        .fetch_mood_chips()
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -306,12 +400,7 @@ pub async fn yt_resolve_music_video(
 ) -> Result<Vec<MusicVideoStream>, String> {
     let mut streams = state
         .tube
-        .resolve_music_video_for_track(
-            &video_id,
-            title.as_deref(),
-            artist.as_deref(),
-            duration_sec,
-        )
+        .resolve_music_video_for_track(&video_id, title.as_deref(), artist.as_deref(), duration_sec)
         .await;
     let server = crate::integrations::addons::local_media_server::LocalMediaServer::global();
     for s in &mut streams {
@@ -412,48 +501,102 @@ pub async fn yt_check_auth(state: State<'_, AppState>) -> Result<bool, String> {
     Ok(ok)
 }
 
+fn enrich_yt_identity(conn: &mut YtConnection, acc: YtAccount) {
+    if conn.account_name.is_empty() && !acc.name.is_empty() {
+        conn.account_name = acc.name;
+    }
+    if conn.channel_handle.is_empty() && !acc.handle.is_empty() {
+        conn.channel_handle = acc.handle;
+    }
+    if conn.photo_url.is_empty() && !acc.photo_url.is_empty() {
+        conn.photo_url = acc.photo_url;
+    }
+    if !acc.email.is_empty() {
+        conn.profile_email = acc.email;
+    }
+}
+
 async fn enrich_and_persist_yt_profile(state: &AppState, pid: &str) -> YtConnection {
     let mut conn = state.tube.connection();
     if let Some(acc) = state.tube.fetch_account_info(true, pid).await {
-        if conn.account_name.is_empty() && !acc.name.is_empty() {
-            conn.account_name = acc.name;
-        }
-        if conn.channel_handle.is_empty() && !acc.handle.is_empty() {
-            conn.channel_handle = acc.handle;
-        }
-        if conn.photo_url.is_empty() && !acc.photo_url.is_empty() {
-            conn.photo_url = acc.photo_url;
-        }
-        if conn.profile_email.is_empty() && !acc.email.is_empty() {
-            conn.profile_email = acc.email;
-        }
+        enrich_yt_identity(&mut conn, acc);
     }
-    if !conn.profile_email.is_empty() {
-        let raw = state.secure.read_yt_profiles().unwrap_or_default();
-        let mut profiles = if raw.is_empty() {
-            Vec::new()
-        } else {
-            YtProfile::list_from_json(&raw)
-        };
-        let now = chrono::Utc::now().timestamp_millis();
-        if let Some(existing) = profiles.iter_mut().find(|p| p.email == conn.profile_email) {
-            existing.cookies = conn.cookies.clone();
-            existing.active_page_id = conn.active_page_id.clone();
-            existing.last_used_millis = now;
-        } else {
-            profiles.push(YtProfile {
-                email: conn.profile_email.clone(),
-                cookies: conn.cookies.clone(),
-                channels: Vec::new(),
-                active_page_id: conn.active_page_id.clone(),
-                last_used_millis: now,
-            });
+    persist_enriched_yt_profile(state, conn)
+}
+
+fn merge_yt_profile(profiles: &mut Vec<YtProfile>, conn: &YtConnection) -> Vec<String> {
+    let mut merged = YtProfile {
+        account_id: conn.account_id.clone(),
+        account_name: conn.account_name.clone(),
+        photo_url: conn.photo_url.clone(),
+        email: conn.profile_email.clone(),
+        session_metadata: conn.session_metadata.clone(),
+        webview_profile: conn.webview_profile.clone(),
+        cookies: conn.cookies.clone(),
+        active_page_id: conn.active_page_id.clone(),
+        last_used_millis: chrono::Utc::now().timestamp_millis(),
+        ..Default::default()
+    };
+    let mut obsolete_ids = Vec::new();
+    profiles.retain(|profile| {
+        let same = profile.account_id == conn.account_id
+            || (!profile.session_metadata.datasync_id.is_empty()
+                && profile.session_metadata.account_id() == conn.account_id)
+            || (profile.session_metadata.datasync_id.is_empty()
+                && ((!conn.legacy_account_id.is_empty()
+                    && profile.account_id == conn.legacy_account_id)
+                    || (!conn.webview_profile.is_empty()
+                        && profile.webview_profile == conn.webview_profile)
+                    || (!conn.profile_email.is_empty() && profile.email == conn.profile_email)
+                    || (!conn.cookies.is_empty() && profile.cookies == conn.cookies)));
+        if !same {
+            return true;
         }
-        let encoded = YtProfile::list_to_json(&profiles);
-        state.secure.write_yt_profiles(Some(&encoded));
+        if profile.account_id != conn.account_id {
+            obsolete_ids.push(profile.account_id.clone());
+        }
+        if merged.email.is_empty() {
+            merged.email = profile.email.clone();
+        }
+        for channel in &profile.channels {
+            if !merged
+                .channels
+                .iter()
+                .any(|existing| existing.page_id == channel.page_id)
+            {
+                merged.channels.push(channel.clone());
+            }
+        }
+        false
+    });
+    profiles.push(merged);
+    obsolete_ids
+}
+
+fn persist_enriched_yt_profile(state: &AppState, mut conn: YtConnection) -> YtConnection {
+    let _profiles = YT_PROFILE_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if !state.tube.is_current_session(&conn) {
+        return state.tube.connection();
+    }
+    conn.cookies = state.tube.connection().cookies;
+    if !conn.account_id.is_empty() {
+        let mut profiles = load_yt_profiles(&state.secure);
+        let obsolete_ids = merge_yt_profile(&mut profiles, &conn);
+        conn.credentials_persisted = save_yt_profiles(&state.secure, &mut profiles);
+        if conn.credentials_persisted {
+            for account_id in obsolete_ids {
+                state.secure.delete(&yt_profile_cookie_key(&account_id));
+            }
+        }
+        if conn.credentials_persisted {
+            state.secure.write_yt_cookies(None);
+            state.tube.auth_store.update_cookies(conn.cookies.clone());
+        }
     }
     state.tube.update_enriched_connection(conn.clone());
-    conn
+    state.tube.connection()
 }
 
 #[tauri::command]
@@ -480,7 +623,7 @@ pub async fn yt_connect_cookies(
 #[tauri::command]
 pub async fn yt_sign_out(state: State<'_, AppState>) -> Result<(), String> {
     if let Ok(login) = web_login_for(&state) {
-        login.sign_out_webview().await;
+        login.hide_window().await;
     }
     state.tube.sign_out().await;
     library_providers_for(&state).invalidate_account_surfaces();
@@ -489,16 +632,44 @@ pub async fn yt_sign_out(state: State<'_, AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub async fn yt_remove_account(
+    state: State<'_, AppState>,
+    account_id: String,
+) -> Result<YtConnection, String> {
+    let replacement = state
+        .tube
+        .remove_account(&account_id)
+        .await
+        .map_err(|error| error.to_string())?;
+    if let Some(profile) = replacement {
+        let _ = state.tube.activate_saved_account(&profile).await;
+    }
+    library_providers_for(&state).invalidate_account_surfaces();
+    let connection = state.tube.connection();
+    state.emit_event("yt-connection-changed", connection.clone());
+    if connection.connected {
+        state.yt_library_sync.kick();
+    }
+    Ok(connection)
+}
+
+#[tauri::command]
 pub async fn yt_fetch_account_info(
     state: State<'_, AppState>,
     force_refresh: Option<bool>,
     page_id: Option<String>,
 ) -> Result<Option<YtAccount>, String> {
-    let pid = page_id.unwrap_or_else(|| state.tube.connection().active_page_id);
-    Ok(state
+    let mut conn = state.tube.connection();
+    let pid = page_id.unwrap_or_else(|| conn.active_page_id.clone());
+    let account = state
         .tube
         .fetch_account_info(force_refresh.unwrap_or(false), &pid)
-        .await)
+        .await;
+    if let Some(acc) = account.as_ref().filter(|_| pid == conn.active_page_id) {
+        enrich_yt_identity(&mut conn, acc.clone());
+        persist_enriched_yt_profile(&state, conn);
+    }
+    Ok(account)
 }
 
 #[tauri::command]
@@ -510,40 +681,42 @@ pub async fn yt_fetch_available_channels(
 
 #[tauri::command]
 pub fn yt_list_profiles(state: State<'_, AppState>) -> Vec<YtProfile> {
-    let raw = state.secure.read_yt_profiles().unwrap_or_default();
-    if raw.is_empty() {
-        Vec::new()
-    } else {
-        YtProfile::list_from_json(&raw)
-    }
+    load_yt_profiles(&state.secure)
 }
 
 #[tauri::command]
 pub async fn yt_switch_identity(
     state: State<'_, AppState>,
-    profile_email: String,
+    account_id: String,
     page_id: String,
 ) -> Result<YtConnection, String> {
     let profiles = yt_list_profiles(state.clone());
-    let (cookies, email) = if let Some(target) = profiles.into_iter().find(|p| p.email == profile_email) {
-        (target.cookies, target.email)
-    } else {
-        let active = state.tube.connection();
-        if !active.connected || active.cookies.is_empty() {
-            return Err(format!("Profile not found: {profile_email}"));
-        }
-        let resolved_email = if active.profile_email.is_empty() {
-            profile_email
+    let (cookies, email, webview_profile) =
+        if let Some(target) = profiles.into_iter().find(|p| p.account_id == account_id) {
+            (target.cookies, target.email, target.webview_profile)
         } else {
-            active.profile_email
+            let active = state.tube.connection();
+            if !active.connected || active.cookies.is_empty() || active.account_id != account_id {
+                return Err("Profile not found".to_string());
+            }
+            (active.cookies, active.profile_email, active.webview_profile)
         };
-        (active.cookies, resolved_email)
-    };
-    state
-        .tube
-        .connect_as(&cookies, &email, &page_id)
-        .await
-        .map_err(|e| e.to_string())?;
+    let active = state.tube.connection();
+    if active.connected && active.account_id == account_id && active.cookies == cookies {
+        state
+            .tube
+            .switch_channel(&page_id)
+            .map_err(|e| e.to_string())?;
+    } else {
+        state
+            .tube
+            .connect_as_with_webview_profile(&cookies, &email, &page_id, &webview_profile)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    if let Ok(login) = web_login_for(&state) {
+        login.select_profile_key(&webview_profile);
+    }
     let conn = enrich_and_persist_yt_profile(&state, &page_id).await;
     library_providers_for(&state).invalidate_account_surfaces();
     state.emit_event("yt-connection-changed", conn.clone());
@@ -556,14 +729,15 @@ pub async fn yt_fetch_liked_songs(
     state: State<'_, AppState>,
     limit: Option<usize>,
 ) -> Result<Vec<YouTubeMusicTrack>, String> {
-    Ok(state.tube.fetch_liked_songs(limit.unwrap_or(usize::MAX)).await)
+    state
+        .tube
+        .fetch_liked_songs(limit.unwrap_or(usize::MAX))
+        .await
+        .map_err(library_error)
 }
 
 #[tauri::command]
-pub async fn yt_like_video(
-    state: State<'_, AppState>,
-    video_id: String,
-) -> Result<bool, String> {
+pub async fn yt_like_video(state: State<'_, AppState>, video_id: String) -> Result<bool, String> {
     Ok(state.tube.like_video(&video_id).await)
 }
 
@@ -573,7 +747,10 @@ pub async fn yt_set_artist_subscribed(
     channel_id: String,
     subscribed: bool,
 ) -> Result<bool, String> {
-    Ok(state.tube.set_channel_subscribed(&channel_id, subscribed).await)
+    Ok(state
+        .tube
+        .set_channel_subscribed(&channel_id, subscribed)
+        .await)
 }
 
 #[tauri::command]
@@ -589,7 +766,11 @@ pub async fn yt_fetch_history(
     state: State<'_, AppState>,
     limit: Option<usize>,
 ) -> Result<Vec<YouTubeMusicTrack>, String> {
-    Ok(state.tube.fetch_yt_history(limit.unwrap_or(100)).await)
+    state
+        .tube
+        .fetch_yt_history(limit.unwrap_or(100))
+        .await
+        .map_err(library_error)
 }
 
 #[tauri::command]
@@ -613,7 +794,10 @@ pub async fn yt_rename_remote_playlist(
     playlist_id: String,
     title: String,
 ) -> Result<bool, String> {
-    Ok(state.tube.rename_remote_playlist(&playlist_id, &title).await)
+    Ok(state
+        .tube
+        .rename_remote_playlist(&playlist_id, &title)
+        .await)
 }
 
 #[tauri::command]
@@ -677,15 +861,10 @@ pub async fn yt_web_sign_in(
         return Err(reason.to_string());
     };
     let page_id = login.last_captured_page_id().unwrap_or_default();
-    let email = state
-        .tube
-        .resolve_identity_for(&cookies, &page_id)
-        .await
-        .map(|a| a.email)
-        .unwrap_or_default();
+    let webview_profile = login.last_profile_key();
     state
         .tube
-        .connect_as(&cookies, &email, &page_id)
+        .connect_with_metadata(&cookies, "", &page_id, &webview_profile, login.last_session_metadata())
         .await
         .map_err(|e| e.to_string())?;
     let conn = enrich_and_persist_yt_profile(&state, &page_id).await;
@@ -738,10 +917,7 @@ pub fn spawn_yt_auto_recovery(app: tauri::AppHandle) {
         let Some(state) = app.try_state::<AppState>() else {
             return;
         };
-        if !state.tube.connection().connected
-            || state.session_keeper.auto_attempted()
-            || state.session_keeper.is_running()
-        {
+        if !state.tube.connection().connected || state.session_keeper.is_running() {
             return;
         }
         let Ok(login) = web_login_for(&state) else {
@@ -759,6 +935,41 @@ pub fn spawn_yt_auto_recovery(app: tauri::AppHandle) {
             state.yt_library_sync.kick();
         }
         state.emit_event("yt-auth-stale", state.tube.auth_stale());
+    });
+}
+
+pub fn spawn_yt_rotation_loop(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut interval =
+            tokio::time::interval(crate::extractor::yt_session_keeper::ROTATION_INTERVAL);
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        interval.tick().await;
+        loop {
+            interval.tick().await;
+            tokio::time::sleep(std::time::Duration::from_secs(rand::random::<u64>() % 30)).await;
+            let Some(state) = app.try_state::<AppState>() else {
+                return;
+            };
+            if !state.tube.connection().connected {
+                continue;
+            }
+            let Ok(login) = web_login_for(&state) else {
+                continue;
+            };
+            let providers = library_providers_for(&state);
+            let ok = if state.tube.auth_stale() {
+                state.session_keeper.auto_recover(&state.tube, &login, Some(&providers), None).await
+            } else {
+                state.session_keeper.refresh(&state.tube, &login, Some(&providers), None, false).await
+            };
+            if ok {
+                let pid = state.tube.connection().active_page_id;
+                let conn = enrich_and_persist_yt_profile(&state, &pid).await;
+                state.emit_event("yt-connection-changed", conn);
+                state.yt_library_sync.kick();
+            }
+            state.emit_event("yt-auth-stale", state.tube.auth_stale());
+        }
     });
 }
 
@@ -795,7 +1006,11 @@ pub async fn yt_po_token_mint(
 ) -> Result<Option<PoTokenDto>, String> {
     let minted = state
         .po_tokens
-        .mint_token(&video_id, "lastwave_session", force_refresh.unwrap_or(false))
+        .mint_token(
+            &video_id,
+            "lastwave_session",
+            force_refresh.unwrap_or(false),
+        )
         .await;
     Ok(minted.map(|p| PoTokenDto {
         player_token: p.player_token,
@@ -877,8 +1092,119 @@ pub async fn yt_fetch_channels_for(
 
 #[tauri::command]
 pub fn yt_save_profiles(state: State<'_, AppState>, profiles: Vec<YtProfile>) {
-    let encoded = YtProfile::list_to_json(&profiles);
-    state.secure.write_yt_profiles(Some(&encoded));
+    let mut profiles = profiles;
+    save_yt_profiles(&state.secure, &mut profiles);
+}
+
+#[cfg(test)]
+mod yt_profile_store_tests {
+    use super::*;
+    use crate::storage::secure_store::SecureStore;
+
+    #[test]
+    fn account_refresh_replaces_stale_saved_email() {
+        let mut conn = YtConnection {
+            profile_email: "stale@example.test".to_string(),
+            ..Default::default()
+        };
+        enrich_yt_identity(&mut conn, YtAccount {
+            email: "current@example.test".to_string(),
+            ..Default::default()
+        });
+        assert_eq!(conn.profile_email, "current@example.test");
+
+        enrich_yt_identity(&mut conn, YtAccount::default());
+        assert_eq!(conn.profile_email, "current@example.test");
+    }
+
+    #[test]
+    fn verified_identity_merges_legacy_duplicates_and_preserves_unresolved_accounts() {
+        let mut profiles = vec![
+            YtProfile {
+                email: "old@example.test".to_string(),
+                account_id: "legacy-one".to_string(),
+                cookies: "synthetic-old".to_string(),
+                channels: vec![YtChannel {
+                    page_id: "brand-one".to_string(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            YtProfile {
+                email: "old@example.test".to_string(),
+                account_id: "legacy-two".to_string(),
+                ..Default::default()
+            },
+            YtProfile {
+                account_id: "unresolved".to_string(),
+                cookies: "synthetic-unresolved".to_string(),
+                ..Default::default()
+            },
+        ];
+        let mut connection = YtConnection {
+            connected: true,
+            account_id: "verified-one".to_string(),
+            profile_email: "old@example.test".to_string(),
+            cookies: "synthetic-new".to_string(),
+            active_page_id: "brand-one".to_string(),
+            ..Default::default()
+        };
+        let obsolete = merge_yt_profile(&mut profiles, &connection);
+        assert_eq!(obsolete, vec!["legacy-one", "legacy-two"]);
+        assert_eq!(profiles.len(), 2);
+        assert_eq!(profiles[1].channels[0].page_id, "brand-one");
+        assert_eq!(profiles[1].active_page_id, "brand-one");
+        connection.profile_email.clear();
+        merge_yt_profile(&mut profiles, &connection);
+        connection.profile_email = "changed@example.test".to_string();
+        merge_yt_profile(&mut profiles, &connection);
+        assert_eq!(profiles.len(), 2);
+        assert_eq!(profiles[1].email, "changed@example.test");
+        assert_eq!(profiles[0].cookies, "synthetic-unresolved");
+    }
+
+    #[test]
+    fn library_failures_have_distinct_actionable_codes() {
+        use crate::extractor::innertube_api::InnerTubeError;
+        for (error, prefix) in [
+            (InnerTubeError::SignedOut, "signedOut:"),
+            (InnerTubeError::Http(429), "throttled:"),
+            (
+                InnerTubeError::Transport("offline".to_string()),
+                "transport:",
+            ),
+            (InnerTubeError::UnexpectedResponse, "unexpectedResponse:"),
+        ] {
+            assert!(library_error(error).starts_with(prefix));
+        }
+    }
+
+    #[test]
+    fn profile_roster_references_cookie_secret_without_serializing_it() {
+        let secure = SecureStore::in_memory();
+        let mut profiles = vec![YtProfile {
+            email: "one@example.test".to_string(),
+            account_id: "account-one".to_string(),
+            webview_profile: "account-window-one".to_string(),
+            cookies: "SID=private-cookie-value".to_string(),
+            ..Default::default()
+        }];
+
+        save_yt_profiles(&secure, &mut profiles);
+        let roster = secure.read_yt_profiles().expect("saved roster");
+        assert!(roster.contains("account-one"));
+        assert!(!roster.contains("private-cookie-value"));
+        assert_eq!(
+            secure
+                .read(&yt_profile_cookie_key("account-one"))
+                .as_deref(),
+            Some("SID=private-cookie-value")
+        );
+        assert_eq!(
+            load_yt_profiles(&secure)[0].cookies,
+            "SID=private-cookie-value"
+        );
+    }
 }
 
 #[tauri::command]
@@ -887,9 +1213,10 @@ pub async fn yt_swr_liked_songs(
     force_fresh: Option<bool>,
 ) -> Result<Vec<YouTubeMusicTrack>, String> {
     let providers = library_providers_for(&state);
-    Ok(providers
+    providers
         .yt_liked_songs(force_fresh.unwrap_or(false))
-        .await)
+        .await
+        .map_err(library_error)
 }
 
 #[tauri::command]
@@ -898,7 +1225,10 @@ pub async fn yt_swr_history(
     force_fresh: Option<bool>,
 ) -> Result<Vec<YouTubeMusicTrack>, String> {
     let providers = library_providers_for(&state);
-    Ok(providers.yt_history(force_fresh.unwrap_or(false)).await)
+    providers
+        .yt_history(force_fresh.unwrap_or(false))
+        .await
+        .map_err(library_error)
 }
 
 #[tauri::command]

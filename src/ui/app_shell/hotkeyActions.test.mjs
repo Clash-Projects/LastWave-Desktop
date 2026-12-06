@@ -37,6 +37,23 @@ test('Typing suppresses plain Space, arrows, M, and Q while preserving Ctrl+K/F 
   assert.deepEqual(resolveHotkeyCommand(key({ key: '=', ctrlKey: true, code: 'Equal' }), typingOpts), { type: 'zoomIn' });
 });
 
+test('Ctrl/Cmd+Left/Right changes tracks once per press', () => {
+  const opts = { isTyping: false, hasTrack: true, hasModalOpen: false };
+  for (const modifier of [{ ctrlKey: true }, { metaKey: true }]) {
+    for (const [arrow, command] of [['ArrowRight', 'next'], ['ArrowLeft', 'previous']]) {
+      const event = key({ key: arrow, ...modifier });
+      assert.deepEqual(resolveHotkeyCommand(event, opts), { type: command });
+      assert.equal(resolveHotkeyCommand({ ...event, repeat: true }, opts), null);
+      assert.equal(resolveHotkeyCommand({ ...event, shiftKey: true }, opts), null);
+      assert.equal(resolveHotkeyCommand({ ...event, altKey: true }, opts), null);
+      assert.equal(resolveHotkeyCommand({ ...event, defaultPrevented: true }, opts), null);
+      assert.equal(resolveHotkeyCommand({ ...event, isComposing: true }, opts), null);
+      assert.equal(resolveHotkeyCommand(event, { ...opts, isTyping: true }), null);
+      assert.equal(resolveHotkeyCommand(event, { ...opts, hasModalOpen: true }), null);
+    }
+  }
+});
+
 test('Arrow seek scales between 5s normal and 15s Shift+Arrow while Alt+Arrow navigates history', () => {
   const opts = { isTyping: false, hasTrack: true, hasModalOpen: false };
   assert.deepEqual(resolveHotkeyCommand(key({ key: 'ArrowRight' }), opts), { type: 'seekBy', seconds: SEEK_STEP_SEC });

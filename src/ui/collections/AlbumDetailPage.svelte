@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { downloadTrack, playTrackNow } from '$src/app/trackActions';
+  import { playTrackNow } from '$src/app/trackActions';
   import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
   import { featuresStore } from '$src/state/features.svelte';
   import { libraryStore, mapYtTrack } from '$src/state/library.svelte';
   import type { Album, Track } from '$src/state/types';
   import Buttons from '$src/ui/components/Buttons.svelte';
+  import { contextMenu } from '$src/ui/components/contextMenuState.svelte';
   import DesktopTable from '$src/ui/components/DesktopTable.svelte';
   import HeroHeader from '$src/ui/components/HeroHeader.svelte';
   import Skeletons from '$src/ui/components/Skeletons.svelte';
@@ -115,6 +116,10 @@
           </Buttons>
           <Buttons variant="ghost" disabled={tracks.length === 0} onclick={downloadAlbum}>
             <WaveIcon name="download" size={14} /> Save offline
+          </Buttons>
+          <Buttons variant="ghost" size="icon" tooltip="Album actions" onclick={(e) => album && contextMenu.showForAlbum(e, album)}>
+            <WaveIcon name="more" size={18} />
+            <span class="sr-only">Album actions</span>
           </Buttons>
         {/snippet}
       </HeroHeader>

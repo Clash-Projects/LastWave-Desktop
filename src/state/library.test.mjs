@@ -26,6 +26,10 @@ function createHarness({ desktop = true, ytConnected = true, onInvoke } = {}) {
       calls.push({ command, args });
       return onInvoke ? onInvoke(command, args) : null;
     },
+    ipcInvokeOrThrow: async (command, args) => {
+      calls.push({ command, args });
+      return onInvoke ? onInvoke(command, args) : null;
+    },
     settingsStore,
     mergeTrackMetadata: (track, known) => (known ? { ...known, ...track } : track),
     prefetchTrackMetadata: () => {},
@@ -58,6 +62,42 @@ function makeTrack(overrides = {}) {
     ...overrides,
   };
 }
+
+test('YouTube library failures preserve liked songs and expose retry guidance', async () => {
+  for (const error of [
+    'signedOut: Sign in to YouTube Music again',
+    'throttled: Wait a moment, then retry',
+    'transport: Check your connection and retry',
+    'unexpectedResponse: Retry later',
+  ]) {
+    const { libraryStore } = createHarness({ onInvoke: async () => { throw new Error(error); } });
+    libraryStore.ytLikedIds = ['saved-track'];
+    await libraryStore.loadYtLikedSongs(true);
+    assert.deepEqual(libraryStore.ytLikedIds, ['saved-track']);
+    assert.match(libraryStore.ytLikedError, /Sign in|retry|Retry/);
+    assert.equal(libraryStore.ytLikedLoading, false);
+  }
+});
+
+test('a successful empty YouTube library clears likes without issuing a fallback request', async () => {
+  const { libraryStore, calls } = createHarness({ onInvoke: async () => [] });
+  libraryStore.ytLikedIds = ['saved-track'];
+  await libraryStore.loadYtLikedSongs();
+  assert.deepEqual(libraryStore.ytLikedIds, []);
+  assert.equal(libraryStore.ytLikedError, '');
+  assert.deepEqual(calls.map(({ command }) => command), ['yt_swr_liked_songs']);
+});
+
+test('switching YouTube identity invalidates an in-flight liked-song response', async () => {
+  let complete;
+  const { libraryStore } = createHarness({ onInvoke: () => new Promise((resolve) => { complete = resolve; }) });
+  libraryStore.setYtIdentity('account-one', '');
+  const loading = libraryStore.loadYtLikedSongs(true);
+  libraryStore.setYtIdentity('account-two', 'brand-two');
+  complete([{ videoId: 'account-one-track', title: 'Old account', artist: 'Test' }]);
+  await loading;
+  assert.deepEqual(libraryStore.ytLikedIds, []);
+});
 
 test('removeTrackFromPlaylist persists trackKey to library_playlists_remove_track', () => {
   const track = makeTrack({

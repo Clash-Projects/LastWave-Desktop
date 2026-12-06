@@ -47,6 +47,7 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 flate2 = "1"
 walkdir = "2"
 dirs = "6"
+libc = "0.2"
 url = "2"
 regex = "1"
 quick-xml = { version = "0.37", features = ["serialize"] }
@@ -106,6 +107,5 @@ souvlaki = { version = "0.8", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version = "5", default-features = false, features = ["tokio"] }
-libc = "0.2"
 gtk = "0.19"
 webkit2gtk = { version = "3", features = ["v2_38"] }

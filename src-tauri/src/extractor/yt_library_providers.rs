@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use crate::storage::app_database::AppDatabase;
 
 use super::innertube_api::{
-    InnerTubeMusicApi, YouTubeEntityKind, YouTubeMusicEntity, YouTubeMusicTrack,
+    InnerTubeError, InnerTubeMusicApi, YouTubeEntityKind, YouTubeMusicEntity, YouTubeMusicTrack,
     YouTubePlaylistResult, YouTubePlaylistSummary, YtAccount, YtConnection, YtHomeShelf,
 };
 
@@ -25,7 +25,11 @@ const SNAPSHOT_VERSION: i64 = 1;
 pub fn yt_identity_key(conn: &YtConnection) -> String {
     format!(
         "{}|{}",
-        conn.profile_email.trim().to_lowercase(),
+        if conn.account_id.is_empty() {
+            conn.profile_email.trim().to_lowercase()
+        } else {
+            conn.account_id.clone()
+        },
         conn.active_page_id
     )
 }
@@ -381,43 +385,35 @@ impl YtLibraryProviders {
         self.swr.invalidate_all();
     }
 
-    pub async fn yt_liked_songs(&self, force_fresh: bool) -> Vec<YouTubeMusicTrack> {
+    pub async fn yt_liked_songs(
+        &self,
+        force_fresh: bool,
+    ) -> Result<Vec<YouTubeMusicTrack>, InnerTubeError> {
         let conn = self.tube.connection();
         if !conn.connected {
-            return Vec::new();
+            return Err(InnerTubeError::SignedOut);
         }
         let key = library_cache_key("liked", &conn);
         let tube = Arc::clone(&self.tube);
-        self.swr_load(
-            key,
-            CACHE_GROUP_LIBRARY,
-            LIBRARY_CACHE_MAX_AGE_MS,
-            force_fresh,
-            |v: &Vec<YouTubeMusicTrack>| encode_yt_tracks(v),
-            decode_yt_tracks,
-            |v| v.is_empty(),
-            move || async move { tube.fetch_liked_songs(usize::MAX).await },
-        )
+        self.load_tracks_result(key, CACHE_GROUP_LIBRARY, force_fresh, move || async move {
+            tube.fetch_liked_songs(usize::MAX).await
+        })
         .await
     }
 
-    pub async fn yt_history(&self, force_fresh: bool) -> Vec<YouTubeMusicTrack> {
+    pub async fn yt_history(
+        &self,
+        force_fresh: bool,
+    ) -> Result<Vec<YouTubeMusicTrack>, InnerTubeError> {
         let conn = self.tube.connection();
         if !conn.connected {
-            return Vec::new();
+            return Err(InnerTubeError::SignedOut);
         }
         let key = library_cache_key("history", &conn);
         let tube = Arc::clone(&self.tube);
-        self.swr_load(
-            key,
-            CACHE_GROUP_LIBRARY,
-            LIBRARY_CACHE_MAX_AGE_MS,
-            force_fresh,
-            |v: &Vec<YouTubeMusicTrack>| encode_yt_tracks(v),
-            decode_yt_tracks,
-            |v| v.is_empty(),
-            move || async move { tube.fetch_yt_history(100).await },
-        )
+        self.load_tracks_result(key, CACHE_GROUP_LIBRARY, force_fresh, move || async move {
+            tube.fetch_yt_history(100).await
+        })
         .await
     }
 
@@ -456,7 +452,11 @@ impl YtLibraryProviders {
         }
         let key = home_shelves_snapshot_key(
             conn.connected,
-            &conn.profile_email,
+            if conn.account_id.is_empty() {
+                &conn.profile_email
+            } else {
+                &conn.account_id
+            },
             &conn.active_page_id,
         );
         let tube = Arc::clone(&self.tube);
@@ -505,6 +505,46 @@ impl YtLibraryProviders {
     }
 
     #[allow(clippy::too_many_arguments)]
+    async fn load_tracks_result<F, Fut>(
+        &self,
+        key: Option<String>,
+        group: &'static str,
+        force_fresh: bool,
+        fetch: F,
+    ) -> Result<Vec<YouTubeMusicTrack>, InnerTubeError>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<Vec<YouTubeMusicTrack>, InnerTubeError>>,
+    {
+        let session = self.tube.connection();
+        if !force_fresh {
+            if let Some(snapshot) = key.as_ref().and_then(|key| self.db.cache_get(key, None)) {
+                if Utc::now()
+                    .timestamp_millis()
+                    .saturating_sub(snapshot.saved_at_ms)
+                    <= 30_000
+                {
+                    if let Some(tracks) = decode_yt_tracks(&snapshot.value) {
+                        return Ok(tracks);
+                    }
+                }
+            }
+        }
+        let tracks = fetch().await?;
+        if !self.tube.is_current_session(&session) {
+            return Err(InnerTubeError::InvalidState(
+                "account session changed".to_string(),
+            ));
+        }
+        if let Some(key) = key {
+            let encoded = encode_yt_tracks(&tracks);
+            if encoded.len() <= DEFAULT_SNAPSHOT_MAX_CHARS {
+                self.db.cache_put(&key, group, &encoded, None);
+            }
+        }
+        Ok(tracks)
+    }
+
     async fn swr_load<T, F, Fut>(
         &self,
         key: Option<String>,
@@ -590,6 +630,77 @@ pub fn read_snapshot<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn failed_track_refresh_preserves_snapshot_and_empty_success_replaces_it() {
+        let tube = Arc::new(InnerTubeMusicApi::new(
+            crate::extractor::http_client::HttpClientFactory::create().unwrap(),
+            Arc::new(crate::storage::secure_store::SecureStore::in_memory()),
+            None,
+        ));
+        tube.set_connection(YtConnection {
+            connected: true,
+            account_id: "account-one".to_string(),
+            ..Default::default()
+        });
+        let db = Arc::new(AppDatabase::in_memory());
+        let providers = YtLibraryProviders::new(tube, Arc::clone(&db));
+        let key = "lib_liked_v1|account-one|";
+        let good = vec![YouTubeMusicTrack {
+            video_id: "saved-track".to_string(),
+            ..Default::default()
+        }];
+        let encoded = encode_yt_tracks(&good);
+        db.cache_put(key, CACHE_GROUP_LIBRARY, &encoded, None);
+        for error in [
+            InnerTubeError::SignedOut,
+            InnerTubeError::Http(429),
+            InnerTubeError::Transport("offline".to_string()),
+            InnerTubeError::UnexpectedResponse,
+        ] {
+            assert!(providers
+                .load_tracks_result(Some(key.to_string()), CACHE_GROUP_LIBRARY, true, || async {
+                    Err(error)
+                })
+                .await
+                .is_err());
+            assert_eq!(db.cache_get(key, None).unwrap().value, encoded);
+        }
+        let empty = providers
+            .load_tracks_result(Some(key.to_string()), CACHE_GROUP_LIBRARY, true, || async {
+                Ok(Vec::new())
+            })
+            .await
+            .unwrap();
+        assert!(empty.is_empty());
+        assert_eq!(
+            decode_yt_tracks(&db.cache_get(key, None).unwrap().value),
+            Some(Vec::new())
+        );
+        db.cache_put(
+            "lib_liked_v1|account-two|",
+            CACHE_GROUP_LIBRARY,
+            &encoded,
+            None,
+        );
+        db.cache_delete_identity("account-one");
+        assert!(db.cache_get(key, None).is_none());
+        assert!(db.cache_get("lib_liked_v1|account-two|", None).is_some());
+    }
+
+    #[test]
+    fn identity_cache_key_does_not_depend_on_email() {
+        let mut connection = YtConnection {
+            connected: true,
+            account_id: "opaque-one".to_string(),
+            ..Default::default()
+        };
+        let key = library_cache_key("liked", &connection);
+        connection.profile_email = "changed@example.test".to_string();
+        assert_eq!(library_cache_key("liked", &connection), key);
+        connection.account_id = "opaque-two".to_string();
+        assert_ne!(library_cache_key("liked", &connection), key);
+    }
 
     #[test]
     fn cache_keys_scope_to_identity() {

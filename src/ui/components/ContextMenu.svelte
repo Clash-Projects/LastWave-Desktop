@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { runAlbumAction, type AlbumAction } from '$src/app/albumActions';
   import { clampSubmenu, dismissDialogOnBackdrop } from '$src/app/accessibility';
   import {
     downloadTrack,
@@ -23,6 +24,7 @@
   import { contextMenu } from './contextMenuState.svelte';
 
   let track = $derived(contextMenu.track ? libraryStore.trackWithMetadata(contextMenu.track) : null);
+  let album = $derived(contextMenu.album);
   let shortcutMod = $derived(settingsStore.platform === 'macos' ? 'Cmd' : 'Ctrl');
   let menu = $state<HTMLDivElement>();
   let submenuOpen = $state(false);
@@ -215,6 +217,13 @@
     contextMenu.close();
   }
 
+  function albumAction(action: AlbumAction) {
+    if (!album) return;
+    const selected = album;
+    contextMenu.close();
+    void runAlbumAction(selected, action);
+  }
+
   function openArtistTrack(name: string) {
     goArtistByName(name);
   }
@@ -342,11 +351,11 @@
   onkeydown={(e) => !e.defaultPrevented && e.key === 'Escape' && contextMenu.close()}
 />
 
-{#if track}
+{#if track || album}
   {#key contextMenu.revision}
   <div
     role="menu"
-    aria-label="Track actions"
+    aria-label={album ? 'Album actions' : 'Track actions'}
     bind:this={menu}
     tabindex="-1"
     data-lw="context-menu"
@@ -359,6 +368,30 @@
     onclick={(e) => e.stopPropagation()}
     onkeydown={onMenuKeydown}
   >
+    {#if album}
+      <button type="button" role="menuitem" tabindex="-1" onclick={() => albumAction('play')} class="lw-menu-row">
+        <WaveIcon name="play" size={16} /><span class="min-w-0 flex-1 truncate">Play album</span>
+      </button>
+      <button type="button" role="menuitem" tabindex="-1" onclick={() => albumAction('shuffle')} class="lw-menu-row">
+        <WaveIcon name="shuffle" size={16} /><span class="min-w-0 flex-1 truncate">Shuffle</span>
+      </button>
+      <button type="button" role="menuitem" tabindex="-1" onclick={() => albumAction('next')} class="lw-menu-row">
+        <WaveIcon name="plus" size={16} /><span class="min-w-0 flex-1 truncate">Play next</span>
+      </button>
+      <button type="button" role="menuitem" tabindex="-1" onclick={() => albumAction('queue')} class="lw-menu-row">
+        <WaveIcon name="queue" size={16} /><span class="min-w-0 flex-1 truncate">Add to queue</span>
+      </button>
+      <button type="button" role="menuitem" tabindex="-1" onclick={() => albumAction('download')} class="lw-menu-row">
+        <WaveIcon name="download" size={16} /><span class="min-w-0 flex-1 truncate">Save offline</span>
+      </button>
+      <div class="lw-menu-sep"></div>
+      <button type="button" role="menuitem" tabindex="-1" onclick={() => album && run(() => goAlbum(album.id))} class="lw-menu-row">
+        <WaveIcon name="album" size={16} /><span class="min-w-0 flex-1 truncate">Go to album</span>
+      </button>
+      <button type="button" role="menuitem" tabindex="-1" disabled={!album.artist.trim()} onclick={() => album && run(() => goArtistByName(album.artist))} class="lw-menu-row">
+        <WaveIcon name="artist" size={16} /><span class="min-w-0 flex-1 truncate">Go to artist</span>
+      </button>
+    {:else if track}
     <button
       type="button"
       role="menuitem"
@@ -623,6 +656,7 @@
           <span class="min-w-0 flex-1 truncate">{item.label}</span>
         </button>
       {/each}
+    {/if}
     {/if}
   </div>
   {/key}
