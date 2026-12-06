@@ -10,6 +10,7 @@
     LYRICS_TRANSLATION_OPTIONS,
     lyricsSourceToProviderId,
   } from '$src/state/features.svelte';
+  import { renderGovernor } from '$src/app/renderGovernor.svelte';
   import { playerStore } from '$src/state/player.svelte';
   import { settingsStore } from '$src/state/settings.svelte';
   import type { LyricLine } from '$src/state/types';
@@ -296,7 +297,8 @@
         rafId = 0;
         return;
       }
-      if (now - lastCommit >= MIN_FRAME_MS) {
+      // Behind another window the wipe still runs, at half the frame cost.
+      if (now - lastCommit >= (renderGovernor.focused ? MIN_FRAME_MS : 33)) {
         lastCommit = now;
         liveAudioMs = currentClockAudioMs(now);
       }
