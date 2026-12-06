@@ -8835,7 +8835,13 @@ impl InnerTubeMusicApi {
                 stream: ResolvedStream {
                     url: stream_url,
                     mime_type: clean_mime,
-                    bitrate_kbps: ((bitrate as f64) / 1000.0).round() as i32,
+                    // A muxed file's bitrate counts the picture too, so the badge would claim
+                    // ~370 kbps for ~96 kbps AAC; 0 hides it.
+                    bitrate_kbps: if is_audio_only {
+                        ((bitrate as f64) / 1000.0).round() as i32
+                    } else {
+                        0
+                    },
                     audio_codec: codec_label,
                     cache_key: format!(
                         "youtube:{video_id}:{client_key}:{itag}:{auth_scope}:{exp_ms}"
