@@ -3138,39 +3138,65 @@ impl InnerTubeMusicApi {
     fn parse_switcher_channels(&self, root: &Value) -> Vec<YtChannel> {
         let mut items = Vec::new();
         collect_objects(root, "accountItem", &mut items);
+        let listed: Vec<(bool, Option<String>, YtChannel)> = items
+            .into_iter()
+            .filter_map(|item| {
+                let page_id = switcher_page_id(&item);
+                let owner = switcher_datasync_owner(&item);
+                let name_node = item.get("accountName");
+                let name = name_node
+                    .and_then(|n| n.get("runs"))
+                    .and_then(runs_text)
+                    .or_else(|| name_node.and_then(runs_text))
+                    .or_else(|| {
+                        name_node
+                            .and_then(|n| n.get("simpleText"))
+                            .and_then(Value::as_str)
+                            .map(str::to_string)
+                    })
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string();
+                let handle = switcher_handle(&item);
+                if name.is_empty() && handle.is_empty() {
+                    return None;
+                }
+                Some((
+                    item.get("isSelected")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                    owner,
+                    YtChannel {
+                        page_id,
+                        name,
+                        handle,
+                        photo_url: self.account_photo(&item),
+                    },
+                ))
+            })
+            .collect();
+
+        let Some((_, selected_owner, _)) = listed
+            .iter()
+            .find(|(selected, _, _)| *selected)
+        else {
+            return Vec::new();
+        };
+        let selected_owner = selected_owner.clone();
         let mut out = Vec::new();
         let mut seen = HashSet::new();
-
-        for item in items {
-            let page_id = switcher_page_id(&item);
-            if page_id.is_empty() || !seen.insert(page_id.clone()) {
-                continue;
+        for (selected, owner, channel) in listed {
+            let belongs_to_selected_account = match (selected_owner.as_deref(), owner.as_deref()) {
+                (Some(selected), Some(channel)) => selected == channel,
+                _ => false,
+            };
+            if (selected || belongs_to_selected_account)
+                && seen.insert(channel.page_id.clone())
+            {
+                out.push(channel);
             }
-            let name_node = item.get("accountName");
-            let name = name_node
-                .and_then(|n| n.get("runs"))
-                .and_then(runs_text)
-                .or_else(|| name_node.and_then(runs_text))
-                .or_else(|| {
-                    name_node
-                        .and_then(|n| n.get("simpleText"))
-                        .and_then(Value::as_str)
-                        .map(str::to_string)
-                })
-                .unwrap_or_default()
-                .trim()
-                .to_string();
-            let handle = switcher_handle(&item);
-            if name.is_empty() && handle.is_empty() {
-                continue;
-            }
-            out.push(YtChannel {
-                page_id,
-                name,
-                handle,
-                photo_url: self.account_photo(&item),
-            });
         }
+        out.sort_by_key(|channel| !channel.is_main());
         out
     }
 
@@ -10310,6 +10336,22 @@ fn switcher_page_id(item: &Map<String, Value>) -> String {
     String::new()
 }
 
+fn switcher_datasync_owner(item: &Map<String, Value>) -> Option<String> {
+    let tokens = item
+        .get("serviceEndpoint")
+        .and_then(|v| v.get("selectActiveIdentityEndpoint"))
+        .and_then(|v| v.get("supportedTokens"))
+        .and_then(Value::as_array)?;
+    tokens.iter().find_map(|token| {
+        let raw = token
+            .get("datasyncIdToken")
+            .and_then(|v| v.get("datasyncIdToken"))
+            .and_then(Value::as_str)?;
+        let (first, second) = raw.split_once("||")?;
+        let owner = if second.is_empty() { first } else { second };
+        (!owner.is_empty()).then(|| owner.to_string())
+    })
+}
 
 fn switcher_handle(item: &Map<String, Value>) -> String {
     let Some(node) = item.get("channelHandle") else {
@@ -11227,8 +11269,15 @@ mod tests {
     fn parse_switcher_channels_extracts_runs_name_and_preserves_avatar_url() {
         let api = test_api();
         let payload = json!({
-            "actions": [{
-                "accountItem": {
+            "actions": [
+                {"accountItem": {
+                    "accountName": {"runs": [{"text": "Primary account"}]},
+                    "isSelected": true,
+                    "serviceEndpoint": {"selectActiveIdentityEndpoint": {"supportedTokens": [
+                        {"datasyncIdToken": {"datasyncIdToken": "111||"}}
+                    ]}}
+                }},
+                {"accountItem": {
                     "accountName": { "runs": [{ "text": "Metanoia Music" }] },
                     "channelHandle": { "runs": [{ "text": "@TheMetanoia17" }] },
                     "accountPhoto": {
@@ -11236,23 +11285,129 @@ mod tests {
                             "url": "https://yt3.ggpht.com/ytc/AIdro_test=s88-c-k-c0x00ffffff-no-rj"
                         }]
                     },
-                    "pageId": "108456789012345678901"
-                }
-            }]
+                    "pageId": "108456789012345678901",
+                    "serviceEndpoint": {"selectActiveIdentityEndpoint": {"supportedTokens": [
+                        {"datasyncIdToken": {"datasyncIdToken": "108456789012345678901||111"}},
+                        {"pageIdToken": {"pageId": "108456789012345678901"}}
+                    ]}}
+                }},
+                {"accountItem": {
+                    "accountName": {"runs": [{"text": "Other Google account brand"}]},
+                    "pageId": "208456789012345678901",
+                    "serviceEndpoint": {"selectActiveIdentityEndpoint": {"supportedTokens": [
+                        {"datasyncIdToken": {"datasyncIdToken": "208456789012345678901||222"}},
+                        {"pageIdToken": {"pageId": "208456789012345678901"}}
+                    ]}}
+                }}
+            ]
         });
         let channels = api.parse_switcher_channels(&payload);
-        assert_eq!(channels.len(), 1);
-        assert_eq!(channels[0].name, "Metanoia Music");
-        assert_eq!(channels[0].handle, "@TheMetanoia17");
-        assert_eq!(channels[0].page_id, "108456789012345678901");
+        assert_eq!(channels.len(), 2);
+        assert!(channels[0].is_main());
+        assert_eq!(channels[1].name, "Metanoia Music");
+        assert_eq!(channels[1].handle, "@TheMetanoia17");
+        assert_eq!(channels[1].page_id, "108456789012345678901");
         assert_eq!(
-            channels[0].photo_url,
+            channels[1].photo_url,
             "https://yt3.ggpht.com/ytc/AIdro_test=s88-c-k-c0x00ffffff-no-rj"
         );
     }
 
+    #[test]
+    fn parse_switcher_channels_keeps_primary_account_without_page_id() {
+        let api = test_api();
+        let payload = json!({
+            "actions": [
+                {"accountItem": {
+                    "accountName": {"runs": [{"text": "Primary Google account"}]},
+                    "isSelected": true,
+                    "serviceEndpoint": {"selectActiveIdentityEndpoint": {"supportedTokens": [
+                        {"datasyncIdToken": {"datasyncIdToken": "111||"}}
+                    ]}}
+                }},
+                {"accountItem": {
+                    "accountName": {"runs": [{"text": "Brand channel"}]},
+                    "pageId": "108456789012345678901",
+                    "serviceEndpoint": {"selectActiveIdentityEndpoint": {"supportedTokens": [
+                        {"datasyncIdToken": {"datasyncIdToken": "108456789012345678901||111"}},
+                        {"pageIdToken": {"pageId": "108456789012345678901"}}
+                    ]}}
+                }}
+            ]
+        });
 
+        let channels = api.parse_switcher_channels(&payload);
+        assert_eq!(channels.len(), 2);
+        assert_eq!(channels[0].name, "Primary Google account");
+        assert!(channels[0].is_main());
+        assert_eq!(channels[1].page_id, "108456789012345678901");
+    }
 
+    #[test]
+    fn parse_switcher_channels_keeps_owned_channels_when_brand_is_selected() {
+        let api = test_api();
+        let payload = json!({
+            "actions": [
+                {"accountItem": {
+                    "accountName": {"simpleText": "Selected brand"},
+                    "isSelected": true,
+                    "pageId": "108456789012345678901",
+                    "serviceEndpoint": {"selectActiveIdentityEndpoint": {"supportedTokens": [
+                        {"datasyncIdToken": {"datasyncIdToken": "108456789012345678901||111"}}
+                    ]}}
+                }},
+                {"accountItem": {
+                    "accountName": {"simpleText": "Foreign primary"},
+                    "serviceEndpoint": {"selectActiveIdentityEndpoint": {"supportedTokens": [
+                        {"datasyncIdToken": {"datasyncIdToken": "222||"}}
+                    ]}}
+                }},
+                {"accountItem": {
+                    "accountName": {"simpleText": "Owned primary"},
+                    "serviceEndpoint": {"selectActiveIdentityEndpoint": {"supportedTokens": [
+                        {"datasyncIdToken": {"datasyncIdToken": "111||"}}
+                    ]}}
+                }},
+                {"accountItem": {
+                    "accountName": {"simpleText": "Foreign brand"},
+                    "pageId": "208456789012345678901",
+                    "serviceEndpoint": {"selectActiveIdentityEndpoint": {"supportedTokens": [
+                        {"datasyncIdToken": {"datasyncIdToken": "208456789012345678901||222"}}
+                    ]}}
+                }}
+            ]
+        });
+
+        let channels = api.parse_switcher_channels(&payload);
+        assert_eq!(channels.len(), 2);
+        assert!(channels[0].is_main());
+        assert_eq!(channels[0].name, "Owned primary");
+        assert_eq!(channels[1].page_id, "108456789012345678901");
+    }
+
+    #[test]
+    fn parse_switcher_channels_without_owner_keeps_only_selected_channel() {
+        let api = test_api();
+        let payload = json!({"actions": [
+            {"accountItem": {
+                "accountName": {"simpleText": "Selected brand"},
+                "isSelected": true,
+                "pageId": "108456789012345678901"
+            }},
+            {"accountItem": {
+                "accountName": {"simpleText": "Unknown primary"}
+            }}
+        ]});
+
+        let channels = api.parse_switcher_channels(&payload);
+        assert_eq!(channels.len(), 1);
+        assert_eq!(channels[0].name, "Selected brand");
+
+        let unselected = json!({"accountItem": {
+            "accountName": {"simpleText": "Unknown primary"}
+        }});
+        assert!(api.parse_switcher_channels(&unselected).is_empty());
+    }
 
     #[test]
     fn channel_switch_increments_generation_without_replacing_session() {

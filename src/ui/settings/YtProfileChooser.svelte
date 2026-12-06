@@ -426,6 +426,7 @@
   <div class="mt-3 space-y-1.5">
     {#each channels as ch (ch.pageId)}
       {@const isCurrent = ch.pageId === activePageId}
+      {@const channelName = ch.name || (ch.pageId ? 'YouTube channel' : 'Primary account')}
       <button
         type="button"
         onclick={() => void handleSwitchIdentity(settingsStore.ytAccountEmail, ch.pageId)}
@@ -433,9 +434,9 @@
           ? 'bg-[var(--lw-wash-pressed)] font-semibold'
           : 'hover:bg-[var(--lw-wash-hover)]'}"
       >
-        <Artwork src={ch.photoUrl} label={ch.name} size={30} circle />
+        <Artwork src={ch.photoUrl} label={channelName} size={30} circle />
         <div class="min-w-0 flex-1">
-          <div class="truncate text-[13px] font-semibold">{ch.name}</div>
+          <div class="truncate text-[13px] font-semibold">{channelName}</div>
           {#if ch.handle}
             <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">{ch.handle}</div>
           {/if}
