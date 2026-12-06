@@ -6678,7 +6678,7 @@ impl PlaybackService {
         {
             let mut d = self.data.lock().expect("playback lock poisoned");
             d.scrobble_track = Some(track.clone());
-            d.scrobble_duration_sec = d.snapshot.duration().as_secs() as i64;
+            d.scrobble_duration_sec = known_dur_ms / 1000;
             d.local_history_dur_ms = known_dur_ms;
             d.scrobble_start_epoch = ms_epoch_now();
             d.accumulated_seconds = 0.0;
@@ -6822,7 +6822,7 @@ impl PlaybackService {
             let played_enough = if threshold == 0.0 {
                 has_started_playback
             } else {
-                d.accumulated_seconds >= threshold || (completed && d.accumulated_seconds >= 30.0)
+                d.accumulated_seconds >= threshold
             };
 
             let local_ping = if played_enough && !d.local_recorded_this_window {
@@ -7706,6 +7706,61 @@ mod tests {
         }
         svc.flush_scrobble(false);
         assert_eq!(svc.sessions.db.load_play_log().tracks.len(), 1);
+
+        svc.dispose_player().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn local_scrobble_threshold_uses_known_track_duration_and_records_once() {
+        let (svc, _, dir) = test_service();
+        svc.prefs.raw_prefs().set_scrobbler(Some(false), None, Some(50));
+        let mut track = PlayableTrack::new("Gated Track", "Artist");
+        track.duration_ms = 200_000;
+        {
+            let mut data = svc.data.lock().unwrap();
+            data.snapshot.current = Some(track.clone());
+            data.snapshot.is_playing = true;
+            data.snapshot.duration_ms = 0;
+        }
+        svc.begin_scrobble_window(&track);
+        assert!(svc.sessions.db.load_play_log().track.is_empty());
+
+        for (seconds, expected_plays) in [(30.0, 0), (99.0, 0), (100.0, 1), (110.0, 1)] {
+            {
+                let mut data = svc.data.lock().unwrap();
+                data.accumulated_seconds = seconds;
+                data.last_tick = None;
+            }
+            svc.tick_scrobble(Duration::from_secs(seconds as u64));
+            assert_eq!(svc.sessions.db.load_play_log().track.len(), expected_plays);
+        }
+        svc.flush_scrobble(false);
+        assert_eq!(svc.sessions.db.load_play_log().track.len(), 1);
+
+        svc.dispose_player().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn local_scrobble_threshold_is_respected_on_skip_and_completion() {
+        let (svc, _, dir) = test_service();
+        svc.prefs.raw_prefs().set_scrobbler(Some(false), None, Some(50));
+        let mut track = PlayableTrack::new("Gated Track", "Artist");
+        track.duration_ms = 200_000;
+
+        for completed in [false, true] {
+            for seconds in [2.0, 30.0, 99.0] {
+                svc.begin_scrobble_window(&track);
+                svc.data.lock().unwrap().accumulated_seconds = seconds;
+                svc.flush_scrobble(completed);
+                assert!(svc.sessions.db.load_play_log().track.is_empty());
+            }
+        }
+        svc.begin_scrobble_window(&track);
+        svc.data.lock().unwrap().accumulated_seconds = 100.0;
+        svc.flush_scrobble(true);
+        assert_eq!(svc.sessions.db.load_play_log().track.len(), 1);
 
         svc.dispose_player().await;
         let _ = std::fs::remove_dir_all(&dir);
