@@ -190,6 +190,29 @@ pub enum SignInObservation {
     Unknown,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YtSessionMetadata {
+    pub session_index: u32,
+    pub datasync_id: String,
+    pub visitor_data: String,
+}
+
+impl YtSessionMetadata {
+    pub fn account_id(&self) -> String {
+        use sha2::Digest;
+        let owner = self
+            .datasync_id
+            .split("||")
+            .filter(|part| !part.is_empty())
+            .last()
+            .unwrap_or_default();
+        if owner.is_empty() {
+            return String::new();
+        }
+        format!("account-{:x}", sha2::Sha256::digest(owner.as_bytes()))
+    }
+}
 
 // Public Models
 
@@ -488,6 +511,14 @@ impl YtAccount {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct YtConnection {
+    #[serde(skip)]
+    pub legacy_account_id: String,
+    #[serde(default)]
+    pub credentials_persisted: bool,
+    #[serde(default)]
+    pub account_id: String,
+    #[serde(default)]
+    pub session_metadata: YtSessionMetadata,
     #[serde(default)]
     pub connected: bool,
     #[serde(default)]
@@ -532,6 +563,13 @@ impl YtChannel {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct YtProfile {
+    #[serde(default)]
+    pub account_name: String,
+    #[serde(default)]
+    pub photo_url: String,
+    #[serde(default)]
+    pub session_metadata: YtSessionMetadata,
+    #[serde(default)]
     pub email: String,
     #[serde(default)]
     pub account_id: String,
@@ -1888,7 +1926,26 @@ impl InnerTubeMusicApi {
     // Session / Auth Management
 
     pub async fn load_persisted_connection(&self) {
-        let Some(stored) = self.secure.read_yt_cookies() else {
+        let pointer = self
+            .secure
+            .read_yt_active()
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .unwrap_or_default();
+        let account_id = val_str(pointer.get("accountId"));
+        let profiles = crate::commands::extractor::load_yt_profiles(&self.secure);
+        let profile = profiles.iter().find(|profile| {
+            if !account_id.is_empty() {
+                profile.account_id == account_id
+            } else {
+                !val_str(pointer.get("email")).is_empty()
+                    && profile.email == val_str(pointer.get("email"))
+            }
+        });
+        let Some(stored) = profile
+            .map(|profile| profile.cookies.clone())
+            .filter(|cookies| !cookies.is_empty())
+            .or_else(|| self.secure.read_yt_cookies())
+        else {
             return;
         };
         if stored.is_empty() {
@@ -1913,6 +1970,18 @@ impl InnerTubeMusicApi {
             }
         }
         self.set_connection(YtConnection {
+            account_id: profile
+                .map(|profile| profile.account_id.clone())
+                .unwrap_or(account_id),
+            session_metadata: profile
+                .map(|profile| profile.session_metadata.clone())
+                .or_else(|| {
+                    serde_json::from_value(
+                        pointer.get("sessionMetadata").cloned().unwrap_or_default(),
+                    )
+                    .ok()
+                })
+                .unwrap_or_default(),
             connected: true,
             cookies,
             connected_at_millis: now_unix_ms(),
@@ -1926,6 +1995,8 @@ impl InnerTubeMusicApi {
     fn persist_active_pointer(&self) {
         let c = self.connection();
         let payload = json!({
+            "accountId": c.account_id,
+            "sessionMetadata": c.session_metadata,
             "email": c.profile_email,
             "pageId": c.active_page_id,
             "webviewProfile": c.webview_profile,
@@ -1947,6 +2018,9 @@ impl InnerTubeMusicApi {
         current.channel_handle = conn.channel_handle;
         current.photo_url = conn.photo_url;
         current.profile_email = conn.profile_email;
+        current.account_id = conn.account_id;
+        current.session_metadata = conn.session_metadata;
+        current.credentials_persisted = conn.credentials_persisted;
         drop(current);
         self.persist_active_pointer();
     }
@@ -1979,9 +2053,29 @@ impl InnerTubeMusicApi {
         page_id: &str,
         webview_profile: &str,
     ) -> Result<(), InnerTubeError> {
+        self.connect_with_metadata(cookies, profile_email, page_id, webview_profile, None).await
+    }
+
+    pub async fn connect_with_metadata(
+        &self,
+        cookies: &str,
+        profile_email: &str,
+        page_id: &str,
+        webview_profile: &str,
+        metadata: Option<YtSessionMetadata>,
+    ) -> Result<(), InnerTubeError> {
         let previous = self.connection();
         let normalized = Self::normalize_cookies(cookies)?;
+        let saved = crate::commands::extractor::load_yt_profiles(&self.secure)
+            .into_iter()
+            .find(|profile| profile.cookies == normalized);
         let next = YtConnection {
+            legacy_account_id: saved
+                .as_ref()
+                .map(|profile| profile.account_id.clone())
+                .unwrap_or_default(),
+            session_metadata: metadata.clone().or_else(|| saved.map(|profile| profile.session_metadata))
+                .unwrap_or_default(),
             connected: true,
             cookies: normalized.clone(),
             connected_at_millis: now_unix_ms(),
@@ -1991,6 +2085,18 @@ impl InnerTubeMusicApi {
             ..Default::default()
         };
         let candidate = self.candidate_api(next.clone());
+        if let Some(metadata) = metadata {
+            if metadata.account_id().is_empty() || metadata.visitor_data.is_empty() {
+                return Err(InnerTubeError::UnexpectedResponse);
+            }
+            candidate.connection.write().map_err(|_| InnerTubeError::UnexpectedResponse)?.account_id = metadata.account_id();
+        } else {
+            candidate.bootstrap_session_metadata().await?;
+        }
+        if !next.session_metadata.datasync_id.is_empty()
+            && candidate.connection().account_id != next.session_metadata.account_id() {
+            return Err(InnerTubeError::InvalidState("YouTube returned a different account".to_string()));
+        }
         if let Err(error) = candidate.verify_connection(false).await {
             if !matches!(error, InnerTubeError::SignedOut | InnerTubeError::Http(401))
                 || !candidate.rotate_session_cookies().await
@@ -2044,6 +2150,55 @@ impl InnerTubeMusicApi {
         candidate.set_hl(&self.hl());
         candidate.set_gl(&self.gl());
         candidate
+    }
+
+    async fn bootstrap_session_metadata(&self) -> Result<(), InnerTubeError> {
+        let session = self.connection();
+        let response = self
+            .client
+            .get(format!("{MUSIC_ORIGIN}/"))
+            .query(&[(
+                "authuser",
+                session.session_metadata.session_index.to_string(),
+            )])
+            .header(USER_AGENT, WEB_USER_AGENT)
+            .header(COOKIE, &session.cookies)
+            .timeout(Duration::from_secs(10))
+            .send()
+            .await
+            .map_err(|error| InnerTubeError::Transport(error.to_string()))?;
+        if !response.status().is_success() {
+            return Err(InnerTubeError::Http(response.status().as_u16()));
+        }
+        let html = response
+            .text()
+            .await
+            .map_err(|error| InnerTubeError::Transport(error.to_string()))?;
+        let metadata = Self::session_metadata_from_html(&html)?;
+        let mut connection = self
+            .connection
+            .write()
+            .map_err(|_| InnerTubeError::InvalidState("connection lock unavailable".to_string()))?;
+        connection.account_id = metadata.account_id();
+        connection.session_metadata = metadata;
+        Ok(())
+    }
+
+    fn session_metadata_from_html(html: &str) -> Result<YtSessionMetadata, InnerTubeError> {
+        let session_index = find_config(html, "SESSION_INDEX")
+            .and_then(|index| index.parse().ok())
+            .ok_or(InnerTubeError::UnexpectedResponse)?;
+        let metadata = YtSessionMetadata {
+            session_index,
+            datasync_id: find_config(html, "DATASYNC_ID")
+                .or_else(|| find_config(html, "datasyncId"))
+                .unwrap_or_default(),
+            visitor_data: find_config(html, "VISITOR_DATA").unwrap_or_default(),
+        };
+        if metadata.account_id().is_empty() || metadata.visitor_data.is_empty() {
+            return Err(InnerTubeError::UnexpectedResponse);
+        }
+        Ok(metadata)
     }
 
     pub fn switch_channel(&self, page_id: &str) -> Result<YtConnection, InnerTubeError> {
@@ -2108,6 +2263,22 @@ impl InnerTubeMusicApi {
         if !self.connection().connected {
             self.set_auth_stale(false);
             return false;
+        }
+        let session = self.connection();
+        if session.session_metadata.datasync_id.is_empty() {
+            if self
+                .connect_as_with_webview_profile(
+                    &session.cookies,
+                    &session.profile_email,
+                    &session.active_page_id,
+                    &session.webview_profile,
+                )
+                .await
+                .is_err()
+            {
+                self.schedule_auth_retry();
+                return !self.auth_stale();
+            }
         }
         match self.verify_connection(false).await {
             Ok(()) => {
@@ -2472,6 +2643,20 @@ impl InnerTubeMusicApi {
         let request_generation = conn.generation;
         let request_connected_at = conn.connected_at_millis;
         let effective_page_id = page_id.unwrap_or(&conn.active_page_id);
+        let visitor_data = if authenticated && conn.connected {
+            Some(conn.session_metadata.visitor_data.as_str()).filter(|value| !value.is_empty())
+        } else {
+            visitor_data
+        };
+        let mut body = body.clone();
+        if let Some(visitor) = visitor_data {
+            if let Some(client) = body
+                .pointer_mut("/context/client")
+                .and_then(Value::as_object_mut)
+            {
+                client.insert("visitorData".to_string(), json!(visitor));
+            }
+        }
         let sent_cookie = if authenticated && conn.connected && !conn.cookies.is_empty() {
             Some(conn.cookies.clone())
         } else {
@@ -2508,12 +2693,16 @@ impl InnerTubeMusicApi {
                 .header("X-YouTube-Client-Name", client_id_for_name(client_name))
                 .header("X-YouTube-Client-Version", client_version)
                 .header("Accept-Language", format!("{hl}, *;q=0.5"))
-                .json(body);
+                .json(&body);
 
             if let Some(vis) = visitor_data.filter(|s| !s.is_empty()) {
                 req = req.header("X-Goog-Visitor-Id", vis);
             }
             if authenticated && conn.connected {
+                req = req.header(
+                    "X-Goog-AuthUser",
+                    conn.session_metadata.session_index.to_string(),
+                );
                 if let Some(c) = sent_cookie.as_deref() {
                     req = req.header(COOKIE, c);
                 }
@@ -2521,9 +2710,7 @@ impl InnerTubeMusicApi {
                     req = req.header("Authorization", a);
                 }
                 if !effective_page_id.is_empty() {
-                    req = req
-                        .header("X-Goog-PageId", effective_page_id)
-                        .header("X-Goog-AuthUser", "0");
+                    req = req.header("X-Goog-PageId", effective_page_id);
                 }
             }
 
@@ -2684,7 +2871,8 @@ impl InnerTubeMusicApi {
             return false;
         };
         self.ensure_config().await;
-        let (api_key, client_ver, visitor) = self.current_web_config();
+        let (api_key, client_ver, _) = self.current_web_config();
+        let visitor = Some(conn.session_metadata.visitor_data.clone());
 
         // shortcut: no poToken retry when the bare player call yields no base (Flutter mints one); forged fallback covers it.
         let player_url = format!("{MUSIC_API}/player?key={api_key}&prettyPrint=false");
@@ -2809,15 +2997,17 @@ impl InnerTubeMusicApi {
             .header("X-YouTube-Client-Name", client_id_for_name("WEB_REMIX"))
             .header("X-YouTube-Client-Version", &client_ver)
             .header("X-Goog-Event-Time", &now_ms)
-            .header("X-Goog-Request-Time", &now_ms);
+            .header("X-Goog-Request-Time", &now_ms)
+            .header(
+                "X-Goog-AuthUser",
+                conn.session_metadata.session_index.to_string(),
+            );
         if let Some(v) = visitor.as_deref().filter(|s| !s.is_empty()) {
             req = req.header("X-Goog-Visitor-Id", v);
         }
         // Brand channels: without the page id the play lands on the main channel's history.
         if !conn.active_page_id.is_empty() {
-            req = req
-                .header("X-Goog-PageId", &conn.active_page_id)
-                .header("X-Goog-AuthUser", "0");
+            req = req.header("X-Goog-PageId", &conn.active_page_id);
         }
         matches!(
             tokio::time::timeout(Duration::from_secs(10), req.send()).await,
@@ -3118,6 +3308,7 @@ impl InnerTubeMusicApi {
             active_page_id: page_id.to_string(),
             ..Default::default()
         });
+        candidate.bootstrap_session_metadata().await.ok()?;
         candidate.fetch_account_info(true, page_id).await
     }
 
@@ -3131,6 +3322,9 @@ impl InnerTubeMusicApi {
             connected_at_millis: now_unix_ms(),
             ..Default::default()
         });
+        if candidate.bootstrap_session_metadata().await.is_err() {
+            return Vec::new();
+        }
         candidate.fetch_available_channels().await
     }
 
@@ -10039,6 +10233,13 @@ fn find_config(html: &str, key: &str) -> Option<String> {
         }
         let after_colon = trimmed_colon[1..].trim_start();
         if !after_colon.starts_with('"') {
+            let numeric: String = after_colon
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
+            if !numeric.is_empty() {
+                return Some(numeric);
+            }
             continue;
         }
         let value_start = &after_colon[1..];
@@ -11023,6 +11224,7 @@ fn parse_playlist_summary(r: &Map<String, Value>) -> Option<YouTubePlaylistSumma
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
 
     fn test_api() -> InnerTubeMusicApi {
         InnerTubeMusicApi::new(
@@ -11034,6 +11236,38 @@ mod tests {
 
     fn auth_response(flag: &str) -> Value {
         json!({"responseContext": {"serviceTrackingParams": [{"params": [{"key": "logged_in", "value": flag}]}]}})
+    }
+
+    #[test]
+    fn session_metadata_separates_account_index_and_channel() {
+        let primary = InnerTubeMusicApi::session_metadata_from_html(
+            r#"{"SESSION_INDEX":3,"DATASYNC_ID":"owner-a||","VISITOR_DATA":"visitor-a"}"#,
+        )
+        .unwrap();
+        let brand = InnerTubeMusicApi::session_metadata_from_html(
+            r#"{"SESSION_INDEX":"3","DATASYNC_ID":"brand-a||owner-a","VISITOR_DATA":"visitor-a"}"#,
+        )
+        .unwrap();
+        let other = InnerTubeMusicApi::session_metadata_from_html(
+            r#"{"SESSION_INDEX":7,"DATASYNC_ID":"owner-b||","VISITOR_DATA":"visitor-b"}"#,
+        )
+        .unwrap();
+        assert_eq!(primary.account_id(), brand.account_id());
+        assert_ne!(primary.account_id(), other.account_id());
+        assert_eq!(primary.session_index, 3);
+        assert_eq!(other.session_index, 7);
+        assert!(InnerTubeMusicApi::session_metadata_from_html("consent or error page").is_err());
+        let api = test_api();
+        api.set_connection(YtConnection {
+            connected: true,
+            session_metadata: primary.clone(),
+            ..Default::default()
+        });
+        assert_eq!(
+            api.switch_channel("brand-a").unwrap().session_metadata,
+            primary
+        );
+        assert_eq!(api.switch_channel("").unwrap().session_metadata, primary);
     }
 
     #[test]
@@ -11061,6 +11295,89 @@ mod tests {
             let api = test_api();
             api.observe_authenticated_browse(&response);
             assert_eq!(api.auth_stale(), expected == SignInObservation::SignedOut);
+        }
+    }
+
+    #[tokio::test]
+    async fn authenticated_requests_use_session_headers_and_body_for_primary_and_brand() {
+        use axum::{extract::Request, routing::post, Router};
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let captured = Arc::clone(&observed);
+        let router = Router::new().route(
+            "/browse",
+            post(move |request: Request| {
+                let captured = Arc::clone(&captured);
+                async move {
+                    let headers = request.headers().clone();
+                    let bytes = axum::body::to_bytes(request.into_body(), 16_384)
+                        .await
+                        .unwrap();
+                    let body: Value = serde_json::from_slice(&bytes).unwrap();
+                    captured.lock().unwrap().push((headers, body));
+                    axum::Json(json!({"ok": true}))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/browse", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap();
+        });
+        let api = test_api();
+        api.web_config.write().unwrap().initialized = true;
+        for (index, visitor, page_id) in [
+            (3, "visitor-a", ""),
+            (3, "visitor-a", "brand-a"),
+            (7, "visitor-b", ""),
+        ] {
+            api.set_connection(YtConnection {
+                connected: true,
+                active_page_id: page_id.to_string(),
+                session_metadata: YtSessionMetadata {
+                    session_index: index,
+                    visitor_data: visitor.to_string(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+            api.post_json(
+                &url,
+                &json!({"context": {"client": {"visitorData": "public"}}}),
+                "WEB_REMIX",
+                "test",
+                "test",
+                true,
+                None,
+                None,
+                Some("public"),
+                1,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        }
+        server.abort();
+        let requests = observed.lock().unwrap();
+        assert_eq!(requests.len(), 3);
+        for ((headers, body), (index, visitor, page)) in requests.iter().zip([
+            ("3", "visitor-a", None),
+            ("3", "visitor-a", Some("brand-a")),
+            ("7", "visitor-b", None),
+        ]) {
+            assert_eq!(headers["X-Goog-AuthUser"], index);
+            assert_eq!(headers["X-Goog-Visitor-Id"], visitor);
+            assert_eq!(
+                headers
+                    .get("X-Goog-PageId")
+                    .map(|value| value.to_str().unwrap()),
+                page
+            );
+            assert_eq!(
+                body.pointer("/context/client/visitorData")
+                    .and_then(Value::as_str),
+                Some(visitor)
+            );
         }
     }
 

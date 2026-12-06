@@ -155,11 +155,12 @@ impl YtSessionKeeper {
         }
 
         if api
-            .connect_as_with_webview_profile(
+            .connect_with_metadata(
                 &header,
                 &conn.profile_email,
                 &conn.active_page_id,
                 &conn.webview_profile,
+                (!conn.session_metadata.datasync_id.is_empty()).then(|| conn.session_metadata.clone()),
             )
             .await
             .is_err()

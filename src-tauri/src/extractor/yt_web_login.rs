@@ -16,6 +16,7 @@ use tokio::sync::{oneshot, Mutex as AsyncMutex, Notify};
 use url::Url;
 
 use super::webview_profile::{reset_webview_profile, webview_user_data_folder};
+use super::innertube_api::YtSessionMetadata;
 use super::yt_webview_guard::{YtWebviewGuard, YT_SIGN_IN_TITLE};
 
 pub const LOGIN_URL: &str = "https://music.youtube.com/";
@@ -505,6 +506,7 @@ pub struct YtWebLogin {
     last_failure: RwLock<YtSignInFailure>,
     window_failure: RwLock<YtSignInFailure>,
     last_captured_page_id: RwLock<Option<String>>,
+    last_session_metadata: RwLock<Option<YtSessionMetadata>>,
 }
 
 impl YtWebLogin {
@@ -520,6 +522,7 @@ impl YtWebLogin {
             last_failure: RwLock::new(YtSignInFailure::None),
             window_failure: RwLock::new(YtSignInFailure::Unavailable),
             last_captured_page_id: RwLock::new(None),
+            last_session_metadata: RwLock::new(None),
         }
     }
 
@@ -547,6 +550,10 @@ impl YtWebLogin {
             .ok()
             .and_then(|g| g.clone())
             .unwrap_or_else(|| "legacy".to_string())
+    }
+
+    pub fn last_session_metadata(&self) -> Option<YtSessionMetadata> {
+        self.last_session_metadata.read().ok().and_then(|metadata| metadata.clone())
     }
 
     pub fn select_profile_key(&self, profile_key: &str) {
@@ -795,6 +802,7 @@ impl YtWebLogin {
 
     async fn run(self: &Arc<Self>) -> Option<String> {
         self.set_last_failure(YtSignInFailure::None);
+        if let Ok(mut metadata) = self.last_session_metadata.write() { *metadata = None; }
         if let Ok(mut g) = self.last_captured_page_id.write() {
             *g = None;
         }
@@ -824,6 +832,11 @@ impl YtWebLogin {
         self.expect_visible.store(false, Ordering::Release);
         let _ = w.set_visible(false).await;
         if header.is_some() {
+            let raw = w.eval_js("JSON.stringify({sessionIndex:Number(ytcfg.get('SESSION_INDEX')),datasyncId:ytcfg.get('DATASYNC_ID')||ytcfg.get('datasyncId')||'',visitorData:ytcfg.get('VISITOR_DATA')||''})")
+                .await.ok().flatten();
+            let captured = raw.and_then(|raw| serde_json::from_str::<YtSessionMetadata>(&raw).ok())
+                .filter(|metadata| !metadata.account_id().is_empty() && !metadata.visitor_data.is_empty());
+            if let Ok(mut metadata) = self.last_session_metadata.write() { *metadata = captured; }
             let pid = Self::read_delegated_page_id(&*w).await;
             if let Ok(mut g) = self.last_captured_page_id.write() {
                 *g = pid;

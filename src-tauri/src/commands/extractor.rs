@@ -536,6 +536,7 @@ fn persist_enriched_yt_profile(state: &AppState, mut conn: YtConnection) -> YtCo
                 channels: Vec::new(),
                 active_page_id: conn.active_page_id.clone(),
                 last_used_millis: now,
+                ..Default::default()
             });
         }
         save_yt_profiles(&state.secure, &mut profiles);
@@ -785,15 +786,9 @@ pub async fn yt_web_sign_in(
     };
     let page_id = login.last_captured_page_id().unwrap_or_default();
     let webview_profile = login.last_profile_key();
-    let email = state
-        .tube
-        .resolve_identity_for(&cookies, &page_id)
-        .await
-        .map(|a| a.email)
-        .unwrap_or_default();
     state
         .tube
-        .connect_as_with_webview_profile(&cookies, &email, &page_id, &webview_profile)
+        .connect_with_metadata(&cookies, "", &page_id, &webview_profile, login.last_session_metadata())
         .await
         .map_err(|e| e.to_string())?;
     let conn = enrich_and_persist_yt_profile(&state, &page_id).await;
