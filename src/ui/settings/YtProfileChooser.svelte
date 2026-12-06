@@ -107,7 +107,7 @@
               { forceRefresh: false, pageId: activePageId }
             ).then((acc) => {
               if (acc?.name && !settingsStore.ytAccountName) settingsStore.ytAccountName = acc.name;
-              if (acc?.email && !settingsStore.ytAccountEmail) settingsStore.ytAccountEmail = acc.email;
+              if (acc?.email) settingsStore.ytAccountEmail = acc.email;
               if (acc?.photoUrl) {
                 activePhotoUrl = acc.photoUrl;
                 settingsStore.ytAccountAvatar = acc.photoUrl;

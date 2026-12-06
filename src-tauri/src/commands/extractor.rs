@@ -468,22 +468,30 @@ pub async fn yt_check_auth(state: State<'_, AppState>) -> Result<bool, String> {
     Ok(ok)
 }
 
+fn enrich_yt_identity(conn: &mut YtConnection, acc: YtAccount) {
+    if conn.account_name.is_empty() && !acc.name.is_empty() {
+        conn.account_name = acc.name;
+    }
+    if conn.channel_handle.is_empty() && !acc.handle.is_empty() {
+        conn.channel_handle = acc.handle;
+    }
+    if conn.photo_url.is_empty() && !acc.photo_url.is_empty() {
+        conn.photo_url = acc.photo_url;
+    }
+    if !acc.email.is_empty() {
+        conn.profile_email = acc.email;
+    }
+}
+
 async fn enrich_and_persist_yt_profile(state: &AppState, pid: &str) -> YtConnection {
     let mut conn = state.tube.connection();
     if let Some(acc) = state.tube.fetch_account_info(true, pid).await {
-        if conn.account_name.is_empty() && !acc.name.is_empty() {
-            conn.account_name = acc.name;
-        }
-        if conn.channel_handle.is_empty() && !acc.handle.is_empty() {
-            conn.channel_handle = acc.handle;
-        }
-        if conn.photo_url.is_empty() && !acc.photo_url.is_empty() {
-            conn.photo_url = acc.photo_url;
-        }
-        if conn.profile_email.is_empty() && !acc.email.is_empty() {
-            conn.profile_email = acc.email;
-        }
+        enrich_yt_identity(&mut conn, acc);
     }
+    persist_enriched_yt_profile(state, conn)
+}
+
+fn persist_enriched_yt_profile(state: &AppState, mut conn: YtConnection) -> YtConnection {
     if !state.tube.is_current_session(&conn) {
         return state.tube.connection();
     }
@@ -496,6 +504,7 @@ async fn enrich_and_persist_yt_profile(state: &AppState, pid: &str) -> YtConnect
                 || (!conn.profile_email.is_empty() && p.email == conn.profile_email)
         }) {
             existing.cookies = conn.cookies.clone();
+            existing.email = conn.profile_email.clone();
             existing.active_page_id = conn.active_page_id.clone();
             if !conn.webview_profile.is_empty() {
                 existing.webview_profile = conn.webview_profile.clone();
@@ -556,11 +565,17 @@ pub async fn yt_fetch_account_info(
     force_refresh: Option<bool>,
     page_id: Option<String>,
 ) -> Result<Option<YtAccount>, String> {
-    let pid = page_id.unwrap_or_else(|| state.tube.connection().active_page_id);
-    Ok(state
+    let mut conn = state.tube.connection();
+    let pid = page_id.unwrap_or_else(|| conn.active_page_id.clone());
+    let account = state
         .tube
         .fetch_account_info(force_refresh.unwrap_or(false), &pid)
-        .await)
+        .await;
+    if let Some(acc) = account.as_ref().filter(|_| pid == conn.active_page_id) {
+        enrich_yt_identity(&mut conn, acc.clone());
+        persist_enriched_yt_profile(&state, conn);
+    }
+    Ok(account)
 }
 
 #[tauri::command]
@@ -997,6 +1012,22 @@ pub fn yt_save_profiles(state: State<'_, AppState>, profiles: Vec<YtProfile>) {
 mod yt_profile_store_tests {
     use super::*;
     use crate::storage::secure_store::SecureStore;
+
+    #[test]
+    fn account_refresh_replaces_stale_saved_email() {
+        let mut conn = YtConnection {
+            profile_email: "stale@example.test".to_string(),
+            ..Default::default()
+        };
+        enrich_yt_identity(&mut conn, YtAccount {
+            email: "current@example.test".to_string(),
+            ..Default::default()
+        });
+        assert_eq!(conn.profile_email, "current@example.test");
+
+        enrich_yt_identity(&mut conn, YtAccount::default());
+        assert_eq!(conn.profile_email, "current@example.test");
+    }
 
     #[test]
     fn profile_roster_references_cookie_secret_without_serializing_it() {
