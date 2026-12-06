@@ -1,6 +1,7 @@
 import { untrack } from 'svelte';
 import { ipcInvoke, ipcListen, isTauriRuntime } from '$src/lib/ipc';
 import type { RepeatMode, Track } from './types';
+import { renderGovernor } from '$src/app/renderGovernor.svelte';
 
 interface BackendPlayableTrack {
   title: string;
@@ -274,8 +275,15 @@ class PlayerStore {
     }
     applySnap(initial);
 
+    let lastUnfocusedSync = 0;
     const syncInterpolatedPosition = () => {
       if (!this.isPlaying || this.isBuffering || this.seeking || this.snapAnchorTime === 0) return;
+      // Unfocused: the seek bar is glanced at, not watched; 1 Hz instead of 10 Hz.
+      if (!renderGovernor.focused) {
+        const now = performance.now();
+        if (now - lastUnfocusedSync < 1000) return;
+        lastUnfocusedSync = now;
+      }
       const elapsedSec = ((performance.now() - this.snapAnchorTime) / 1000) * this.speed;
       const next = this.snapAnchorMs / 1000 + elapsedSec;
       this.positionSec = this.durationSec > 0 ? Math.min(this.durationSec, next) : next;

@@ -458,6 +458,14 @@
     animation-play-state: paused;
   }
 
+  /* Render governor (src/app/renderGovernor.svelte.ts): looping decoration holds
+     still while the window is unfocused or hidden, so the compositor has no work. */
+  html[data-lw-render='frozen'] .lw-eq-bars span,
+  html[data-lw-render='frozen'] .lw-skeleton,
+  html[data-lw-render='frozen'] .lw-skeleton::after {
+    animation-play-state: paused;
+  }
+
   dialog {
     --lw-dialog-entry-transform: translateY(calc(6px * var(--lw-motion-factor))) scale(calc(1 - 0.02 * var(--lw-motion-factor)));
     position: fixed;

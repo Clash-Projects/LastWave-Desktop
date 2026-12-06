@@ -2,6 +2,7 @@
   import { onMount, untrack } from 'svelte';
   import { musicVideoStore } from '$src/state/musicVideo.svelte';
   import { playerStore } from '$src/state/player.svelte';
+  import { renderGovernor } from '$src/app/renderGovernor.svelte';
   import { settingsStore } from '$src/state/settings.svelte';
   import Artwork from './Artwork.svelte';
 
@@ -210,7 +211,9 @@
       }
     }
 
-    const shouldPlay = playbackActive && playerStore.isPlaying && !playerStore.isBuffering && !pastEnd;
+    // Video decode is the costliest thing on screen: hold the frame while nobody is looking.
+    const shouldPlay =
+      playbackActive && playerStore.isPlaying && !playerStore.isBuffering && !pastEnd && renderGovernor.focused && renderGovernor.visible;
     if (shouldPlay) {
       if (el.paused) {
         void el.play().catch(() => {});
@@ -230,6 +233,8 @@
     const pos = playerStore.positionSec;
     const seekRev = playerStore.seekRevision;
     const activeNow = playbackActive;
+    void renderGovernor.focused;
+    void renderGovernor.visible;
     void playing;
     void buffering;
     void speed;
@@ -240,6 +245,15 @@
     const forceSeek = seekRev !== lastSeekRevision || resumed;
     lastSeekRevision = seekRev;
     untrack(() => syncVideoWithPlayer(el, forceSeek));
+  });
+
+  // Looping (non-synced) artwork: hold the current frame while nobody is looking.
+  $effect(() => {
+    const el = videoEl;
+    const watched = renderGovernor.focused && renderGovernor.visible;
+    if (!el || isSyncedVideo || !activeUrl) return;
+    if (!watched) el.pause();
+    else if (el.paused) void el.play().catch(() => {});
   });
 
   function releaseVideo(node: HTMLVideoElement) {
