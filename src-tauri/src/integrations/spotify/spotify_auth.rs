@@ -239,6 +239,14 @@ impl SpotifyAuth {
 
     /// Exchanges the cookie for a token; reports what Spotify said.
     pub async fn verify(&self) -> SpotifySessionCheck {
+        // Discovery and token exchange each have retries. Bound the whole
+        // sequence so an offline startup cannot wait through all of them.
+        tokio::time::timeout(std::time::Duration::from_secs(60), self.verify_inner())
+            .await
+            .unwrap_or(SpotifySessionCheck::Unreachable)
+    }
+
+    async fn verify_inner(&self) -> SpotifySessionCheck {
         let Some(cookie) = self.spdc().await else {
             return SpotifySessionCheck::Missing;
         };

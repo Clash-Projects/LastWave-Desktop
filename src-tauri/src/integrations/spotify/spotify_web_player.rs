@@ -107,6 +107,16 @@ static SECRET_REGEX: LazyLock<Regex> = LazyLock::new(|| {
 pub struct SpotifyWebPlayer;
 
 impl SpotifyWebPlayer {
+    /// Network helpers must not open a console in the Windows GUI app, and
+    /// must exit when their owning future is cancelled or times out.
+    fn network_command(program: &str) -> Command {
+        let mut command = Command::new(program);
+        command.kill_on_drop(true);
+        #[cfg(windows)]
+        command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        command
+    }
+
     /// `operation`'s hash from whichever player bundle declares it. `script`
     /// only keeps the first matching bundle, and route chunks such as Home
     /// declare their queries elsewhere. Cached for the app session.
@@ -316,7 +326,7 @@ impl SpotifyWebPlayer {
         let mut detected: Option<String> = None;
         let enabled_out = tokio::time::timeout(
             Duration::from_secs(3),
-            Command::new("reg")
+            Self::network_command("reg")
                 .args([
                     "query",
                     r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings",
@@ -338,7 +348,7 @@ impl SpotifyWebPlayer {
             if enabled.status.success() && ENABLE_RE.is_match(&stdout) {
                 let server_out = tokio::time::timeout(
                     Duration::from_secs(3),
-                    Command::new("reg")
+                    Self::network_command("reg")
                         .args([
                             "query",
                             r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings",
@@ -436,6 +446,8 @@ impl SpotifyWebPlayer {
         let mut args = vec![
             "-sS".to_string(),
             "-L".to_string(),
+            "--connect-timeout".to_string(),
+            "5".to_string(),
             "--max-time".to_string(),
             timeout_seconds.to_string(),
         ];
@@ -453,7 +465,7 @@ impl SpotifyWebPlayer {
             "-".to_string(),
         ]);
 
-        let mut child = Command::new("curl.exe")
+        let mut child = Self::network_command("curl.exe")
             .args(&args)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
