@@ -11,8 +11,6 @@ use reqwest::Client;
 use serde_json::json;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use thiserror::Error;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
 use tokio::sync::{oneshot, Mutex as AsyncMutex};
 
 use super::challenge_parser::{
@@ -75,7 +73,7 @@ pub trait BotGuardWebviewHost: Send + Sync {
 }
 
 /// Ephemeral Tauri WebView2 / WebKit host using an invisible off-screen window
-/// (`LastWave BotGuard`) and a local loopback callback bridge for JS return values.
+/// (`LastWave BotGuard`) and native evaluation callbacks for JS return values.
 pub struct TauriBotGuardHost {
     app: AppHandle,
     #[cfg(target_os = "linux")]
@@ -116,37 +114,14 @@ impl BotGuardWebviewHost for TauriBotGuardHost {
     }
 }
 
-/// Live Tauri [`WebviewWindow`] session paired with a loopback callback port for `eval_js`.
+/// Live Tauri [`WebviewWindow`] session using native evaluation callbacks.
 pub struct TauriBotGuardSession {
     window: WebviewWindow,
-    callback_port: u16,
-    pending_evals: Arc<Mutex<std::collections::HashMap<u64, oneshot::Sender<Option<String>>>>>,
-    next_eval_id: std::sync::atomic::AtomicU64,
-    shutdown: Arc<AtomicBool>,
     _hook_guard: Option<super::yt_webview_guard::BotGuardHookGuard>,
 }
 
 impl TauriBotGuardSession {
     async fn spawn(app: &AppHandle) -> Result<Self, String> {
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .await
-            .map_err(|e| format!("bind loopback bridge: {e}"))?;
-        let callback_port = listener
-            .local_addr()
-            .map_err(|e| format!("read loopback addr: {e}"))?
-            .port();
-
-        let pending_evals: Arc<
-            Mutex<std::collections::HashMap<u64, oneshot::Sender<Option<String>>>>,
-        > = Arc::new(Mutex::new(std::collections::HashMap::new()));
-        let shutdown = Arc::new(AtomicBool::new(false));
-
-        let pending_clone = Arc::clone(&pending_evals);
-        let shutdown_clone = Arc::clone(&shutdown);
-        tokio::spawn(async move {
-            run_loopback_bridge(listener, pending_clone, shutdown_clone).await;
-        });
-
         let hook_guard = YtWebviewGuard::install_botguard_hook();
         let label = format!(
             "botguard_{}",
@@ -183,10 +158,6 @@ impl TauriBotGuardSession {
 
         Ok(Self {
             window,
-            callback_port,
-            pending_evals,
-            next_eval_id: std::sync::atomic::AtomicU64::new(1),
-            shutdown,
             _hook_guard: hook_guard,
         })
     }
@@ -208,37 +179,28 @@ impl BotGuardWebviewSession for TauriBotGuardSession {
     fn eval_js(&self, script: &str) -> BoxFuture<'_, Result<Option<String>, String>> {
         let expr = script.to_string();
         Box::pin(async move {
-            let eval_id = self
-                .next_eval_id
-                .fetch_add(1, Ordering::Relaxed);
-            let (tx, rx) = oneshot::channel();
-            if let Ok(mut map) = self.pending_evals.lock() {
-                map.insert(eval_id, tx);
-            }
-
+            let (sender, receiver) = oneshot::channel();
+            let sender = Mutex::new(Some(sender));
             let wrapped = format!(
-                "(function(){{var __v=null;try{{__v=eval({expr_json});}}catch(_e){{__v=null;}}\
-                 var __payload=(__v===undefined||__v===null)?null:String(__v);\
-                 fetch('http://127.0.0.1:{port}/cb?id={eval_id}',{{\
-                   method:'POST',headers:{{'Content-Type':'text/plain'}},\
-                   body:JSON.stringify({{value:__payload}})\
-                 }}).catch(function(){{}});}})();",
-                expr_json = serde_json::to_string(&expr).unwrap_or_else(|_| "\"\"".to_string()),
-                port = self.callback_port,
+                "(function(){{try{{var value=eval({expression});return value==null?null:String(value);}}catch(_error){{return null;}}}})()",
+                expression = serde_json::to_string(&expr).map_err(|error| error.to_string())?,
             );
             self.window
-                .eval(&wrapped)
-                .map_err(|e| format!("eval failed: {e}"))?;
-
-            match tokio::time::timeout(Duration::from_secs(2), rx).await {
-                Ok(Ok(val)) => Ok(val),
-                _ => {
-                    if let Ok(mut map) = self.pending_evals.lock() {
-                        map.remove(&eval_id);
+                .eval_with_callback(wrapped, move |raw| {
+                    let value = if raw.len() <= 262_144 {
+                        serde_json::from_str::<Option<String>>(&raw).ok().flatten()
+                    } else {
+                        None
+                    };
+                    if let Some(sender) = sender.lock().ok().and_then(|mut sender| sender.take()) {
+                        let _ = sender.send(value);
                     }
-                    Ok(None)
-                }
-            }
+                })
+                .map_err(|error| format!("eval failed: {error}"))?;
+            tokio::time::timeout(Duration::from_secs(2), receiver)
+                .await
+                .map_err(|_| "eval callback timed out".to_string())?
+                .map_err(|_| "eval callback dropped".to_string())
         })
     }
 
@@ -260,96 +222,10 @@ impl BotGuardWebviewSession for TauriBotGuardSession {
                 crate::audio::allocator_tuning::clear_linux_webview_cache(&self.window);
                 crate::audio::allocator_tuning::trim_linux_heap_default();
             } else {
-                self.shutdown.store(true, Ordering::Release);
                 let _ = YtWebviewGuard::hide_botguard();
                 let _ = self.window.destroy();
             }
         })
-    }
-}
-
-async fn run_loopback_bridge(
-    listener: TcpListener,
-    pending: Arc<Mutex<std::collections::HashMap<u64, oneshot::Sender<Option<String>>>>>,
-    shutdown: Arc<AtomicBool>,
-) {
-    while !shutdown.load(Ordering::Acquire) {
-        let Ok(accept_res) = tokio::time::timeout(Duration::from_millis(250), listener.accept()).await
-        else {
-            continue;
-        };
-        let Ok((mut stream, _)) = accept_res else {
-            break;
-        };
-        let pending_ref = Arc::clone(&pending);
-        tokio::spawn(async move {
-            let mut raw = Vec::with_capacity(4096);
-            let mut tmp = [0u8; 4096];
-            let mut header_end: Option<usize> = None;
-            let mut content_len: usize = 0;
-
-            loop {
-                let Ok(Ok(n)) = tokio::time::timeout(Duration::from_secs(2), stream.read(&mut tmp)).await else {
-                    break;
-                };
-                if n == 0 {
-                    break;
-                }
-                raw.extend_from_slice(&tmp[..n]);
-                if header_end.is_none() {
-                    if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
-                        let end = pos + 4;
-                        header_end = Some(end);
-                        let hdr = String::from_utf8_lossy(&raw[..pos]);
-                        for line in hdr.lines() {
-                            if let Some((k, v)) = line.split_once(':') {
-                                if k.trim().eq_ignore_ascii_case("content-length") {
-                                    content_len = v.trim().parse::<usize>().unwrap_or(0);
-                                }
-                            }
-                        }
-                    }
-                }
-                if let Some(end) = header_end {
-                    if raw.len() >= end + content_len {
-                        break;
-                    }
-                }
-                if raw.len() >= 262_144 {
-                    break;
-                }
-            }
-
-            let req = String::from_utf8_lossy(&raw);
-            let first_line = req.lines().next().unwrap_or("");
-            let is_post = first_line.starts_with("POST ");
-            let eval_id = first_line
-                .split_whitespace()
-                .nth(1)
-                .and_then(|path| path.split("id=").nth(1))
-                .and_then(|rest| rest.split('&').next())
-                .and_then(|s| s.parse::<u64>().ok());
-
-            if is_post {
-                if let Some(id) = eval_id {
-                    let body = header_end
-                        .and_then(|end| raw.get(end..))
-                        .map(|b| String::from_utf8_lossy(b).into_owned())
-                        .unwrap_or_default();
-                    let value = serde_json::from_str::<serde_json::Value>(body.trim())
-                        .ok()
-                        .and_then(|v| v.get("value").and_then(|x| x.as_str()).map(str::to_owned));
-                    if let Ok(mut map) = pending_ref.lock() {
-                        if let Some(tx) = map.remove(&id) {
-                            let _ = tx.send(value);
-                        }
-                    }
-                }
-            }
-
-            let resp = "HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
-            let _ = stream.write_all(resp.as_bytes()).await;
-        });
     }
 }
 

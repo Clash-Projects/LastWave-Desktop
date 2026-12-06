@@ -326,6 +326,9 @@ impl TauriLoginWebviewSession {
     }
 
     fn parse_eval_result(raw: &str) -> Result<Option<String>, String> {
+        if raw.len() > 262_144 {
+            return Err("eval result too large".to_string());
+        }
         serde_json::from_str(raw).map_err(|error| format!("invalid eval result: {error}"))
     }
 }
@@ -1468,6 +1471,14 @@ mod tests {
             Ok(Some(String::new()))
         );
         assert!(TauriLoginWebviewSession::parse_eval_result("not JSON").is_err());
+        assert!(
+            TauriLoginWebviewSession::parse_eval_result("{\"value\":\"unsolicited\"}").is_err()
+        );
+        assert!(TauriLoginWebviewSession::parse_eval_result(&format!(
+            "\"{}\"",
+            "x".repeat(262_144)
+        ))
+        .is_err());
     }
 
     #[test]
