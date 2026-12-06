@@ -1164,6 +1164,10 @@ impl Prefs {
         self.remove(&format!("lw_lyrics_offset_{track_key}"));
     }
 
+    pub fn contribute_lyrics(&self) -> bool {
+        self.get_bool("lw_contribute_lyrics").unwrap_or(true)
+    }
+
     pub fn lyrics_transliteration(&self) -> bool {
         self.get_bool("lw_lyrics_transliteration").unwrap_or(true)
     }

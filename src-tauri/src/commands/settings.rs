@@ -197,6 +197,7 @@ pub fn prefs_get_all_settings(state: State<'_, AppState>) -> Value {
     m.insert("lyricsProviderId".into(), Value::String(p.lyrics_provider_id()));
     m.insert("lyricsAnimation".into(), Value::String(p.lyrics_animation()));
     m.insert("lyricsTextScale".into(), Value::from(p.lyrics_text_scale()));
+    m.insert("contributeLyrics".into(), Value::Bool(p.contribute_lyrics()));
     m.insert("lyricsTransliteration".into(), Value::Bool(p.lyrics_transliteration()));
     m.insert("lyricsTranslationLang".into(), Value::String(p.lyrics_translation_lang()));
     m.insert("lyricsAutoHideSeconds".into(), Value::from(p.lyrics_auto_hide_seconds()));

@@ -136,6 +136,7 @@ class SettingsStore {
   downloadDir = $state('');
   downloadFolderTemplate = $state('flat');
   embedLyrics = $state(true);
+  contributeLyrics = $state(true);
   embedArtwork = $state(true);
 
   addonsEnabled = $state(true);
@@ -291,6 +292,7 @@ class SettingsStore {
       }
       if (typeof all.downloadDir === 'string') this.downloadDir = all.downloadDir;
       if (typeof all.downloadLyrics === 'boolean') this.embedLyrics = all.downloadLyrics;
+      if (typeof all.contributeLyrics === 'boolean') this.contributeLyrics = all.contributeLyrics;
       if (typeof all.downloadStructure === 'string' && all.downloadStructure) {
         this.downloadFolderTemplate = all.downloadStructure;
       }

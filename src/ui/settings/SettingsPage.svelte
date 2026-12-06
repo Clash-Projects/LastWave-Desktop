@@ -1388,6 +1388,23 @@
             />
           </div>
 
+          <div class="flex items-center justify-between gap-3 py-1">
+            <div class="min-w-0 flex-1">
+              <div class="text-[13.5px] font-semibold">Contribute lyrics</div>
+              <div class="text-[12px] text-[var(--lw-text-secondary)]">
+                Share synced lyrics found by other providers with the LastWave lyrics catalogue (clashgram.org)
+              </div>
+            </div>
+            <Switch
+              label="Contribute lyrics"
+              checked={settingsStore.contributeLyrics}
+              onchange={(v) => {
+                settingsStore.contributeLyrics = v;
+                settingsStore.saveBoolPref('lw_contribute_lyrics', v);
+              }}
+            />
+          </div>
+
           <div>
             <div class="mb-1.5 text-[13.5px] font-semibold">Primary provider</div>
             <Select
