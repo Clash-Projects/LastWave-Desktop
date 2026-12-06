@@ -161,42 +161,24 @@
   // Complementary feathered masks so sung & unsung portions never double-composite or ghost.
   // Both singing layers use 40px padding (-inset-10 p-10) so large glows (up to 24px blur),
   // italic overhangs, and syllable transforms are never clipped to the layout box.
-  //
-  // The masks are painted once and never change: each sits on a slider four layers wide that
-  // moves with `transform`, and the text inside is shifted back the same amount so it stays put.
-  // Per frame only two transforms change, which the compositor handles without restyling the
-  // mask or repainting the glow. The edge lands where the old per-frame gradient put it:
-  // stop d0 = p*(L - 2*pad + overhang) + pad + feather*(p - 1) along a gradient line of length L.
   const MASK_PAD_PX = 40;
-  const FEATHER_PX = 18;
-  let isItalic = $derived(animationStyle === 'italic_wave' || animationStyle === 'chaos_vortex');
-  let maskDeg = $derived(isItalic ? (isRtl ? 258 : 102) : isRtl ? 270 : 90);
-  const maskStops = (from: string, a: string, b: string, c: string, to: string) =>
-    `${from} 50%, ${a} calc(50% + ${FEATHER_PX * 0.25}px), ${b} calc(50% + ${FEATHER_PX * 0.5}px), ${c} calc(50% + ${FEATHER_PX * 0.75}px), ${to} calc(50% + ${FEATHER_PX}px)`;
-  let wipeMask = $derived(
-    `linear-gradient(${maskDeg}deg, ${maskStops('#000', 'rgba(0,0,0,0.85)', 'rgba(0,0,0,0.5)', 'rgba(0,0,0,0.15)', 'transparent')})`
-  );
-  let idleMask = $derived(
-    `linear-gradient(${maskDeg}deg, ${maskStops('transparent', 'rgba(0,0,0,0.15)', 'rgba(0,0,0,0.5)', 'rgba(0,0,0,0.85)', '#000')})`
-  );
-  // Layer size, read once when the syllable starts singing (not per frame).
-  let maskBox = $derived.by(() => {
-    if (sylState !== 'singing' || !sylEl) return null;
-    return { w: sylEl.offsetWidth + MASK_PAD_PX * 2, h: sylEl.offsetHeight + MASK_PAD_PX * 2 };
-  });
-  let sweep = $derived.by(() => {
-    if (!maskBox) return null;
-    const { w, h } = maskBox;
+  let masks = $derived.by(() => {
+    if (sylState !== 'singing') {
+      return null;
+    }
     const p = Math.max(0, Math.min(1, progress));
-    const rad = (maskDeg * Math.PI) / 180;
-    const sin = Math.sin(rad);
-    const lineLen = Math.abs(w * sin) + Math.abs(h * Math.cos(rad));
+    const isItalic = animationStyle === 'italic_wave' || animationStyle === 'chaos_vortex';
     const overhangPx = isItalic ? 8 : 2;
-    const d0 = p * (lineLen - MASK_PAD_PX * 2 + overhangPx) + MASK_PAD_PX + FEATHER_PX * (p - 1);
-    // where that stop line crosses the layer's middle row; the slider's 50% stop sits on its centre
-    const edgeX = w / 2 + (d0 - lineLen / 2) / sin;
-    const sliderW = w * 4;
-    return { tx: edgeX - sliderW / 2, sliderW, w, wipeOpacity: Math.min(1, p * 8) };
+    const featherPx = 18;
+    const dir = isItalic ? (isRtl ? '258deg' : '102deg') : isRtl ? 'to left' : 'to right';
+    const spanExpr = `100% - ${MASK_PAD_PX * 2 - overhangPx}px`;
+    const posAt = (t: number) =>
+      `calc(${p.toFixed(4)} * (${spanExpr}) + ${(MASK_PAD_PX + featherPx * (t - 1 + p)).toFixed(2)}px)`;
+    return {
+      wipe: `linear-gradient(${dir}, #000 ${posAt(0)}, rgba(0,0,0,0.85) ${posAt(0.25)}, rgba(0,0,0,0.5) ${posAt(0.5)}, rgba(0,0,0,0.15) ${posAt(0.75)}, transparent ${posAt(1)})`,
+      idle: `linear-gradient(${dir}, transparent ${posAt(0)}, rgba(0,0,0,0.15) ${posAt(0.25)}, rgba(0,0,0,0.5) ${posAt(0.5)}, rgba(0,0,0,0.85) ${posAt(0.75)}, #000 ${posAt(1)})`,
+      wipeOpacity: Math.min(1, p * 8),
+    };
   });
 
   let sylEl = $state<HTMLSpanElement | null>(null);
@@ -302,23 +284,15 @@
     class="lw-syl relative inline-block select-none"
   ><span
       class="inline-block text-[var(--lw-lyric-ink)]"
-      style:opacity={sylState === 'singing' && sweep ? 0 : sylState === 'sung' ? 1 : 0.38}
+      style:opacity={sylState === 'singing' && masks ? 0 : sylState === 'sung' ? 1 : 0.38}
       style:text-shadow={sylState === 'sung' ? activeShadow : 'none'}
-    >{text}</span>{#if sylState === 'singing' && sweep}<span
+    >{text}</span>{#if sylState === 'singing' && masks}<span
         aria-hidden="true"
-        class="pointer-events-none absolute -inset-10 z-0 inline-block text-[var(--lw-lyric-ink)]"
+        class="pointer-events-none absolute -inset-10 z-0 inline-block p-10 whitespace-pre text-[var(--lw-lyric-ink)]"
         style:opacity={0.38}
-      ><span
-          class="lw-syl-slider"
-          style:width={`${sweep.sliderW}px`}
-          style:transform={`translate3d(${sweep.tx.toFixed(2)}px, 0, 0)`}
-          style:-webkit-mask-image={idleMask}
-          style:mask-image={idleMask}
-        ><span
-            class="lw-syl-counter"
-            style:width={`${sweep.w}px`}
-            style:transform={`translate3d(${(-sweep.tx).toFixed(2)}px, 0, 0)`}
-          >{text}</span></span></span>{/if}{#if usesVfx}<canvas
+        style:-webkit-mask-image={masks.idle}
+        style:mask-image={masks.idle}
+      >{text}</span>{/if}{#if usesVfx}<canvas
         bind:this={vfxCanvas}
         aria-hidden="true"
         class="pointer-events-none absolute top-1/2 left-1/2 z-0"
@@ -349,45 +323,14 @@
         style:color="rgba(255, 208, 0, 0.75)"
         style:transform={motion.trailB}
         style:transform-origin="center center"
-      >{text}</span>{/if}{#if sylState === 'singing' && sweep}<span
+      >{text}</span>{/if}{#if sylState === 'singing' && masks}<span
       aria-hidden="true"
-      class="pointer-events-none absolute -inset-10 z-2 inline-block text-[var(--lw-lyric-ink)]"
-      style:opacity={sweep.wipeOpacity}
+      class="pointer-events-none absolute -inset-10 z-2 inline-block p-10 whitespace-pre text-[var(--lw-lyric-ink)]"
+      style:opacity={masks.wipeOpacity}
       style:transform={motion.transform !== 'none' ? motion.transform : undefined}
       style:transform-origin="center center"
-    ><span
-        class="lw-syl-slider"
-        style:width={`${sweep.sliderW}px`}
-        style:transform={`translate3d(${sweep.tx.toFixed(2)}px, 0, 0)`}
-        style:-webkit-mask-image={wipeMask}
-        style:mask-image={wipeMask}
-      ><span
-          class="lw-syl-counter"
-          style:width={`${sweep.w}px`}
-          style:transform={`translate3d(${(-sweep.tx).toFixed(2)}px, 0, 0)`}
-          style:text-shadow={activeShadow}
-        >{text}</span></span></span>{/if}</span>
+      style:text-shadow={activeShadow}
+      style:-webkit-mask-image={masks.wipe}
+      style:mask-image={masks.wipe}
+    >{text}</span>{/if}</span>
 {/if}
-
-<style>
-  /* Fixed mask that slides with transform; the counter keeps the text where it was. */
-  .lw-syl-slider {
-    position: absolute;
-    top: 0;
-    left: 0;
-    height: 100%;
-    -webkit-mask-repeat: no-repeat;
-    mask-repeat: no-repeat;
-    will-change: transform;
-  }
-
-  .lw-syl-counter {
-    position: absolute;
-    top: 0;
-    left: 0;
-    height: 100%;
-    padding: 40px;
-    white-space: pre;
-    will-change: transform;
-  }
-</style>
