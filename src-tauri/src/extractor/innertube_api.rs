@@ -338,7 +338,10 @@ pub enum YtArtistPageUpdate {
 
 enum ArtistExpansion {
     Songs(Vec<YouTubeMusicTrack>),
-    Shelf { index: usize, entities: Vec<YouTubeMusicEntity> },
+    Shelf {
+        index: usize,
+        entities: Vec<YouTubeMusicEntity>,
+    },
 }
 
 struct ArtistContinuation {
@@ -356,7 +359,10 @@ impl ArtistContinuation {
         Some(Self {
             shelf_index,
             browse_id,
-            params: endpoint.get("params").and_then(Value::as_str).map(str::to_owned),
+            params: endpoint
+                .get("params")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
         })
     }
 }
@@ -485,6 +491,10 @@ pub struct YtConnection {
     pub profile_email: String,
     #[serde(default)]
     pub active_page_id: String,
+    #[serde(default)]
+    pub generation: u64,
+    #[serde(default)]
+    pub webview_profile: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -511,6 +521,10 @@ impl YtChannel {
 pub struct YtProfile {
     pub email: String,
     #[serde(default)]
+    pub account_id: String,
+    #[serde(default)]
+    pub webview_profile: String,
+    #[serde(default, skip_serializing)]
     pub cookies: String,
     #[serde(default)]
     pub channels: Vec<YtChannel>,
@@ -526,12 +540,32 @@ impl YtProfile {
             return Vec::new();
         };
         list.into_iter()
-            .filter(|p| !p.email.is_empty() || !p.cookies.is_empty())
+            .filter(|p| !p.email.is_empty() || !p.account_id.is_empty() || !p.cookies.is_empty())
             .collect()
     }
 
     pub fn list_to_json(profiles: &[YtProfile]) -> String {
         serde_json::to_string(profiles).unwrap_or_else(|_| "[]".to_string())
+    }
+
+    pub fn update_rotated_cookies(
+        profiles: &mut [YtProfile],
+        previous: &YtConnection,
+        next: &str,
+    ) -> bool {
+        let profile = profiles.iter_mut().find(|profile| {
+            profile.cookies == previous.cookies
+                && if !previous.webview_profile.is_empty() {
+                    profile.webview_profile == previous.webview_profile
+                } else {
+                    profile.email == previous.profile_email
+                }
+        });
+        let Some(profile) = profile else {
+            return false;
+        };
+        profile.cookies = next.to_string();
+        true
     }
 }
 
@@ -612,10 +646,7 @@ impl PlayerClient {
     }
 
     pub fn requires_cipher(&self) -> bool {
-        matches!(
-            self.name,
-            "WEB_REMIX" | "WEB_EMBEDDED_PLAYER" | "MWEB"
-        )
+        matches!(self.name, "WEB_REMIX" | "WEB_EMBEDDED_PLAYER" | "MWEB")
     }
 
     pub fn stream_request_headers(&self) -> HashMap<String, String> {
@@ -956,8 +987,8 @@ async fn proxy_stream_handler(
         return (StatusCode::BAD_GATEWAY, "upstream request failed").into_response();
     };
 
-    let status = StatusCode::from_u16(upstream.status().as_u16())
-        .unwrap_or(StatusCode::BAD_GATEWAY);
+    let status =
+        StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
     let mut out_headers = HeaderMap::new();
     for name in [
         "content-type",
@@ -1088,7 +1119,7 @@ impl<V> OrderedMap<V> {
     }
 }
 
-type CookieRotationCallback = Arc<dyn Fn(&str, &str) + Send + Sync>;
+type CookieRotationCallback = Arc<dyn Fn(&YtConnection, &str) + Send + Sync>;
 type AuthStaleCallback = Arc<dyn Fn(bool) + Send + Sync>;
 
 // InnerTubeMusicApi
@@ -1172,15 +1203,15 @@ impl InnerTubeMusicApi {
     }
 
     pub fn with_defaults() -> Result<Self, InnerTubeError> {
-        let client = HttpClientFactory::create()
-            .map_err(|e| InnerTubeError::Transport(e.to_string()))?;
+        let client =
+            HttpClientFactory::create().map_err(|e| InnerTubeError::Transport(e.to_string()))?;
         let secure = Arc::new(SecureStore::new());
         Ok(Self::new(client, secure, None))
     }
 
     pub fn set_on_cookies_rotated<F>(&self, cb: Option<F>)
     where
-        F: Fn(&str, &str) + Send + Sync + 'static,
+        F: Fn(&YtConnection, &str) + Send + Sync + 'static,
     {
         if let Ok(mut guard) = self.on_cookies_rotated.write() {
             *guard = cb.map(|f| Arc::new(f) as CookieRotationCallback);
@@ -1289,7 +1320,9 @@ impl InnerTubeMusicApi {
         if let Some(existing) = guard.as_ref() {
             return Some(Arc::clone(existing));
         }
-        let started = LocalLoopbackStreamServer::start(self.client.clone()).await.ok()?;
+        let started = LocalLoopbackStreamServer::start(self.client.clone())
+            .await
+            .ok()?;
         let arc = Arc::new(started);
         *guard = Some(Arc::clone(&arc));
         Some(arc)
@@ -1427,11 +1460,7 @@ impl InnerTubeMusicApi {
     /// cookies are ignored. Scoped to youtube.com/google.com, ignoring
     /// deletions (`Max-Age <= 0`, expired, empty/`EXPIRED`/`deleted`) so a
     /// rotation can never shrink the session.
-    pub fn merge_rotated_cookies(
-        jar: &str,
-        set_cookies: &[String],
-        host: &str,
-    ) -> Option<String> {
+    pub fn merge_rotated_cookies(jar: &str, set_cookies: &[String], host: &str) -> Option<String> {
         let mut pairs: Vec<(String, String)> = Vec::new();
         let mut index_by_name: HashMap<String, usize> = HashMap::new();
         for part in jar.split(';') {
@@ -1549,17 +1578,25 @@ impl InnerTubeMusicApi {
         sent_cookie: Option<&str>,
         set_cookies: &[String],
         host: &str,
+        session: &YtConnection,
     ) {
-        if sent_cookie.is_none() || sent_cookie != Some(self.connection().cookies.as_str()) {
+        if !self.is_current_session(session)
+            || sent_cookie.is_none()
+            || sent_cookie != Some(self.connection().cookies.as_str())
+        {
             return;
         }
-        self.apply_rotated_set_cookies(set_cookies, host).await;
+        self.apply_rotated_set_cookies(set_cookies, host, session).await;
     }
 
     /// Merges `set_cookies` into the live jar and persists the result
     /// (secure store, auth store, rotation callback).
-    async fn apply_rotated_set_cookies(&self, set_cookies: &[String], host: &str) {
+    async fn apply_rotated_set_cookies(&self, set_cookies: &[String], host: &str, session: &YtConnection) {
         if set_cookies.is_empty() {
+            return;
+        }
+        let _guard = self.rotation_lock.lock().await;
+        if !self.is_current_session(session) {
             return;
         }
         let current = self.connection();
@@ -1581,22 +1618,35 @@ impl InnerTubeMusicApi {
             return;
         }
 
-        let previous = current.cookies.clone();
-        {
-            if let Ok(mut conn_g) = self.connection.write() {
-                conn_g.cookies = next.clone();
-            }
-            if let Ok(mut pers_g) = self.persisted_cookies.write() {
-                *pers_g = next.clone();
-            }
+        let persisted = self
+            .persisted_cookies
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        if persisted != current.cookies {
+            return;
         }
-
-        let _guard = self.rotation_lock.lock().await;
+        {
+            let Ok(mut conn_g) = self.connection.write() else {
+                return;
+            };
+            if !conn_g.connected
+                || conn_g.cookies != current.cookies
+                || conn_g.connected_at_millis != current.connected_at_millis
+                || conn_g.generation != current.generation
+            {
+                return;
+            }
+            conn_g.cookies = next.clone();
+        }
+        if let Ok(mut pers_g) = self.persisted_cookies.write() {
+            *pers_g = next.clone();
+        }
         self.secure.write_yt_cookies(Some(&next));
         self.auth_store.update_cookies(next.clone());
         if let Ok(cb_guard) = self.on_cookies_rotated.read() {
             if let Some(cb) = cb_guard.as_ref() {
-                cb(&previous, &next);
+                cb(&current, &next);
             }
         }
     }
@@ -1605,7 +1655,10 @@ impl InnerTubeMusicApi {
         let _guard = self.rotation_lock.lock().await;
     }
 
-    async fn absorb_response_cookies(&self, res: &reqwest::Response) {
+    async fn absorb_response_cookies(&self, res: &reqwest::Response, session: &YtConnection) {
+        if !self.is_current_session(session) {
+            return;
+        }
         let set_cookies: Vec<String> = res
             .headers()
             .get_all(reqwest::header::SET_COOKIE)
@@ -1613,7 +1666,7 @@ impl InnerTubeMusicApi {
             .filter_map(|v| v.to_str().ok().map(str::to_string))
             .collect();
         let host = res.url().host_str().unwrap_or_default().to_string();
-        self.apply_rotated_set_cookies(&set_cookies, &host).await;
+        self.apply_rotated_set_cookies(&set_cookies, &host, session).await;
     }
 
     /// Pure-HTTP refresh of the short-lived `__Secure-*PSIDTS` / `SIDCC`
@@ -1640,15 +1693,19 @@ impl InnerTubeMusicApi {
             ))
             .header(USER_AGENT, WEB_USER_AGENT)
             .header(REFERER, format!("{MUSIC_ORIGIN}/"))
-            .header(COOKIE, self.connection().cookies)
+            .header(COOKIE, &conn.cookies)
             .send();
         let html = match tokio::time::timeout(timeout, page).await {
             Ok(Ok(res)) => {
-                self.absorb_response_cookies(&res).await;
+                self.absorb_response_cookies(&res, &conn).await;
                 res.text().await.unwrap_or_default()
             }
             _ => String::new(),
         };
+
+        if !self.is_current_session(&conn) {
+            return false;
+        }
 
         if let Some(token) = rotate_cookies_token(&html) {
             let post = self
@@ -1662,10 +1719,13 @@ impl InnerTubeMusicApi {
                 .body(json!([null, token, 1]).to_string())
                 .send();
             if let Ok(Ok(res)) = tokio::time::timeout(timeout, post).await {
-                self.absorb_response_cookies(&res).await;
+                self.absorb_response_cookies(&res, &conn).await;
             }
         }
 
+        if !self.is_current_session(&conn) {
+            return false;
+        }
         if self.connection().cookies == initial {
             let home = self
                 .client
@@ -1674,10 +1734,10 @@ impl InnerTubeMusicApi {
                 .header(COOKIE, self.connection().cookies)
                 .send();
             if let Ok(Ok(res)) = tokio::time::timeout(timeout, home).await {
-                self.absorb_response_cookies(&res).await;
+                self.absorb_response_cookies(&res, &conn).await;
             }
         }
-        self.connection().cookies != initial
+        self.is_current_session(&conn) && self.connection().cookies != initial
     }
 
     /// A signed-out or 401 reply: refresh the cookies over HTTP and check
@@ -1814,7 +1874,8 @@ impl InnerTubeMusicApi {
         if stored.is_empty() {
             return;
         }
-        let cookies = Self::normalize_cookies(&stored).unwrap_or_else(|_| stored.trim().to_string());
+        let cookies =
+            Self::normalize_cookies(&stored).unwrap_or_else(|_| stored.trim().to_string());
         if cookies.is_empty() {
             return;
         }
@@ -1823,10 +1884,12 @@ impl InnerTubeMusicApi {
         }
         let mut profile_email = String::new();
         let mut active_page_id = String::new();
+        let mut webview_profile = String::new();
         if let Some(raw_active) = self.secure.read_yt_active() {
             if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&raw_active) {
                 profile_email = val_str(map.get("email"));
                 active_page_id = val_str(map.get("pageId"));
+                webview_profile = val_str(map.get("webviewProfile"));
             }
         }
         self.set_connection(YtConnection {
@@ -1835,6 +1898,7 @@ impl InnerTubeMusicApi {
             connected_at_millis: now_unix_ms(),
             profile_email,
             active_page_id,
+            webview_profile,
             ..Default::default()
         });
     }
@@ -1844,13 +1908,34 @@ impl InnerTubeMusicApi {
         let payload = json!({
             "email": c.profile_email,
             "pageId": c.active_page_id,
+            "webviewProfile": c.webview_profile,
         });
         self.secure.write_yt_active(Some(&payload.to_string()));
     }
 
     pub fn update_enriched_connection(&self, conn: YtConnection) {
-        self.set_connection(conn);
+        let Ok(mut current) = self.connection.write() else {
+            return;
+        };
+        if current.generation != conn.generation
+            || current.connected_at_millis != conn.connected_at_millis
+            || !current.connected
+        {
+            return;
+        }
+        current.account_name = conn.account_name;
+        current.channel_handle = conn.channel_handle;
+        current.photo_url = conn.photo_url;
+        current.profile_email = conn.profile_email;
+        drop(current);
         self.persist_active_pointer();
+    }
+
+    pub fn is_current_session(&self, session: &YtConnection) -> bool {
+        let current = self.connection();
+        current.connected == session.connected
+            && current.generation == session.generation
+            && current.connected_at_millis == session.connected_at_millis
     }
 
     pub async fn connect(&self, raw_cookies: &str) -> Result<(), InnerTubeError> {
@@ -1863,7 +1948,18 @@ impl InnerTubeMusicApi {
         profile_email: &str,
         page_id: &str,
     ) -> Result<(), InnerTubeError> {
-        self.clear_account_cache();
+        self.connect_as_with_webview_profile(cookies, profile_email, page_id, "")
+            .await
+    }
+
+    pub async fn connect_as_with_webview_profile(
+        &self,
+        cookies: &str,
+        profile_email: &str,
+        page_id: &str,
+        webview_profile: &str,
+    ) -> Result<(), InnerTubeError> {
+        let previous = self.connection();
         let normalized = Self::normalize_cookies(cookies)?;
         let next = YtConnection {
             connected: true,
@@ -1871,17 +1967,36 @@ impl InnerTubeMusicApi {
             connected_at_millis: now_unix_ms(),
             profile_email: profile_email.to_string(),
             active_page_id: page_id.to_string(),
+            webview_profile: webview_profile.to_string(),
             ..Default::default()
         };
-        let prev = self.connection();
-        self.set_connection(next);
-        if let Err(err) = self.verify_connection(false).await {
-            self.set_connection(prev.clone());
-            self.set_auth_stale(!prev.connected);
-            return Err(err);
+        let candidate = self.candidate_api(next.clone());
+        if let Err(error) = candidate.verify_connection(false).await {
+            if !matches!(error, InnerTubeError::InvalidFormat(_) | InnerTubeError::Http(401))
+                || !candidate.rotate_session_cookies().await
+            {
+                return Err(error);
+            }
+            candidate.verify_connection(false).await?;
         }
+
+        let _rotation = self.rotation_lock.lock().await;
+        if !self.is_current_session(&previous) {
+            return Err(InnerTubeError::InvalidState("account session changed during sign-in".to_string()));
+        }
+        let mut active = candidate.connection();
+        let normalized = active.cookies.clone();
+        let mut current = self.connection.write().map_err(|_| {
+            InnerTubeError::InvalidState("connection lock unavailable".to_string())
+        })?;
+        if current.generation != previous.generation {
+            return Err(InnerTubeError::InvalidState("account session changed during sign-in".to_string()));
+        }
+        active.generation = current.generation.wrapping_add(1);
+        *current = active;
+        drop(current);
+        self.clear_account_cache();
         self.set_auth_stale(false);
-        self.flush_pending_writes().await;
         self.secure.write_yt_cookies(Some(&normalized));
         if let Ok(mut p) = self.persisted_cookies.write() {
             *p = normalized.clone();
@@ -1889,6 +2004,46 @@ impl InnerTubeMusicApi {
         self.auth_store.update_cookies(normalized);
         self.persist_active_pointer();
         Ok(())
+    }
+
+    fn candidate_api(&self, connection: YtConnection) -> Self {
+        let candidate = Self::new(
+            self.client.clone(),
+            Arc::new(SecureStore::in_memory()),
+            None,
+        );
+        if let Ok(mut persisted) = candidate.persisted_cookies.write() {
+            *persisted = connection.cookies.clone();
+        }
+        candidate.set_connection(connection);
+        if let Ok(config) = self.web_config.read() {
+            if let Ok(mut candidate_config) = candidate.web_config.write() {
+                *candidate_config = config.clone();
+            }
+        }
+        candidate.set_hl(&self.hl());
+        candidate.set_gl(&self.gl());
+        candidate
+    }
+
+    pub fn switch_channel(&self, page_id: &str) -> Result<YtConnection, InnerTubeError> {
+        let mut guard = self
+            .connection
+            .write()
+            .map_err(|_| InnerTubeError::InvalidState("connection lock unavailable".to_string()))?;
+        if !guard.connected {
+            return Err(InnerTubeError::InvalidState("Not connected".to_string()));
+        }
+        guard.active_page_id = page_id.to_string();
+        guard.account_name.clear();
+        guard.channel_handle.clear();
+        guard.photo_url.clear();
+        guard.generation = guard.generation.wrapping_add(1);
+        let updated = guard.clone();
+        drop(guard);
+        self.clear_account_cache();
+        self.persist_active_pointer();
+        Ok(updated)
     }
 
     pub async fn verify_connection(&self, mark_stale: bool) -> Result<(), InnerTubeError> {
@@ -1952,14 +2107,15 @@ impl InnerTubeMusicApi {
     }
 
     pub async fn sign_out(&self) {
+        let _rotation = self.rotation_lock.lock().await;
         if let Ok(mut p) = self.persisted_cookies.write() {
             p.clear();
         }
-        self.flush_pending_writes().await;
         self.secure.write_yt_cookies(None);
         self.secure.write_yt_profiles(None);
         self.secure.write_yt_active(None);
-        self.set_connection(YtConnection::default());
+        let generation = self.connection().generation.wrapping_add(1);
+        self.set_connection(YtConnection { generation, ..Default::default() });
         self.clear_account_cache();
         self.set_auth_stale(false);
     }
@@ -2003,10 +2159,11 @@ impl InnerTubeMusicApi {
 
     fn cookie_value(&self, name: &str) -> Option<String> {
         let conn = self.connection();
-        if conn.cookies.is_empty() {
-            return None;
-        }
-        for part in conn.cookies.split(';') {
+        Self::cookie_value_in(&conn.cookies, name)
+    }
+
+    fn cookie_value_in(cookies: &str, name: &str) -> Option<String> {
+        for part in cookies.split(';') {
             let Some(idx) = part.find('=') else {
                 continue;
             };
@@ -2036,10 +2193,15 @@ impl InnerTubeMusicApi {
     }
 
     fn authorization_header_value(&self, origin: Option<&str>) -> Option<String> {
+        let conn = self.connection();
+        Self::authorization_header_for_cookies(&conn.cookies, origin)
+    }
+
+    fn authorization_header_for_cookies(cookies: &str, origin: Option<&str>) -> Option<String> {
         let orig = origin.unwrap_or(MUSIC_ORIGIN);
-        let sapisid = self.cookie_value("SAPISID");
-        let sapisid_1p = self.cookie_value("__Secure-1PAPISID");
-        let sapisid_3p = self.cookie_value("__Secure-3PAPISID");
+        let sapisid = Self::cookie_value_in(cookies, "SAPISID");
+        let sapisid_1p = Self::cookie_value_in(cookies, "__Secure-1PAPISID");
+        let sapisid_3p = Self::cookie_value_in(cookies, "__Secure-3PAPISID");
         if let Some(combined) = AuthCrypto::sapisid_authorization_header(
             sapisid.as_deref(),
             sapisid_1p.as_deref(),
@@ -2048,8 +2210,7 @@ impl InnerTubeMusicApi {
         ) {
             return Some(combined);
         }
-        self.cookie_value("APISID")
-            .map(|ap| AuthCrypto::sapisid_hash(&ap, orig))
+        Self::cookie_value_in(cookies, "APISID").map(|ap| AuthCrypto::sapisid_hash(&ap, orig))
     }
 
     fn playback_auth_scope(&self) -> String {
@@ -2249,7 +2410,11 @@ impl InnerTubeMusicApi {
         call_timeout: Option<Duration>,
         page_id: Option<&str>,
     ) -> Result<Value, InnerTubeError> {
+        let conn = self.connection();
         self.ensure_config().await;
+        if authenticated && !self.is_current_session(&conn) {
+            return Err(InnerTubeError::InvalidState("account session changed".to_string()));
+        }
         let orig = origin.unwrap_or(if client_name == "WEB_REMIX" {
             MUSIC_ORIGIN
         } else {
@@ -2267,15 +2432,16 @@ impl InnerTubeMusicApi {
                 &ref_owned
             }
         };
-        let conn = self.connection();
+        let request_generation = conn.generation;
+        let request_connected_at = conn.connected_at_millis;
         let effective_page_id = page_id.unwrap_or(&conn.active_page_id);
-        let sent_cookie = if authenticated && conn.connected {
-            self.cookie_header_value()
+        let sent_cookie = if authenticated && conn.connected && !conn.cookies.is_empty() {
+            Some(conn.cookies.clone())
         } else {
             None
         };
         let auth_hdr = if authenticated && conn.connected {
-            self.authorization_header_value(Some(orig))
+            Self::authorization_header_for_cookies(&conn.cookies, Some(orig))
         } else {
             None
         };
@@ -2290,6 +2456,9 @@ impl InnerTubeMusicApi {
 
         let mut last_err = InnerTubeError::Http(0);
         for attempt in 1..=attempts {
+            if authenticated && !self.is_current_session(&conn) {
+                return Err(InnerTubeError::InvalidState("account session changed".to_string()));
+            }
             let mut req = self
                 .client
                 .post(url)
@@ -2322,6 +2491,9 @@ impl InnerTubeMusicApi {
             }
 
             let resp = tokio::time::timeout(timeout, req.send()).await;
+            if authenticated && !self.is_current_session(&conn) {
+                return Err(InnerTubeError::InvalidState("account session changed".to_string()));
+            }
             match resp {
                 Ok(Ok(res)) => {
                     let set_cookies: Vec<String> = res
@@ -2330,17 +2502,31 @@ impl InnerTubeMusicApi {
                         .iter()
                         .filter_map(|v| v.to_str().ok().map(str::to_string))
                         .collect();
-                    self.absorb_rotated_cookies(sent_cookie.as_deref(), &set_cookies, &host)
+                    self.absorb_rotated_cookies(sent_cookie.as_deref(), &set_cookies, &host, &conn)
                         .await;
+
+                    let current = self.connection();
+                    if authenticated
+                        && conn.connected
+                        && (current.generation != request_generation
+                            || current.connected_at_millis != request_connected_at)
+                    {
+                        return Err(InnerTubeError::InvalidState(
+                            "account session changed while request was in flight".to_string(),
+                        ));
+                    }
 
                     let status = res.status().as_u16();
                     if status >= 200 && status < 300 {
                         let text = res.text().await.unwrap_or_default();
+                        if authenticated && !self.is_current_session(&conn) {
+                            return Err(InnerTubeError::InvalidState("account session changed".to_string()));
+                        }
                         if text.is_empty() {
                             return Ok(json!({}));
                         }
-                        let parsed = serde_json::from_str::<Value>(&text)
-                            .unwrap_or_else(|_| json!({}));
+                        let parsed =
+                            serde_json::from_str::<Value>(&text).unwrap_or_else(|_| json!({}));
                         return Ok(if parsed.is_object() {
                             parsed
                         } else {
@@ -2446,7 +2632,12 @@ impl InnerTubeMusicApi {
     /// player call (anonymous bases are accepted but filed nowhere); it is pinged once
     /// with `ver=2&c=WEB_REMIX&cpn=…`. Falls back to the forged web `watchtime` GET.
     /// Fail-soft: never disturbs playback. True when YouTube answered 2xx.
-    pub async fn record_watch_history(&self, video_id: &str, watched_secs: u64, duration_secs: u64) -> bool {
+    pub async fn record_watch_history(
+        &self,
+        video_id: &str,
+        watched_secs: u64,
+        duration_secs: u64,
+    ) -> bool {
         let conn = self.connection();
         let video_id = video_id.trim();
         if !conn.connected || video_id.is_empty() || watched_secs < 15 {
@@ -2467,20 +2658,40 @@ impl InnerTubeMusicApi {
             "racyCheckOk": true,
         });
         let base = self
-            .post_json(&player_url, &body, "WEB_REMIX", &client_ver, WEB_USER_AGENT, true, None, None, visitor.as_deref(), 1, None, None)
+            .post_json(
+                &player_url,
+                &body,
+                "WEB_REMIX",
+                &client_ver,
+                WEB_USER_AGENT,
+                true,
+                None,
+                None,
+                visitor.as_deref(),
+                1,
+                None,
+                None,
+            )
             .await
             .ok()
             .and_then(|root| {
                 let raw = root.get("playbackTracking")?.get("videostatsPlaybackUrl")?;
-                let s = raw.get("baseUrl").and_then(Value::as_str).or_else(|| raw.as_str())?;
+                let s = raw
+                    .get("baseUrl")
+                    .and_then(Value::as_str)
+                    .or_else(|| raw.as_str())?;
                 let u = Url::parse(s).ok()?;
-                (u.host_str()?.contains("youtube.com") && u.path().starts_with("/api/stats/")).then_some(u)
+                (u.host_str()?.contains("youtube.com") && u.path().starts_with("/api/stats/"))
+                    .then_some(u)
             });
 
         let cpn: String = {
-            const CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+            const CHARS: &[u8] =
+                b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
             let mut r = rand::thread_rng();
-            (0..16).map(|_| CHARS[r.gen_range(0..CHARS.len())] as char).collect()
+            (0..16)
+                .map(|_| CHARS[r.gen_range(0..CHARS.len())] as char)
+                .collect()
         };
         let watch_page = format!("{MUSIC_ORIGIN}/watch?v={video_id}");
         let url = match base {
@@ -2494,25 +2705,53 @@ impl InnerTubeMusicApi {
                 if !pairs.iter().any(|(k, _)| k == "referrer") {
                     pairs.push(("referrer".into(), watch_page.clone()));
                 }
-                pairs.extend([("ver".into(), "2".into()), ("c".into(), "WEB_REMIX".into()), ("cpn".into(), cpn)]);
+                pairs.extend([
+                    ("ver".into(), "2".into()),
+                    ("c".into(), "WEB_REMIX".into()),
+                    ("cpn".into(), cpn),
+                ]);
                 u.query_pairs_mut().clear().extend_pairs(pairs);
                 u
             }
             None => {
                 let et = watched_secs.to_string();
-                let len = if duration_secs > 0 { duration_secs } else { watched_secs }.to_string();
-                let cl = rand::thread_rng().gen_range(100_000_000u32..1_000_000_000).to_string();
+                let len = if duration_secs > 0 {
+                    duration_secs
+                } else {
+                    watched_secs
+                }
+                .to_string();
+                let cl = rand::thread_rng()
+                    .gen_range(100_000_000u32..1_000_000_000)
+                    .to_string();
                 let hl_stat = self.hl().replace('-', "_");
                 let gl_stat = self.gl();
                 let Ok(u) = Url::parse_with_params(
                     &format!("{MUSIC_ORIGIN}/api/stats/watchtime"),
                     &[
-                        ("ns", "yt"), ("el", "detailpage"), ("cpn", cpn.as_str()), ("st", "0"),
-                        ("et", et.as_str()), ("cmt", et.as_str()), ("rt", et.as_str()), ("state", "playing"),
-                        ("len", len.as_str()), ("docid", video_id), ("fmt", "0"), ("fs", "0"), ("cl", cl.as_str()),
-                        ("volume", "100"), ("c", "WEB_REMIX"), ("cver", client_ver.as_str()),
-                        ("cplayer", "UNIPLAYER"), ("cos", "Windows"), ("cosver", "10.0"),
-                        ("cplatform", "DESKTOP"), ("hl", hl_stat.as_str()), ("cr", gl_stat.as_str()), ("muted", "0"),
+                        ("ns", "yt"),
+                        ("el", "detailpage"),
+                        ("cpn", cpn.as_str()),
+                        ("st", "0"),
+                        ("et", et.as_str()),
+                        ("cmt", et.as_str()),
+                        ("rt", et.as_str()),
+                        ("state", "playing"),
+                        ("len", len.as_str()),
+                        ("docid", video_id),
+                        ("fmt", "0"),
+                        ("fs", "0"),
+                        ("cl", cl.as_str()),
+                        ("volume", "100"),
+                        ("c", "WEB_REMIX"),
+                        ("cver", client_ver.as_str()),
+                        ("cplayer", "UNIPLAYER"),
+                        ("cos", "Windows"),
+                        ("cosver", "10.0"),
+                        ("cplatform", "DESKTOP"),
+                        ("hl", hl_stat.as_str()),
+                        ("cr", gl_stat.as_str()),
+                        ("muted", "0"),
                         ("referrer", watch_page.as_str()),
                     ],
                 ) else {
@@ -2539,7 +2778,9 @@ impl InnerTubeMusicApi {
         }
         // Brand channels: without the page id the play lands on the main channel's history.
         if !conn.active_page_id.is_empty() {
-            req = req.header("X-Goog-PageId", &conn.active_page_id).header("X-Goog-AuthUser", "0");
+            req = req
+                .header("X-Goog-PageId", &conn.active_page_id)
+                .header("X-Goog-AuthUser", "0");
         }
         matches!(
             tokio::time::timeout(Duration::from_secs(10), req.send()).await,
@@ -2556,15 +2797,32 @@ impl InnerTubeMusicApi {
         }
         self.ensure_config().await;
         let (api_key, client_ver, visitor) = self.current_web_config();
-        let endpoint = if subscribed { "subscription/subscribe" } else { "subscription/unsubscribe" };
+        let endpoint = if subscribed {
+            "subscription/subscribe"
+        } else {
+            "subscription/unsubscribe"
+        };
         let url = format!("{MUSIC_API}/{endpoint}?key={api_key}&prettyPrint=false");
         let body = json!({
             "context": self.web_context(&client_ver, visitor.as_deref()),
             "channelIds": [clean],
         });
-        self.post_json(&url, &body, "WEB_REMIX", &client_ver, WEB_USER_AGENT, true, None, None, None, 2, None, None)
-            .await
-            .is_ok()
+        self.post_json(
+            &url,
+            &body,
+            "WEB_REMIX",
+            &client_ver,
+            WEB_USER_AGENT,
+            true,
+            None,
+            None,
+            None,
+            2,
+            None,
+            None,
+        )
+        .await
+        .is_ok()
     }
 
     pub async fn fetch_yt_history(&self, limit: usize) -> Vec<YouTubeMusicTrack> {
@@ -2677,7 +2935,11 @@ impl InnerTubeMusicApi {
         None
     }
 
-    pub async fn fetch_account_info(&self, force_refresh: bool, page_id: &str) -> Option<YtAccount> {
+    pub async fn fetch_account_info(
+        &self,
+        force_refresh: bool,
+        page_id: &str,
+    ) -> Option<YtAccount> {
         if !self.connection().connected {
             return None;
         }
@@ -2812,98 +3074,65 @@ impl InnerTubeMusicApi {
 
     pub async fn resolve_identity_for(&self, cookies: &str, page_id: &str) -> Option<YtAccount> {
         let normalized = Self::normalize_cookies(cookies).ok()?;
-        let saved_conn = self.connection();
-        let saved_caches = self
-            .account_caches
-            .read()
-            .map(|g| g.clone())
-            .unwrap_or_default();
-
-        self.set_connection(YtConnection {
+        let candidate = self.candidate_api(YtConnection {
             connected: true,
             cookies: normalized,
             connected_at_millis: now_unix_ms(),
             active_page_id: page_id.to_string(),
             ..Default::default()
         });
-
-        let result = self.fetch_account_info(true, page_id).await;
-        self.set_connection(saved_conn);
-        if let Ok(mut g) = self.account_caches.write() {
-            *g = saved_caches;
-        }
-        result
+        candidate.fetch_account_info(true, page_id).await
     }
 
     pub async fn fetch_channels_for(&self, cookies: &str) -> Vec<YtChannel> {
         let Ok(normalized) = Self::normalize_cookies(cookies) else {
             return Vec::new();
         };
-        let saved_conn = self.connection();
-        let saved_caches = self
-            .account_caches
-            .read()
-            .map(|g| g.clone())
-            .unwrap_or_default();
-
-        self.set_connection(YtConnection {
+        let candidate = self.candidate_api(YtConnection {
             connected: true,
             cookies: normalized,
             connected_at_millis: now_unix_ms(),
             ..Default::default()
         });
-
-        let result = self.fetch_available_channels().await;
-        self.set_connection(saved_conn);
-        if let Ok(mut g) = self.account_caches.write() {
-            *g = saved_caches;
-        }
-        result
+        candidate.fetch_available_channels().await
     }
 
     pub async fn fetch_available_channels(&self) -> Vec<YtChannel> {
-        if !self.connection().connected {
+        let conn = self.connection();
+        if !conn.connected {
             return Vec::new();
         }
         self.ensure_config().await;
-        let (_, client_ver, visitor) = self.current_web_config();
-        let url = format!("{MUSIC_ORIGIN}/getAccountSwitcherEndpoint");
-        let mut req = self
-            .client
-            .get(&url)
-            .header(USER_AGENT, WEB_USER_AGENT)
-            .header(ORIGIN, MUSIC_ORIGIN)
-            .header(REFERER, format!("{MUSIC_ORIGIN}/"))
-            .header("X-YouTube-Client-Name", client_id_for_name("WEB_REMIX"))
-            .header("X-YouTube-Client-Version", &client_ver)
-            .header("X-Goog-AuthUser", "0");
-        if let Some(vis) = visitor.as_deref().filter(|s| !s.is_empty()) {
-            req = req.header("X-Goog-Visitor-Id", vis);
-        }
-        if let Some(cookie) = self.cookie_header_value() {
-            req = req.header(COOKIE, cookie);
-        }
-        if let Some(auth) = self.authorization_header_value(Some(MUSIC_ORIGIN)) {
-            req = req.header("Authorization", auth);
-        }
-
-        let Ok(Ok(res)) = tokio::time::timeout(Duration::from_secs(8), req.send()).await else {
-            return Vec::new();
-        };
-        let Ok(text) = res.text().await else {
-            return Vec::new();
-        };
-        let Some(start) = text.find('{') else {
-            return Vec::new();
-        };
-        let Ok(decoded) = serde_json::from_str::<Value>(&text[start..]) else {
-            return Vec::new();
-        };
-        if decoded.get("code").and_then(Value::as_str) != Some("SUCCESS") {
+        if self.connection().generation != conn.generation {
             return Vec::new();
         }
-        let root = decoded.get("data").filter(|d| d.is_object()).unwrap_or(&decoded);
-        self.parse_switcher_channels(root)
+        let (api_key, client_ver, visitor) = self.current_web_config();
+        let url = format!("{MUSIC_API}/account/accounts_list?key={api_key}&prettyPrint=false");
+        let body = json!({ "context": self.web_context(&client_ver, visitor.as_deref()) });
+        let referer = format!("{MUSIC_ORIGIN}/");
+        let Ok(decoded) = self
+            .post_json(
+                &url,
+                &body,
+                "WEB_REMIX",
+                &client_ver,
+                WEB_USER_AGENT,
+                true,
+                Some(MUSIC_ORIGIN),
+                Some(&referer),
+                visitor.as_deref(),
+                2,
+                Some(Duration::from_secs(8)),
+                Some(""),
+            )
+            .await
+        else {
+            return Vec::new();
+        };
+        if self.connection().generation != conn.generation {
+            return Vec::new();
+        }
+        self.parse_switcher_channels(&decoded)
     }
 
     fn parse_switcher_channels(&self, root: &Value) -> Vec<YtChannel> {
@@ -2952,7 +3181,8 @@ impl InnerTubeMusicApi {
         query: &str,
         limit: usize,
     ) -> Result<Vec<YouTubeMusicTrack>, InnerTubeError> {
-        self.search_with_filter(query, SONGS_SEARCH_FILTER, limit).await
+        self.search_with_filter(query, SONGS_SEARCH_FILTER, limit)
+            .await
     }
 
     pub async fn search_videos(
@@ -2960,7 +3190,8 @@ impl InnerTubeMusicApi {
         query: &str,
         limit: usize,
     ) -> Result<Vec<YouTubeMusicTrack>, InnerTubeError> {
-        self.search_with_filter(query, VIDEOS_SEARCH_FILTER, limit).await
+        self.search_with_filter(query, VIDEOS_SEARCH_FILTER, limit)
+            .await
     }
 
     async fn search_with_filter(
@@ -2997,7 +3228,11 @@ impl InnerTubeMusicApi {
                 None,
             )
             .await?;
-        Ok(self.parse_song_renderers(&root).into_iter().take(limit).collect())
+        Ok(self
+            .parse_song_renderers(&root)
+            .into_iter()
+            .take(limit)
+            .collect())
     }
 
     pub async fn search_mixed(
@@ -3032,11 +3267,18 @@ impl InnerTubeMusicApi {
                 None,
             )
             .await?;
-        Ok(self.parse_song_renderers(&root).into_iter().take(limit).collect())
+        Ok(self
+            .parse_song_renderers(&root)
+            .into_iter()
+            .take(limit)
+            .collect())
     }
 
     /// YouTube Music's own Top result for `query` (the card above an unfiltered search).
-    pub async fn search_top_result(&self, query: &str) -> Result<Option<YouTubeTopResult>, InnerTubeError> {
+    pub async fn search_top_result(
+        &self,
+        query: &str,
+    ) -> Result<Option<YouTubeTopResult>, InnerTubeError> {
         let q = query.trim();
         if q.is_empty() {
             return Ok(None);
@@ -3072,8 +3314,13 @@ impl InnerTubeMusicApi {
         query: &str,
         limit: usize,
     ) -> Result<Vec<YouTubeMusicEntity>, InnerTubeError> {
-        self.search_entities(query, YouTubeEntityKind::Artist, ARTIST_SEARCH_FILTER, limit)
-            .await
+        self.search_entities(
+            query,
+            YouTubeEntityKind::Artist,
+            ARTIST_SEARCH_FILTER,
+            limit,
+        )
+        .await
     }
 
     pub async fn search_albums(
@@ -3172,7 +3419,8 @@ impl InnerTubeMusicApi {
         }
         self.ensure_config().await;
         let (api_key, client_ver, visitor) = self.current_web_config();
-        let url = format!("{MUSIC_API}/music/get_search_suggestions?key={api_key}&prettyPrint=false");
+        let url =
+            format!("{MUSIC_API}/music/get_search_suggestions?key={api_key}&prettyPrint=false");
         let body = json!({
             "context": self.web_context(&client_ver, visitor.as_deref()),
             "input": q,
@@ -3357,7 +3605,10 @@ impl InnerTubeMusicApi {
                     if entities.len() > page.shelves[index].entities.len() =>
                 {
                     page.shelves[index].entities = entities;
-                    on_update(YtArtistPageUpdate::Shelf { index, shelf: page.shelves[index].clone() });
+                    on_update(YtArtistPageUpdate::Shelf {
+                        index,
+                        shelf: page.shelves[index].clone(),
+                    });
                 }
                 _ => {}
             }
@@ -3386,7 +3637,12 @@ impl InnerTubeMusicApi {
             value
                 .get("runs")
                 .and_then(runs_text)
-                .or_else(|| value.get("simpleText").and_then(Value::as_str).map(str::to_owned))
+                .or_else(|| {
+                    value
+                        .get("simpleText")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                })
                 .map(|text| text.trim().to_owned())
                 .filter(|text| !text.is_empty())
         };
@@ -3416,7 +3672,13 @@ impl InnerTubeMusicApi {
         let banner_url = header
             .and_then(|header| header.get("thumbnail"))
             .and_then(original_thumbnail_url)
-            .map(|url| if url.starts_with("//") { format!("https:{url}") } else { url.to_owned() })
+            .map(|url| {
+                if url.starts_with("//") {
+                    format!("https:{url}")
+                } else {
+                    url.to_owned()
+                }
+            })
             .unwrap_or_default();
         let subscribe = header
             .and_then(|header| header.get("subscriptionButton"))
@@ -3446,15 +3708,23 @@ impl InnerTubeMusicApi {
                 continue;
             };
             for section in contents.iter().filter_map(Value::as_object) {
-                if let Some(song_shelf) = section.get("musicShelfRenderer").filter(|v| v.is_object()) {
+                if let Some(song_shelf) =
+                    section.get("musicShelfRenderer").filter(|v| v.is_object())
+                {
                     if page.songs.is_empty() {
                         page.songs = self.parse_song_renderers(song_shelf);
                     }
                     let more = song_shelf
                         .get("title")
                         .and_then(first_browse_endpoint)
-                        .or_else(|| song_shelf.get("bottomEndpoint").and_then(first_browse_endpoint));
-                    if let Some(request) = more.and_then(|endpoint| ArtistContinuation::new(endpoint, None)) {
+                        .or_else(|| {
+                            song_shelf
+                                .get("bottomEndpoint")
+                                .and_then(first_browse_endpoint)
+                        });
+                    if let Some(request) =
+                        more.and_then(|endpoint| ArtistContinuation::new(endpoint, None))
+                    {
                         continuations.push(request);
                     }
                     continue;
@@ -3471,7 +3741,9 @@ impl InnerTubeMusicApi {
                         .get("musicCarouselShelfRenderer")
                         .and_then(Value::as_object)
                         .and_then(more_endpoint_of_carousel);
-                    if let Some(request) = more.and_then(|endpoint| ArtistContinuation::new(endpoint, Some(page.shelves.len()))) {
+                    if let Some(request) = more.and_then(|endpoint| {
+                        ArtistContinuation::new(endpoint, Some(page.shelves.len()))
+                    }) {
                         continuations.push(request);
                     }
                 }
@@ -3481,26 +3753,36 @@ impl InnerTubeMusicApi {
         (page, continuations)
     }
 
-    async fn expand_artist_shelf(&self, continuation: ArtistContinuation) -> Option<ArtistExpansion> {
+    async fn expand_artist_shelf(
+        &self,
+        continuation: ArtistContinuation,
+    ) -> Option<ArtistExpansion> {
         let browse_id = &continuation.browse_id;
         let params = continuation.params.as_deref();
         let Some(index) = continuation.shelf_index else {
-            return self.browse_songs(browse_id, params, Some(500)).await.ok().map(ArtistExpansion::Songs);
+            return self
+                .browse_songs(browse_id, params, Some(500))
+                .await
+                .ok()
+                .map(ArtistExpansion::Songs);
         };
         let grid = self.browse_with_params(browse_id, params).await.ok()?;
         let mut cards = Vec::new();
         collect_objects(&grid, "musicTwoRowItemRenderer", &mut cards);
-        let entities = cards.iter().filter_map(|card| {
-            let id = card
-                .get("navigationEndpoint")?
-                .get("browseEndpoint")?
-                .get("browseId")?
-                .as_str()?;
-            if id.is_empty() || Self::is_liked_music_id(id) {
-                return None;
-            }
-            self.parse_two_row_entity(card, Self::kind_for_browse_id(id))
-        }).collect();
+        let entities = cards
+            .iter()
+            .filter_map(|card| {
+                let id = card
+                    .get("navigationEndpoint")?
+                    .get("browseEndpoint")?
+                    .get("browseId")?
+                    .as_str()?;
+                if id.is_empty() || Self::is_liked_music_id(id) {
+                    return None;
+                }
+                self.parse_two_row_entity(card, Self::kind_for_browse_id(id))
+            })
+            .collect();
         Some(ArtistExpansion::Shelf { index, entities })
     }
 
@@ -3571,7 +3853,8 @@ impl InnerTubeMusicApi {
                 return None;
             }
             return Some(YtHomeShelf {
-                title: home_shelf_title(song_shelf.get("title")).unwrap_or_else(|| "Songs".to_string()),
+                title: home_shelf_title(song_shelf.get("title"))
+                    .unwrap_or_else(|| "Songs".to_string()),
                 tracks,
                 ..Default::default()
             });
@@ -3786,7 +4069,11 @@ impl InnerTubeMusicApi {
         Ok(tracks)
     }
 
-    async fn chart_playlist_tracks(&self, root: &Value, limit: Option<usize>) -> Vec<YouTubeMusicTrack> {
+    async fn chart_playlist_tracks(
+        &self,
+        root: &Value,
+        limit: Option<usize>,
+    ) -> Vec<YouTubeMusicTrack> {
         let mut items = Vec::new();
         collect_objects(root, "musicTwoRowItemRenderer", &mut items);
         let mut ids = Vec::new();
@@ -4006,9 +4293,10 @@ impl InnerTubeMusicApi {
                     }
                 }
             }
-            token = containers
-                .iter()
-                .find_map(|c| self.playlist_track_continuation_token(c).filter(|t| !t.is_empty()));
+            token = containers.iter().find_map(|c| {
+                self.playlist_track_continuation_token(c)
+                    .filter(|t| !t.is_empty())
+            });
             page += 1;
         }
 
@@ -4096,7 +4384,11 @@ impl InnerTubeMusicApi {
                 let mut artist = val_str(details.get("author"));
                 let duration = details
                     .get("lengthSeconds")
-                    .and_then(|v| v.as_str().and_then(|s| s.parse::<i64>().ok()).or_else(|| v.as_i64()))
+                    .and_then(|v| {
+                        v.as_str()
+                            .and_then(|s| s.parse::<i64>().ok())
+                            .or_else(|| v.as_i64())
+                    })
                     .unwrap_or(0);
                 let artwork = details
                     .get("thumbnail")
@@ -4324,7 +4616,10 @@ impl InnerTubeMusicApi {
             .and_then(|p| p.get("title"))
             .and_then(|t| t.get("runs").and_then(runs_text).or_else(|| runs_text(t)))
             .unwrap_or_default();
-        let artwork_url = songs.first().map(|s| s.artwork_url.clone()).unwrap_or_default();
+        let artwork_url = songs
+            .first()
+            .map(|s| s.artwork_url.clone())
+            .unwrap_or_default();
         let track_count = songs.len();
 
         Some(YouTubePlaylistResult {
@@ -4702,7 +4997,10 @@ impl InnerTubeMusicApi {
         if browse_id.is_empty() {
             return None;
         }
-        let params = ep.get("params").and_then(Value::as_str).filter(|s| !s.is_empty());
+        let params = ep
+            .get("params")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
 
         // YouTube Music returns `timedLyricsData` only to mobile app clients, and
         // leaving `authenticated` false keeps account headers from breaking browse.
@@ -4846,10 +5144,11 @@ impl InnerTubeMusicApi {
         collect_objects(&res, "transcriptCueRenderer", &mut cues);
         let mut lines = Vec::new();
         for cue in cues {
-            let Some(start_offset) = cue
-                .get("startOffsetMs")
-                .and_then(|v| v.as_str().and_then(|s| s.parse::<i64>().ok()).or_else(|| v.as_i64()))
-            else {
+            let Some(start_offset) = cue.get("startOffsetMs").and_then(|v| {
+                v.as_str()
+                    .and_then(|s| s.parse::<i64>().ok())
+                    .or_else(|| v.as_i64())
+            }) else {
                 continue;
             };
             let cue_obj = cue.get("cue");
@@ -4893,7 +5192,10 @@ impl InnerTubeMusicApi {
         Ok(PodcastParser::parse_home(&root))
     }
 
-    pub async fn fetch_podcast_show(&self, show_id: &str) -> Result<Option<PodcastShowPage>, InnerTubeError> {
+    pub async fn fetch_podcast_show(
+        &self,
+        show_id: &str,
+    ) -> Result<Option<PodcastShowPage>, InnerTubeError> {
         let clean = show_id.trim();
         if clean.is_empty() {
             return Ok(None);
@@ -4972,7 +5274,8 @@ impl InnerTubeMusicApi {
             .read()
             .ok()
             .and_then(|g| g.clone());
-        let filter = cached_filter.unwrap_or_else(|| PodcastParser::EPISODE_SEARCH_FILTER.to_string());
+        let filter =
+            cached_filter.unwrap_or_else(|| PodcastParser::EPISODE_SEARCH_FILTER.to_string());
 
         let mut episodes = Vec::new();
         if let Ok(filtered) = run_search(Some(filter)).await {
@@ -5246,8 +5549,7 @@ impl InnerTubeMusicApi {
                 if video_id.len() != 11 {
                     continue;
                 }
-                let set_video_id =
-                    find_string(&Value::Object(r), "setVideoId").unwrap_or_default();
+                let set_video_id = find_string(&Value::Object(r), "setVideoId").unwrap_or_default();
                 let key = if !set_video_id.is_empty() {
                     set_video_id.clone()
                 } else {
@@ -5383,9 +5685,7 @@ impl InnerTubeMusicApi {
         static RE_FEAT: OnceLock<Regex> = OnceLock::new();
         static RE_VER: OnceLock<Regex> = OnceLock::new();
         let s1 = RE_FEAT
-            .get_or_init(|| {
-                Regex::new(r"(?i)[(\[]\s*(feat(?:uring)?|ft)\.?\s+.*?[)\]]").unwrap()
-            })
+            .get_or_init(|| Regex::new(r"(?i)[(\[]\s*(feat(?:uring)?|ft)\.?\s+.*?[)\]]").unwrap())
             .replace_all(value, " ");
         RE_VER
             .get_or_init(|| {
@@ -5431,9 +5731,7 @@ impl InnerTubeMusicApi {
                 .union(&right)
                 .filter(|w| !left.contains(*w) || !right.contains(*w))
                 .all(|w| {
-                    variant.contains(w.as_str())
-                        || noise.contains(w.as_str())
-                        || is_digits(w)
+                    variant.contains(w.as_str()) || noise.contains(w.as_str()) || is_digits(w)
                 });
             if all_allowed {
                 subset = 80;
@@ -5568,16 +5866,55 @@ impl InnerTubeMusicApi {
 
     fn has_unrequested_hard_variant(candidate_title: &str, wanted_title: &str) -> bool {
         const HARD_VARIANT_TOKENS: &[&str] = &[
-            "remix", "remixes", "remixed", "rmx", "rework", "refix", "bootleg", "flip",
-            "mashup", "medley", "megamix", "instrumental", "instrumentals", "karaoke",
-            "cover", "tribute", "parody", "acapella", "slowed", "reverb", "nightcore",
-            "8d", "lofi", "ringtone", "soundalike", "chopped", "screwed", "pitched",
-            "live", "acoustic", "unplugged",
+            "remix",
+            "remixes",
+            "remixed",
+            "rmx",
+            "rework",
+            "refix",
+            "bootleg",
+            "flip",
+            "mashup",
+            "medley",
+            "megamix",
+            "instrumental",
+            "instrumentals",
+            "karaoke",
+            "cover",
+            "tribute",
+            "parody",
+            "acapella",
+            "slowed",
+            "reverb",
+            "nightcore",
+            "8d",
+            "lofi",
+            "ringtone",
+            "soundalike",
+            "chopped",
+            "screwed",
+            "pitched",
+            "live",
+            "acoustic",
+            "unplugged",
         ];
         const HARD_VARIANT_PHRASES: &[&str] = &[
-            "lo fi", "sped up", "speed up", "a cappella", "backing track", "dub mix",
-            "club mix", "extended mix", "vip mix", "radio edit", "piano version",
-            "guitar version", "violin version", "type beat", "off vocal", "off vocals",
+            "lo fi",
+            "sped up",
+            "speed up",
+            "a cappella",
+            "backing track",
+            "dub mix",
+            "club mix",
+            "extended mix",
+            "vip mix",
+            "radio edit",
+            "piano version",
+            "guitar version",
+            "violin version",
+            "type beat",
+            "off vocal",
+            "off vocals",
             "minus one",
         ];
         let cand_norm = Self::normalize(candidate_title);
@@ -5614,7 +5951,9 @@ impl InnerTubeMusicApi {
         let mut wanted_all = wanted_langs.clone();
         wanted_all.extend(MatchVocab::explicit_languages_of(wanted_artist));
         let cand_langs = MatchVocab::languages_of(&format!("{candidate_title} {candidate_album}"));
-        if !wanted_langs.is_empty() && !cand_langs.is_empty() && wanted_langs.is_disjoint(&cand_langs)
+        if !wanted_langs.is_empty()
+            && !cand_langs.is_empty()
+            && wanted_langs.is_disjoint(&cand_langs)
         {
             return false;
         }
@@ -5639,8 +5978,10 @@ impl InnerTubeMusicApi {
         let wanted_artist = Self::normalize(artist);
         let candidate_title = Self::normalize(&candidate.title);
         let candidate_artist = Self::normalize(&candidate.artist);
-        let title_sim = Self::similarity(&candidate.title, title)
-            .max(Self::similarity(&Self::base_title(&candidate.title), &Self::base_title(title)));
+        let title_sim = Self::similarity(&candidate.title, title).max(Self::similarity(
+            &Self::base_title(&candidate.title),
+            &Self::base_title(title),
+        ));
         let artist_sim = Self::similarity(&candidate.artist, artist);
         let mut score = title_sim * 5 + artist_sim * 3;
         if candidate_title == wanted_title {
@@ -5764,13 +6105,12 @@ impl InnerTubeMusicApi {
         excluded_video_ids: &HashSet<String>,
     ) -> Result<YouTubeMusicTrack, InnerTubeError> {
         let trimmed_a = artist.trim();
-        let clean_artist = if trimmed_a.is_empty()
-            || trimmed_a.eq_ignore_ascii_case("unknown artist")
-        {
-            ""
-        } else {
-            artist
-        };
+        let clean_artist =
+            if trimmed_a.is_empty() || trimmed_a.eq_ignore_ascii_case("unknown artist") {
+                ""
+            } else {
+                artist
+            };
         let clean_album = album.trim();
         let cache_key = format!(
             "v3|{}|{}|{}",
@@ -6108,9 +6448,20 @@ impl InnerTubeMusicApi {
         let core = Self::core_song_title(title, artist);
         if !core.is_empty() && Self::normalize(&core) != Self::normalize(title) {
             let candidates: Vec<&str> = if !known_artist || excluded_video_ids.is_empty() {
-                vec![if !primary.is_empty() { &primary } else { artist }, ""]
+                vec![
+                    if !primary.is_empty() {
+                        &primary
+                    } else {
+                        artist
+                    },
+                    "",
+                ]
             } else {
-                vec![if !primary.is_empty() { &primary } else { artist }]
+                vec![if !primary.is_empty() {
+                    &primary
+                } else {
+                    artist
+                }]
             };
             for a in candidates {
                 if let Ok(Ok(m)) = tokio::time::timeout(
@@ -6134,7 +6485,11 @@ impl InnerTubeMusicApi {
                 tokio::time::timeout(Duration::from_secs(6), self.search_mixed(&q, 20)).await
             {
                 let core_tokens = Self::tokens(&core);
-                let artist_tokens = Self::tokens(if !primary.is_empty() { &primary } else { artist });
+                let artist_tokens = Self::tokens(if !primary.is_empty() {
+                    &primary
+                } else {
+                    artist
+                });
                 let mut best_mixed: Option<(i32, YouTubeMusicTrack)> = None;
                 for c in pool {
                     if c.video_id.is_empty() || excluded_video_ids.contains(&c.video_id) {
@@ -6287,7 +6642,11 @@ impl InnerTubeMusicApi {
         });
     }
 
-    pub fn peek_cached_stream(&self, video_id: &str, prefer_smallest: bool) -> Option<ResolvedStream> {
+    pub fn peek_cached_stream(
+        &self,
+        video_id: &str,
+        prefer_smallest: bool,
+    ) -> Option<ResolvedStream> {
         if video_id.is_empty() {
             return None;
         }
@@ -6429,7 +6788,10 @@ impl InnerTubeMusicApi {
             if client.requires_cipher() && !aux_ready {
                 aux_ready = true;
                 let (scr_res, po_res) = tokio::join!(
-                    tokio::time::timeout(Duration::from_secs(8), self.decipher.script_for(video_id)),
+                    tokio::time::timeout(
+                        Duration::from_secs(8),
+                        self.decipher.script_for(video_id)
+                    ),
                     tokio::time::timeout(
                         Duration::from_secs(9),
                         self.mint_po_token(video_id, false)
@@ -6566,7 +6928,8 @@ impl InnerTubeMusicApi {
     }
 
     pub async fn resolve_music_video(&self, video_id: &str) -> Vec<MusicVideoStream> {
-        self.resolve_music_video_for_track(video_id, None, None, None).await
+        self.resolve_music_video_for_track(video_id, None, None, None)
+            .await
     }
 
     pub async fn resolve_music_video_for_track(
@@ -6740,11 +7103,7 @@ impl InnerTubeMusicApi {
         (Vec::new(), false)
     }
 
-    async fn search_youtube_videos(
-        &self,
-        query: &str,
-        limit: usize,
-    ) -> Vec<MusicVideoCandidate> {
+    async fn search_youtube_videos(&self, query: &str, limit: usize) -> Vec<MusicVideoCandidate> {
         let q = query.trim();
         if q.is_empty() {
             return Vec::new();
@@ -6798,16 +7157,22 @@ impl InnerTubeMusicApi {
         collect_objects(root, "videoRenderer", &mut renderers);
         let mut out = Vec::new();
         for (idx, r) in renderers.into_iter().enumerate() {
-            let video_id = r.get("videoId").and_then(Value::as_str).unwrap_or("").trim();
+            let video_id = r
+                .get("videoId")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
             if video_id.is_empty() {
                 continue;
             }
             let title = r
                 .get("title")
                 .and_then(|t| {
-                    t.get("runs")
-                        .and_then(runs_text)
-                        .or_else(|| t.get("simpleText").and_then(Value::as_str).map(str::to_string))
+                    t.get("runs").and_then(runs_text).or_else(|| {
+                        t.get("simpleText")
+                            .and_then(Value::as_str)
+                            .map(str::to_string)
+                    })
                 })
                 .unwrap_or_default();
             if title.is_empty() {
@@ -6941,13 +7306,29 @@ impl InnerTubeMusicApi {
 
         // Prefer YouTube WEB player metadata: WEB_REMIX strips uploader/artist & "Full Video Song"
         // qualifiers from many label MVs (e.g. T-Series uploads) and replaces author with playlist names.
-        let yt_title = yt_details.map(|d| val_str(d.get("title"))).unwrap_or_default();
-        let ytm_title = ytm_details.map(|d| val_str(d.get("title"))).unwrap_or_default();
-        let title = if !yt_title.is_empty() { yt_title } else { ytm_title };
+        let yt_title = yt_details
+            .map(|d| val_str(d.get("title")))
+            .unwrap_or_default();
+        let ytm_title = ytm_details
+            .map(|d| val_str(d.get("title")))
+            .unwrap_or_default();
+        let title = if !yt_title.is_empty() {
+            yt_title
+        } else {
+            ytm_title
+        };
 
-        let yt_author = yt_details.map(|d| val_str(d.get("author"))).unwrap_or_default();
-        let ytm_author = ytm_details.map(|d| val_str(d.get("author"))).unwrap_or_default();
-        let author = if !yt_author.is_empty() { yt_author } else { ytm_author };
+        let yt_author = yt_details
+            .map(|d| val_str(d.get("author")))
+            .unwrap_or_default();
+        let ytm_author = ytm_details
+            .map(|d| val_str(d.get("author")))
+            .unwrap_or_default();
+        let author = if !yt_author.is_empty() {
+            yt_author
+        } else {
+            ytm_author
+        };
 
         let mvt = ytm_details
             .and_then(|d| d.get("musicVideoType"))
@@ -6989,7 +7370,8 @@ impl InnerTubeMusicApi {
     }
 
     fn contains_non_latin_alpha(s: &str) -> bool {
-        s.chars().any(|c| c.is_alphabetic() && !c.is_ascii_alphabetic())
+        s.chars()
+            .any(|c| c.is_alphabetic() && !c.is_ascii_alphabetic())
     }
 
     fn raw_word_tokens(value: &str) -> HashSet<String> {
@@ -7005,7 +7387,11 @@ impl InnerTubeMusicApi {
         static RE_MV_TAIL: OnceLock<Regex> = OnceLock::new();
 
         let base = Self::core_song_title(title, artist);
-        let src = if base.is_empty() { title } else { base.as_str() };
+        let src = if base.is_empty() {
+            title
+        } else {
+            base.as_str()
+        };
         let s1 = RE_MV_PARENS
             .get_or_init(|| {
                 Regex::new(r"(?i)[\(\[]\s*(?:from\s+[^\)\]]+|with\s+[^\)\]]+|(?:multilingual|film|movie|soundtrack|album|single|radio|original|extended|deluxe|bonus|clean|explicit)(?:\s+(?:version|edit|edition|mix|track))?)\s*[\)\]]").unwrap()
@@ -7106,7 +7492,10 @@ impl InnerTubeMusicApi {
         let artist_matched = !known_artist
             || Self::candidate_shares_artist(&c.track, artist)
             || (!artist_tokens.is_empty()
-                && artist_tokens.intersection(&cand_all_tokens).next().is_some())
+                && artist_tokens
+                    .intersection(&cand_all_tokens)
+                    .next()
+                    .is_some())
             || meta_shares_artist;
         let duration_close = duration_sec <= 0
             || c.track.duration_seconds <= 0
@@ -7139,21 +7528,70 @@ impl InnerTubeMusicApi {
         let artist_lower = c.track.artist.to_ascii_lowercase();
 
         const HARD_SPAM_TOKENS: &[&str] = &[
-            "8d", "16d", "3d", "slowed", "reverb", "reverbs", "lofi", "status", "whatsapp",
-            "karaoke", "ringtone", "nightcore", "jukebox", "fanmade", "mashup", "sped",
-            "instrumental", "bgm", "shorts", "amv",
+            "8d",
+            "16d",
+            "3d",
+            "slowed",
+            "reverb",
+            "reverbs",
+            "lofi",
+            "status",
+            "whatsapp",
+            "karaoke",
+            "ringtone",
+            "nightcore",
+            "jukebox",
+            "fanmade",
+            "mashup",
+            "sped",
+            "instrumental",
+            "bgm",
+            "shorts",
+            "amv",
         ];
         const HARD_SPAM_PHRASES: &[&str] = &[
-            "lo-fi", "sped up", "speed up", "bass boosted", "fan made", "8d audio", "16d audio",
-            "3d audio", "edit audio", "audio edit",
+            "lo-fi",
+            "sped up",
+            "speed up",
+            "bass boosted",
+            "fan made",
+            "8d audio",
+            "16d audio",
+            "3d audio",
+            "edit audio",
+            "audio edit",
         ];
         const SECONDARY_NON_MV_TOKENS: &[&str] = &[
-            "lyric", "lyrics", "lyrical", "cover", "unplugged", "remix", "live", "concert",
-            "teaser", "trailer", "reaction", "tribute", "choreography", "dance", "zumba",
-            "tutorial", "acoustic", "parody", "making", "bts", "interview", "dialogue", "promo",
+            "lyric",
+            "lyrics",
+            "lyrical",
+            "cover",
+            "unplugged",
+            "remix",
+            "live",
+            "concert",
+            "teaser",
+            "trailer",
+            "reaction",
+            "tribute",
+            "choreography",
+            "dance",
+            "zumba",
+            "tutorial",
+            "acoustic",
+            "parody",
+            "making",
+            "bts",
+            "interview",
+            "dialogue",
+            "promo",
         ];
         const SECONDARY_NON_MV_PHRASES: &[&str] = &[
-            "full audio", "audio song", "official audio", "lyric video", "lyrics video",
+            "full audio",
+            "audio song",
+            "official audio",
+            "lyric video",
+            "lyrics video",
             "with lyrics",
         ];
 
@@ -7459,7 +7897,10 @@ impl InnerTubeMusicApi {
                     }
                     if !author.is_empty()
                         && (merged[idx].track.artist.is_empty()
-                            || merged[idx].track.artist.eq_ignore_ascii_case("Unknown artist")
+                            || merged[idx]
+                                .track
+                                .artist
+                                .eq_ignore_ascii_case("Unknown artist")
                             || Self::contains_non_latin_alpha(&merged[idx].track.artist))
                     {
                         merged[idx].track.artist = author;
@@ -7495,7 +7936,10 @@ impl InnerTubeMusicApi {
             })
             .collect();
         scored.sort_by(|a, b| b.0.cmp(&a.0));
-        scored.into_iter().map(|(_, id, checked)| (id, checked)).collect()
+        scored
+            .into_iter()
+            .map(|(_, id, checked)| (id, checked))
+            .collect()
     }
 
     async fn music_video_options(
@@ -7593,12 +8037,7 @@ impl InnerTubeMusicApi {
         let mut by_height: BTreeMap<i32, (i32, MusicVideoStream)> = BTreeMap::new();
         for format in formats {
             let mime = val_str(format.get("mimeType"));
-            let clean_mime = mime
-                .split(';')
-                .next()
-                .unwrap_or("")
-                .trim()
-                .to_lowercase();
+            let clean_mime = mime.split(';').next().unwrap_or("").trim().to_lowercase();
             if !clean_mime.starts_with("video/") {
                 continue;
             }
@@ -7622,17 +8061,11 @@ impl InnerTubeMusicApi {
                 continue;
             };
             stream_url = Self::append_pot(&stream_url, gvs_po_token);
-            let height = format
-                .get("height")
-                .and_then(Value::as_i64)
-                .unwrap_or(0) as i32;
+            let height = format.get("height").and_then(Value::as_i64).unwrap_or(0) as i32;
             if height < 144 {
                 continue;
             }
-            let bitrate = format
-                .get("bitrate")
-                .and_then(Value::as_i64)
-                .unwrap_or(0) as i32;
+            let bitrate = format.get("bitrate").and_then(Value::as_i64).unwrap_or(0) as i32;
             let label_raw = val_str(format.get("qualityLabel"));
             let label = if label_raw.is_empty() {
                 format!("{height}p")
@@ -7766,11 +8199,14 @@ impl InnerTubeMusicApi {
         } else {
             YOUTUBE_API
         };
-        let url = format!("{player_api}/player?key={}&prettyPrint=false", client.api_key);
+        let url = format!(
+            "{player_api}/player?key={}&prettyPrint=false",
+            client.api_key
+        );
         let origin = client.origin();
         let referer = client.referer();
-        let use_auth = self.connection().connected
-            && matches!(client.name, "WEB_REMIX" | "TVHTML5" | "MWEB");
+        let use_auth =
+            self.connection().connected && matches!(client.name, "WEB_REMIX" | "TVHTML5" | "MWEB");
         let root = self
             .post_json(
                 &url,
@@ -7895,14 +8331,12 @@ impl InnerTubeMusicApi {
             let mime = val_str(format.get("mimeType"));
             let codec = Self::extract_codec(&mime);
             let is_audio_only = Self::is_compatible_audio(&mime, codec.as_deref());
-            let is_muxed = !is_audio_only && Self::is_compatible_muxed_audio(&mime, codec.as_deref());
+            let is_muxed =
+                !is_audio_only && Self::is_compatible_muxed_audio(&mime, codec.as_deref());
             if !is_audio_only && !is_muxed {
                 continue;
             }
-            let bitrate = format
-                .get("bitrate")
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
+            let bitrate = format.get("bitrate").and_then(Value::as_i64).unwrap_or(0);
             let url_expiry = Self::url_expiry_ms(&stream_url);
             let exp_ms = match (url_expiry, response_expiry) {
                 (Some(a), Some(b)) => Some(a.min(b)),
@@ -7977,9 +8411,7 @@ impl InnerTubeMusicApi {
                     mime_type: "application/vnd.apple.mpegurl".to_string(),
                     bitrate_kbps: 128,
                     audio_codec: "AAC".to_string(),
-                    cache_key: format!(
-                        "youtube:{video_id}:{client_key}:hls:{auth_scope}:{exp_ms}"
-                    ),
+                    cache_key: format!("youtube:{video_id}:{client_key}:hls:{auth_scope}:{exp_ms}"),
                     request_headers: headers,
                     expires_at,
                     ..Default::default()
@@ -8008,16 +8440,12 @@ impl InnerTubeMusicApi {
                 self.decipher.quick_js.active_player().is_some()
             ));
         }
-        candidates
-            .into_iter()
-            .next()
-            .ok_or_else(|| InnerTubeError::InvalidState(format!("{client_key} returned no usable audio URL")))
+        candidates.into_iter().next().ok_or_else(|| {
+            InnerTubeError::InvalidState(format!("{client_key} returned no usable audio URL"))
+        })
     }
 
-    fn sort_stream_candidates(
-        candidates: &mut [StreamCandidate],
-        prefer_smallest: bool,
-    ) {
+    fn sort_stream_candidates(candidates: &mut [StreamCandidate], prefer_smallest: bool) {
         candidates.sort_by(|a, b| {
             if a.is_audio_only != b.is_audio_only {
                 return if a.is_audio_only {
@@ -8065,13 +8493,11 @@ impl InnerTubeMusicApi {
         if video_id.is_empty() {
             return None;
         }
-        let script = tokio::time::timeout(
-            Duration::from_secs(30),
-            self.decipher.script_for(video_id),
-        )
-        .await
-        .ok()
-        .flatten();
+        let script =
+            tokio::time::timeout(Duration::from_secs(30), self.decipher.script_for(video_id))
+                .await
+                .ok()
+                .flatten();
         let sts = script.as_ref().and_then(|s| s.sts);
         self.ensure_config().await;
         let visitor = self.current_web_config().2;
@@ -8307,10 +8733,24 @@ impl InnerTubeMusicApi {
         if let Some(disk) = self.current_disk() {
             disk.delete_stream_entries(video_id);
         }
-        let prev_ref = self.last_resolved.write().ok().and_then(|mut g| g.remove(video_id));
+        let prev_ref = self
+            .last_resolved
+            .write()
+            .ok()
+            .and_then(|mut g| g.remove(video_id));
         if let Some(r) = prev_ref {
             self.cool_client(video_id, &r.client_profile, Some(&r.auth_scope));
-            log_stream("report-failure", video_id, &r.client_profile, -1, "", "unknown", 0, 0, "");
+            log_stream(
+                "report-failure",
+                video_id,
+                &r.client_profile,
+                -1,
+                "",
+                "unknown",
+                0,
+                0,
+                "",
+            );
         } else {
             for c in PLAYER_CLIENTS.iter().take(MAX_STREAM_CLIENTS) {
                 self.cool_client(video_id, &c.key(), None);
@@ -8334,11 +8774,11 @@ impl InnerTubeMusicApi {
             candidate.stream.clone()
         };
         let tier = if prefer_smallest { "min" } else { "max" };
-        let exp_ms = stored
-            .expires_at
-            .map(|e| e.timestamp_millis())
-            .unwrap_or(0);
-        let key = format!("{video_id}|{client_profile}|{}|{auth_scope}|{exp_ms}|{tier}", candidate.itag);
+        let exp_ms = stored.expires_at.map(|e| e.timestamp_millis()).unwrap_or(0);
+        let key = format!(
+            "{video_id}|{client_profile}|{}|{auth_scope}|{exp_ms}|{tier}",
+            candidate.itag
+        );
 
         if let Ok(mut cache) = self.stream_cache.write() {
             cache.insert(
@@ -8369,8 +8809,8 @@ impl InnerTubeMusicApi {
             return;
         }
         if let Some(disk) = self.current_disk() {
-            let headers_json =
-                serde_json::to_string(&candidate.stream.request_headers).unwrap_or_else(|_| "{}".to_string());
+            let headers_json = serde_json::to_string(&candidate.stream.request_headers)
+                .unwrap_or_else(|_| "{}".to_string());
             disk.save_stream_entry(
                 video_id,
                 client_profile,
@@ -8410,7 +8850,17 @@ impl InnerTubeMusicApi {
         let now_ms = now_unix_ms();
         if let Some(exp) = stream.expires_at {
             if exp.timestamp_millis() - now_ms <= URL_EXPIRY_MARGIN_MS {
-                log_stream(stage, "", "", -1, &stream.mime_type, "expired", 0, 0, "expired=true");
+                log_stream(
+                    stage,
+                    "",
+                    "",
+                    -1,
+                    &stream.mime_type,
+                    "expired",
+                    0,
+                    0,
+                    "expired=true",
+                );
                 return false;
             }
         }
@@ -8485,9 +8935,11 @@ impl InnerTubeMusicApi {
 
     pub fn has_video_codec(mime: &str) -> bool {
         let lower = mime.to_lowercase();
-        ["avc1", "avc3", "hvc1", "hev1", "vp8", "vp9", "vp09", "av01", "mp4v", "theora"]
-            .iter()
-            .any(|k| lower.contains(k))
+        [
+            "avc1", "avc3", "hvc1", "hev1", "vp8", "vp9", "vp09", "av01", "mp4v", "theora",
+        ]
+        .iter()
+        .any(|k| lower.contains(k))
     }
 
     pub fn is_compatible_audio(mime: &str, codec: Option<&str>) -> bool {
@@ -8504,9 +8956,7 @@ impl InnerTubeMusicApi {
             "audio/webm" | "audio/ogg" => {
                 c.is_empty() || c.contains("opus") || c.contains("vorbis")
             }
-            "audio/mp4" | "audio/m4a" => {
-                c.is_empty() || c.contains("mp4a") || c.contains("aac")
-            }
+            "audio/mp4" | "audio/m4a" => c.is_empty() || c.contains("mp4a") || c.contains("aac"),
             "audio/mpeg" => true,
             _ => false,
         }
@@ -8515,10 +8965,8 @@ impl InnerTubeMusicApi {
     pub fn is_compatible_muxed_audio(mime: &str, codec: Option<&str>) -> bool {
         let m = mime.to_lowercase();
         let c = codec.unwrap_or("").to_lowercase();
-        let has_audio = c.contains("mp4a")
-            || c.contains("aac")
-            || c.contains("opus")
-            || c.contains("vorbis");
+        let has_audio =
+            c.contains("mp4a") || c.contains("aac") || c.contains("opus") || c.contains("vorbis");
         if !has_audio {
             return false;
         }
@@ -8596,9 +9044,8 @@ impl InnerTubeMusicApi {
             let (path_part, tail) = u.split_at(suffix_idx);
             if let Some(eq_idx) = path_part.rfind('=') {
                 let (base, params) = path_part.split_at(eq_idx);
-                let wh_re = RE_GUSER_WH.get_or_init(|| {
-                    Regex::new(r"^=w\d+-h\d+(?:-l\d+)?(?:-rj)?$").unwrap()
-                });
+                let wh_re = RE_GUSER_WH
+                    .get_or_init(|| Regex::new(r"^=w\d+-h\d+(?:-l\d+)?(?:-rj)?$").unwrap());
                 if wh_re.is_match(params) {
                     u = format!("{base}=w512-h512-l90-rj{tail}");
                 }
@@ -8623,10 +9070,7 @@ impl InnerTubeMusicApi {
             .find(cleaned)
             .map(|m| m.as_str())
             .unwrap_or(cleaned);
-        let nums: Option<Vec<i64>> = token
-            .split(':')
-            .map(|p| p.parse::<i64>().ok())
-            .collect();
+        let nums: Option<Vec<i64>> = token.split(':').map(|p| p.parse::<i64>().ok()).collect();
         let nums = nums?;
         if nums.len() < 2 || nums.len() > 3 {
             return None;
@@ -8827,15 +9271,12 @@ impl InnerTubeMusicApi {
             return None;
         }
         let title_obj = r.get("title")?;
-        let title = title_obj
-            .get("runs")
-            .and_then(runs_text)
-            .or_else(|| {
-                title_obj
-                    .get("simpleText")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-            })?;
+        let title = title_obj.get("runs").and_then(runs_text).or_else(|| {
+            title_obj
+                .get("simpleText")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })?;
         if title.is_empty() {
             return None;
         }
@@ -8850,7 +9291,11 @@ impl InnerTubeMusicApi {
             .to_string();
         let duration = r
             .get("lengthSeconds")
-            .and_then(|v| v.as_str().and_then(|s| s.parse::<i64>().ok()).or_else(|| v.as_i64()))
+            .and_then(|v| {
+                v.as_str()
+                    .and_then(|s| s.parse::<i64>().ok())
+                    .or_else(|| v.as_i64())
+            })
             .unwrap_or(0);
         let artwork_url = r
             .get("thumbnail")
@@ -9502,8 +9947,7 @@ fn add_cookie_pair(pairs: &mut BTreeMap<String, String>, name: &str, value: &str
         return;
     }
     if v.len() >= 2
-        && ((v.starts_with('"') && v.ends_with('"'))
-            || (v.starts_with('\'') && v.ends_with('\'')))
+        && ((v.starts_with('"') && v.ends_with('"')) || (v.starts_with('\'') && v.ends_with('\'')))
     {
         v = &v[1..v.len() - 1];
     }
@@ -9740,11 +10184,8 @@ fn parse_description_shelf_lyrics(page: &Value) -> Option<String> {
     collect_objects(page, "musicDescriptionShelfRenderer", &mut shelves);
     for shelf in shelves {
         let desc_obj = shelf.get("description");
-        let desc = desc_obj.and_then(|d| {
-            d.get("runs")
-                .and_then(runs_text)
-                .or_else(|| runs_text(d))
-        });
+        let desc =
+            desc_obj.and_then(|d| d.get("runs").and_then(runs_text).or_else(|| runs_text(d)));
         if let Some(text) = desc.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) {
             return Some(text);
         }
@@ -9850,7 +10291,10 @@ fn switcher_page_id(item: &Map<String, Value>) -> String {
     let param_re = RE_PAGE_PARAM.get_or_init(|| Regex::new(r"[?&]pageid=(\d+)").unwrap());
 
     let val = Value::Object(item.clone());
-    let direct = find_string(&val, "pageId").unwrap_or_default().trim().to_string();
+    let direct = find_string(&val, "pageId")
+        .unwrap_or_default()
+        .trim()
+        .to_string();
     if page_re.is_match(&direct) {
         return direct;
     }
@@ -9865,6 +10309,7 @@ fn switcher_page_id(item: &Map<String, Value>) -> String {
     }
     String::new()
 }
+
 
 fn switcher_handle(item: &Map<String, Value>) -> String {
     let Some(node) = item.get("channelHandle") else {
@@ -9928,9 +10373,17 @@ fn parse_mood_chips(root: &Value) -> Vec<YtMoodChip> {
             let endpoint = chip.get("navigationEndpoint")?.get("browseEndpoint")?;
             let browse_id = endpoint.get("browseId")?.as_str()?.to_string();
             // Chips without params (e.g. Podcasts) jump to another tab, not a mood page.
-            let params = endpoint.get("params")?.as_str().filter(|p| !p.is_empty())?.to_string();
+            let params = endpoint
+                .get("params")?
+                .as_str()
+                .filter(|p| !p.is_empty())?
+                .to_string();
             let title = home_shelf_title(chip.get("text"))?;
-            Some(YtMoodChip { title, browse_id, params })
+            Some(YtMoodChip {
+                title,
+                browse_id,
+                params,
+            })
         })
         .collect()
 }
@@ -9980,8 +10433,10 @@ fn album_header_artist(header: Option<&Map<String, Value>>) -> Option<String> {
                 continue;
             }
             let lower = text.to_lowercase();
-            if matches!(lower.as_str(), "album" | "single" | "ep" | "song" | "playlist" | "•")
-                || (text.len() == 4 && text.chars().all(|c| c.is_ascii_digit()))
+            if matches!(
+                lower.as_str(),
+                "album" | "single" | "ep" | "song" | "playlist" | "•"
+            ) || (text.len() == 4 && text.chars().all(|c| c.is_ascii_digit()))
             {
                 continue;
             }
@@ -10037,17 +10492,25 @@ fn parse_top_result(root: &Value) -> Option<YouTubeTopResult> {
     if name.is_empty() {
         return None;
     }
-    let endpoint = title_run.get("navigationEndpoint").or_else(|| card.get("onTap"));
+    let endpoint = title_run
+        .get("navigationEndpoint")
+        .or_else(|| card.get("onTap"));
     let browse = endpoint.and_then(|e| e.get("browseEndpoint"));
     let browse_id = val_str(browse.and_then(|b| b.get("browseId")));
     let page_type = browse
-        .and_then(|b| b.pointer("/browseEndpointContextSupportedConfigs/browseEndpointContextMusicConfig/pageType"))
+        .and_then(|b| {
+            b.pointer(
+                "/browseEndpointContextSupportedConfigs/browseEndpointContextMusicConfig/pageType",
+            )
+        })
         .and_then(Value::as_str)
         .unwrap_or("");
     let watch = endpoint.and_then(|e| e.get("watchEndpoint"));
     let video_id = val_str(watch.and_then(|w| w.get("videoId")));
     let watch_type = watch
-        .and_then(|w| w.pointer("/watchEndpointMusicSupportedConfigs/watchEndpointMusicConfig/musicVideoType"))
+        .and_then(|w| {
+            w.pointer("/watchEndpointMusicSupportedConfigs/watchEndpointMusicConfig/musicVideoType")
+        })
         .and_then(Value::as_str)
         .unwrap_or("");
 
@@ -10098,7 +10561,12 @@ fn parse_top_result(root: &Value) -> Option<YouTubeTopResult> {
     Some(YouTubeTopResult {
         kind: kind.to_string(),
         name,
-        subtitle: texts.iter().skip(1).cloned().collect::<Vec<_>>().join(" • "),
+        subtitle: texts
+            .iter()
+            .skip(1)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(" • "),
         type_label,
         artist,
         artist_browse_id,
@@ -10130,12 +10598,20 @@ fn renderer_artwork(r: &Map<String, Value>) -> String {
         .and_then(|t| t.get("thumbnails"))
         .and_then(Value::as_array)
     {
-        if let Some(url) = arr.last().and_then(|u| u.get("url")).and_then(Value::as_str) {
+        if let Some(url) = arr
+            .last()
+            .and_then(|u| u.get("url"))
+            .and_then(Value::as_str)
+        {
             return InnerTubeMusicApi::high_resolution_artwork(url);
         }
     }
     if let Some(arr) = thumb.get("thumbnails").and_then(Value::as_array) {
-        if let Some(url) = arr.last().and_then(|u| u.get("url")).and_then(Value::as_str) {
+        if let Some(url) = arr
+            .last()
+            .and_then(|u| u.get("url"))
+            .and_then(Value::as_str)
+        {
             return InnerTubeMusicApi::high_resolution_artwork(url);
         }
     }
@@ -10178,8 +10654,7 @@ fn original_thumbnail_url(renderer: &Value) -> Option<&str> {
     let mut arrays = Vec::new();
     find(node, &mut arrays);
     let arr = arrays.first()?;
-    arr
-        .iter()
+    arr.iter()
         .rev()
         .find_map(|e| {
             e.get("url")
@@ -10198,7 +10673,11 @@ fn original_thumbnail_url(renderer: &Value) -> Option<&str> {
 fn duration_from_renderer(r: &Map<String, Value>) -> i64 {
     let length_seconds = r
         .get("lengthSeconds")
-        .and_then(|v| v.as_str().and_then(|s| s.parse::<i64>().ok()).or_else(|| v.as_i64()))
+        .and_then(|v| {
+            v.as_str()
+                .and_then(|s| s.parse::<i64>().ok())
+                .or_else(|| v.as_i64())
+        })
         .unwrap_or(0);
     if length_seconds > 0 && length_seconds <= 24 * 3600 {
         return length_seconds;
@@ -10251,7 +10730,11 @@ fn duration_from_renderer(r: &Map<String, Value>) -> i64 {
     }
 
     let mut overlays = Vec::new();
-    collect_objects(&Value::Object(r.clone()), "thumbnailOverlayTimeStatusRenderer", &mut overlays);
+    collect_objects(
+        &Value::Object(r.clone()),
+        "thumbnailOverlayTimeStatusRenderer",
+        &mut overlays,
+    );
     for o in overlays {
         if let Some(t) = o.get("text") {
             if let Some(d) = from_text(t) {
@@ -10308,7 +10791,18 @@ fn is_likely_artist_detail(value: &str) -> bool {
     let lower = v.to_lowercase();
     if matches!(
         lower.as_str(),
-        "album" | "single" | "ep" | "playlist" | "álbum" | "sencillo" | "专辑" | "单曲" | "アルバム" | "シングル" | "앨범" | "싱글"
+        "album"
+            | "single"
+            | "ep"
+            | "playlist"
+            | "álbum"
+            | "sencillo"
+            | "专辑"
+            | "单曲"
+            | "アルバム"
+            | "シングル"
+            | "앨범"
+            | "싱글"
     ) {
         return false;
     }
@@ -10364,7 +10858,10 @@ fn parse_playlist_summary(r: &Map<String, Value>) -> Option<YouTubePlaylistSumma
     if browse_id.is_empty() {
         return None;
     }
-    let playlist_id = browse_id.strip_prefix("VL").unwrap_or(browse_id).to_string();
+    let playlist_id = browse_id
+        .strip_prefix("VL")
+        .unwrap_or(browse_id)
+        .to_string();
 
     let flex = r.get("flexColumns").and_then(Value::as_array);
     let title = flex
@@ -10375,9 +10872,11 @@ fn parse_playlist_summary(r: &Map<String, Value>) -> Option<YouTubePlaylistSumma
         .and_then(runs_text)
         .or_else(|| {
             let t = r.get("title")?;
-            t.get("runs")
-                .and_then(runs_text)
-                .or_else(|| t.get("simpleText").and_then(Value::as_str).map(str::to_string))
+            t.get("runs").and_then(runs_text).or_else(|| {
+                t.get("simpleText")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
         })?;
     if title.is_empty() {
         return None;
@@ -10411,7 +10910,11 @@ fn parse_playlist_summary(r: &Map<String, Value>) -> Option<YouTubePlaylistSumma
             }
         }
         if author.is_empty() {
-            if let Some(first) = runs.first().and_then(|f| f.get("text")).and_then(Value::as_str) {
+            if let Some(first) = runs
+                .first()
+                .and_then(|f| f.get("text"))
+                .and_then(Value::as_str)
+            {
                 if !first.eq_ignore_ascii_case("playlist") {
                     author = first.to_string();
                 }
@@ -10441,6 +10944,14 @@ fn parse_playlist_summary(r: &Map<String, Value>) -> Option<YouTubePlaylistSumma
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_api() -> InnerTubeMusicApi {
+        InnerTubeMusicApi::new(
+            HttpClientFactory::create().expect("client"),
+            Arc::new(SecureStore::in_memory()),
+            None,
+        )
+    }
 
     #[test]
     fn top_result_parses_artist_and_song_cards() {
@@ -10540,12 +11051,9 @@ mod tests {
             "SID=deleted; Max-Age=0; Domain=.youtube.com".to_string(),
             "SAPISID=evil; Domain=.example.com".to_string(),
         ];
-        let rotated = InnerTubeMusicApi::merge_rotated_cookies(
-            jar,
-            &set_cookies,
-            "music.youtube.com",
-        )
-        .expect("should update __Secure-1PAPISIDTS");
+        let rotated =
+            InnerTubeMusicApi::merge_rotated_cookies(jar, &set_cookies, "music.youtube.com")
+                .expect("should update __Secure-1PAPISIDTS");
         assert_eq!(
             rotated,
             "SAPISID=old_sapi; __Secure-1PAPISIDTS=new_ts; SID=keep_me"
@@ -10587,9 +11095,15 @@ mod tests {
 
     #[test]
     fn match_scoring_and_normalization_parity() {
-        assert_eq!(InnerTubeMusicApi::normalize("Ke$ha – TiK ToK"), "kesha tik tok");
         assert_eq!(
-            InnerTubeMusicApi::core_song_title("Artist - Song Name (Official Video) ft. Guest", "Artist"),
+            InnerTubeMusicApi::normalize("Ke$ha – TiK ToK"),
+            "kesha tik tok"
+        );
+        assert_eq!(
+            InnerTubeMusicApi::core_song_title(
+                "Artist - Song Name (Official Video) ft. Guest",
+                "Artist"
+            ),
             "Song Name"
         );
         let orig = YouTubeMusicTrack {
@@ -10629,11 +11143,23 @@ mod tests {
             artist: "Pop Hits".to_string(),
             ..Default::default()
         };
-        assert!(InnerTubeMusicApi::candidate_shares_artist(&bieber, "Justin Bieber"));
-        assert!(!InnerTubeMusicApi::candidate_shares_artist(&cover, "Justin Bieber"));
-        assert!(InnerTubeMusicApi::candidate_shares_artist(&title_tagged, "Justin Bieber"));
+        assert!(InnerTubeMusicApi::candidate_shares_artist(
+            &bieber,
+            "Justin Bieber"
+        ));
+        assert!(!InnerTubeMusicApi::candidate_shares_artist(
+            &cover,
+            "Justin Bieber"
+        ));
+        assert!(InnerTubeMusicApi::candidate_shares_artist(
+            &title_tagged,
+            "Justin Bieber"
+        ));
         assert!(InnerTubeMusicApi::candidate_shares_artist(&cover, ""));
-        assert!(InnerTubeMusicApi::candidate_shares_artist(&cover, "Unknown Artist"));
+        assert!(InnerTubeMusicApi::candidate_shares_artist(
+            &cover,
+            "Unknown Artist"
+        ));
     }
 
     #[tokio::test]
@@ -10667,16 +11193,19 @@ mod tests {
                 "navigationEndpoint": {"browseEndpoint": {"browseId": "FEmusic_podcasts"}}}}
         ]}}});
         let chips = parse_mood_chips(&root);
-        assert_eq!(chips, vec![YtMoodChip {
-            title: "Relax".into(),
-            browse_id: "FEmusic_home".into(),
-            params: "ggMPOg1uXzJ3".into(),
-        }]);
+        assert_eq!(
+            chips,
+            vec![YtMoodChip {
+                title: "Relax".into(),
+                browse_id: "FEmusic_home".into(),
+                params: "ggMPOg1uXzJ3".into(),
+            }]
+        );
     }
 
     #[test]
     fn grid_renderer_sections_parse_as_card_shelves() {
-        let api = InnerTubeMusicApi::with_defaults().expect("api");
+        let api = test_api();
         let root = json!({"contents": {"sectionListRenderer": {"contents": [{"gridRenderer": {
             "header": {"gridHeaderRenderer": {"title": {"runs": [{"text": "Featured playlists"}]}}},
             "items": [{"musicTwoRowItemRenderer": {
@@ -10696,7 +11225,7 @@ mod tests {
 
     #[test]
     fn parse_switcher_channels_extracts_runs_name_and_preserves_avatar_url() {
-        let api = InnerTubeMusicApi::with_defaults().expect("api");
+        let api = test_api();
         let payload = json!({
             "actions": [{
                 "accountItem": {
@@ -10720,6 +11249,60 @@ mod tests {
             channels[0].photo_url,
             "https://yt3.ggpht.com/ytc/AIdro_test=s88-c-k-c0x00ffffff-no-rj"
         );
+    }
+
+
+
+
+    #[test]
+    fn channel_switch_increments_generation_without_replacing_session() {
+        let api = test_api();
+        api.set_connection(YtConnection {
+            connected: true,
+            cookies: "SID=active".to_string(),
+            profile_email: "listener@example.test".to_string(),
+            active_page_id: "old-page".to_string(),
+            generation: 4,
+            ..Default::default()
+        });
+
+        let switched = api.switch_channel("new-page").expect("switch channel");
+        assert_eq!(switched.active_page_id, "new-page");
+        assert_eq!(switched.generation, 5);
+        assert_eq!(switched.cookies, "SID=active");
+        assert_eq!(api.connection(), switched);
+    }
+
+    #[test]
+    fn rotated_cookies_update_only_the_matching_profile() {
+        let previous = YtConnection {
+            profile_email: "one@example.test".to_string(),
+            webview_profile: "account-one".to_string(),
+            cookies: "SID=old-one".to_string(),
+            ..Default::default()
+        };
+        let mut profiles = vec![
+            YtProfile {
+                email: "one@example.test".to_string(),
+                webview_profile: "account-one".to_string(),
+                cookies: "SID=old-one".to_string(),
+                ..Default::default()
+            },
+            YtProfile {
+                email: "two@example.test".to_string(),
+                webview_profile: "account-two".to_string(),
+                cookies: "SID=old-two".to_string(),
+                ..Default::default()
+            },
+        ];
+
+        assert!(YtProfile::update_rotated_cookies(
+            &mut profiles,
+            &previous,
+            "SID=new-one"
+        ));
+        assert_eq!(profiles[0].cookies, "SID=new-one");
+        assert_eq!(profiles[1].cookies, "SID=old-two");
     }
 
     #[test]
@@ -10932,17 +11515,47 @@ mod tests {
         };
 
         let s_8d = InnerTubeMusicApi::score_music_video_candidate(
-            &fake_8d, raw_title, q_title, artist, &title_tokens, &artist_tokens, &norm_title, true, 261,
-        ).unwrap();
+            &fake_8d,
+            raw_title,
+            q_title,
+            artist,
+            &title_tokens,
+            &artist_tokens,
+            &norm_title,
+            true,
+            261,
+        )
+        .unwrap();
         let s_short = InnerTubeMusicApi::score_music_video_candidate(
-            &short_cut, raw_title, q_title, artist, &title_tokens, &artist_tokens, &norm_title, true, 261,
-        ).unwrap();
+            &short_cut,
+            raw_title,
+            q_title,
+            artist,
+            &title_tokens,
+            &artist_tokens,
+            &norm_title,
+            true,
+            261,
+        )
+        .unwrap();
         let s_official = InnerTubeMusicApi::score_music_video_candidate(
-            &official_full, raw_title, q_title, artist, &title_tokens, &artist_tokens, &norm_title, true, 261,
-        ).unwrap();
+            &official_full,
+            raw_title,
+            q_title,
+            artist,
+            &title_tokens,
+            &artist_tokens,
+            &norm_title,
+            true,
+            261,
+        )
+        .unwrap();
 
         assert!(s_8d < 0, "channel 8d spam must score negative, got {s_8d}");
-        assert!(s_official > s_short, "full official ({s_official}) must beat short cut ({s_short})");
+        assert!(
+            s_official > s_short,
+            "full official ({s_official}) must beat short cut ({s_short})"
+        );
         assert!(s_official > s_8d);
     }
 
@@ -10987,7 +11600,8 @@ mod tests {
         let label_lyrical = MusicVideoCandidate {
             track: YouTubeMusicTrack {
                 video_id: "43-iAj5PMNo".to_string(),
-                title: "Lyrical: Aaj Phir Full Song with Lyrics | Hate Story 2 | Arijit Singh".to_string(),
+                title: "Lyrical: Aaj Phir Full Song with Lyrics | Hate Story 2 | Arijit Singh"
+                    .to_string(),
                 artist: "T-Series".to_string(),
                 duration_seconds: 277,
                 ..Default::default()
@@ -11001,16 +11615,49 @@ mod tests {
         };
 
         let s_omv = InnerTubeMusicApi::score_music_video_candidate(
-            &ytm_stripped_omv, "AAJ PHIR", "AAJ PHIR", "ARIJIT SINGH, ", &t_aaj, &a_aaj, &n_aaj, true, 261,
-        ).expect("verified label OMV must not be dropped when artist is omitted in title");
+            &ytm_stripped_omv,
+            "AAJ PHIR",
+            "AAJ PHIR",
+            "ARIJIT SINGH, ",
+            &t_aaj,
+            &a_aaj,
+            &n_aaj,
+            true,
+            261,
+        )
+        .expect("verified label OMV must not be dropped when artist is omitted in title");
         let s_lyrics = InnerTubeMusicApi::score_music_video_candidate(
-            &fan_lyrics, "AAJ PHIR", "AAJ PHIR", "ARIJIT SINGH, ", &t_aaj, &a_aaj, &n_aaj, true, 261,
-        ).unwrap();
+            &fan_lyrics,
+            "AAJ PHIR",
+            "AAJ PHIR",
+            "ARIJIT SINGH, ",
+            &t_aaj,
+            &a_aaj,
+            &n_aaj,
+            true,
+            261,
+        )
+        .unwrap();
         let s_label_lyrical = InnerTubeMusicApi::score_music_video_candidate(
-            &label_lyrical, "AAJ PHIR", "AAJ PHIR", "ARIJIT SINGH, ", &t_aaj, &a_aaj, &n_aaj, true, 261,
-        ).unwrap();
-        assert!(s_omv > s_lyrics, "label OMV ({s_omv}) must beat fan lyrics ({s_lyrics})");
-        assert!(s_omv > s_label_lyrical, "label OMV ({s_omv}) must beat lyrical video ({s_label_lyrical})");
+            &label_lyrical,
+            "AAJ PHIR",
+            "AAJ PHIR",
+            "ARIJIT SINGH, ",
+            &t_aaj,
+            &a_aaj,
+            &n_aaj,
+            true,
+            261,
+        )
+        .unwrap();
+        assert!(
+            s_omv > s_lyrics,
+            "label OMV ({s_omv}) must beat fan lyrics ({s_lyrics})"
+        );
+        assert!(
+            s_omv > s_label_lyrical,
+            "label OMV ({s_omv}) must beat lyrical video ({s_label_lyrical})"
+        );
 
         // Badtameez Dil: WEB title credits PRITAM and "Full Song HD" over T-Series, plus keywords.
         let t_bd = InnerTubeMusicApi::tokens("Badtameez Dil");
@@ -11034,7 +11681,8 @@ mod tests {
         let badtameez_lyrics = MusicVideoCandidate {
             track: YouTubeMusicTrack {
                 video_id: "B9CGEsexO24".to_string(),
-                title: "Badtameez Dil Lyrics - Yeh Jawaani Hai Deewani | Pritam, Benny Dayal".to_string(),
+                title: "Badtameez Dil Lyrics - Yeh Jawaani Hai Deewani | Pritam, Benny Dayal"
+                    .to_string(),
                 artist: "Vibe Bird".to_string(),
                 duration_seconds: 253,
                 ..Default::default()
@@ -11047,12 +11695,33 @@ mod tests {
             meta_hint: String::new(),
         };
         let s_bd_official = InnerTubeMusicApi::score_music_video_candidate(
-            &badtameez_official, "Badtameez Dil", "Badtameez Dil", "Pritam, Benny Dayal", &t_bd, &a_bd, &n_bd, true, 253,
-        ).unwrap();
+            &badtameez_official,
+            "Badtameez Dil",
+            "Badtameez Dil",
+            "Pritam, Benny Dayal",
+            &t_bd,
+            &a_bd,
+            &n_bd,
+            true,
+            253,
+        )
+        .unwrap();
         let s_bd_lyrics = InnerTubeMusicApi::score_music_video_candidate(
-            &badtameez_lyrics, "Badtameez Dil", "Badtameez Dil", "Pritam, Benny Dayal", &t_bd, &a_bd, &n_bd, true, 253,
-        ).unwrap();
-        assert!(s_bd_official > s_bd_lyrics, "Badtameez official ({s_bd_official}) must beat lyrics ({s_bd_lyrics})");
+            &badtameez_lyrics,
+            "Badtameez Dil",
+            "Badtameez Dil",
+            "Pritam, Benny Dayal",
+            &t_bd,
+            &a_bd,
+            &n_bd,
+            true,
+            253,
+        )
+        .unwrap();
+        assert!(
+            s_bd_official > s_bd_lyrics,
+            "Badtameez official ({s_bd_official}) must beat lyrics ({s_bd_lyrics})"
+        );
 
         // Ambiguous 1-word title with mismatched artist must still be rejected.
         let t_hello = InnerTubeMusicApi::tokens("Hello");
@@ -11075,8 +11744,17 @@ mod tests {
         };
         assert!(
             InnerTubeMusicApi::score_music_video_candidate(
-                &wrong_artist_hello, "Hello", "Hello", "Adele", &t_hello, &a_adele, &n_hello, true, 295,
-            ).is_none(),
+                &wrong_artist_hello,
+                "Hello",
+                "Hello",
+                "Adele",
+                &t_hello,
+                &a_adele,
+                &n_hello,
+                true,
+                295,
+            )
+            .is_none(),
             "single-word title from another artist must still be rejected"
         );
 
@@ -11110,7 +11788,15 @@ mod tests {
             meta_hint: String::new(),
         };
         let s_dua = InnerTubeMusicApi::score_music_video_candidate(
-            &dua_spam, "Dua", "Dua", "Dhvani Bhanushali", &t_dua, &a_dhvani, &n_dua, true, 177,
+            &dua_spam,
+            "Dua",
+            "Dua",
+            "Dhvani Bhanushali",
+            &t_dua,
+            &a_dhvani,
+            &n_dua,
+            true,
+            177,
         )
         .unwrap_or(-999);
         assert!(
@@ -11120,17 +11806,11 @@ mod tests {
 
         // Regression: mv_query_title strips soundtrack/feat/edition suffixes for MV lookup.
         assert_eq!(
-            InnerTubeMusicApi::mv_query_title(
-                "KALYANI (with Shreya Ghoshal) - Remix",
-                "ARJN, KDS"
-            ),
+            InnerTubeMusicApi::mv_query_title("KALYANI (with Shreya Ghoshal) - Remix", "ARJN, KDS"),
             "KALYANI"
         );
         assert_eq!(
-            InnerTubeMusicApi::mv_query_title(
-                "Afghan Jalebi (Multilingual Version)",
-                "Pritam"
-            ),
+            InnerTubeMusicApi::mv_query_title("Afghan Jalebi (Multilingual Version)", "Pritam"),
             "Afghan Jalebi"
         );
         assert_eq!(

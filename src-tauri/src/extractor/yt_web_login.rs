@@ -135,6 +135,9 @@ pub trait LoginWebviewSession: Send + Sync {
             false
         })
     }
+    fn sync_cookies(&self, _header: &str) -> BoxFuture<'_, Result<(), String>> {
+        Box::pin(async { Err("cookie synchronization unavailable".to_string()) })
+    }
     fn release_hidden(&self) -> BoxFuture<'_, ()> {
         Box::pin(async {})
     }
@@ -146,6 +149,7 @@ pub trait LoginWebviewHost: Send + Sync {
     fn create_window(
         &self,
         show: bool,
+        profile_key: &str,
     ) -> BoxFuture<'_, Result<Arc<dyn LoginWebviewSession>, String>>;
 }
 
@@ -169,9 +173,11 @@ impl LoginWebviewHost for TauriLoginWebviewHost {
     fn create_window(
         &self,
         show: bool,
+        profile_key: &str,
     ) -> BoxFuture<'_, Result<Arc<dyn LoginWebviewSession>, String>> {
+        let profile_key = profile_key.to_string();
         Box::pin(async move {
-            let session = TauriLoginWebviewSession::spawn(&self.app, show).await?;
+            let session = TauriLoginWebviewSession::spawn(&self.app, show, &profile_key).await?;
             Ok(Arc::new(session) as Arc<dyn LoginWebviewSession>)
         })
     }
@@ -206,13 +212,22 @@ pub struct TauriLoginWebviewSession {
 }
 
 impl TauriLoginWebviewSession {
-    async fn spawn(app: &AppHandle, show: bool) -> Result<Self, String> {
+    async fn spawn(app: &AppHandle, show: bool, profile_key: &str) -> Result<Self, String> {
         let closed = Arc::new(AtomicBool::new(false));
         let page_load = Arc::new(LoginPageLoad::default());
         let page_load_handler = Arc::clone(&page_load);
 
-        let label = "yt_sign_in_webview";
-        if let Some(existing) = app.get_webview_window(label) {
+        let profile_suffix: String = profile_key
+            .chars()
+            .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '_' || *ch == '-')
+            .collect();
+        let profile_suffix = if profile_suffix.is_empty() {
+            "legacy".to_string()
+        } else {
+            profile_suffix
+        };
+        let label = format!("yt_sign_in_{profile_suffix}");
+        if let Some(existing) = app.get_webview_window(&label) {
             let _ = existing.destroy();
         }
 
@@ -237,7 +252,12 @@ impl TauriLoginWebviewSession {
             builder = builder.center();
         }
 
-        if let Some(folder) = webview_user_data_folder("auth") {
+        let folder_slot = if profile_key == "legacy" {
+            "auth".to_string()
+        } else {
+            format!("auth_{profile_suffix}")
+        };
+        if let Some(folder) = webview_user_data_folder(&folder_slot) {
             builder = builder.data_directory(folder);
         }
 
@@ -310,6 +330,30 @@ impl TauriLoginWebviewSession {
 }
 
 impl LoginWebviewSession for TauriLoginWebviewSession {
+    fn sync_cookies(&self, header: &str) -> BoxFuture<'_, Result<(), String>> {
+        let pairs: Vec<(String, String)> = header
+            .split(';')
+            .filter_map(|pair| pair.trim().split_once('='))
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect();
+        Box::pin(async move {
+            for existing in self.window.cookies().map_err(|error| error.to_string())? {
+                let domain = existing.domain().unwrap_or("").trim_start_matches('.');
+                if domain == "youtube.com" || domain.ends_with(".youtube.com") {
+                    self.window.delete_cookie(existing).map_err(|error| error.to_string())?;
+                }
+            }
+            for (name, value) in pairs {
+                let cookie = tauri::webview::Cookie::build((name, value))
+                    .domain(".youtube.com")
+                    .path("/")
+                    .secure(true)
+                    .build();
+                self.window.set_cookie(cookie).map_err(|error| error.to_string())?;
+            }
+            Ok(())
+        })
+    }
 
     fn launch(&self, url: &str, _trigger_url_request: bool) -> BoxFuture<'_, Result<(), String>> {
         let target = url.to_string();
@@ -453,6 +497,9 @@ impl LoginWebviewSession for TauriLoginWebviewSession {
 pub struct YtWebLogin {
     host: Arc<dyn LoginWebviewHost>,
     cached_window: AsyncMutex<Option<Arc<dyn LoginWebviewSession>>>,
+    cached_profile_key: AsyncMutex<Option<String>>,
+    profile_key: RwLock<String>,
+    last_profile_key: RwLock<Option<String>>,
     inflight: AtomicBool,
     expect_visible: AtomicBool,
     last_failure: RwLock<YtSignInFailure>,
@@ -465,6 +512,9 @@ impl YtWebLogin {
         Self {
             host,
             cached_window: AsyncMutex::new(None),
+            cached_profile_key: AsyncMutex::new(None),
+            profile_key: RwLock::new("legacy".to_string()),
+            last_profile_key: RwLock::new(None),
             inflight: AtomicBool::new(false),
             expect_visible: AtomicBool::new(false),
             last_failure: RwLock::new(YtSignInFailure::None),
@@ -491,9 +541,39 @@ impl YtWebLogin {
             .and_then(|g| g.clone())
     }
 
+    pub fn last_profile_key(&self) -> String {
+        self.last_profile_key
+            .read()
+            .ok()
+            .and_then(|g| g.clone())
+            .unwrap_or_else(|| "legacy".to_string())
+    }
 
+    pub fn select_profile_key(&self, profile_key: &str) {
+        let profile_key = if profile_key.trim().is_empty() {
+            "legacy"
+        } else {
+            profile_key.trim()
+        };
+        if let Ok(mut selected) = self.profile_key.write() {
+            *selected = profile_key.to_string();
+        }
+    }
 
+    fn begin_new_profile(&self) {
+        let key = format!("account-{}", uuid::Uuid::new_v4().simple());
+        self.select_profile_key(&key);
+        if let Ok(mut last) = self.last_profile_key.write() {
+            *last = Some(key);
+        }
+    }
 
+    fn selected_profile_key(&self) -> String {
+        self.profile_key
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| "legacy".to_string())
+    }
 
     pub async fn has_cached_window(&self) -> bool {
         self.cached_window.lock().await.is_some()
@@ -522,19 +602,13 @@ impl YtWebLogin {
         if self.inflight.swap(true, Ordering::AcqRel) {
             return None;
         }
+        self.begin_new_profile();
         let res = self.run().await;
         self.inflight.store(false, Ordering::Release);
         res
     }
 
     pub async fn sign_in_fresh(self: &Arc<Self>) -> Option<String> {
-        let Some(w) = self.ensure_window(true).await else {
-            self.set_last_failure(self.get_window_failure());
-            return None;
-        };
-        let _ = w.launch(LOGOUT_URL, false).await;
-        self.foreground(&w).await;
-        tokio::time::sleep(Duration::from_secs(4)).await;
         self.sign_in().await
     }
 
@@ -567,10 +641,12 @@ impl YtWebLogin {
     }
 
     pub async fn ensure_window(&self, show: bool) -> Option<Arc<dyn LoginWebviewSession>> {
+        let profile_key = self.selected_profile_key();
         {
             let mut guard = self.cached_window.lock().await;
             if let Some(cached) = guard.clone() {
-                if !cached.is_closed() {
+                let cached_key = self.cached_profile_key.lock().await.clone();
+                if cached_key.as_deref() == Some(profile_key.as_str()) && !cached.is_closed() {
                     if !show {
                         return Some(cached);
                     }
@@ -584,6 +660,7 @@ impl YtWebLogin {
                 let _ = cached.set_visible(false).await;
                 cached.release_hidden().await;
                 *guard = None;
+                *self.cached_profile_key.lock().await = None;
             }
         }
 
@@ -593,9 +670,10 @@ impl YtWebLogin {
         }
 
         for attempt in 1..=2 {
-            if let Ok(created) = self.host.create_window(show).await {
+            if let Ok(created) = self.host.create_window(show, &profile_key).await {
                 let mut guard = self.cached_window.lock().await;
                 *guard = Some(Arc::clone(&created));
+                *self.cached_profile_key.lock().await = Some(profile_key.clone());
                 if show {
                     self.expect_visible.store(true, Ordering::Release);
                 }
@@ -606,7 +684,7 @@ impl YtWebLogin {
                 // background refresh must never wipe the saved Google login
                 // over a transient WebView2 lock.
                 if cfg!(target_os = "windows") && show {
-                    reset_webview_profile("auth");
+                    reset_webview_profile(&format!("auth_{profile_key}"));
                 }
                 tokio::time::sleep(Duration::from_millis(800)).await;
             }
@@ -652,19 +730,28 @@ impl YtWebLogin {
         self: &Arc<Self>,
         timeout: Duration,
         allow_create: bool,
+        profile_key: &str,
+        cookies: &str,
     ) -> Option<String> {
         if self.inflight.swap(true, Ordering::AcqRel) {
             return None;
         }
+        self.select_profile_key(profile_key);
+        let profile_key = self.selected_profile_key();
         let result = async {
             let existing = self.cached_window.lock().await.clone();
-            let w = match existing {
-                Some(w) => w,
-                None if allow_create => self.ensure_window(false).await?,
-                None => return None,
+            let cached_key = self.cached_profile_key.lock().await.clone();
+            let w = match existing.filter(|_| cached_key.as_deref() == Some(profile_key.as_str())) {
+                Some(w) if !w.is_closed() => w,
+                _ if allow_create => self.ensure_window(false).await?,
+                _ => return None,
             };
             self.expect_visible.store(false, Ordering::Release);
             let _ = w.set_visible(false).await;
+            if w.sync_cookies(cookies).await.is_err() {
+                w.release_hidden().await;
+                return None;
+            }
             tokio::time::sleep(Duration::from_millis(300)).await;
             if w.launch(LOGIN_URL, false).await.is_err() {
                 return None;
@@ -676,6 +763,7 @@ impl YtWebLogin {
             #[cfg(not(target_os = "linux"))]
             {
                 *self.cached_window.lock().await = None;
+                *self.cached_profile_key.lock().await = None;
             }
             r.0
         }
@@ -741,11 +829,17 @@ impl YtWebLogin {
                 *g = pid;
             }
         }
+        if header.is_none() {
+            if let Ok(mut last) = self.last_profile_key.write() {
+                *last = None;
+            }
+        }
 
         w.release_hidden().await;
         #[cfg(not(target_os = "linux"))]
         {
             *self.cached_window.lock().await = None;
+            *self.cached_profile_key.lock().await = None;
         }
         header
     }
@@ -1154,6 +1248,7 @@ mod tests {
         fn create_window(
             &self,
             _show: bool,
+            _profile_key: &str,
         ) -> BoxFuture<'_, Result<Arc<dyn LoginWebviewSession>, String>> {
             Box::pin(async { Err("no native window in tests".to_string()) })
         }
