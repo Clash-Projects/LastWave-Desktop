@@ -4,6 +4,7 @@ pub mod extractor;
 pub mod integrations;
 pub use firebird_models as models;
 pub mod storage;
+mod tray;
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -11,8 +12,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::menu::{Menu, MenuItem};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, RunEvent, WebviewWindowBuilder};
 
 use crate::commands::state::AppState;
@@ -883,40 +882,7 @@ pub fn run() {
                 let _ = emit_handle.emit("player:snapshot", &tick);
             }));
 
-            let tray_result = (|| -> tauri::Result<()> {
-                let open_item =
-                    MenuItem::with_id(app, "open", "Open LastWave", true, None::<&str>)?;
-                let quit_item =
-                    MenuItem::with_id(app, "quit", "Quit LastWave", true, None::<&str>)?;
-                let menu = Menu::with_items(app, &[&open_item, &quit_item])?;
-
-                let mut builder = TrayIconBuilder::with_id("main-tray")
-                    .tooltip("LastWave")
-                    .menu(&menu)
-                    .show_menu_on_left_click(false)
-                    .on_menu_event(|app, event| match event.id.as_ref() {
-                        "open" => show_or_recreate_main_window(app),
-                        "quit" => quit_application(app),
-                        _ => {}
-                    })
-                    .on_tray_icon_event(|tray, event| {
-                        if let TrayIconEvent::Click {
-                            button: MouseButton::Left,
-                            button_state: MouseButtonState::Up,
-                            ..
-                        } = event
-                        {
-                            show_or_recreate_main_window(tray.app_handle());
-                        }
-                    });
-
-                if let Some(icon) = app.default_window_icon().cloned() {
-                    builder = builder.icon(icon);
-                }
-
-                let _tray = builder.build(app)?;
-                Ok(())
-            })();
+            let tray_result = tray::setup(app);
 
             TRAY_READY.store(tray_result.is_ok(), Ordering::SeqCst);
             if let Err(ref err) = tray_result {
