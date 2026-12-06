@@ -350,7 +350,7 @@
               removeLabel: 'Remove from queue',
               onRemove: () => playerStore.removeFromQueue(item.queueIndex),
             })}
-          class="queue-row group mb-0.5 flex h-[50px] items-center gap-1.5 rounded-[10px] pr-1 pl-0.5"
+          class="lw-row-skip queue-row group mb-0.5 flex h-[50px] items-center gap-1.5 rounded-[10px] pr-1 pl-0.5"
           class:lifted
           style:transform={drag && !isFiltering ? `translateY(${shift(offset)}px)` : undefined}
         >

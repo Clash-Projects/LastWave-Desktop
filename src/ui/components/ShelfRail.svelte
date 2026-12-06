@@ -84,7 +84,7 @@
   });
 </script>
 
-<section aria-labelledby={`${id}-title`} class="min-w-0 space-y-2.5">
+<section aria-labelledby={`${id}-title`} class="lw-offscreen-skip min-w-0 space-y-2.5">
   <div class="flex items-end justify-between gap-3">
     <div class="min-w-0">
       {#if eyebrow}
