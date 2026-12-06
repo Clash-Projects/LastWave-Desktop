@@ -512,6 +512,19 @@ struct SavedWindowBounds {
 
 static SAVED_WINDOW_BOUNDS: OnceLock<Mutex<Option<SavedWindowBounds>>> = OnceLock::new();
 
+/// Hands memory the UI just let go of (e.g. a music video it unmounted) back to the OS now
+/// instead of whenever WebView2 gets round to it.
+#[tauri::command]
+pub async fn app_release_memory(window: WebviewWindow) {
+    crate::audio::windows_memory::set_webview_memory_usage_low(&window, true);
+    tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+    if window.is_focused().unwrap_or(false) {
+        crate::audio::windows_memory::set_webview_memory_usage_low(&window, false);
+    }
+    crate::audio::windows_memory::trim_windows_working_set();
+    crate::audio::allocator_tuning::trim_linux_heap();
+}
+
 #[tauri::command]
 pub fn window_set_mini_mode(
     state: State<'_, AppState>,

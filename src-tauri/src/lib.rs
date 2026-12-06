@@ -1036,6 +1036,7 @@ pub fn run() {
             commands::settings::diagnostics_open_log_folder,
             commands::settings::dialog_pick_folder,
             commands::settings::window_set_mini_mode,
+            commands::settings::app_release_memory,
             commands::settings::addons_check_manifest,
             commands::settings::addons_status,
             commands::settings::audio_cache_stats,
