@@ -805,12 +805,6 @@
     moreMenuOpen = false;
   }
 
-  function syllableClockMs(pos: number, startMs: number, endMs: number): number {
-    if (pos <= startMs) return startMs;
-    if (pos >= endMs) return endMs;
-    return pos;
-  }
-
   function formatOffset(ms: number): string {
     if (ms === 0) return '0.0s';
     const sign = ms > 0 ? '+' : '-';
@@ -1554,7 +1548,7 @@
                               class:wrap-syllables={wg.canWrap}
                             >{#each wg.syllables as syl, si (si)}<KaraokeSyllable
                                 syllable={syl}
-                                posMs={syllableClockMs(posMs, syl.startMs, syl.endMs)}
+                                {posMs}
                                 isRtl={rtl}
                                 animationStyle={animStyle}
                                 animateMotion={!reduceMotion}
@@ -1584,7 +1578,7 @@
                         {#if isActive && romanWords?.length}
                           {#each romanWords as rw, ri (ri)}<span class="lyric-word"><KaraokeSyllable
                                 syllable={rw}
-                                posMs={syllableClockMs(posMs, rw.startMs, rw.endMs)}
+                                {posMs}
                                 isRtl={false}
                                 animationStyle="apple_fluid"
                                 animateMotion={false}
