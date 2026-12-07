@@ -169,8 +169,14 @@ impl SearchView {
             _subscriptions: vec![sub],
         };
         view.load_recent_searches(cx);
-        view.load_mood_chips(cx);
         view
+    }
+
+    /// Network-backed browse tiles load on first visit, not at startup.
+    pub fn ensure_loaded(&mut self, cx: &mut Context<Self>) {
+        if self.mood_chips.is_empty() && !self.moods_loading {
+            self.load_mood_chips(cx);
+        }
     }
 
     // NOTE: `lastwave-core`'s search history API persists query strings only

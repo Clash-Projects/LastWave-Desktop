@@ -29,6 +29,8 @@ const BROWSER_GUEST_WARN_AT: usize = 8;
 
 /// Jam WebSocket collaborative listening view (1:1 port of `src/ui/jam/JamPage.svelte`).
 pub struct JamView {
+    visible: bool,
+    poll_running: bool,
     pub theme: AppTheme,
     pub app_state: Arc<AppState>,
     pub app_handle: AppHandle,
@@ -50,6 +52,91 @@ pub struct JamView {
 }
 
 impl JamView {
+    /// The poll loop (room counts, cooldown expiry) runs only while the Jam
+    /// page is on screen; it never wakes the app otherwise.
+    pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        self.visible = visible;
+        if !visible || self.poll_running {
+            return;
+        }
+        self.poll_running = true;
+        let jam = Arc::clone(&self.app_state.jam);
+        cx.spawn(async move |this, cx| {
+            let initial = jam.snapshot().await;
+            let _ = this.update(cx, |view, cx| {
+                view.apply_jam_snapshot(initial, cx);
+            });
+            let counts = jam.fetch_room_counts().await;
+            let _ = this.update(cx, |view, cx| {
+                view.counts = counts;
+                cx.notify();
+            });
+        })
+        .detach();
+
+        // Poll always-on room counts every 15s while disconnected, and expire cooldown notice.
+        let jam_poll = Arc::clone(&self.app_state.jam);
+        cx.spawn(async move |this, cx| {
+            let mut tick = 0u64;
+            loop {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                tick = tick.wrapping_add(1);
+                let mut should_poll_counts = false;
+                let mut should_clear_notice = false;
+                let still_alive = this
+                    .update(cx, |view, _| {
+                        let phase = view
+                            .snapshot
+                            .as_ref()
+                            .map(|s| s.phase)
+                            .unwrap_or(JamPhase::Disconnected);
+                        if phase != JamPhase::Active && tick % 15 == 0 {
+                            should_poll_counts = true;
+                        }
+                        if let Some(ref snap) = view.snapshot {
+                            if snap.retry_at_ms > 0 {
+                                let now_ms = SystemTime::now()
+                                    .duration_since(UNIX_EPOCH)
+                                    .map(|d| d.as_millis() as i64)
+                                    .unwrap_or(0);
+                                if now_ms >= snap.retry_at_ms + 500 {
+                                    should_clear_notice = true;
+                                }
+                            }
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+
+                if !still_alive {
+                    break;
+                }
+                // Stop waking up once the user leaves the Jam page.
+                let visible = this.update(cx, |view, _| {
+                    if !view.visible {
+                        view.poll_running = false;
+                    }
+                    view.visible
+                });
+                if !matches!(visible, Ok(true)) {
+                    break;
+                }
+                if should_clear_notice {
+                    jam_poll.clear_notice().await;
+                }
+                if should_poll_counts {
+                    let counts = jam_poll.fetch_room_counts().await;
+                    let _ = this.update(cx, |view, cx| {
+                        view.counts = counts;
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
+
+    }
+
     pub fn new(
         theme: AppTheme,
         app_state: Arc<AppState>,
@@ -91,72 +178,9 @@ impl JamView {
             },
         );
 
-        let jam = Arc::clone(&app_state.jam);
-        cx.spawn(async move |this, cx| {
-            let initial = jam.snapshot().await;
-            let _ = this.update(cx, |view, cx| {
-                view.apply_jam_snapshot(initial, cx);
-            });
-            let counts = jam.fetch_room_counts().await;
-            let _ = this.update(cx, |view, cx| {
-                view.counts = counts;
-                cx.notify();
-            });
-        })
-        .detach();
-
-        // Poll always-on room counts every 15s while disconnected, and expire cooldown notice.
-        let jam_poll = Arc::clone(&app_state.jam);
-        cx.spawn(async move |this, cx| {
-            let mut tick = 0u64;
-            loop {
-                tokio::time::sleep(Duration::from_secs(1)).await;
-                tick = tick.wrapping_add(1);
-                let mut should_poll_counts = false;
-                let mut should_clear_notice = false;
-                let still_alive = this
-                    .update(cx, |view, _| {
-                        let phase = view
-                            .snapshot
-                            .as_ref()
-                            .map(|s| s.phase)
-                            .unwrap_or(JamPhase::Disconnected);
-                        if phase != JamPhase::Active && tick % 15 == 0 {
-                            should_poll_counts = true;
-                        }
-                        if let Some(ref snap) = view.snapshot {
-                            if snap.retry_at_ms > 0 {
-                                let now_ms = SystemTime::now()
-                                    .duration_since(UNIX_EPOCH)
-                                    .map(|d| d.as_millis() as i64)
-                                    .unwrap_or(0);
-                                if now_ms >= snap.retry_at_ms + 500 {
-                                    should_clear_notice = true;
-                                }
-                            }
-                        }
-                        true
-                    })
-                    .unwrap_or(false);
-
-                if !still_alive {
-                    break;
-                }
-                if should_clear_notice {
-                    jam_poll.clear_notice().await;
-                }
-                if should_poll_counts {
-                    let counts = jam_poll.fetch_room_counts().await;
-                    let _ = this.update(cx, |view, cx| {
-                        view.counts = counts;
-                        cx.notify();
-                    });
-                }
-            }
-        })
-        .detach();
-
         Self {
+            visible: false,
+            poll_running: false,
             theme,
             app_state,
             app_handle,
