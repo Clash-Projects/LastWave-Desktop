@@ -550,8 +550,12 @@ pub fn attach_core_listeners(app_state: &Arc<AppState>) {
                 }
 
                 last_seen.retain(|k, _| entries.iter().any(|e| &e.key == k));
-                let sleep_ms = if has_active { 350 } else { 1000 };
-                tokio::time::sleep(Duration::from_millis(sleep_ms)).await;
+                if has_active {
+                    tokio::time::sleep(Duration::from_millis(350)).await;
+                } else {
+                    // Idle: no wakeups until the download list changes.
+                    downloads.changed().await;
+                }
             }
         });
     }
@@ -679,6 +683,10 @@ pub fn spawn_event_bridge(event_bus: EventBus, cx: &mut Context<LastWaveApp>) {
                             // every position tick).
                             let handle = AppHandle::new(cx.weak_entity());
                             cx.defer(move |cx| handle.refresh_playlist_views(cx));
+                            let tid = last_track_id.clone();
+                            let _ = app.modal_host.update(cx, |mh, cx| {
+                                mh.on_track_changed(tid.as_deref(), cx);
+                            });
                         }
 
                         let pb_err = snap.error.clone();
@@ -690,11 +698,9 @@ pub fn spawn_event_bridge(event_bus: EventBus, cx: &mut Context<LastWaveApp>) {
                         let _ = app.player_dock.update(cx, |v, cx| {
                             v.apply_snapshot(&snap, false, cx);
                         });
-                        let _ = app.karaoke_view.update(cx, |v, cx| {
-                            v.current_ms = snap.position_ms;
-                            v.is_playing = snap.is_playing;
-                            cx.notify();
-                        });
+                        // The karaoke view subscribes to PlayerStateChanged itself and
+                        // re-anchors its clock there; updating it here too doubled the
+                        // per-tick notify and raced its buffering/speed state.
 
                         // Pure position tick: do NOT relayout the shell, feed,
                         // queue, canvas, mini player or the full Now Playing page.

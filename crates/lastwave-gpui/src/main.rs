@@ -130,8 +130,19 @@ impl LastWaveApp {
         // restore bounds) so the next launch reopens exactly where the user left
         // off. Registered before any early-return path can skip it.
         let prefs_for_close = Arc::clone(&app_state.prefs);
-        window.on_window_should_close(cx, move |window, _cx| {
+        let app_for_close = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
             persist_window_state(&prefs_for_close, window);
+            // Native children (video deck, sign-in webview) must not keep
+            // running behind a hidden window.
+            if let Some(app) = app_for_close.upgrade() {
+                let (modal_host, now_playing) = {
+                    let app = app.read(cx);
+                    (app.modal_host.clone(), app.now_playing_view.clone())
+                };
+                let _ = modal_host.update(cx, |mh, cx| mh.close(cx));
+                let _ = now_playing.update(cx, |v, _| v.suspend_motion());
+            }
             if prefs_for_close.close_to_tray() {
                 // Keep the process (and playback) alive behind the tray icon.
                 if let Some(hwnd) = crate::components::video_surface::window_hwnd(window) {
@@ -689,6 +700,12 @@ impl LastWaveApp {
     }
 
     fn apply_route_target(&mut self, route: Route, target: RouteTarget, cx: &mut Context<Self>) {
+        if route != Route::NowPlaying {
+            let _ = self.now_playing_view.update(cx, |v, _| v.suspend_motion());
+        }
+        let _ = self
+            .jam_view
+            .update(cx, |v, cx| v.set_visible(route == Route::Jam, cx));
         // Hydrate a tab's data the first time it is actually opened instead of
         // paying for every tab at startup.
         match route {
@@ -706,6 +723,9 @@ impl LastWaveApp {
             }
             Route::Collections => {
                 let _ = self.collections_view.update(cx, |v, cx| v.ensure_loaded(cx));
+            }
+            Route::Search => {
+                let _ = self.search_view.update(cx, |v, cx| v.ensure_loaded(cx));
             }
             _ => {}
         }
@@ -780,6 +800,7 @@ impl LastWaveApp {
 
     pub fn toggle_mini_player(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.mini_player_mode = !self.mini_player_mode;
+        let _ = self.now_playing_view.update(cx, |v, _| v.suspend_motion());
         if self.mini_player_mode {
             // Match the reference mini-player window (480x148 logical).
             self.restore_bounds = Some(window.bounds());
@@ -893,6 +914,13 @@ impl LastWaveApp {
             ctx.contains("Input") || ctx.contains("NumberInput") || ctx.contains("SearchPanel")
         });
         in_input_context || self.title_bar.read(cx).is_search_focused(window, cx)
+    }
+
+    /// True while anything GPUI draws could sit above a native child window.
+    pub fn overlay_open(&self, cx: &App) -> bool {
+        self.has_blocking_modal(cx)
+            || self.title_bar.read(cx).has_open_popover()
+            || self.right_panel != RightPanelKind::None
     }
 
     fn has_blocking_modal(&self, cx: &App) -> bool {
@@ -1104,6 +1132,50 @@ impl LastWaveApp {
         }
     }
 
+    /// Baked frosted backdrop: the current cover decoded at 40px and blurred
+    /// once per track, upscaled behind the translucent chrome.
+    fn glass_backdrop_layer(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        if !self.theme.glass_backdrop {
+            return None;
+        }
+        let url = self
+            .player_state
+            .current_track
+            .as_ref()?
+            .artwork_url
+            .clone()
+            .filter(|u| !u.trim().is_empty())?;
+        let image = self.artwork_cache.update(cx, |c, cx| {
+            c.get_or_load(&url, components::artwork::BACKDROP_EDGE, cx)
+        })?;
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .overflow_hidden()
+                .child(
+                    gpui::img(image)
+                        .size_full()
+                        .object_fit(gpui::ObjectFit::Cover)
+                        .opacity(0.55),
+                )
+                // Base-color scrim keeps content legible over bright covers.
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .bg(theme::with_alpha(self.theme.bg_base, 0.45)),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// Ambient wash element for the current Appearance prefs, or `None`
     /// when it is off / in Performance Mode.
     fn ambient_layer(&self) -> Option<gpui::AnyElement> {
@@ -1137,6 +1209,7 @@ impl Render for LastWaveApp {
                         app_handle.import_files(paths.paths().to_vec(), cx);
                     }
                 })
+                .when_some(self.glass_backdrop_layer(cx), |el, layer| el.child(layer))
                 .when_some(self.ambient_layer(), |el, ambient| el.child(ambient))
                 .child(self.mini_player_view.clone())
                 .child(self.toast_host.clone())
@@ -1315,6 +1388,7 @@ impl Render for LastWaveApp {
                     app_handle.import_files(paths.paths().to_vec(), cx);
                 }
             })
+            .when_some(self.glass_backdrop_layer(cx), |el, layer| el.child(layer))
             .when_some(self.ambient_layer(), |el, ambient| el.child(ambient))
             .child(self.title_bar.clone());
 
@@ -1462,9 +1536,7 @@ fn main() {
     run_app();
 }
 
-#[allow(dead_code)]
 fn run_app() {
-    eprintln!("boot: run_app");
     let Ok(rt) = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -1499,7 +1571,6 @@ fn run_app() {
         let err_for_win = startup_theme_error.clone();
         let path_for_win = theme_path.clone();
 
-        eprintln!("boot: opening window");
         if let Err(err) = cx.open_window(
             WindowOptions {
                 window_bounds: Some(window_bounds),
@@ -1516,11 +1587,9 @@ fn run_app() {
                 ..Default::default()
             },
             move |window, cx| {
-                eprintln!("boot: constructing app");
                 let view = cx.new(|cx| {
                     LastWaveApp::new(state, theme_for_win, err_for_win, path_for_win, window, cx)
                 });
-                eprintln!("boot: app constructed");
                 cx.new(|cx| Root::new(view.into(), window, cx))
             },
         ) {
