@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use gpui::{
     div, img, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, ObjectFit,
@@ -23,6 +24,8 @@ const LARGE_EDGE: u32 = 512;
 /// Decode budget for the baked glass backdrop: tiny and pre-blurred, so the
 /// GPU's upscale of it reads as frosted glass with no per-frame blur work.
 pub const BACKDROP_EDGE: u32 = 40;
+/// Freshly decoded artwork fades in over this long instead of popping in.
+const FADE_IN: Duration = Duration::from_millis(160);
 
 /// App-level artwork cache: bounded LRU of decoded images + in-flight
 /// deduplication backed by `AppState.http` and
@@ -34,6 +37,9 @@ pub struct ArtworkCache {
     order: VecDeque<String>,
     in_flight: HashSet<String>,
     failed: HashSet<String>,
+    /// Load time of images still fading in; empty at rest.
+    fresh: HashMap<String, Instant>,
+    fade_ticking: bool,
 }
 
 impl ArtworkCache {
@@ -45,6 +51,8 @@ impl ArtworkCache {
             order: VecDeque::with_capacity(MAX_MEMORY_ENTRIES),
             in_flight: HashSet::new(),
             failed: HashSet::new(),
+            fresh: HashMap::new(),
+            fade_ticking: false,
         }
     }
 
@@ -63,6 +71,44 @@ impl ArtworkCache {
         }
         self.order.retain(|k| k != url);
         self.failed.remove(url);
+    }
+
+    /// [`Self::get_or_load`] plus the fade-in opacity (1.0 once settled).
+    pub fn get_or_load_faded(
+        &mut self,
+        url: &str,
+        max_edge: u32,
+        cx: &mut Context<Self>,
+    ) -> Option<(Arc<RenderImage>, f32)> {
+        let image = self.get_or_load(url, max_edge, cx)?;
+        let key = format!("{}@{max_edge}", url.trim());
+        let opacity = self.fresh.get(&key).map_or(1.0, |at| {
+            (at.elapsed().as_secs_f32() / FADE_IN.as_secs_f32()).min(1.0)
+        });
+        Some((image, opacity))
+    }
+
+    /// Redraws at ~60fps only while some image is fading in, then stops.
+    fn start_fade_ticker(&mut self, cx: &mut Context<Self>) {
+        if self.fade_ticking {
+            return;
+        }
+        self.fade_ticking = true;
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_millis(16)).await;
+            let keep = this
+                .update(cx, |cache, cx| {
+                    cache.fresh.retain(|_, at| at.elapsed() < FADE_IN);
+                    cx.notify();
+                    cache.fade_ticking = !cache.fresh.is_empty();
+                    cache.fade_ticking
+                })
+                .unwrap_or(false);
+            if !keep {
+                break;
+            }
+        })
+        .detach();
     }
 
     /// Returns the decoded image if resident in memory; otherwise kicks off
@@ -100,6 +146,10 @@ impl ArtworkCache {
                 match loaded {
                     Some(image) => {
                         cache.failed.remove(&key);
+                        if max_edge != BACKDROP_EDGE {
+                            cache.fresh.insert(key.clone(), Instant::now());
+                            cache.start_fade_ticker(cx);
+                        }
                         let evicted = cache.insert_lru(key, image);
                         // Evicted textures must be removed from the window's
                         // sprite atlas or RAM keeps growing while scrolling.
@@ -355,22 +405,23 @@ pub fn artwork_tile_sized(
     let maybe_img = url
         .map(str::trim)
         .filter(|u| !u.is_empty())
-        .and_then(|u| cache.update(cx, |c, cx| c.get_or_load(u, max_edge, cx)));
+        .and_then(|u| cache.update(cx, |c, cx| c.get_or_load_faded(u, max_edge, cx)));
 
     // Keep corners sane for every tile shape (square, rounded, circular).
     // `max`/`min` (unlike `clamp`) never panic on NaN or inverted bounds.
     let min_dim = width_px.min(height_px);
     let radius = radius_px.max(0.0).min((min_dim / 2.0).max(0.0));
 
-    if let Some(image) = maybe_img {
+    if let Some((image, opacity)) = maybe_img {
+        // Squeeze (Fill), never crop: non-square video thumbnails keep their text.
         return div()
             .w(px(width_px))
             .h(px(height_px))
             .flex_shrink_0()
             .overflow_hidden()
             .rounded(px(radius))
-            .bg(theme.bg_elevated)
-            .child(img(image).size_full().object_fit(ObjectFit::Cover))
+            .bg(theme.surface_overlay)
+            .child(img(image).size_full().object_fit(ObjectFit::Fill).opacity(opacity))
             .into_any_element();
     }
 
