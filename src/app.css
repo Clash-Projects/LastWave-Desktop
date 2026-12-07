@@ -800,7 +800,9 @@
     inset: auto;
     z-index: 9999;
     margin: 0;
-    max-width: 280px;
+    box-sizing: border-box;
+    width: max-content;
+    max-width: min(280px, calc(100vw - 16px));
     padding: 6px 8px 7px;
     /* Fluent tooltip: 8px corners and the dark flyout stroke (surfaceStrokeColorFlyout), not a
        light outline; caption-size text. */
@@ -814,9 +816,8 @@
     line-height: 1.3;
     box-shadow: var(--lw-shadow-flyout);
     pointer-events: none;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    white-space: normal;
+    overflow-wrap: anywhere;
     opacity: 0;
     transform: translateY(calc(3px * var(--lw-motion-factor))) scale(calc(1 - 0.02 * var(--lw-motion-factor)));
     transition: opacity var(--lw-motion-fast) var(--ease-wave), transform var(--lw-motion-fast) var(--ease-wave),
