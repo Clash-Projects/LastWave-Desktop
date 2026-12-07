@@ -9,7 +9,7 @@
 use gpui::Context;
 use tray_icon::{
     menu::{Menu, MenuEvent, MenuItem},
-    Icon, TrayIcon, TrayIconBuilder,
+    Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
 };
 
 use crate::LastWaveApp;
@@ -34,26 +34,34 @@ pub fn install(
     let icon = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
         .with_tooltip("LastWave")
-        .with_icon(Icon::from_rgba(tray_icon_rgba(), 32, 32).ok()?)
+        .with_icon(app_tray_icon()?)
+        // Left click restores the window; the menu stays on right click.
+        .with_menu_on_left_click(false)
         .build()
         .ok()?;
 
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<TrayCommand>();
-    std::thread::Builder::new()
-        .name("lw-tray-events".to_string())
-        .spawn(move || {
-            while let Ok(event) = MenuEvent::receiver().recv() {
-                let command = match event.id.0.as_str() {
-                    "lastwave-show" => TrayCommand::Show,
-                    "lastwave-quit" => TrayCommand::Quit,
-                    _ => continue,
-                };
-                if tx.send(command).is_err() {
-                    break;
-                }
-            }
-        })
-        .ok()?;
+    let menu_tx = tx.clone();
+    let menu_handler: std::sync::Arc<dyn Fn(MenuEvent) + Send + Sync> =
+        std::sync::Arc::new(move |event: MenuEvent| {
+            let command = match event.id.0.as_str() {
+                "lastwave-show" => TrayCommand::Show,
+                "lastwave-quit" => TrayCommand::Quit,
+                _ => return,
+            };
+            let _ = menu_tx.send(command);
+        });
+    MenuEvent::set_event_handler(Some(menu_handler));
+    TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
+        if let TrayIconEvent::Click {
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Up,
+            ..
+        } = event
+        {
+            let _ = tx.send(TrayCommand::Show);
+        }
+    }));
 
     cx.spawn(async move |this, cx| {
         while let Some(command) = rx.recv().await {
@@ -74,6 +82,17 @@ pub fn install(
     .detach();
 
     Some(icon)
+}
+
+/// Tray icon scaled from the bundled app icon, with the drawn glyph as fallback.
+fn app_tray_icon() -> Option<Icon> {
+    const PNG: &[u8] = include_bytes!("../../../assets/icons/app_icon.png");
+    let decoded = image::load_from_memory(PNG).ok().map(|img| {
+        img.resize_exact(32, 32, image::imageops::FilterType::Lanczos3)
+            .to_rgba8()
+            .into_raw()
+    });
+    Icon::from_rgba(decoded.unwrap_or_else(tray_icon_rgba), 32, 32).ok()
 }
 
 /// 32x32 RGBA tray icon: violet disc with three white equalizer bars.
