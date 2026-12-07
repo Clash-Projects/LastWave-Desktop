@@ -1200,6 +1200,20 @@ impl LastWaveApp {
     }
 }
 
+/// Paints `color` everywhere except `hole` (window coordinates; the root sits
+/// at the window origin).
+fn hole_frame(hole: gpui::Bounds<Pixels>, color: gpui::Rgba) -> gpui::AnyElement {
+    let band = || div().absolute().bg(color);
+    div()
+        .absolute()
+        .inset_0()
+        .child(band().top_0().left_0().right_0().h(hole.top()))
+        .child(band().top(hole.bottom()).left_0().right_0().bottom_0())
+        .child(band().top(hole.top()).h(hole.size.height).left_0().w(hole.left()))
+        .child(band().top(hole.top()).h(hole.size.height).left(hole.right()).right_0())
+        .into_any_element()
+}
+
 impl Render for LastWaveApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(title) = self.pending_window_title.take() {
@@ -1398,6 +1412,13 @@ impl Render for LastWaveApp {
                 .child(center_pane),
         };
 
+        // Now Playing's video plays in a child window under GPUI's surface;
+        // the root leaves its rect unpainted so it shows through.
+        let video_hole = if self.route == Route::NowPlaying {
+            self.now_playing_view.read(cx).video_hole()
+        } else {
+            None
+        };
         let mut root = div()
             .id("lastwave-root")
             .track_focus(&self.focus_handle)
@@ -1414,7 +1435,8 @@ impl Render for LastWaveApp {
             .size_full()
             .flex()
             .flex_col()
-            .bg(self.theme.bg_base)
+            .when(video_hole.is_none(), |el| el.bg(self.theme.bg_base))
+            .when_some(video_hole, |el, hole| el.child(hole_frame(hole, self.theme.bg_base)))
             .text_color(self.theme.text_primary)
             .font_family(self.theme.font_family.clone())
             .line_height(gpui::DefiniteLength::Fraction(
@@ -1427,7 +1449,9 @@ impl Render for LastWaveApp {
                 }
             })
             .when_some(self.glass_backdrop_layer(cx), |el, layer| el.child(layer))
-            .when_some(self.ambient_layer(), |el, ambient| el.child(ambient))
+            .when(video_hole.is_none(), |el| {
+                el.when_some(self.ambient_layer(), |el, ambient| el.child(ambient))
+            })
             .child(self.title_bar.clone());
 
         match layout.dock_position {

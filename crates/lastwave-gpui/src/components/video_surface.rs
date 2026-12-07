@@ -51,6 +51,9 @@ impl VideoSurface {
             DeckConfig::video(child.hwnd(), String::new())
         };
         let deck = LibmpvDeckFactory.create(config).ok()?;
+        // GPUI composites above child windows and draws lyrics over the
+        // video, so mouse input must fall through mpv's window to GPUI.
+        let _ = deck.set_property("input-cursor-passthrough", "yes");
         Some(Self {
             deck,
             child,
@@ -97,14 +100,6 @@ impl VideoSurface {
         self.child.set_bounds(x, y, w, h, (radius * scale).round() as i32);
     }
 
-    /// Hides the native surface without tearing it down; the next
-    /// `set_bounds` shows it again.
-    pub fn set_visible(&mut self, visible: bool) {
-        if !self.disposed {
-            self.child.set_visible(visible);
-        }
-    }
-
     /// Current playback position of the video deck.
     pub fn position(&self) -> Option<std::time::Duration> {
         if self.disposed {
@@ -112,6 +107,26 @@ impl VideoSurface {
         }
         let secs: f64 = self.deck.get_property("time-pos")?.trim().parse().ok()?;
         (secs.is_finite() && secs >= 0.0).then(|| std::time::Duration::from_secs_f64(secs))
+    }
+
+    /// Fill the surface and crop the overflow (CSS `object-fit: cover`)
+    /// instead of letterboxing.
+    pub fn set_cover(&self, cover: bool) {
+        if !self.disposed {
+            let _ = self.deck.set_property("panscan", if cover { "1.0" } else { "0.0" });
+        }
+    }
+
+    pub fn seek(&self, to: std::time::Duration) {
+        if !self.disposed {
+            let _ = self.deck.seek(to);
+        }
+    }
+
+    pub fn set_paused(&self, paused: bool) {
+        if !self.disposed {
+            let _ = self.deck.set_property("pause", if paused { "yes" } else { "no" });
+        }
     }
 
     pub fn set_volume(&self, volume: f64) {
@@ -211,11 +226,20 @@ pub async fn resolve_motion(
     };
 
     let (video_streams, canvas) = tokio::join!(music_video_fut, canvas_fut);
-    if let Some(stream) = video_streams
+    // Highest stream within the chosen quality (0 = Auto, the highest);
+    // the lowest one if every stream is above the cap.
+    let cap = state.prefs.video_quality();
+    let streams: Vec<_> = video_streams
         .into_iter()
         .filter(|s| !s.url.trim().is_empty())
+        .collect();
+    let within = streams
+        .iter()
+        .filter(|s| cap <= 0 || i64::from(s.height) <= cap)
         .max_by_key(|s| s.height)
-    {
+        .or_else(|| streams.iter().min_by_key(|s| s.height))
+        .cloned();
+    if let Some(stream) = within {
         return Some(MotionSource {
             url: stream.url,
             label: "Music Video",
