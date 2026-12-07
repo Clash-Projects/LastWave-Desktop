@@ -4,6 +4,7 @@
   import { windowState } from '$src/app/window.svelte';
   import { ipcInvoke, ipcListen, isTauriRuntime } from '$src/lib/ipc';
   import { settingsStore } from '$src/state/settings.svelte';
+  import { openUrl } from '@tauri-apps/plugin-opener';
   import Buttons from '$src/ui/components/Buttons.svelte';
   import Select from '$src/ui/components/Select.svelte';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
@@ -232,7 +233,7 @@
         </label>
         <div class="mt-5 flex flex-wrap justify-end gap-2">
           {#if update.htmlUrl}
-            <Buttons variant="ghost" onclick={() => window.open(update.htmlUrl, '_blank', 'noopener,noreferrer')}>
+            <Buttons variant="ghost" onclick={() => openUrl(update.htmlUrl)}>
               <WaveIcon name="external" size={13} />
               GitHub
             </Buttons>

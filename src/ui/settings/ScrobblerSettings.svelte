@@ -3,6 +3,7 @@
   import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
   import { featuresStore } from '$src/state/features.svelte';
   import { settingsStore } from '$src/state/settings.svelte';
+  import { openUrl } from '@tauri-apps/plugin-opener';
   import Buttons from '$src/ui/components/Buttons.svelte';
   import Input from '$src/ui/components/Input.svelte';
   import Select from '$src/ui/components/Select.svelte';
@@ -94,7 +95,7 @@
       const res = await ipcInvoke<{ token: string; url: string }>('lastfm_begin_web_auth');
       if (res?.token && res?.url) {
         handshake = res;
-        window.open(res.url, '_blank', 'noopener,noreferrer');
+        openUrl(res.url);
       } else {
         lfmError = 'Could not start Last.fm handshake.';
       }
