@@ -558,7 +558,7 @@ impl PlayerDock {
             let is_liked = self
                 .app_state
                 .playlists
-                .liked_keys()
+                .liked_key_set()
                 .contains(&track.queue_key());
             let track_for_like = track.clone();
             let track_for_menu = track.clone();

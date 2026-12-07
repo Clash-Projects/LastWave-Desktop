@@ -167,7 +167,7 @@ impl Render for ContextMenuOverlay {
         let theme = &self.theme;
         let track = menu.track.clone();
         let track_key = track.queue_key();
-        let is_liked = self.app_state.playlists.liked_keys().contains(&track_key);
+        let is_liked = self.app_state.playlists.liked_key_set().contains(&track_key);
         let is_downloaded = self
             .app_state
             .downloads

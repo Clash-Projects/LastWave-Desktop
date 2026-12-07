@@ -117,6 +117,9 @@ impl SavedPlaylist {
 pub struct PlaylistRepository {
     db: Arc<AppDatabase>,
     state: RwLock<Vec<SavedPlaylist>>,
+    /// Liked-song keys, rebuilt only when the playlists reload. Render paths
+    /// check likes every frame; they must not clone every playlist to do it.
+    liked: RwLock<Arc<HashSet<String>>>,
 }
 
 impl PlaylistRepository {
@@ -124,6 +127,7 @@ impl PlaylistRepository {
         let repo = Self {
             db,
             state: RwLock::new(Vec::new()),
+            liked: RwLock::new(Arc::new(HashSet::new())),
         };
         repo.refresh();
         repo.collapse_duplicate_liked_rows();
@@ -165,8 +169,16 @@ impl PlaylistRepository {
             };
             mapped.filter_map(Result::ok).collect()
         });
+        let liked: HashSet<String> = rows
+            .iter()
+            .find(|p| p.is_liked_songs())
+            .map(|l| l.tracks.iter().map(StoredTrack::key).collect())
+            .unwrap_or_default();
         if let Ok(mut guard) = self.state.write() {
             *guard = rows;
+        }
+        if let Ok(mut guard) = self.liked.write() {
+            *guard = Arc::new(liked);
         }
     }
 
@@ -253,10 +265,15 @@ impl PlaylistRepository {
     }
 
     pub fn liked_keys(&self) -> HashSet<String> {
-        let Some(liked) = self.all().into_iter().find(SavedPlaylist::is_liked_songs) else {
-            return HashSet::new();
-        };
-        liked.tracks.iter().map(StoredTrack::key).collect()
+        self.liked_key_set().as_ref().clone()
+    }
+
+    /// Shared, cached liked-key set: a pointer copy, no allocation.
+    pub fn liked_key_set(&self) -> Arc<HashSet<String>> {
+        self.liked
+            .read()
+            .map(|g| Arc::clone(&g))
+            .unwrap_or_default()
     }
 
     pub fn create_custom(&self, title: &str) -> SavedPlaylist {

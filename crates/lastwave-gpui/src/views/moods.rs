@@ -667,7 +667,7 @@ impl MoodsView {
         let snap = self.app_state.playback.snapshot();
         let current_id = snap.current.as_ref().map(PlayableTrack::media_id);
         let is_playing = snap.is_playing;
-        let liked_keys = self.app_state.playlists.liked_keys();
+        let liked_keys = self.app_state.playlists.liked_key_set();
         let view_entity = cx.entity().downgrade();
 
         for (s_idx, shelf) in shelves.iter().enumerate() {

@@ -1289,7 +1289,7 @@ impl CollectionsView {
         let snap = self.app_state.playback.snapshot();
         let current_id = snap.current.as_ref().map(|t| t.media_id());
         let is_playing = snap.is_playing;
-        let liked_keys = self.app_state.playlists.liked_keys();
+        let liked_keys = self.app_state.playlists.liked_key_set();
         let queue: Vec<_> = tracks.iter().map(TrackSummary::to_playable).collect();
         let state_like = Arc::clone(&self.app_state);
         let handle_like = self.app_handle.clone();
@@ -4048,7 +4048,7 @@ impl CollectionsView {
         let snap = self.app_state.playback.snapshot();
         let current_id = snap.current.as_ref().map(|t| t.media_id());
         let is_playing = snap.is_playing;
-        let liked_keys = self.app_state.playlists.liked_keys();
+        let liked_keys = self.app_state.playlists.liked_key_set();
         let remote_id_opt = if st.source == PlaylistSource::YouTube {
             Some(st.id.clone())
         } else {

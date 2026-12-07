@@ -537,7 +537,7 @@ impl MiniPlayerView {
         let is_liked = self
             .app_state
             .playlists
-            .liked_keys()
+            .liked_key_set()
             .contains(&track.queue_key());
         let track_like = track.clone();
         let repeat_icon = self.theme.icon(match self.player.repeat_mode {

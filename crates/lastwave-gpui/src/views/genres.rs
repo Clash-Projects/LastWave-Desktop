@@ -439,7 +439,7 @@ impl GenresView {
         let snap = self.app_state.playback.snapshot();
         let current_id = snap.current.as_ref().map(PlayableTrack::media_id);
         let is_playing = snap.is_playing;
-        let liked_keys = self.app_state.playlists.liked_keys();
+        let liked_keys = self.app_state.playlists.liked_key_set();
 
         let tracks_play_all = tracks.clone();
         let tracks_shuffle = tracks.clone();

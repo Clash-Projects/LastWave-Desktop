@@ -709,7 +709,7 @@ impl LibraryView {
         let snap = self.app_state.playback.snapshot();
         let current_id = snap.current.as_ref().map(|t| t.media_id());
         let is_playing = snap.is_playing;
-        let liked_keys = self.app_state.playlists.liked_keys();
+        let liked_keys = self.app_state.playlists.liked_key_set();
         range
             .filter_map(|idx| self.songs_rows.get(idx).map(|t| (idx, t)))
             .map(|(idx, track)| {
