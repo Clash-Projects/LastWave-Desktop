@@ -1,0 +1,657 @@
+use std::sync::Arc;
+
+use gpui::{
+    div, prelude::*, px, Context, Entity, FontWeight, MouseButton, Pixels, Point, Window,
+};
+use lastwave_core::{
+    extractor::innertube_api::YouTubePlaylistSummary,
+    state::AppState,
+    storage::{download_manager::DownloadTrackRequest, playlists::SavedPlaylist},
+};
+
+use crate::{
+    bridge::AppDownloadStreamResolver,
+    components::artwork::ArtworkCache,
+    state::{AppHandle, ContextMenuOrigin, ContextMenuState, ModalKind, ToastSeverity},
+    theme::{with_alpha, AppTheme, WaveIcon},
+};
+
+pub struct ContextMenuOverlay {
+    pub theme: AppTheme,
+    pub app_state: Arc<AppState>,
+    pub app_handle: AppHandle,
+    pub artwork: Entity<ArtworkCache>,
+    pub state: Option<ContextMenuState>,
+    pub show_playlist_submenu: bool,
+    pub remote_playlists: Vec<YouTubePlaylistSummary>,
+}
+
+impl ContextMenuOverlay {
+    pub fn new(
+        theme: AppTheme,
+        app_state: Arc<AppState>,
+        app_handle: AppHandle,
+        artwork: Entity<ArtworkCache>,
+        _cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            theme,
+            app_state,
+            app_handle,
+            artwork,
+            state: None,
+            show_playlist_submenu: false,
+            remote_playlists: Vec::new(),
+        }
+    }
+
+    pub fn open(&mut self, next: ContextMenuState, cx: &mut Context<Self>) {
+        self.state = Some(next);
+        self.show_playlist_submenu = false;
+        if self.app_state.tube.connection().connected && self.remote_playlists.is_empty() {
+            let tube = Arc::clone(&self.app_state.tube);
+            cx.spawn(async move |this, cx| {
+                let lists = tube.fetch_account_playlists().await;
+                let _ = this.update(cx, |menu, cx| {
+                    menu.remote_playlists = lists;
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    pub fn close(&mut self, cx: &mut Context<Self>) {
+        if self.state.is_some() {
+            self.state = None;
+            self.show_playlist_submenu = false;
+            cx.notify();
+        }
+    }
+
+    fn menu_item(
+        &self,
+        id: &'static str,
+        label: &str,
+        accent_color: Option<gpui::Rgba>,
+        on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let theme = &self.theme;
+        let hover_bg = theme.surface_hover;
+        let text_color = accent_color.unwrap_or(theme.text_primary);
+        // .lw-menu-row: min-height 32, 6/10/6/12 padding, 10px radius, 14px.
+        div()
+            .id(id)
+            .w_full()
+            .min_h(px(32.0))
+            .pl(px(12.0))
+            .pr(px(10.0))
+            .py(px(6.0))
+            .rounded(px((theme.radius_menu - 4.0).max(0.0)))
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover_bg))
+            .text_size(px(14.0))
+            .line_height(gpui::DefiniteLength::Fraction(1.3))
+            .text_color(text_color)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    on_click(this, window, cx);
+                }),
+            )
+            .child(label.to_string())
+    }
+}
+
+impl Render for ContextMenuOverlay {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(menu) = self.state.clone() else {
+            return div().into_any_element();
+        };
+
+        let theme = &self.theme;
+        let track = menu.track.clone();
+        let track_key = track.queue_key();
+        let is_liked = self.app_state.playlists.liked_keys().contains(&track_key);
+        let is_downloaded = self
+            .app_state
+            .downloads
+            .is_downloaded(&track.title, &track.artist);
+        let dl_key = lastwave_core::storage::download_manager::DownloadManager::key_of(
+            &track.title,
+            &track.artist,
+        );
+
+        let viewport = window.viewport_size();
+        let menu_w = px(264.0);
+        let menu_h = px(360.0);
+        let pos: Point<Pixels> = menu.position;
+        let left = if pos.x + menu_w + px(12.0) > viewport.width {
+            (viewport.width - menu_w - px(12.0)).max(px(8.0))
+        } else {
+            pos.x.max(px(8.0))
+        };
+        let top = if pos.y + menu_h + px(12.0) > viewport.height {
+            (viewport.height - menu_h - px(12.0)).max(px(8.0))
+        } else {
+            pos.y.max(px(8.0))
+        };
+
+        let local_playlists: Vec<SavedPlaylist> = self
+            .app_state
+            .playlists
+            .all()
+            .into_iter()
+            .filter(|p| p.mode == "custom" || p.mode == "library")
+            .collect();
+
+        let t_play = track.clone();
+        let t_next = track.clone();
+        let t_queue = track.clone();
+        let t_radio = track.clone();
+        let t_like = track.clone();
+        let t_dl = track.clone();
+        let t_album = track.clone();
+        let t_artist = track.clone();
+        let t_props = track.clone();
+        let t_new_pl = track.clone();
+
+        let origin = menu.origin.clone();
+
+        // .lw-flyout-surface: 264px wide, 4px padding, 14px radius, acrylic edge.
+        let mut panel = div()
+            .id("context-menu-panel")
+            .absolute()
+            .left(left)
+            .top(top)
+            .w(menu_w)
+            .p(px(4.0))
+            .rounded(px(theme.radius_menu))
+            .bg(theme.surface_raised)
+            .border_1()
+            .border_color(with_alpha(
+                theme.text_primary,
+                if theme.is_light() { 0.10 } else { 0.14 },
+            ))
+            .shadow_md()
+            .flex()
+            .flex_col()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                cx.stop_propagation();
+            })
+            .child(self.menu_item(
+                "ctx-play-now",
+                "Play now",
+                None,
+                move |this, _, cx| {
+                    let pb = Arc::clone(&this.app_state.playback);
+                    let playable = t_play.to_playable();
+                    tokio::spawn(async move {
+                        pb.play(playable, "Track", false).await;
+                    });
+                    this.close(cx);
+                },
+                cx,
+            ))
+            .child(self.menu_item(
+                "ctx-play-next",
+                "Play next",
+                None,
+                move |this, _, cx| {
+                    let pb = Arc::clone(&this.app_state.playback);
+                    let playable = t_next.to_playable();
+                    tokio::spawn(async move {
+                        pb.play_next(playable).await;
+                    });
+                    this.app_handle.show_toast(
+                        ToastSeverity::Info,
+                        format!("Playing \"{}\" next", t_next.title),
+                        None,
+                        cx,
+                    );
+                    this.close(cx);
+                },
+                cx,
+            ))
+            .child(self.menu_item(
+                "ctx-add-queue",
+                "Add to queue",
+                None,
+                move |this, _, cx| {
+                    let pb = Arc::clone(&this.app_state.playback);
+                    let playable = t_queue.to_playable();
+                    tokio::spawn(async move {
+                        pb.add_to_queue(playable).await;
+                    });
+                    this.app_handle.show_toast(
+                        ToastSeverity::Info,
+                        format!("Added \"{}\" to queue", t_queue.title),
+                        None,
+                        cx,
+                    );
+                    this.close(cx);
+                },
+                cx,
+            ))
+            .child(self.menu_item(
+                "ctx-start-radio",
+                "Start radio",
+                None,
+                move |this, _, cx| {
+                    let pb = Arc::clone(&this.app_state.playback);
+                    let playable = t_radio.to_playable();
+                    tokio::spawn(async move {
+                        pb.play(playable, "Radio", true).await;
+                    });
+                    this.close(cx);
+                },
+                cx,
+            ))
+            .child(div().h(px(1.0)).my_1().bg(theme.border))
+            .child(self.menu_item(
+                "ctx-toggle-like",
+                if is_liked {
+                    "Remove from Liked"
+                } else {
+                    "Add to Liked Songs"
+                },
+                if is_liked { Some(theme.accent) } else { None },
+                move |this, _, cx| {
+                    let now_liked = this.app_state.playlists.toggle_liked(t_like.to_stored());
+                    this.app_handle.refresh_playlist_views(cx);
+                    if !t_like.video_id.is_empty() && this.app_state.tube.connection().connected {
+                        let tube = Arc::clone(&this.app_state.tube);
+                        let vid = t_like.video_id.clone();
+                        tokio::spawn(async move {
+                            if now_liked {
+                                let _ = tube.like_video(&vid).await;
+                            } else {
+                                let _ = tube.remove_video_like(&vid).await;
+                            }
+                        });
+                    }
+                    this.app_handle.show_toast(
+                        ToastSeverity::Success,
+                        if now_liked {
+                            "Added to Liked Songs"
+                        } else {
+                            "Removed from Liked Songs"
+                        },
+                        None,
+                        cx,
+                    );
+                    this.close(cx);
+                },
+                cx,
+            ))
+            .child(self.menu_item(
+                "ctx-add-playlist",
+                &format!(
+                    "Add to playlist {}",
+                    theme.icon(if self.show_playlist_submenu {
+                        WaveIcon::ChevronDown
+                    } else {
+                        WaveIcon::ChevronRight
+                    })
+                ),
+                None,
+                |this, _, cx| {
+                    this.show_playlist_submenu = !this.show_playlist_submenu;
+                    cx.notify();
+                },
+                cx,
+            ));
+
+        if self.show_playlist_submenu {
+            let hover_bg = theme.surface_hover;
+            let mut sub = div()
+                .mx_2()
+                .mb_1()
+                .p_1()
+                .rounded(px(6.0))
+                .bg(theme.bg_base)
+                .border_1()
+                .border_color(theme.border)
+                .max_h(px(180.0))
+                .id("ctx-playlist-submenu")
+                .track_scroll(&crate::components::persistent_scroll("scroll:components/context_menu.rs:320")).min_h_0().overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .child(
+                    div()
+                        .id("ctx-pl-new")
+                        .px_2()
+                        .py_1()
+                        .rounded(px(4.0))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover_bg))
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.accent)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.app_handle.open_modal(
+                                    ModalKind::CreatePlaylist {
+                                        initial_track: Some(t_new_pl.clone()),
+                                    },
+                                    cx,
+                                );
+                                this.close(cx);
+                            }),
+                        )
+                        .child("+ Create new playlist…"),
+                );
+
+            for pl in local_playlists {
+                let pl_id = pl.id;
+                let pl_title = pl.title.clone();
+                let t_add = track.clone();
+                sub = sub.child(
+                    div()
+                        .id(("ctx-pl-local", pl_id as usize))
+                        .px_2()
+                        .py_1()
+                        .rounded(px(4.0))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover_bg))
+                        .text_xs()
+                        .text_color(theme.text_primary)
+                        .truncate()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.app_state.playlists.add_track(pl_id, t_add.to_stored());
+                                this.app_handle.refresh_playlist_views(cx);
+                                this.app_handle.show_toast(
+                                    ToastSeverity::Success,
+                                    format!("Added to \"{pl_title}\""),
+                                    None,
+                                    cx,
+                                );
+                                this.close(cx);
+                            }),
+                        )
+                        .child(pl.title),
+                );
+            }
+
+            for (idx, rpl) in self.remote_playlists.iter().enumerate() {
+                if rpl.id.is_empty() || rpl.id == "LM" {
+                    continue;
+                }
+                let rid = rpl.id.clone();
+                let rtitle = rpl.title.clone();
+                let vid = track.video_id.clone();
+                sub = sub.child(
+                    div()
+                        .id(("ctx-pl-yt", idx))
+                        .px_2()
+                        .py_1()
+                        .rounded(px(4.0))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover_bg))
+                        .text_xs()
+                        .text_color(theme.text_secondary)
+                        .truncate()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                if vid.is_empty() {
+                                    this.app_handle.show_toast(
+                                        ToastSeverity::Warning,
+                                        "Only YouTube tracks can be added to YT playlists",
+                                        None,
+                                        cx,
+                                    );
+                                    this.close(cx);
+                                    return;
+                                }
+                                let tube = Arc::clone(&this.app_state.tube);
+                                let rid_c = rid.clone();
+                                let vid_c = vid.clone();
+                                let rtitle_c = rtitle.clone();
+                                let handle = this.app_handle.clone();
+                                cx.spawn(async move |_this, cx| {
+                                    let ok =
+                                        tube.add_videos_to_remote_playlist(&rid_c, &[vid_c]).await;
+                                    let _ = cx.update(|cx| {
+                                        if ok {
+                                            handle.show_toast(
+                                                ToastSeverity::Success,
+                                                format!("Added to \"{rtitle_c}\" (YT)"),
+                                                None,
+                                                cx,
+                                            );
+                                        } else {
+                                            handle.show_toast(
+                                                ToastSeverity::Error,
+                                                format!("Could not add to \"{rtitle_c}\" (YT)"),
+                                                Some(
+                                                    "Check your YouTube Music connection"
+                                                        .to_string(),
+                                                ),
+                                                cx,
+                                            );
+                                        }
+                                    });
+                                })
+                                .detach();
+                                this.close(cx);
+                            }),
+                        )
+                        .child(format!("YT · {}", rpl.title)),
+                );
+            }
+
+            panel = panel.child(sub);
+        }
+
+        panel = panel
+            .child(self.menu_item(
+                "ctx-download",
+                if is_downloaded {
+                    "Delete offline copy"
+                } else {
+                    "Download offline"
+                },
+                None,
+                move |this, _, cx| {
+                    if is_downloaded {
+                        this.app_state.downloads.delete(&dl_key);
+                        this.app_handle.show_toast(
+                            ToastSeverity::Info,
+                            "Deleted offline copy",
+                            None,
+                            cx,
+                        );
+                    } else {
+                        let resolver = AppDownloadStreamResolver::from_state(&this.app_state);
+                        let downloads = Arc::clone(&this.app_state.downloads);
+                        let req = DownloadTrackRequest {
+                            title: t_dl.title.clone(),
+                            artist: t_dl.artist.clone(),
+                            album: t_dl.album.clone(),
+                            artwork_url: t_dl.artwork_url.clone().unwrap_or_default(),
+                            year: String::new(),
+                            video_id: t_dl.video_id.clone(),
+                        };
+                        tokio::spawn(async move {
+                            downloads.download_track(&resolver, req).await;
+                        });
+                        this.app_handle.show_toast(
+                            ToastSeverity::Info,
+                            format!("Downloading \"{}\"", t_dl.title),
+                            None,
+                            cx,
+                        );
+                    }
+                    this.close(cx);
+                },
+                cx,
+            ))
+            .child(div().h(px(1.0)).my_1().bg(theme.border))
+            .when(!track.album.is_empty() || track.album_id.is_some(), |el| {
+                el.child(self.menu_item(
+                    "ctx-go-album",
+                    "Go to Album",
+                    None,
+                    move |this, _, cx| {
+                        let id = t_album.album_id.clone().unwrap_or_default();
+                        let title = t_album.album.clone();
+                        let artist = t_album.artist.clone();
+                        let art = t_album.artwork_url.clone();
+                        if !id.is_empty() {
+                            this.app_handle.open_album(id, title, artist, art, cx);
+                        } else {
+                            let query = format!("{} {}", t_album.album, t_album.artist);
+                            this.app_handle.open_search(query.trim(), cx);
+                        }
+                        this.close(cx);
+                    },
+                    cx,
+                ))
+            })
+            .when(!track.artist.is_empty(), |el| {
+                el.child(self.menu_item(
+                    "ctx-go-artist",
+                    "Go to Artist",
+                    None,
+                    move |this, _, cx| {
+                        let name = t_artist.artist.trim().to_string();
+                        this.app_handle
+                            .open_artist(format!("name:{name}"), name, None, cx);
+                        this.close(cx);
+                    },
+                    cx,
+                ))
+            })
+            .child(self.menu_item(
+                "ctx-properties",
+                "Track Properties",
+                None,
+                move |this, _, cx| {
+                    this.app_handle
+                        .open_modal(ModalKind::TrackProperties(t_props.clone()), cx);
+                    this.close(cx);
+                },
+                cx,
+            ));
+
+        match origin {
+            ContextMenuOrigin::Queue { index } => {
+                panel =
+                    panel
+                        .child(div().h(px(1.0)).my_1().bg(theme.border))
+                        .child(self.menu_item(
+                            "ctx-remove-queue",
+                            "Remove from queue",
+                            Some(theme.danger),
+                            move |this, _, cx| {
+                                let pb = Arc::clone(&this.app_state.playback);
+                                tokio::spawn(async move {
+                                    pb.remove_at(index).await;
+                                });
+                                this.close(cx);
+                            },
+                            cx,
+                        ));
+            }
+            ContextMenuOrigin::Playlist {
+                playlist_id,
+                remote_id,
+                index: _,
+            } => {
+                let rm_key = track.to_stored().key();
+                let vid = track.video_id.clone();
+                panel = panel
+                    .child(div().h(px(1.0)).my_1().bg(theme.border))
+                    .child(self.menu_item(
+                        "ctx-remove-playlist",
+                        "Remove from playlist",
+                        Some(theme.danger),
+                        move |this, _, cx| {
+                            if let Some(rid) = remote_id.clone() {
+                                if !vid.is_empty() {
+                                    let tube = Arc::clone(&this.app_state.tube);
+                                    let vid_c = vid.clone();
+                                    let handle = this.app_handle.clone();
+                                    cx.spawn(async move |_this, cx| {
+                                        // Resolve the playlist's setVideoId for this track;
+                                        // YouTube needs it to remove the entry.
+                                        let owned = tube
+                                            .fetch_owned_playlist_items(&rid, false)
+                                            .await;
+                                        let set_id = owned
+                                            .items
+                                            .iter()
+                                            .find(|item| item.video_id == vid_c)
+                                            .map(|item| item.set_video_id.clone())
+                                            .unwrap_or_default();
+                                        let ok = if set_id.is_empty() {
+                                            false
+                                        } else {
+                                            tube.remove_videos_from_remote_playlist(
+                                                &rid,
+                                                &[(set_id, vid_c)],
+                                            )
+                                            .await
+                                        };
+                                        let _ = cx.update(|cx| {
+                                            if ok {
+                                                handle.show_toast(
+                                                    ToastSeverity::Success,
+                                                    "Removed from YouTube playlist",
+                                                    None,
+                                                    cx,
+                                                );
+                                            } else {
+                                                handle.show_toast(
+                                                    ToastSeverity::Error,
+                                                    "Could not remove from YouTube playlist",
+                                                    Some(
+                                                        "The track was not found in the remote playlist"
+                                                            .to_string(),
+                                                    ),
+                                                    cx,
+                                                );
+                                            }
+                                        });
+                                    })
+                                    .detach();
+                                }
+                            } else {
+                                this.app_state.playlists.remove_track(playlist_id, &rm_key);
+                                this.app_handle.refresh_playlist_views(cx);
+                            }
+                            this.close(cx);
+                        },
+                        cx,
+                    ));
+            }
+            ContextMenuOrigin::General => {}
+        }
+
+        div()
+            .id("context-menu-backdrop")
+            .absolute()
+            .inset_0()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.close(cx)),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _, _, cx| this.close(cx)),
+            )
+            .child(panel)
+            .into_any_element()
+    }
+}

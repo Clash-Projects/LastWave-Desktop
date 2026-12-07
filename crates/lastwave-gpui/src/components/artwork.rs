@@ -1,0 +1,410 @@
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use gpui::{
+    div, img, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, ObjectFit,
+    RenderImage,
+};
+use lastwave_core::storage::artwork_cache::ArtworkCache as DiskArtworkCache;
+
+use crate::theme::{icon_box_px, AppTheme, WaveIcon};
+
+/// Bounded LRU of decoded, downscaled GPU-ready images.
+///
+/// Every entry is at most `MAX_EDGE` pixels on its longest edge, so the worst
+/// case is `MAX_MEMORY_ENTRIES * 256 * 256 * 4` bytes (~48 MB at 192 entries)
+/// instead of retaining full 1200x1200 decoded covers forever.
+const MAX_MEMORY_ENTRIES: usize = 192;
+/// Card/row thumbnails never need more than 256px.
+const SMALL_EDGE: u32 = 256;
+/// The large Now Playing / hero artwork uses a 512px budget.
+const LARGE_EDGE: u32 = 512;
+
+/// App-level artwork cache: bounded LRU of decoded images + in-flight
+/// deduplication backed by `AppState.http` and
+/// `lastwave_core::storage::artwork_cache::ArtworkCache`.
+pub struct ArtworkCache {
+    http: reqwest::Client,
+    disk: Arc<DiskArtworkCache>,
+    entries: HashMap<String, Arc<RenderImage>>,
+    order: VecDeque<String>,
+    in_flight: HashSet<String>,
+    failed: HashSet<String>,
+}
+
+impl ArtworkCache {
+    pub fn new(http: reqwest::Client, app_support_dir: PathBuf) -> Self {
+        Self {
+            http,
+            disk: Arc::new(DiskArtworkCache::new(&app_support_dir)),
+            entries: HashMap::with_capacity(64),
+            order: VecDeque::with_capacity(MAX_MEMORY_ENTRIES),
+            in_flight: HashSet::new(),
+            failed: HashSet::new(),
+        }
+    }
+
+    /// Drops every cached texture from the sprite atlas.
+    pub fn clear_memory(&mut self, cx: &mut App) {
+        for (_, image) in self.entries.drain() {
+            cx.drop_image(image, None);
+        }
+        self.order.clear();
+        self.failed.clear();
+    }
+
+    pub fn invalidate(&mut self, url: &str, cx: &mut App) {
+        if let Some(image) = self.entries.remove(url) {
+            cx.drop_image(image, None);
+        }
+        self.order.retain(|k| k != url);
+        self.failed.remove(url);
+    }
+
+    /// Returns the decoded image if resident in memory; otherwise kicks off
+    /// an async fetch/decode once (deduplicated) and calls `cx.notify()` when
+    /// ready. `max_edge` selects the decode budget (small tiles vs hero art).
+    pub fn get_or_load(
+        &mut self,
+        url: &str,
+        max_edge: u32,
+        cx: &mut Context<Self>,
+    ) -> Option<Arc<RenderImage>> {
+        let trimmed = url.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let key = format!("{trimmed}@{max_edge}");
+        if let Some(hit) = self.entries.get(&key).cloned() {
+            self.touch_lru(&key);
+            return Some(hit);
+        }
+        if self.failed.contains(&key) || self.in_flight.contains(&key) {
+            return None;
+        }
+
+        self.in_flight.insert(key.clone());
+
+        let http = self.http.clone();
+        let disk = Arc::clone(&self.disk);
+        let url_owned = trimmed.to_string();
+
+        cx.spawn(async move |this, cx| {
+            let loaded = load_image_async(http, disk, url_owned, max_edge).await;
+            let _ = this.update(cx, |cache, cx| {
+                cache.in_flight.remove(&key);
+                match loaded {
+                    Some(image) => {
+                        cache.failed.remove(&key);
+                        let evicted = cache.insert_lru(key, image);
+                        // Evicted textures must be removed from the window's
+                        // sprite atlas or RAM keeps growing while scrolling.
+                        for old in evicted {
+                            cx.drop_image(old, None);
+                        }
+                    }
+                    None => {
+                        cache.failed.insert(key);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+
+        None
+    }
+
+    fn touch_lru(&mut self, key: &str) {
+        if self.order.back().map(String::as_str) == Some(key) {
+            return;
+        }
+        self.order.retain(|k| k != key);
+        self.order.push_back(key.to_string());
+    }
+
+    fn insert_lru(&mut self, key: String, image: Arc<RenderImage>) -> Vec<Arc<RenderImage>> {
+        self.order.retain(|k| k != &key);
+        self.entries.insert(key.clone(), image);
+        self.order.push_back(key);
+        let mut evicted = Vec::new();
+        while self.entries.len() > MAX_MEMORY_ENTRIES {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            if let Some(old) = self.entries.remove(&oldest) {
+                evicted.push(old);
+            }
+        }
+        evicted
+    }
+}
+
+async fn load_image_async(
+    http: reqwest::Client,
+    disk: Arc<DiskArtworkCache>,
+    source: String,
+    max_edge: u32,
+) -> Option<Arc<RenderImage>> {
+    let bytes = if source.starts_with("data:") {
+        decode_data_uri(&source)?
+    } else if source.starts_with("http://") || source.starts_with("https://") {
+        let url_for_disk = source.clone();
+        let disk_read = Arc::clone(&disk);
+        let cached_bytes = tokio::task::spawn_blocking(move || disk_read.get(&url_for_disk))
+            .await
+            .ok()
+            .flatten();
+
+        if let Some(bytes) = cached_bytes {
+            bytes
+        } else {
+            let resp = http.get(&source).send().await.ok()?;
+            if !resp.status().is_success() {
+                return None;
+            }
+            let bytes = resp.bytes().await.ok()?.to_vec();
+
+            let url_for_put = source;
+            let bytes_for_put = bytes.clone();
+            tokio::task::spawn_blocking(move || {
+                let _ = disk.put(&url_for_put, &bytes_for_put);
+            })
+            .detach_or_ignore_handle();
+            bytes
+        }
+    } else {
+        let path = resolve_local_path(&source)?;
+        tokio::fs::read(&path).await.ok()?
+    };
+
+    // Decoding and downscaling are CPU-heavy: keep them off the UI thread and
+    // hand GPUI an already-small BGRA frame.
+    tokio::task::spawn_blocking(move || decode_downscaled(&bytes, max_edge))
+        .await
+        .ok()
+        .flatten()
+}
+
+/// Decodes encoded image bytes and downscales to `max_edge` (longest edge),
+/// returning a GPU-ready `RenderImage` in GPUI's BGRA byte order.
+fn decode_downscaled(bytes: &[u8], max_edge: u32) -> Option<Arc<RenderImage>> {
+    let decoded = image::load_from_memory(bytes).ok()?;
+    let (w, h) = (decoded.width(), decoded.height());
+    let scaled = if w > max_edge || h > max_edge {
+        decoded.thumbnail(max_edge, max_edge)
+    } else {
+        decoded
+    };
+    let mut rgba = scaled.to_rgba8();
+    // GPUI's renderer expects BGRA; swap R and B in place (same as gpui's
+    // own image decoder does before wrapping the buffer in a Frame).
+    for pixel in rgba.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+    let frame = image::Frame::new(rgba);
+    Some(Arc::new(RenderImage::new(vec![frame])))
+}
+
+trait JoinHandleIgnoreExt {
+    fn detach_or_ignore_handle(self);
+}
+
+impl<T> JoinHandleIgnoreExt for tokio::task::JoinHandle<T> {
+    fn detach_or_ignore_handle(self) {
+        drop(self);
+    }
+}
+
+fn resolve_local_path(source: &str) -> Option<PathBuf> {
+    let stripped = if let Some(rest) = source.strip_prefix("file:///") {
+        // On Windows, file:///C:/foo -> C:/foo; on Unix, file:///foo -> /foo
+        let decoded = percent_decode(rest);
+        #[cfg(windows)]
+        {
+            decoded
+        }
+        #[cfg(not(windows))]
+        {
+            if decoded.starts_with('/') {
+                decoded
+            } else {
+                format!("/{decoded}")
+            }
+        }
+    } else if let Some(rest) = source.strip_prefix("file://") {
+        percent_decode(rest)
+    } else {
+        source.to_string()
+    };
+
+    if stripped.is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(stripped))
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hi = (bytes[i + 1] as char).to_digit(16);
+            let lo = (bytes[i + 2] as char).to_digit(16);
+            if let (Some(h), Some(l)) = (hi, lo) {
+                out.push(((h << 4) | l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn decode_data_uri(uri: &str) -> Option<Vec<u8>> {
+    let rest = uri.strip_prefix("data:")?;
+    let (meta, payload) = rest.split_once(',')?;
+    if !meta
+        .split(';')
+        .any(|part| part.eq_ignore_ascii_case("base64"))
+    {
+        return None;
+    }
+    decode_base64(payload)
+}
+
+fn decode_base64(input: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity((input.len() / 4) * 3);
+    let mut buf: u32 = 0;
+    let mut bits: u8 = 0;
+    for b in input.bytes() {
+        if b.is_ascii_whitespace() {
+            continue;
+        }
+        if b == b'=' {
+            break;
+        }
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            _ => return None,
+        };
+        buf = (buf << 6) | u32::from(val);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xff) as u8);
+        }
+    }
+    Some(out)
+}
+
+/// Renders a cached artwork tile or a clean themed fallback glyph/initial tile.
+pub fn artwork_tile(
+    cache: &Entity<ArtworkCache>,
+    url: Option<&str>,
+    fallback_label: &str,
+    size_px: f32,
+    radius_px: f32,
+    theme: &AppTheme,
+    cx: &mut App,
+) -> AnyElement {
+    artwork_tile_sized(
+        cache,
+        url,
+        fallback_label,
+        size_px,
+        size_px,
+        radius_px,
+        theme,
+        cx,
+    )
+}
+
+/// Like [`artwork_tile`], but with independent width/height so video/canvas
+/// artwork can keep its aspect ratio instead of being forced square.
+pub fn artwork_tile_sized(
+    cache: &Entity<ArtworkCache>,
+    url: Option<&str>,
+    fallback_label: &str,
+    width_px: f32,
+    height_px: f32,
+    radius_px: f32,
+    theme: &AppTheme,
+    cx: &mut App,
+) -> AnyElement {
+    // Big hero/now-playing art gets the 512px budget; everything else 256px.
+    let max_edge = if width_px.max(height_px) >= 300.0 {
+        LARGE_EDGE
+    } else {
+        SMALL_EDGE
+    };
+    let maybe_img = url
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+        .and_then(|u| cache.update(cx, |c, cx| c.get_or_load(u, max_edge, cx)));
+
+    // Keep corners sane for every tile shape (square, rounded, circular).
+    // `max`/`min` (unlike `clamp`) never panic on NaN or inverted bounds.
+    let min_dim = width_px.min(height_px);
+    let radius = radius_px.max(0.0).min((min_dim / 2.0).max(0.0));
+
+    if let Some(image) = maybe_img {
+        return div()
+            .w(px(width_px))
+            .h(px(height_px))
+            .flex_shrink_0()
+            .overflow_hidden()
+            .rounded(px(radius))
+            .bg(theme.bg_elevated)
+            .child(img(image).size_full().object_fit(ObjectFit::Cover))
+            .into_any_element();
+    }
+
+    // Fallback: first letter of the label, or the unified music icon when the
+    // label is empty. Never mixes emoji into the icon family.
+    let initial = fallback_label
+        .trim()
+        .chars()
+        .find(|c| c.is_alphanumeric())
+        .map(|c| c.to_uppercase().to_string());
+
+    let font_size = (min_dim * 0.36).clamp(11.0, 40.0);
+
+    div()
+        .w(px(width_px))
+        .h(px(height_px))
+        .flex_shrink_0()
+        .overflow_hidden()
+        .rounded(px(radius))
+        .bg(theme.surface_overlay)
+        .border_1()
+        .border_color(theme.border)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(match initial {
+            Some(initial) => div()
+                .w_full()
+                .min_w_0()
+                .px(px(2.0))
+                .text_center()
+                .truncate()
+                .line_height(gpui::rems(1.0))
+                .text_size(px(font_size))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.text_secondary)
+                .child(initial)
+                .into_any_element(),
+            None => icon_box_px(theme.icon(WaveIcon::Music), font_size, theme.text_secondary)
+                .into_any_element(),
+        })
+        .into_any_element()
+}
