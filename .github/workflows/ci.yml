@@ -127,10 +127,15 @@ jobs:
             echo "$(basename "$library"): $before -> $after bytes after stripping"
           done
 
+      - name: Archive Linux portable bundle
+        # Preserve executable permissions, symlinks and license filenames containing colons.
+        run: tar -I 'gzip -9' -cf portable/LastWave-Desktop-Linux-x64.tar.gz -C portable lastwave
+
       - name: Upload Linux Artifact
         uses: actions/upload-artifact@v4
         with:
           name: LastWave-Desktop-Linux-x64
           if-no-files-found: error
           retention-days: 14
-          path: portable/lastwave/
+          compression-level: 0
+          path: portable/LastWave-Desktop-Linux-x64.tar.gz
