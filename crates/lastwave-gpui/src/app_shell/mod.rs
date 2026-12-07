@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{
+use gpui::{AnimationExt as _, 
     deferred, div, prelude::*, px, AnyElement, App, Context, Entity, Focusable, FontWeight,
     KeyDownEvent, MouseButton, PathPromptOptions, SharedString, Subscription, Window,
     WindowControlArea,
@@ -1751,6 +1751,7 @@ pub struct CommandPalette {
     pub app_handle: AppHandle,
     pub artwork: Entity<ArtworkCache>,
     pub is_open: bool,
+    open_seq: u64,
     search_input: Entity<InputState>,
     query: String,
     selected_index: usize,
@@ -1814,6 +1815,7 @@ impl CommandPalette {
             app_handle,
             artwork,
             is_open: false,
+            open_seq: 0,
             search_input,
             query: String::new(),
             selected_index: 0,
@@ -1829,6 +1831,7 @@ impl CommandPalette {
 
     pub fn open(&mut self, cx: &mut Context<Self>) {
         self.is_open = true;
+        self.open_seq = self.open_seq.wrapping_add(1);
         self.query.clear();
         self.selected_index = 0;
         self.online_tracks.clear();
@@ -2513,6 +2516,12 @@ impl Render for CommandPalette {
                             ),
                     )
                     .child(list),
+            )
+            .with_animation(
+                ("cmd-palette-open", self.open_seq as usize),
+                gpui::Animation::new(std::time::Duration::from_millis(140))
+                    .with_easing(gpui::ease_out_quint()),
+                |el, t| el.opacity(t).pt(px(80.0 - 8.0 * (1.0 - t))),
             )
             .into_any_element()
     }

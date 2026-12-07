@@ -15,7 +15,7 @@ use crate::{
     bridge::AppDownloadStreamResolver,
     components::artwork::ArtworkCache,
     state::{AppHandle, ContextMenuOrigin, ContextMenuState, ModalKind, ToastSeverity},
-    theme::{with_alpha, AppTheme, WaveIcon},
+    theme::{AppTheme, GlassElevation, WaveIcon},
 };
 
 pub struct ContextMenuOverlay {
@@ -28,6 +28,7 @@ pub struct ContextMenuOverlay {
     pub remote_playlists: Vec<YouTubePlaylistSummary>,
     /// Keyboard-highlighted row (Up/Down/Enter), in render order.
     selected: Option<usize>,
+    open_seq: u64,
     /// Row actions collected during the last render, so Enter can run the
     /// highlighted one.
     actions: RefCell<Vec<MenuAction>>,
@@ -52,6 +53,7 @@ impl ContextMenuOverlay {
             show_playlist_submenu: false,
             remote_playlists: Vec::new(),
             selected: None,
+            open_seq: 0,
             actions: RefCell::new(Vec::new()),
         }
     }
@@ -91,6 +93,7 @@ impl ContextMenuOverlay {
         self.state = Some(next);
         self.show_playlist_submenu = false;
         self.selected = None;
+        self.open_seq = self.open_seq.wrapping_add(1);
         if self.app_state.tube.connection().connected && self.remote_playlists.is_empty() {
             let tube = Arc::clone(&self.app_state.tube);
             cx.spawn(async move |this, cx| {
@@ -222,12 +225,9 @@ impl Render for ContextMenuOverlay {
             .w(menu_w)
             .p(px(4.0))
             .rounded(px(theme.radius_menu))
-            .bg(theme.surface_raised)
+            .bg(theme.glass(GlassElevation::Popover).fill)
             .border_1()
-            .border_color(with_alpha(
-                theme.text_primary,
-                if theme.is_light() { 0.10 } else { 0.14 },
-            ))
+            .border_color(theme.glass(GlassElevation::Popover).border)
             .shadow_md()
             .flex()
             .flex_col()
@@ -703,7 +703,25 @@ impl Render for ContextMenuOverlay {
                 MouseButton::Right,
                 cx.listener(|this, _, _, cx| this.close(cx)),
             )
-            .child(panel)
+            .child(menu_enter(panel, ("ctx-menu-open", self.open_seq as usize), top))
             .into_any_element()
     }
+}
+
+/// Menu open motion: a quick fade with a 6px settle, finished in 140ms so it
+/// reads as responsive; no frames are requested once it completes.
+pub fn menu_enter(
+    panel: impl IntoElement + gpui::Styled + 'static,
+    id: impl Into<gpui::ElementId>,
+    top: Pixels,
+) -> gpui::AnyElement {
+    use gpui::AnimationExt as _;
+    panel
+        .with_animation(
+            id,
+            gpui::Animation::new(std::time::Duration::from_millis(140))
+                .with_easing(gpui::ease_out_quint()),
+            move |el, t| el.opacity(t).top(top - px(6.0 * (1.0 - t))),
+        )
+        .into_any_element()
 }
