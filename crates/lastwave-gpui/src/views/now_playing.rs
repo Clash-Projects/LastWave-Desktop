@@ -14,7 +14,7 @@ use lastwave_core::{
     audio::spectrum_stream::SPECTRUM_BANDS,
     plugins::ui_schema::NavPosition,
     storage::prefs::{LYRICS_ANIMATION_OPTIONS, LYRICS_TEXT_SCALES, LYRICS_TRANSLATION_OPTIONS},
-    models::{lyrics_models::LyricsResult, stream_models::RepeatMode},
+    models::lyrics_models::LyricsResult,
     state::AppState,
 };
 
@@ -22,10 +22,10 @@ use crate::{
     components::{
         ambient::ambient_backdrop,
         artwork::{artwork_tile, ArtworkCache},
-        slider::{WaveSlider, WaveSliderState},
+        slider::WaveSliderState,
         video_surface::{resolve_motion, window_hwnd, VideoSurface},
     },
-    state::{format_ms, AppHandle, PlayerUiState, RightPanelKind, ToastSeverity, TrackSummary},
+    state::{AppHandle, PlayerUiState, RightPanelKind, TrackSummary},
     theme::{icon_box, lerp_rgba, with_alpha, AppTheme, IconSize, WaveIcon},
     views::{karaoke::KaraokeView, navigation::Route},
 };
@@ -353,8 +353,6 @@ impl NowPlayingView {
         }
 
         let theme_clone = self.theme.clone();
-        let pos_ms = self.display_position_ms;
-        let is_playing = self.player.is_playing;
         let lyrics_pair = if lyrics_dirty {
             self.lyrics_track_id.clone().zip(self.lyrics.clone())
         } else {
@@ -362,9 +360,9 @@ impl NowPlayingView {
         };
 
         let _ = self.karaoke.update(cx, |kv, cx| {
+            // Transport comes from the lyrics view's own playback subscription;
+            // pushing a coarser position here would fight its clock.
             kv.theme = theme_clone;
-            kv.current_ms = pos_ms;
-            kv.is_playing = is_playing;
             if let Some((tid, res)) = lyrics_pair {
                 kv.apply_lyrics(&tid, &res, cx);
             }
@@ -378,58 +376,23 @@ impl NowPlayingView {
         lerp_rgba(self.ambient_from, self.ambient_to, eased)
     }
 
+    /// Drives the ambient colour cross-fade after a track change, then stops.
+    /// Lyrics keep their own clock and the dock owns the seekbar, so nothing
+    /// here ticks while a song simply plays.
     fn ensure_interpolation_loop(&mut self, cx: &mut Context<Self>) {
-        if self.interpolation_active {
+        if self.interpolation_active || self.ambient_t >= 1.0 {
             return;
         }
         self.interpolation_active = true;
         cx.spawn(async move |this, cx| loop {
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            tokio::time::sleep(Duration::from_millis(33)).await;
             let keep = this
                 .update(cx, |v, cx| {
-                    let active = v.player.is_playing
-                        && !v.player.is_buffering
-                        && v.player.current_track.is_some();
-                    if !active {
+                    v.ambient_t = (v.ambient_t + 0.04).min(1.0);
+                    cx.notify();
+                    if v.ambient_t >= 1.0 {
                         v.interpolation_active = false;
                         return false;
-                    }
-                    if v.ambient_t < 1.0 {
-                        v.ambient_t = (v.ambient_t + 0.12).min(1.0);
-                        cx.notify();
-                    }
-                    if v.seek_preview_ms.is_some() {
-                        v.last_tick_at = Some(Instant::now());
-                        return true;
-                    }
-                    let now = Instant::now();
-                    let elapsed_ms = v
-                        .last_tick_at
-                        .map(|t| now.duration_since(t).as_millis() as u64)
-                        .unwrap_or(0);
-                    v.last_tick_at = Some(now);
-                    let rate = if v.player.speed > 0.0 {
-                        v.player.speed
-                    } else {
-                        1.0
-                    };
-                    let delta = ((elapsed_ms as f64) * rate).round() as u64;
-                    let dur = v.player.duration_ms;
-                    let next_ms = if dur > 0 {
-                        v.display_position_ms.saturating_add(delta).min(dur)
-                    } else {
-                        v.display_position_ms.saturating_add(delta)
-                    };
-                    if next_ms != v.display_position_ms {
-                        v.display_position_ms = next_ms;
-                        let _ = v.seek_slider.update(cx, |s, cx| {
-                            s.set_value_external(next_ms as f32 / 1000.0, cx);
-                        });
-                        let _ = v.karaoke.update(cx, |kv, cx| {
-                            kv.current_ms = next_ms;
-                            cx.notify();
-                        });
-                        cx.notify();
                     }
                     true
                 })
@@ -448,6 +411,18 @@ impl NowPlayingView {
         if let Some(mut surface) = self.motion_video.borrow_mut().take() {
             surface.dispose();
         }
+    }
+
+    /// Stage width: the window minus a side nav rail (the drawer overlays).
+    fn stage_width(&self, window: &Window) -> f32 {
+        let vw = f32::from(window.viewport_size().width);
+        let layout = &self.theme.schema.layout;
+        let rail_w = match layout.nav_position {
+            NavPosition::Left | NavPosition::Right if layout.nav_collapsed => 60.0,
+            NavPosition::Left | NavPosition::Right => layout.nav_width.max(60.0),
+            _ => 0.0,
+        };
+        (vw - rail_w).max(1.0)
     }
 
     fn motion_allowed(&self) -> bool {
@@ -517,16 +492,8 @@ impl NowPlayingView {
         }
 
         let theme = &self.theme;
-        let vw = f32::from(window.viewport_size().width);
         let vh = f32::from(window.viewport_size().height);
-        // The stage is the window minus a side rail; the right drawer overlays.
-        let layout = &theme.schema.layout;
-        let rail_w = match layout.nav_position {
-            NavPosition::Left | NavPosition::Right if layout.nav_collapsed => 60.0,
-            NavPosition::Left | NavPosition::Right => layout.nav_width.max(60.0),
-            _ => 0.0,
-        };
-        let stage_w = (vw - rail_w).max(1.0);
+        let stage_w = self.stage_width(window);
         // Reference CSS: cover = clamp(240px, max(44%, 96vh), 52%),
         // lyrics left = min(44%, cover * 0.90).
         let cover_w = (stage_w * 0.44).max(vh * 0.96).min(stage_w * 0.52).max(240.0);
@@ -670,39 +637,6 @@ impl NowPlayingView {
         cx.notify();
     }
 
-    fn toggle_like(&mut self, track: TrackSummary, cx: &mut Context<Self>) {
-        let now_liked = self.app_state.playlists.toggle_liked(track.to_stored());
-        if !track.video_id.is_empty() && self.app_state.tube.connection().connected {
-            let tube = Arc::clone(&self.app_state.tube);
-            let vid = track.video_id.clone();
-            tokio::spawn(async move {
-                if now_liked {
-                    let _ = tube.like_video(&vid).await;
-                } else {
-                    let _ = tube.remove_video_like(&vid).await;
-                }
-            });
-        }
-        self.app_handle.show_toast(
-            ToastSeverity::Success,
-            if now_liked {
-                format!("Added \"{}\" to Liked Songs", track.title)
-            } else {
-                format!("Removed \"{}\" from Liked Songs", track.title)
-            },
-            None,
-            cx,
-        );
-        let handle = self.app_handle.clone();
-        cx.defer(move |cx| handle.refresh_playlist_views(cx));
-        cx.notify();
-    }
-
-    fn is_liked(&self, track: &TrackSummary) -> bool {
-        let key = track.to_stored().key();
-        self.app_state.playlists.liked_keys().contains(&key)
-    }
-
     fn effective_lyrics_available(&self) -> bool {
         let Some(ref l) = self.lyrics else {
             return false;
@@ -728,9 +662,12 @@ impl NowPlayingView {
         }
     }
 
+    /// `floating`: Full Bleed / Minimal show only the action cluster, pinned
+    /// 18px / 20px from the top-right over the stage (reference layout).
     fn render_header(
         &self,
         track: &TrackSummary,
+        floating: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -848,16 +785,21 @@ impl NowPlayingView {
 
         // .now-header: 17px top, clamp(18px, 3vw, 39px) sides, 14px gap.
         let header_pad = (f32::from(window.viewport_size().width) * 0.03).clamp(18.0, 39.0);
-        div()
-            .relative()
-            .w_full()
-            .px(px(header_pad))
-            .pt(px(17.0))
+        let header = if floating {
+            div().absolute().top(px(18.0)).right(px(20.0))
+        } else {
+            div()
+                .relative()
+                .w_full()
+                .px(px(header_pad))
+                .pt(px(17.0))
+                .justify_between()
+        };
+        header
             .flex()
             .items_center()
-            .justify_between()
             .gap(px(14.0))
-            .child(
+            .when(!floating, |el| el.child(
                 // .now-label: 12px bold secondary, 8px from a 17px headphone glyph.
                 div()
                     .flex()
@@ -872,7 +814,7 @@ impl NowPlayingView {
                         theme.text_secondary,
                     ))
                     .child("Now playing"),
-            )
+            ))
             .child(
                 // .now-actions: 6px gap.
                 div()
@@ -1388,265 +1330,12 @@ impl NowPlayingView {
             .into_any_element()
     }
 
-    fn render_transport_and_seek(
+    fn render_track_meta(
         &self,
         track: &TrackSummary,
+        title_px: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let theme = &self.theme;
-        let hover_bg = theme.surface_hover;
-        let text_primary = theme.text_primary;
-        let shown_pos_ms = self.seek_preview_ms.unwrap_or(self.display_position_ms);
-        let pos_label = format_ms(shown_pos_ms);
-        let dur_label = if self.player.duration_ms > 0 {
-            format_ms(self.player.duration_ms)
-        } else {
-            "--:--".to_string()
-        };
-        let liked = self.is_liked(track);
-        let like_track = track.clone();
-
-        let repeat_label = theme.icon(match self.player.repeat_mode {
-            RepeatMode::Off | RepeatMode::All => WaveIcon::Repeat,
-            RepeatMode::One => WaveIcon::RepeatOne,
-        });
-        let repeat_active = self.player.repeat_mode != RepeatMode::Off;
-
-        let ctrl_btn =
-            |id: &'static str,
-             glyph: String,
-             tip: &'static str,
-             active: bool,
-             on_click: Box<dyn Fn(&mut Self, &mut Context<Self>)>| {
-                div()
-                    .id(id)
-                    .w(px(34.0))
-                    .h(px(34.0))
-                    .rounded_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .text_sm()
-                    .bg(if active {
-                        theme.accent_soft
-                    } else {
-                        Rgba::default()
-                    })
-                    .text_color(if active {
-                        theme.accent
-                    } else {
-                        theme.text_secondary
-                    })
-                    .hover(move |s| s.bg(hover_bg).text_color(text_primary))
-                    .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            on_click(this, cx);
-                        }),
-                    )
-                    .child(icon_box(
-                        glyph,
-                        IconSize::Lg,
-                        if active {
-                            theme.accent
-                        } else {
-                            theme.text_secondary
-                        },
-                    ))
-            };
-
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .gap_2p5()
-                    .child(
-                        div()
-                            .w(px(40.0))
-                            .text_right()
-                            .text_xs()
-                            .text_color(theme.text_secondary)
-                            .child(pos_label),
-                    )
-                    .child(
-                        div().flex_1().child(
-                            WaveSlider::horizontal(&self.seek_slider, theme.clone())
-                                .track_thickness(4.0)
-                                .thumb_size(12.0)
-                                .show_thumb_always(true)
-                                .active_color(theme.text_primary)
-                                .tooltip(|secs| format_ms((secs.max(0.0) * 1000.0).round() as u64)),
-                        ),
-                    )
-                    .child(
-                        div()
-                            .w(px(40.0))
-                            .text_xs()
-                            .text_color(theme.text_secondary)
-                            .child(dur_label),
-                    ),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .gap_3()
-                    .child(ctrl_btn(
-                        "np-shuffle-btn",
-                        theme.icon(WaveIcon::Shuffle),
-                        if self.player.shuffle {
-                            "Shuffle: On"
-                        } else {
-                            "Shuffle: Off"
-                        },
-                        self.player.shuffle,
-                        Box::new(|this, cx| {
-                            this.player.shuffle = !this.player.shuffle;
-                            let pb = Arc::clone(&this.app_state.playback);
-                            tokio::spawn(async move { pb.toggle_shuffle().await });
-                            cx.notify();
-                        }),
-                    ))
-                    .child(ctrl_btn(
-                        "np-prev-btn",
-                        theme.icon(WaveIcon::Prev),
-                        "Previous",
-                        false,
-                        Box::new(|this, _| {
-                            let pb = Arc::clone(&this.app_state.playback);
-                            tokio::spawn(async move { pb.previous().await });
-                        }),
-                    ))
-                    .child(
-                        div()
-                            .id("np-play-pause-btn")
-                            .w(px(44.0))
-                            .h(px(44.0))
-                            .rounded_full()
-                            .bg(theme.accent)
-                            .text_color(theme.on_accent)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .text_base()
-                            .font_weight(FontWeight::BOLD)
-                            .hover(|s| s.opacity(0.9))
-                            .tooltip(|w, cx| Tooltip::new("Play / Pause").build(w, cx))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.player.is_playing = !this.player.is_playing;
-                                    let pb = Arc::clone(&this.app_state.playback);
-                                    tokio::spawn(async move { pb.toggle().await });
-                                    cx.notify();
-                                }),
-                            )
-                            .child(icon_box(
-                                if self.player.is_buffering {
-                                    theme.icon(WaveIcon::Sync)
-                                } else if self.player.is_playing {
-                                    theme.icon(WaveIcon::Pause)
-                                } else {
-                                    theme.icon(WaveIcon::Play)
-                                },
-                                IconSize::Lg,
-                                theme.on_accent,
-                            )),
-                    )
-                    .child(ctrl_btn(
-                        "np-next-btn",
-                        theme.icon(WaveIcon::Next),
-                        "Next",
-                        false,
-                        Box::new(|this, _| {
-                            let pb = Arc::clone(&this.app_state.playback);
-                            tokio::spawn(async move { pb.next().await });
-                        }),
-                    ))
-                    .child(ctrl_btn(
-                        "np-repeat-btn",
-                        repeat_label,
-                        match self.player.repeat_mode {
-                            RepeatMode::Off => "Repeat: Off",
-                            RepeatMode::All => "Repeat: All",
-                            RepeatMode::One => "Repeat: One",
-                        },
-                        repeat_active,
-                        Box::new(|this, cx| {
-                            this.player.repeat_mode = match this.player.repeat_mode {
-                                RepeatMode::Off => RepeatMode::All,
-                                RepeatMode::All => RepeatMode::One,
-                                RepeatMode::One => RepeatMode::Off,
-                            };
-                            let pb = Arc::clone(&this.app_state.playback);
-                            tokio::spawn(async move { pb.cycle_repeat().await });
-                            cx.notify();
-                        }),
-                    ))
-                    .child(
-                        div()
-                            .id("np-like-btn")
-                            .w(px(34.0))
-                            .h(px(34.0))
-                            .rounded_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .text_sm()
-                            .text_color(if liked {
-                                theme.accent
-                            } else {
-                                theme.text_secondary
-                            })
-                            .hover(move |s| s.bg(hover_bg).text_color(text_primary))
-                            .tooltip(move |w, cx| {
-                                Tooltip::new(if liked {
-                                    "Remove from Liked Songs"
-                                } else {
-                                    "Add to Liked Songs"
-                                })
-                                .build(w, cx)
-                            })
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.toggle_like(like_track.clone(), cx);
-                                }),
-                            )
-                            .child(icon_box(
-                                theme.icon(if liked {
-                                    WaveIcon::HeartFilled
-                                } else {
-                                    WaveIcon::Heart
-                                }),
-                                IconSize::Lg,
-                                if liked {
-                                    theme.accent
-                                } else {
-                                    theme.text_secondary
-                                },
-                            )),
-                    ),
-            )
-            .into_any_element()
-    }
-
-    fn render_track_meta(&self, track: &TrackSummary, cx: &mut Context<Self>) -> AnyElement {
         let theme = &self.theme;
         let _ = cx;
 
@@ -1658,7 +1347,7 @@ impl NowPlayingView {
                 // .now-meta h1: clamp(24px, 3.2vw, 38px), 1.08 leading, 2-line clamp.
                 div()
                     .w_full()
-                    .text_size(px(38.0))
+                    .text_size(px(title_px))
                     .line_height(gpui::DefiniteLength::Fraction(1.08))
                     .font_weight(FontWeight::BOLD)
                     .text_color(theme.text_primary)
@@ -1837,64 +1526,73 @@ impl Render for NowPlayingView {
         let body = match self.style {
             NowPlayingStyle::FullBleed => full_bleed.unwrap_or_else(|| div().into_any_element()),
             NowPlayingStyle::Minimal => {
-                let art_size = if show_lyrics { 340.0 } else { 390.0 };
+                // Reference minimal: 56/40 padding, 48px gap with lyrics, cover
+                // column min(42%, 440) beside a 54% lyric column, else centred.
+                let stage_w = (self.stage_width(window) - 112.0).max(1.0);
+                let col_w = if show_lyrics {
+                    (stage_w * 0.42).min(440.0)
+                } else {
+                    stage_w.min(440.0)
+                };
+                let art_w = col_w.min(if show_lyrics { 420.0 } else { 440.0 });
                 let art = artwork_tile(
                     &self.artwork,
                     track.artwork_url.as_deref(),
                     &track.title,
-                    art_size,
+                    art_w,
                     2.0,
                     theme,
                     cx,
                 );
                 let left_col = div()
-                    .w(px(art_size))
+                    .w(px(col_w))
                     .flex_shrink_0()
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap_3()
                     .child(art)
                     .child(
                         div()
+                            .mt(px(18.0))
                             .w_full()
                             .text_center()
-                            .text_lg()
+                            .text_size(px(18.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_primary)
-                            .truncate()
+                            .line_clamp(2)
                             .child(track.title.clone()),
                     )
                     .child(
                         div()
+                            .mt_1()
                             .w_full()
                             .text_center()
-                            .text_sm()
+                            .text_size(px(13.5))
                             .text_color(theme.text_secondary)
                             .truncate()
                             .child(track.artist.clone()),
                     )
-                    .child(self.render_spectrum())
-                    .child(self.render_transport_and_seek(&track, cx));
+                    .child(div().mt_3().w_full().child(self.render_spectrum()));
 
                 let mut stage = div()
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .px_12()
-                    .py_6()
+                    .px(px(56.0))
+                    .py(px(40.0))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .gap_10()
+                    .gap(px(if show_lyrics { 48.0 } else { 0.0 }))
                     .child(left_col);
 
                 if show_lyrics {
                     stage = stage.child(
                         div()
-                            .flex_1()
-                            .min_w(px(300.0))
+                            .w(relative(0.54))
+                            .min_w(px(320.0))
                             .h_full()
+                            .min_h_0()
                             .overflow_hidden()
                             .child(self.karaoke.clone()),
                     );
@@ -1908,7 +1606,13 @@ impl Render for NowPlayingView {
                 let vh = f32::from(window.viewport_size().height);
                 let stage_gap = (vw * 0.056).clamp(24.0, 88.0);
                 let stage_pad_x = (vw * 0.05).clamp(24.0, 82.0);
-                let track_w = (vh * 0.45).clamp(152.0, 490.0);
+                // @media (max-height: 650px) { .now-track { width: min(100%, 38vh) } }
+                let track_w = if vh <= 650.0 {
+                    vh * 0.38
+                } else {
+                    (vh * 0.45).clamp(152.0, 490.0)
+                };
+                let title_px = (vw * 0.032).clamp(24.0, 38.0);
                 let art = artwork_tile(
                     &self.artwork,
                     track.artwork_url.as_deref(),
@@ -1938,9 +1642,14 @@ impl Render for NowPlayingView {
                         .mx_auto()
                         .flex()
                         .flex_col()
-                        .gap_3()
                         .child(art)
-                        .child(self.render_track_meta(&track, cx));
+                        .child(
+                            div()
+                                .mt(px(if vh <= 650.0 { 9.0 } else { 13.0 }))
+                                .child(self.render_track_meta(&track, title_px, cx)),
+                        )
+                        // Opt-in visualizer (overflow menu); empty when off.
+                        .child(div().mt_3().child(self.render_spectrum()));
                     track_col.style().flex_grow = Some(82.0);
                     track_col.style().flex_basis =
                         Some(gpui::Length::Definite(gpui::DefiniteLength::Fraction(0.0)));
@@ -1982,7 +1691,9 @@ impl Render for NowPlayingView {
                 }),
             )
             .when_some(ambient_layer, |el, layer| el.child(layer))
-            .child(self.render_header(&track, window, cx))
+            .when(self.style == NowPlayingStyle::Standard, |el| {
+                el.child(self.render_header(&track, false, window, cx))
+            })
             .child(
                 div()
                     .relative()
@@ -1992,6 +1703,9 @@ impl Render for NowPlayingView {
                     .flex()
                     .child(body),
             )
+            .when(self.style != NowPlayingStyle::Standard, |el| {
+                el.child(self.render_header(&track, true, window, cx))
+            })
             .into_any_element()
     }
 }
