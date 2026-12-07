@@ -17,7 +17,7 @@ On version tags, both Windows jobs ZIP their prepared portable folders and uploa
 `LastWave_VERSION_x64-portable.zip` / `LastWave_VERSION_arm64-portable.zip` to the
 draft release. Each ZIP contains a `lastwave/` folder with the executable and assets.
 
-CI waits for all five build jobs, generates the manifest from the
+CI waits for the Windows x64/ARM64, Linux x64, and macOS build jobs, generates the manifest from the
 release's actual asset URLs and sizes, and uploads it to the draft release. Verify
 that the manifest job succeeded before publishing the draft. Missing expected assets
 fail generation rather than publishing a partial manifest.
@@ -25,7 +25,8 @@ fail generation rather than publishing a partial manifest.
 To regenerate manually from release metadata:
 
 ```sh
-gh api repos/Clash-Projects/LastWave-Desktop/releases/tags/v3.0.0 > /tmp/lastwave-release.json
+RELEASE_ID=$(gh release view v3.1.0 --repo Clash-Projects/LastWave-Desktop --json databaseId --jq '.databaseId')
+gh api "repos/Clash-Projects/LastWave-Desktop/releases/${RELEASE_ID}" > /tmp/lastwave-release.json
 python3 scripts/generate-update-manifest.py < /tmp/lastwave-release.json > latest.json
 ```
 

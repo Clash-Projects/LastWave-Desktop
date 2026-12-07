@@ -20,6 +20,9 @@ for arch, deb_arch, rpm_arch in [('x86_64', 'amd64', 'x86_64'), ('aarch64', 'arm
         },
         f'macos-{arch}': {'archive': f'LastWave_{version}_universal.dmg'},
     }
+    # CI currently builds Linux packages only for x86_64.
+    if arch == 'aarch64':
+        del expected[f'linux-{arch}']
     for platform, packages in expected.items():
         platforms[platform] = {}
         for package, name in packages.items():
