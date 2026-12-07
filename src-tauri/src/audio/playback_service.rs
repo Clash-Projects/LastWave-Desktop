@@ -6870,10 +6870,10 @@ impl PlaybackService {
             };
             let threshold = Self::scrobble_threshold_secs(duration_sec, percent);
 
-            // YouTube Music watch history uses `0s` when threshold is `0%`, else caps at 20s so
+            // YouTube Music watch history uses `0s` when threshold is `0%`, else caps at 30s so
             // short listens still sync when threshold is higher.
             let mut history_ping = None;
-            let yt_threshold = if percent == 0 { 0.0 } else { threshold.min(20.0) };
+            let yt_threshold = if percent == 0 { 0.0 } else { threshold.min(30.0) };
             if d.scrobble_start_epoch != 0
                 && !d.yt_history_pushed
                 && d.snapshot.is_playing
