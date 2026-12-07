@@ -17,6 +17,7 @@ use components::{ambient_backdrop, ArtworkCache, ContextMenuOverlay, ModalHost, 
 use dock::player_dock::PlayerDock;
 use features::{EqualizerPanel, OutputPathSheet};
 use gpui::{
+    AnimationExt as _,
     div, point, prelude::*, px, size, App, Application, Bounds, Context, Entity, ExternalPaths,
     FocusHandle, KeyDownEvent, MouseButton, Pixels, Point, Window, WindowBounds, WindowOptions,
 };
@@ -1264,13 +1265,34 @@ impl Render for LastWaveApp {
             .h_full()
             .flex()
             .overflow_hidden()
-            .child(
-                div()
-                    .flex_1()
+            .child({
+                let page = div()
+                    .relative()
+                    .size_full()
                     .min_w_0()
                     .overflow_hidden()
-                    .child(active_view),
-            )
+                    .child(active_view);
+                let reduce_motion = self
+                    .app_state
+                    .prefs
+                    .get_bool("lw_performance_mode")
+                    .unwrap_or(false);
+                let page = if reduce_motion {
+                    page.into_any_element()
+                } else {
+                    // One-shot fade + 8px rise per route; the id changes with the
+                    // route so each switch restarts it, and a finished animation
+                    // requests no further frames.
+                    page.with_animation(
+                        ("route-enter", self.route as usize),
+                        gpui::Animation::new(std::time::Duration::from_millis(180))
+                            .with_easing(gpui::ease_out_quint()),
+                        |el, t| el.opacity(t).top(px(8.0 * (1.0 - t))),
+                    )
+                    .into_any_element()
+                };
+                div().flex_1().min_w_0().overflow_hidden().child(page)
+            })
             .when_some(right_drawer, |el, (panel_title, panel_view)| {
                 el.child(
                     // Overlay drawer, matching the reference shell-panel:
