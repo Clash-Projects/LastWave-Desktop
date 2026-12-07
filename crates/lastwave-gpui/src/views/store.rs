@@ -463,6 +463,15 @@ impl StoreView {
         self.install_from_registry(entry, cx);
     }
 
+    /// A Store widget whose id or name mentions a visualizer/spectrum drives
+    /// the visualizer pref: on when installed or enabled, off when removed.
+    fn sync_visualizer_widget(&self, manifest_id: &str, name: &str, kind: &str, active: bool) {
+        let hay = format!("{manifest_id} {name}").to_lowercase();
+        if kind == "widget" && (hay.contains("visuali") || hay.contains("spectrum")) {
+            self.app_state.prefs.set_visualizer_enabled(active);
+        }
+    }
+
     fn toggle_plugin_enabled(&mut self, id: String, cx: &mut Context<Self>) {
         if self.safe_mode || self.disabled_all {
             return;
@@ -480,6 +489,10 @@ impl StoreView {
             if let Some(ref rec) = target {
                 self.try_apply_plugin_theme(rec, cx);
             }
+        }
+        if let Some(ref rec) = target {
+            let m = &rec.manifest;
+            self.sync_visualizer_widget(&m.id, &m.name, &m.kind, next_enabled);
         }
 
         cx.spawn(async move |this, cx| {
@@ -499,6 +512,10 @@ impl StoreView {
     fn uninstall_plugin(&mut self, id: String, cx: &mut Context<Self>) {
         if !is_safe_segment(&id) {
             return;
+        }
+        if let Some(rec) = self.installed.iter().find(|p| p.manifest.id == id) {
+            let m = &rec.manifest;
+            self.sync_visualizer_widget(&m.id, &m.name, &m.kind, false);
         }
         let root = self.plugins_root();
         let handle = self.app_handle.clone();
@@ -585,6 +602,8 @@ impl StoreView {
                 match res {
                     Ok(rec) => {
                         v.try_apply_plugin_theme(&rec, cx);
+                        let m = &rec.manifest;
+                        v.sync_visualizer_widget(&m.id, &m.name, &m.kind, true);
                         v.installed.retain(|p| p.manifest.id != rec.manifest.id);
                         v.installed.push(rec.clone());
                         v.installed
@@ -660,6 +679,8 @@ impl StoreView {
                 match res {
                     Ok(rec) => {
                         v.try_apply_plugin_theme(&rec, cx);
+                        let m = &rec.manifest;
+                        v.sync_visualizer_widget(&m.id, &m.name, &m.kind, true);
                         v.installed.retain(|p| p.manifest.id != rec.manifest.id);
                         v.installed.push(rec.clone());
                         v.active_tab = StoreTab::Installed;
@@ -1452,7 +1473,7 @@ impl Render for StoreView {
             .id("store-scroll")
             .size_full()
             .track_scroll(&crate::components::persistent_scroll("scroll:views/store.rs:1442")).min_h_0().overflow_y_scroll()
-            .bg(theme.bg_base)
+            .bg(theme.page_bg)
             .p_6()
             .flex()
             .flex_col()

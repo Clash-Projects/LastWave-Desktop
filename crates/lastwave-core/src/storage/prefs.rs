@@ -1174,7 +1174,9 @@ impl Prefs {
     }
 
     pub fn visualizer_enabled(&self) -> bool {
-        self.get_bool("lw_visualizer_enabled").unwrap_or(true)
+        // Off until the user turns it on (menu or a Store visualizer widget):
+        // the spectrum worker decodes audio a second time while it runs.
+        self.get_bool("lw_visualizer_enabled").unwrap_or(false)
     }
 
     pub fn set_visualizer_enabled(&self, v: bool) {

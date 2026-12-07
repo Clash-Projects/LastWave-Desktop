@@ -185,37 +185,6 @@ impl NowPlayingView {
                 })
         });
 
-        // Subscribe to spectrum stream: updates UI ONLY while playing & visualizer enabled.
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let sub_id = app_state.spectrum.subscribe(tx);
-        cx.spawn(async move |this, cx| {
-            while let Some(frame) = rx.recv().await {
-                let keep = this
-                    .update(cx, |view, cx| {
-                        let active = view.player.is_playing
-                            && !view.player.is_buffering
-                            && view.player.current_track.is_some()
-                            && view.visualizer_enabled;
-                        if active {
-                            view.spectrum_bins = frame.bins;
-                            view.spectrum_rms = frame.rms;
-                            cx.notify();
-                        } else if view.spectrum_rms > 0.0
-                            || view.spectrum_bins.iter().any(|&b| b > 0.001)
-                        {
-                            view.spectrum_bins.fill(0.0);
-                            view.spectrum_rms = 0.0;
-                            cx.notify();
-                        }
-                    })
-                    .is_ok();
-                if !keep {
-                    break;
-                }
-            }
-        })
-        .detach();
-
         let ambient_seed = theme.accent;
         let mut view = Self {
             theme,
@@ -247,7 +216,7 @@ impl NowPlayingView {
             overflow_open: false,
             spectrum_bins: vec![0.0; SPECTRUM_BANDS],
             spectrum_rms: 0.0,
-            spectrum_sub_id: Some(sub_id),
+            spectrum_sub_id: None,
             motion_video: Rc::new(RefCell::new(None)),
             motion_track_id: None,
             motion_source: None,
@@ -402,6 +371,58 @@ impl NowPlayingView {
             }
         })
         .detach();
+    }
+
+    /// The spectrum worker decodes audio a second time, so it only runs while
+    /// the visualizer is on and this page is on screen.
+    fn sync_spectrum(&mut self, want: bool, cx: &mut Context<Self>) {
+        match (want, self.spectrum_sub_id) {
+            (true, None) => {
+                let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+                self.spectrum_sub_id = Some(self.app_state.spectrum.subscribe(tx));
+                cx.spawn(async move |this, cx| {
+                    while let Some(frame) = rx.recv().await {
+                        let keep = this
+                            .update(cx, |view, cx| {
+                                let active = view.player.is_playing
+                                    && !view.player.is_buffering
+                                    && view.player.current_track.is_some()
+                                    && view.visualizer_enabled;
+                                if active {
+                                    view.spectrum_bins = frame.bins;
+                                    view.spectrum_rms = frame.rms;
+                                    cx.notify();
+                                } else if view.spectrum_rms > 0.0
+                                    || view.spectrum_bins.iter().any(|&b| b > 0.001)
+                                {
+                                    view.spectrum_bins.fill(0.0);
+                                    view.spectrum_rms = 0.0;
+                                    cx.notify();
+                                }
+                            })
+                            .is_ok();
+                        if !keep {
+                            break;
+                        }
+                    }
+                })
+                .detach();
+            }
+            (false, Some(id)) => {
+                // Dropping the sender ends the receive loop above.
+                self.app_state.spectrum.unsubscribe(Some(id));
+                self.spectrum_sub_id = None;
+                self.spectrum_bins.fill(0.0);
+                self.spectrum_rms = 0.0;
+            }
+            _ => {}
+        }
+    }
+
+    /// The page left the screen (route change, mini player, tray).
+    pub fn on_hidden(&mut self, cx: &mut Context<Self>) {
+        self.suspend_motion();
+        self.sync_spectrum(false, cx);
     }
 
     /// Destroys the native canvas surface. Called whenever the Full Bleed
@@ -1496,6 +1517,9 @@ impl Render for NowPlayingView {
             }
         }
 
+        self.visualizer_enabled = self.app_state.prefs.visualizer_enabled();
+        let want_spectrum = self.visualizer_enabled && self.player.current_track.is_some();
+        self.sync_spectrum(want_spectrum, cx);
         let Some(track) = self.player.current_track.clone() else {
             self.suspend_motion();
             return div()
