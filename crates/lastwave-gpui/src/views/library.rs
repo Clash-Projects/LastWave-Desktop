@@ -3,14 +3,15 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, Entity, FontWeight, MouseButton, SharedString,
-    Subscription, Window,
+    div, prelude::*, px, uniform_list, AnyElement, Context, Entity, FontWeight, MouseButton,
+    SharedString, Subscription, UniformListScrollHandle, Window,
 };
 use gpui_component::{
     button::{Button, ButtonVariants as _},
     input::{InputEvent, InputState, TextInput},
 };
 use lastwave_core::{
+    models::stream_models::PlayableTrack,
     state::AppState,
     storage::{
         download_manager::{DownloadEntry, DownloadStatus, DownloadTrackRequest},
@@ -100,6 +101,11 @@ pub struct LibraryView {
     scan_status: Option<String>,
     /// Deferred until the Library route is first opened.
     initialized: bool,
+    /// Rows and the shared play queue for the virtualized Songs list,
+    /// rebuilt once per render instead of once per row.
+    songs_rows: Arc<Vec<TrackSummary>>,
+    songs_queue: Arc<Vec<PlayableTrack>>,
+    songs_scroll: UniformListScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -163,6 +169,9 @@ impl LibraryView {
             scanning_folders: false,
             scan_status: None,
             initialized: false,
+            songs_rows: Arc::new(Vec::new()),
+            songs_queue: Arc::new(Vec::new()),
+            songs_scroll: UniformListScrollHandle::new(),
             _subscriptions: vec![sub_filter, sub_folder],
         };
         // Lazy: the index is loaded the first time the Library route opens.
@@ -545,9 +554,12 @@ impl LibraryView {
             .collect()
     }
 
-    fn render_songs_tab(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = &self.theme;
+    fn render_songs_tab(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let tracks = self.filtered_tracks();
+        self.songs_queue = Arc::new(tracks.iter().map(TrackSummary::to_playable).collect());
+        self.songs_rows = Arc::new(tracks);
+        let theme = &self.theme;
+        let tracks = Arc::clone(&self.songs_rows);
         if tracks.is_empty() {
             return div()
                 .flex_1()
@@ -619,29 +631,99 @@ impl LibraryView {
                 .into_any_element();
         }
 
+        let rows = tracks.len();
+        // Virtualized: only visible rows are built (fixed 54px TrackRow).
+        let list = uniform_list(
+            "lib-songs-list",
+            rows,
+            cx.processor(|this, range: std::ops::Range<usize>, _window, cx| {
+                this.render_song_rows(range, cx)
+            }),
+        )
+        .track_scroll(self.songs_scroll.clone())
+        .flex_1()
+        .min_h_0();
+
+        let play_all_q = Arc::clone(&self.songs_queue);
+        div()
+            .size_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.text_secondary)
+                            .child(format!("{} songs", tracks.len())),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                Button::new("lib-play-all")
+                                    .primary()
+                                    .label("Play all")
+                                    .on_click(cx.listener(move |this, _, _, _| {
+                                        let q = play_all_q.as_ref().clone();
+                                        let pb = Arc::clone(&this.app_state.playback);
+                                        tokio::spawn(async move {
+                                            pb.play_queue(q, 0, "Library", false, false).await;
+                                        });
+                                    })),
+                            )
+                            .child(
+                                Button::new("lib-shuffle-all")
+                                    .outline()
+                                    .label("Shuffle")
+                                    .on_click(cx.listener(move |this, _, _, _| {
+                                        let q: Vec<_> = this
+                                            .filtered_tracks()
+                                            .iter()
+                                            .map(TrackSummary::to_playable)
+                                            .collect();
+                                        let pb = Arc::clone(&this.app_state.playback);
+                                        tokio::spawn(async move {
+                                            pb.play_queue(q, 0, "Library", true, false).await;
+                                        });
+                                    })),
+                            ),
+                    ),
+            )
+            .child(list)
+            .into_any_element()
+    }
+
+    fn render_song_rows(
+        &self,
+        range: std::ops::Range<usize>,
+        _cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let snap = self.app_state.playback.snapshot();
         let current_id = snap.current.as_ref().map(|t| t.media_id());
         let is_playing = snap.is_playing;
         let liked_keys = self.app_state.playlists.liked_keys();
-        let playable_queue: Vec<_> = tracks.iter().map(TrackSummary::to_playable).collect();
-        let state_for_like = Arc::clone(&self.app_state);
-        let handle_for_like = self.app_handle.clone();
-
-        let mut list = div().flex().flex_col().gap_0p5();
-        for (idx, track) in tracks.iter().enumerate() {
-            let is_cur = current_id.as_deref() == Some(track.id.as_str());
-            let is_liked = liked_keys.contains(&track.queue_key());
-            let q = playable_queue.clone();
-            let pb = Arc::clone(&self.app_state.playback);
-            let st_like = Arc::clone(&state_for_like);
-            let hd_like = handle_for_like.clone();
-
-            list = list.child(
+        range
+            .filter_map(|idx| self.songs_rows.get(idx).map(|t| (idx, t)))
+            .map(|(idx, track)| {
+                let is_cur = current_id.as_deref() == Some(track.id.as_str());
+                let is_liked = liked_keys.contains(&track.queue_key());
+                let q = Arc::clone(&self.songs_queue);
+                let pb = Arc::clone(&self.app_state.playback);
+                let st_like = Arc::clone(&self.app_state);
+                let hd_like = self.app_handle.clone();
                 TrackRow::new(
                     "lib-song",
                     idx,
                     track.clone(),
-                    theme.clone(),
+                    self.theme.clone(),
                     self.artwork.clone(),
                     self.app_handle.clone(),
                 )
@@ -649,7 +731,7 @@ impl LibraryView {
                 .is_playing(is_cur && is_playing)
                 .is_liked(is_liked)
                 .on_play(move |_, _, _| {
-                    let queue = q.clone();
+                    let queue = q.as_ref().clone();
                     let pb = Arc::clone(&pb);
                     tokio::spawn(async move {
                         pb.play_queue(queue, idx, "Library", false, false).await;
@@ -678,63 +760,10 @@ impl LibraryView {
                         None,
                         cx,
                     );
-                }),
-            );
-        }
-
-        let play_all_q = playable_queue;
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.text_secondary)
-                            .child(format!("{} songs", tracks.len())),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                Button::new("lib-play-all")
-                                    .primary()
-                                    .label("Play all")
-                                    .on_click(cx.listener(move |this, _, _, _| {
-                                        let q = play_all_q.clone();
-                                        let pb = Arc::clone(&this.app_state.playback);
-                                        tokio::spawn(async move {
-                                            pb.play_queue(q, 0, "Library", false, false).await;
-                                        });
-                                    })),
-                            )
-                            .child(
-                                Button::new("lib-shuffle-all")
-                                    .outline()
-                                    .label("Shuffle")
-                                    .on_click(cx.listener(move |this, _, _, _| {
-                                        let q: Vec<_> = this
-                                            .filtered_tracks()
-                                            .iter()
-                                            .map(TrackSummary::to_playable)
-                                            .collect();
-                                        let pb = Arc::clone(&this.app_state.playback);
-                                        tokio::spawn(async move {
-                                            pb.play_queue(q, 0, "Library", true, false).await;
-                                        });
-                                    })),
-                            ),
-                    ),
-            )
-            .child(list)
-            .into_any_element()
+                })
+                .into_any_element()
+            })
+            .collect()
     }
 
     fn render_albums_tab(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1456,7 +1485,6 @@ impl LibraryView {
 
 impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = &self.theme;
         let side_pad = if f32::from(window.viewport_size().width) >= 768.0 {
             32.0
         } else {
@@ -1479,6 +1507,9 @@ impl Render for LibraryView {
             LibraryTab::Downloads => self.render_downloads_tab(cx),
             LibraryTab::Folders => self.render_folders_tab(cx),
         };
+        let theme = &self.theme;
+        // The Songs list scrolls itself (virtualized); other tabs use the page scroll.
+        let songs_owns_scroll = self.tab == LibraryTab::Songs && !self.songs_rows.is_empty();
 
         div()
             .size_full()
@@ -1551,7 +1582,17 @@ impl Render for LibraryView {
                             })),
                     )
             )
-            .child(
+            .child(if songs_owns_scroll {
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .px(px(side_pad))
+                    .pt_4()
+                    .child(content)
+                    .into_any_element()
+            } else {
                 div()
                     .id("library-scroll")
                     .flex_1()
@@ -1560,8 +1601,9 @@ impl Render for LibraryView {
                     .px(px(side_pad))
                     .py_4()
                     .pb_10()
-                    .child(content),
-            )
+                    .child(content)
+                    .into_any_element()
+            })
             .bg(theme.bg_base)
     }
 }
