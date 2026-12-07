@@ -224,6 +224,11 @@ impl TauriLoginWebviewSession {
                 );
             });
 
+        #[cfg(target_os = "windows")]
+        {
+            builder = builder.window_classname(super::yt_webview_guard::YT_SIGN_IN_WINDOW_CLASS);
+        }
+
         if park {
             builder = builder.position(-32000.0, -32000.0);
         } else {

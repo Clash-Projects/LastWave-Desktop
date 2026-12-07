@@ -145,6 +145,11 @@ impl TauriBotGuardSession {
             .inner_size(2.0, 2.0)
             .position(-32000.0, -32000.0);
 
+        #[cfg(target_os = "windows")]
+        {
+            builder = builder.window_classname(super::yt_webview_guard::BOTGUARD_WINDOW_CLASS);
+        }
+
         if let Some(folder) = webview_user_data_folder("botguard") {
             builder = builder.data_directory(folder);
         }

@@ -7,8 +7,11 @@ pub const YT_SIGN_IN_TITLE: &str = "LastWave YouTube Sign In";
 /// Window title for the persistent BotGuard WebView window.
 pub const BOTGUARD_TITLE: &str = "LastWave BotGuard";
 
-/// Window title for the ephemeral BotGuard WebView window.
-pub const BOTGUARD_EPHEMERAL_TITLE: &str = "LastWave BotGuard Ephemeral";
+#[cfg(target_os = "windows")]
+pub(super) const BOTGUARD_WINDOW_CLASS: &str = "LastWave.BotGuardWebView";
+
+#[cfg(target_os = "windows")]
+pub(super) const YT_SIGN_IN_WINDOW_CLASS: &str = "LastWave.YouTubeSignInWebView";
 
 static DISMISSED: AtomicBool = AtomicBool::new(false);
 static PLATFORM_BACKEND: OnceLock<RwLock<Option<Arc<dyn WebviewGuardBackend>>>> = OnceLock::new();
@@ -155,14 +158,12 @@ impl Drop for BotGuardHookGuard {
 
 #[cfg(target_os = "windows")]
 mod platform {
-    use super::{
-        BotGuardHookGuard, BOTGUARD_EPHEMERAL_TITLE, BOTGUARD_TITLE, YT_SIGN_IN_TITLE,
-    };
+    use super::{BotGuardHookGuard, BOTGUARD_WINDOW_CLASS, YT_SIGN_IN_WINDOW_CLASS};
     use windows::Win32::Foundation::{BOOL, HWND, LPARAM};
     use windows::Win32::System::Threading::GetCurrentProcessId;
     use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindowTextW, GetWindowThreadProcessId, IsWindow, IsWindowVisible,
+        EnumWindows, GetClassNameW, GetWindowThreadProcessId, IsWindowVisible,
         SetForegroundWindow, SetWindowPos, ShowWindow, CHILDID_SELF, EVENT_OBJECT_CREATE,
         EVENT_OBJECT_SHOW, GWL_EXSTYLE, OBJID_WINDOW, SWP_FRAMECHANGED, SWP_HIDEWINDOW,
         SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOW,
@@ -190,33 +191,31 @@ mod platform {
             as isize
     }
 
-    fn window_title_if_current_process(hwnd: HWND) -> Option<String> {
+    fn has_window_class(hwnd: HWND, class_name: &str) -> bool {
         unsafe {
-            if hwnd.0.is_null() || !IsWindow(hwnd).as_bool() {
-                return None;
-            }
             let mut pid: u32 = 0;
             GetWindowThreadProcessId(hwnd, Some(&mut pid));
             if pid != GetCurrentProcessId() {
-                return None;
+                return false;
             }
+            // Unlike GetWindowTextW for an in-process HWND, GetClassNameW
+            // does not send a synchronous message to the window's thread.
             let mut buf = [0u16; 256];
-            let len = GetWindowTextW(hwnd, &mut buf);
-            if len <= 0 {
-                return None;
-            }
-            Some(String::from_utf16_lossy(&buf[..len as usize]))
+            let len = GetClassNameW(hwnd, &mut buf);
+            len > 0
+                && buf[..len as usize]
+                    .iter()
+                    .copied()
+                    .eq(class_name.encode_utf16())
         }
     }
 
     fn is_botguard_window(hwnd: HWND) -> bool {
-        window_title_if_current_process(hwnd).is_some_and(|title| {
-            title == BOTGUARD_TITLE || title == BOTGUARD_EPHEMERAL_TITLE
-        })
+        has_window_class(hwnd, BOTGUARD_WINDOW_CLASS)
     }
 
     fn is_sign_in_window(hwnd: HWND) -> bool {
-        window_title_if_current_process(hwnd).is_some_and(|title| title == YT_SIGN_IN_TITLE)
+        has_window_class(hwnd, YT_SIGN_IN_WINDOW_CLASS)
     }
 
     fn hide_botguard_hwnd(hwnd: HWND) {
@@ -386,6 +385,58 @@ mod platform {
             } else {
                 Some(BotGuardHookGuard { hook })
             }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::{sync::mpsc, thread, time::Duration};
+        use windows::core::w;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_POPUP,
+        };
+
+        #[test]
+        fn skips_worker_window_with_matching_caption_without_waiting() {
+            let (window_tx, window_rx) = mpsc::channel();
+            let (release_tx, release_rx) = mpsc::channel();
+            let worker = thread::spawn(move || unsafe {
+                let hwnd = CreateWindowExW(
+                    WINDOW_EX_STYLE::default(),
+                    w!("Static"),
+                    w!("LastWave BotGuard"),
+                    WS_POPUP,
+                    0,
+                    0,
+                    1,
+                    1,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .expect("create worker window");
+                window_tx.send(hwnd.0 as usize).unwrap();
+
+                // A synchronous WM_GETTEXT will stall until the worker exits
+                // this wait. Keep it bounded so a regression fails the test.
+                let released = release_rx.recv_timeout(Duration::from_secs(5)).is_ok();
+                DestroyWindow(hwnd).expect("destroy worker window");
+                released
+            });
+
+            let hwnd = HWND(window_rx.recv().expect("receive worker HWND") as *mut _);
+            let is_static = has_window_class(hwnd, "Static");
+            let is_botguard = is_botguard_window(hwnd);
+            let _ = release_tx.send(());
+
+            assert!(
+                worker.join().unwrap(),
+                "window lookup waited on the worker thread"
+            );
+            assert!(is_static);
+            assert!(!is_botguard);
         }
     }
 }
