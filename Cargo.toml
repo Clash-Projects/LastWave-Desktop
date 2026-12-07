@@ -5,9 +5,15 @@ members = [
     "crates/lastwave-core",
     "crates/lastwave-gpui",
 ]
+exclude = ["vendor/xattr"]
 
 [profile.release]
 lto = "thin"
 codegen-units = 1
 strip = true
 opt-level = "z"
+
+# xattr 0.2.3 (via gpui's tar dependency) reads libc::ENOATTR on Linux, which
+# current libc no longer defines; the vendored copy maps it to ENODATA.
+[patch.crates-io]
+xattr = { path = "vendor/xattr" }

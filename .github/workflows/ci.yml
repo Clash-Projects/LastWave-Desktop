@@ -44,6 +44,17 @@ jobs:
         with:
           shared-key: rust-check-windows-x64
           cache-on-failure: true
+      # The bundled-libmpv test loads the DLL; it is gitignored, so stage the
+      # same pinned, checksummed build the release packaging uses.
+      - name: Stage libmpv
+        shell: pwsh
+        run: |
+          $url = "https://github.com/media-kit/libmpv-win32-audio-build/releases/download/2023-09-24/mpv-dev-x86_64-20230924-git-652a1dd.7z"
+          $sha = "583af5a291fc99ae2641794ede1955c368eb4c19dc05f4f0a9c7f9456edeb6a8"
+          curl.exe -fL --retry 5 --retry-all-errors $url -o libmpv.7z
+          if ((Get-FileHash libmpv.7z -Algorithm SHA256).Hash.ToLower() -ne $sha) { throw "libmpv checksum mismatch" }
+          New-Item -ItemType Directory -Force crates/lastwave-core/resources/libmpv | Out-Null
+          tar -xf libmpv.7z -C crates/lastwave-core/resources/libmpv libmpv-2.dll
       - name: Cargo check (workspace)
         run: cargo check --workspace
       - name: Cargo test (workspace lib)

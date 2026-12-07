@@ -188,9 +188,9 @@ mod imp {
         pub fn set_bounds(&mut self, _x: i32, _y: i32, _width: i32, _height: i32, _radius: i32) {}
 
         pub fn set_visible(&mut self, _visible: bool) {}
-
-        pub fn restore_and_focus(_hwnd: isize) {}
-
-        pub fn set_window_visible(_hwnd: isize, _visible: bool) {}
     }
+
+    pub fn restore_and_focus(_hwnd: isize) {}
+
+    pub fn set_window_visible(_hwnd: isize, _visible: bool) {}
 }
