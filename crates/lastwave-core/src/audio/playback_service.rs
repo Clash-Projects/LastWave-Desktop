@@ -295,7 +295,23 @@ impl DeckConfig {
             video_window: Some(window),
         }
     }
+
+    /// Full music-video deck: renders into `window` and also plays the
+    /// video's own soundtrack. The caller pauses the main audio deck while it
+    /// is live and resumes it afterwards.
+    pub fn music_video(window: isize, cache_dir: String, audio_device: String) -> Self {
+        Self {
+            role: MUSIC_VIDEO_ROLE,
+            title: "LastWave Music Video",
+            buffer_bytes: 64 * 1024 * 1024,
+            demuxer_max_bytes: "64MiB",
+            initial_audio_device: audio_device,
+            ..Self::video(window, cache_dir)
+        }
+    }
 }
+
+const MUSIC_VIDEO_ROLE: &str = "music-video";
 
 pub trait MpvDeck: Send + Sync {
     fn id(&self) -> u64;
@@ -544,10 +560,17 @@ impl LibmpvDeck {
                 set_prop("vo", "gpu-next,gpu");
                 set_prop("hwdec", "auto-safe");
                 set_prop("vid", "auto");
-                set_prop("aid", "no");
-                set_prop("ao", "null");
-                set_prop("mute", "yes");
-                set_prop("loop-file", "inf");
+                if config.role == MUSIC_VIDEO_ROLE {
+                    // Owns audio while the main deck is paused.
+                    set_prop("aid", "auto");
+                    set_prop("mute", "no");
+                    set_prop("loop-file", "no");
+                } else {
+                    set_prop("aid", "no");
+                    set_prop("ao", "null");
+                    set_prop("mute", "yes");
+                    set_prop("loop-file", "inf");
+                }
                 set_prop("keep-open", "yes");
                 set_prop("osc", "no");
                 set_prop("osd-level", "0");

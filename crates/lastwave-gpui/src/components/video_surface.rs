@@ -9,9 +9,15 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::{Bounds, Pixels, Window};
-use lastwave_core::audio::{
-    playback_service::{DeckConfig, LibmpvDeckFactory, MpvDeck, MpvDeckFactory},
-    video_window::VideoWindow,
+
+use lastwave_core::{
+    audio::{
+        playback_service::{DeckConfig, LibmpvDeckFactory, MpvDeck, MpvDeckFactory},
+        video_window::VideoWindow,
+    },
+    integrations::artwork::animated_artwork_service::AnimatedArtworkQuery,
+    models::stream_models::PlayableTrack,
+    state::AppState,
 };
 
 /// Returns the raw Win32 HWND behind a GPUI window, if there is one.
@@ -34,11 +40,17 @@ pub struct VideoSurface {
 
 impl VideoSurface {
     /// Creates the child window and the visual-only mpv deck inside it.
-    pub fn new(parent: isize) -> Option<Self> {
+    /// `with_audio` makes this the full music-video deck (it plays the video's
+    /// soundtrack); otherwise it is a muted canvas loop.
+    pub fn new(parent: isize, with_audio: bool) -> Option<Self> {
         let child = VideoWindow::new(parent)?;
-        let deck = LibmpvDeckFactory
-            .create(DeckConfig::video(child.hwnd(), String::new()))
-            .ok()?;
+        let config = if with_audio {
+            // shortcut: plays on the default output device, not the user's picked one; pass the device if users report it.
+            DeckConfig::music_video(child.hwnd(), String::new(), String::new())
+        } else {
+            DeckConfig::video(child.hwnd(), String::new())
+        };
+        let deck = LibmpvDeckFactory.create(config).ok()?;
         Some(Self {
             deck,
             child,
@@ -85,6 +97,29 @@ impl VideoSurface {
         self.child.set_bounds(x, y, w, h, (radius * scale).round() as i32);
     }
 
+    /// Hides the native surface without tearing it down; the next
+    /// `set_bounds` shows it again.
+    pub fn set_visible(&mut self, visible: bool) {
+        if !self.disposed {
+            self.child.set_visible(visible);
+        }
+    }
+
+    /// Current playback position of the video deck.
+    pub fn position(&self) -> Option<std::time::Duration> {
+        if self.disposed {
+            return None;
+        }
+        let secs: f64 = self.deck.get_property("time-pos")?.trim().parse().ok()?;
+        (secs.is_finite() && secs >= 0.0).then(|| std::time::Duration::from_secs_f64(secs))
+    }
+
+    pub fn set_volume(&self, volume: f64) {
+        if !self.disposed {
+            let _ = self.deck.set_volume(volume);
+        }
+    }
+
     pub fn dispose(&mut self) {
         if self.disposed {
             return;
@@ -100,4 +135,98 @@ impl Drop for VideoSurface {
     fn drop(&mut self) {
         self.dispose();
     }
+}
+
+/// A resolved motion source for a track.
+pub struct MotionSource {
+    pub url: String,
+    pub label: &'static str,
+    pub headers: HashMap<String, String>,
+    /// Short canvas loops repeat; a music video plays once.
+    pub looping: bool,
+}
+
+/// Fallback ladder: music video (when asked) -> canvas / animated artwork ->
+/// `None` (the caller shows static artwork).
+pub async fn resolve_motion(
+    state: Arc<AppState>,
+    track: PlayableTrack,
+    include_music_video: bool,
+) -> Option<MotionSource> {
+    let spotify_enabled = state.prefs.spotify_canvas_enabled();
+    let prefer_spotify = state.prefs.prefer_spotify_canvas();
+    let query = AnimatedArtworkQuery::new(&track.artist, &track.album, &track.title);
+    let album_opt = (!track.album.trim().is_empty()).then(|| track.album.clone());
+    let duration_ms = track.duration_ms;
+    let duration_secs = (duration_ms > 0).then_some(duration_ms / 1000);
+
+    let music_video_fut = async {
+        if !include_music_video {
+            return Vec::new();
+        }
+        state
+            .tube
+            .resolve_music_video_for_track(
+                &track.video_id,
+                Some(&track.title),
+                Some(&track.artist),
+                duration_secs,
+            )
+            .await
+    };
+    let canvas_fut = async {
+        let (animated, spotify) = if spotify_enabled {
+            let (a, s) = tokio::join!(
+                state.animated_artwork.lookup(&query),
+                state
+                    .spotify_api
+                    .canvas(&track.title, &track.artist, duration_ms, album_opt.as_deref())
+            );
+            (a, Some(s))
+        } else {
+            (state.animated_artwork.lookup(&query).await, None)
+        };
+        let anim_url = animated
+            .as_ref()
+            .map(|a| a.url.trim().to_string())
+            .filter(|u| !u.is_empty());
+        let sp_url = spotify
+            .as_ref()
+            .and_then(|r| r.clip.as_ref())
+            .map(|c| c.url.trim().to_string())
+            .filter(|u| !u.is_empty());
+        if prefer_spotify {
+            match (sp_url, anim_url) {
+                (Some(u), _) => Some((u, "Spotify Canvas")),
+                (None, Some(a)) => Some((a, "Motion Art")),
+                _ => None,
+            }
+        } else {
+            match (anim_url, sp_url) {
+                (Some(a), _) => Some((a, "Motion Art")),
+                (None, Some(u)) => Some((u, "Spotify Canvas")),
+                _ => None,
+            }
+        }
+    };
+
+    let (video_streams, canvas) = tokio::join!(music_video_fut, canvas_fut);
+    if let Some(stream) = video_streams
+        .into_iter()
+        .filter(|s| !s.url.trim().is_empty())
+        .max_by_key(|s| s.height)
+    {
+        return Some(MotionSource {
+            url: stream.url,
+            label: "Music Video",
+            headers: stream.request_headers,
+            looping: false,
+        });
+    }
+    canvas.map(|(url, label)| MotionSource {
+        url,
+        label,
+        headers: HashMap::new(),
+        looping: true,
+    })
 }

@@ -14,7 +14,6 @@ use gpui_component::{
 };
 use lastwave_core::{
     integrations::{
-        artwork::animated_artwork_service::AnimatedArtworkQuery,
         importers::playlist_import::{
             import_preview_with, preview_playlist_link_with, PlaylistTrackSource,
             ResolvedPlaylist, ResolvedTrack,
@@ -29,7 +28,7 @@ use crate::{
     components::{
         artwork::{artwork_tile, ArtworkCache},
         slider::{WaveSlider, WaveSliderState},
-        video_surface::{window_hwnd, VideoSurface},
+        video_surface::{resolve_motion, window_hwnd, VideoSurface},
         yt_login::YtLoginWebview,
     },
     state::{AppHandle, ModalKind, ToastSeverity, TrackSummary},
@@ -65,6 +64,13 @@ pub struct ModalHost {
     motion_loading: bool,
     motion_error: Option<String>,
     motion_seq: u64,
+    /// The main audio deck was playing and got paused for a music video;
+    /// resume it on teardown.
+    motion_paused_main: bool,
+    /// No native surface on this platform (or creation failed): show artwork.
+    motion_unavailable: bool,
+    /// Track the surface was opened for; a track change re-runs the lookup.
+    motion_track_id: Option<String>,
     /// WebView2/WKWebView sign-in child, alive only while the login modal runs.
     yt_login: Option<YtLoginWebview>,
     yt_login_error: Option<String>,
@@ -151,6 +157,9 @@ impl ModalHost {
             motion_loading: false,
             motion_error: None,
             motion_seq: 0,
+            motion_paused_main: false,
+            motion_unavailable: false,
+            motion_track_id: None,
             yt_login: None,
             yt_login_error: None,
             yt_login_busy: false,
@@ -257,12 +266,40 @@ impl ModalHost {
         }
     }
 
+    /// Re-resolves motion art when the track changes under an open Motion Art
+    /// modal, so the old track's video never keeps running.
+    pub fn on_track_changed(&mut self, track_id: Option<&str>, cx: &mut Context<Self>) {
+        if !matches!(self.active_modal, Some(ModalKind::MotionArt)) {
+            return;
+        }
+        if self.motion_track_id.as_deref() != track_id {
+            // The music video paused the old track; don't resume it.
+            self.motion_paused_main = false;
+            self.start_motion_lookup(cx);
+            cx.notify();
+        }
+    }
+
     /// Destroys the native video surface (and its mpv deck) when the modal
     /// closes or another modal opens.
     fn teardown_motion(&mut self) {
-        if let Some(mut surface) = self.motion_video.borrow_mut().take() {
+        let resume_at = self.motion_video.borrow_mut().take().and_then(|mut surface| {
+            let pos = surface.position();
             surface.dispose();
+            pos
+        });
+        // Hand audio back to the main deck at the point the video reached.
+        if std::mem::take(&mut self.motion_paused_main) {
+            let pb = Arc::clone(&self.app_state.playback);
+            tokio::spawn(async move {
+                if let Some(pos) = resume_at {
+                    pb.seek(pos).await;
+                }
+                pb.play_resume().await;
+            });
         }
+        self.motion_unavailable = false;
+        self.motion_track_id = None;
         self.motion_media_url = None;
         self.motion_media_label = None;
         self.motion_headers.clear();
@@ -274,6 +311,7 @@ impl ModalHost {
 
     /// Resolves the current track's canvas/motion loop for the video surface.
     fn start_motion_lookup(&mut self, cx: &mut Context<Self>) {
+        self.teardown_motion();
         self.motion_media_url = None;
         self.motion_media_label = None;
         self.motion_error = None;
@@ -293,81 +331,16 @@ impl ModalHost {
             self.motion_error = Some("Start playing a song to see its motion art.".to_string());
             return;
         };
+        self.motion_track_id = Some(track.media_id());
 
-        let animated_svc = Arc::clone(&self.app_state.animated_artwork);
-        let spotify_api = Arc::clone(&self.app_state.spotify_api);
-        let tube = Arc::clone(&self.app_state.tube);
-        let spotify_enabled = self.app_state.prefs.spotify_canvas_enabled();
-        let prefer_spotify = self.app_state.prefs.prefer_spotify_canvas();
-        let query = AnimatedArtworkQuery::new(&track.artist, &track.album, &track.title);
-        let title = track.title.clone();
-        let artist = track.artist.clone();
-        let video_id = track.video_id.clone();
-        let album_opt = (!track.album.trim().is_empty()).then(|| track.album.clone());
-        let duration_ms = track.duration_ms;
-        let duration_secs = (duration_ms > 0).then_some(duration_ms / 1000);
+        let state = Arc::clone(&self.app_state);
         let start_ms = snap.position_ms;
 
         cx.spawn(async move |this, cx| {
             // Prefer the real music video; fall back to the short canvas loop.
-            let music_video_fut = tube.resolve_music_video_for_track(
-                &video_id,
-                Some(&title),
-                Some(&artist),
-                duration_secs,
-            );
-            let canvas_fut = async {
-                let (animated, spotify) = if spotify_enabled {
-                    let (a, s) = tokio::join!(
-                        animated_svc.lookup(&query),
-                        spotify_api.canvas(&title, &artist, duration_ms, album_opt.as_deref())
-                    );
-                    (a, Some(s))
-                } else {
-                    (animated_svc.lookup(&query).await, None)
-                };
-
-                let anim_url = animated
-                    .as_ref()
-                    .map(|a| a.url.trim().to_string())
-                    .filter(|u| !u.is_empty());
-                let sp_url = spotify
-                    .as_ref()
-                    .and_then(|r| r.clip.as_ref())
-                    .map(|c| c.url.trim().to_string())
-                    .filter(|u| !u.is_empty());
-                if prefer_spotify {
-                    match (sp_url, anim_url) {
-                        (Some(u), _) => (Some(u), "Spotify Canvas"),
-                        (None, Some(a)) => (Some(a), "Motion Art"),
-                        _ => (None, ""),
-                    }
-                } else {
-                    match (anim_url, sp_url) {
-                        (Some(a), _) => (Some(a), "Motion Art"),
-                        (None, Some(u)) => (Some(u), "Spotify Canvas"),
-                        _ => (None, ""),
-                    }
-                }
-            };
-
-            let (video_streams, canvas) = tokio::join!(music_video_fut, canvas_fut);
-            let best_video = video_streams
-                .into_iter()
-                .filter(|s| !s.url.trim().is_empty())
-                .max_by_key(|s| s.height);
-            let (url, label, headers, looping) = if let Some(stream) = best_video {
-                (
-                    Some(stream.url),
-                    "Music Video",
-                    stream.request_headers,
-                    false,
-                )
-            } else {
-                match canvas {
-                    (Some(url), label) => (Some(url), label, HashMap::new(), true),
-                    _ => (None, "", HashMap::new(), true),
-                }
+            let (url, label, headers, looping) = match resolve_motion(state, track, true).await {
+                Some(m) => (Some(m.url), m.label, m.headers, m.looping),
+                None => (None, "", HashMap::new(), true),
             };
 
             let _ = this.update(cx, |host, cx| {
@@ -1737,19 +1710,68 @@ impl Render for ModalHost {
                         std::time::Duration::from_millis(self.motion_start_ms)
                     });
                     let looping = self.motion_looping;
-                    if let Some(hwnd) = window_hwnd(window) {
+                    // A music video plays its own soundtrack; a canvas loop stays muted.
+                    let with_audio = !looping;
+                    if !self.motion_unavailable {
                         let mut video = slot.borrow_mut();
                         match video.as_mut() {
                             Some(surface) => surface.play(&url, &headers, start, looping),
                             None => {
-                                if let Some(mut surface) = VideoSurface::new(hwnd) {
-                                    surface.play(&url, &headers, start, looping);
-                                    *video = Some(surface);
+                                match window_hwnd(window)
+                                    .and_then(|hwnd| VideoSurface::new(hwnd, with_audio))
+                                {
+                                    Some(mut surface) => {
+                                        if with_audio {
+                                            let snap = self.app_state.playback.snapshot();
+                                            surface.set_volume(snap.volume.clamp(0.0, 1.0) * 100.0);
+                                            if snap.is_playing {
+                                                self.motion_paused_main = true;
+                                                let pb = Arc::clone(&self.app_state.playback);
+                                                tokio::spawn(async move { pb.pause().await });
+                                            }
+                                        }
+                                        surface.play(&url, &headers, start, looping);
+                                        *video = Some(surface);
+                                    }
+                                    None => self.motion_unavailable = true,
                                 }
                             }
                         }
                     }
                     let slot_for_canvas = Rc::clone(&slot);
+                    if self.motion_unavailable {
+                        let art_url = self
+                            .app_state
+                            .playback
+                            .snapshot()
+                            .current
+                            .and_then(|t| (!t.artwork_url.is_empty()).then_some(t.artwork_url));
+                        let art = artwork_tile(
+                            &self.artwork,
+                            art_url.as_deref(),
+                            &track_title,
+                            200.0,
+                            12.0,
+                            theme,
+                            cx,
+                        );
+                        div()
+                            .h(px(248.0))
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .justify_center()
+                            .gap_2()
+                            .child(art)
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.text_secondary)
+                                    .child("Video is unavailable on this platform."),
+                            )
+                            .into_any_element()
+                    } else {
                     div()
                         .flex()
                         .flex_col()
@@ -1791,6 +1813,7 @@ impl Render for ModalHost {
                                 }),
                         )
                         .into_any_element()
+                    }
                 } else if self.motion_loading {
                     div()
                         .h(px(248.0))

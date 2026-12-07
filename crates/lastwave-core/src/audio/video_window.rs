@@ -120,7 +120,8 @@ mod imp {
                 return;
             }
             let next = (x, y, width, height, radius.max(0));
-            if self.last == Some(next) {
+            // A hidden surface must re-show even when its rect is unchanged.
+            if self.last == Some(next) && self.visible {
                 return;
             }
             self.last = Some(next);
@@ -139,6 +140,8 @@ mod imp {
                     if !rgn.is_invalid() {
                         SetWindowRgn(self.hwnd, rgn, BOOL(1));
                     }
+                } else {
+                    SetWindowRgn(self.hwnd, None, BOOL(1));
                 }
             }
             self.visible = true;
