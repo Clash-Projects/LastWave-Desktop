@@ -318,7 +318,9 @@ impl AppTheme {
                 self.surface_overlay = white(0.07);
                 self.dock_translucent = black(0.36);
                 self.border = white(0.10);
-                self.border_soft = white(0.0);
+                // Card hairlines vanish in the reference, but this token also
+                // draws dividers (--lw-divider: 6%), so keep it at that.
+                self.border_soft = white(0.06);
             }
         }
     }

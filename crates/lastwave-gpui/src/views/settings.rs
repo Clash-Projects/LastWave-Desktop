@@ -4487,6 +4487,13 @@ impl SettingsView {
                                     )
                                 }),
                         )
+                        .child(
+                            div()
+                                .ml_2()
+                                .text_xs()
+                                .text_color(theme.text_secondary)
+                                .child("Intensity:"),
+                        )
                         .children(
                             [("low", "Low"), ("medium", "Medium"), ("high", "High")]
                                 .into_iter()

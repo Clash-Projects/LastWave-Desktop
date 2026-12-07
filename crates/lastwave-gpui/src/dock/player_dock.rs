@@ -840,8 +840,17 @@ impl PlayerDock {
     fn render_seekbar_widget(&self) -> AnyElement {
         let theme = &self.theme;
         let effective_pos = self.seek_preview_ms.unwrap_or(self.display_position_ms);
+        // A restored, not-yet-loaded track has no engine duration; its
+        // metadata length is the right label until playback reports one.
+        let meta_ms = self
+            .player
+            .current_track
+            .as_ref()
+            .map_or(0, |t| t.duration_ms);
         let dur_label = if self.duration_ms > 0 {
             format_ms(self.duration_ms)
+        } else if meta_ms > 0 {
+            format_ms(meta_ms)
         } else {
             "--:--".to_string()
         };
