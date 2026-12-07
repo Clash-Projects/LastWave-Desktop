@@ -3,8 +3,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, Entity, FontWeight, MouseButton, SharedString,
-    Subscription, Window,
+    div, prelude::*, px, uniform_list, AnyElement, Context, Entity, FontWeight, MouseButton,
+    SharedString, Subscription, UniformListScrollHandle, Window,
 };
 use gpui_component::{
     button::Button,
@@ -56,6 +56,9 @@ pub struct QueueView {
     saved_banner: Option<SavedQueueBanner>,
     save_pending: bool,
     playlist_snapshot: Vec<SavedPlaylist>,
+    /// (offset in upcoming, queue index, track) rows the list renders.
+    filtered_upcoming: Vec<(usize, usize, TrackSummary)>,
+    upcoming_scroll: UniformListScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -99,6 +102,8 @@ impl QueueView {
             saved_banner: None,
             save_pending: false,
             playlist_snapshot,
+            filtered_upcoming: Vec::new(),
+            upcoming_scroll: UniformListScrollHandle::new(),
             _subscriptions: vec![sub],
         }
     }
@@ -257,6 +262,287 @@ impl QueueView {
         if self.undo_clear.take().is_some() {
             cx.notify();
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_upcoming_row(
+        &self,
+        offset: usize,
+        queue_idx: usize,
+        track: TrackSummary,
+        upcoming_total: usize,
+        reorder_disabled: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = &self.theme;
+        let hover_bg = theme.surface_hover;
+        let art = artwork_tile(
+            &self.artwork,
+            track.artwork_url.as_deref(),
+            &track.title,
+            38.0,
+            (theme.radius - 2.0).max(6.0),
+            theme,
+            cx,
+        );
+        let dur = if track.duration_ms > 0 {
+            track.format_duration()
+        } else {
+            String::new()
+        };
+        let can_move_up = !reorder_disabled && offset > 0 && queue_idx > 0;
+        let can_move_down = !reorder_disabled && offset + 1 < upcoming_total;
+        let can_remove = !self.locked;
+
+        let track_ctx = track.clone();
+        let track_more = track.clone();
+
+        let row = div()
+            .id(SharedString::from(format!(
+                "queue-row-{queue_idx}-{offset}"
+            )))
+            .h(px(52.0))
+            .px_2()
+            .rounded(px((theme.radius).clamp(6.0, 10.0)))
+            .flex()
+            .items_center()
+            .gap_2()
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover_bg))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, _cx| {
+                    let pb = Arc::clone(&this.app_state.playback);
+                    tokio::spawn(async move {
+                        pb.seek_to_queue_item(queue_idx).await;
+                    });
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.app_handle.open_context_menu_with_origin(
+                        track_ctx.clone(),
+                        ev.position,
+                        ContextMenuOrigin::Queue { index: queue_idx },
+                        cx,
+                    );
+                }),
+            )
+            .child(
+                div()
+                    .w(px(20.0))
+                    .flex_shrink_0()
+                    .text_center()
+                    .text_size(px(11.0))
+                    .text_color(theme.text_tertiary)
+                    .child(format!("{}", offset + 1)),
+            )
+            .child(art)
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text_primary)
+                            .child(track.title.clone()),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_xs()
+                            .text_color(theme.text_secondary)
+                            .child(track.artist.clone()),
+                    ),
+            )
+            .when(!dur.is_empty(), |el| {
+                el.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(11.0))
+                        .text_color(theme.text_tertiary)
+                        .child(dur),
+                )
+            })
+            .when(!reorder_disabled, |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .id(("queue-up", queue_idx))
+                                .w(px(22.0))
+                                .h(px(22.0))
+                                .rounded(px(5.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(11.0))
+                                .text_color(if can_move_up {
+                                    theme.text_secondary
+                                } else {
+                                    with_alpha(theme.text_tertiary, 0.3)
+                                })
+                                .when(can_move_up, |b| {
+                                    b.cursor_pointer()
+                                        .hover(move |s| {
+                                            s.bg(hover_bg).text_color(theme.text_primary)
+                                        })
+                                        .tooltip(|w, cx| {
+                                            Tooltip::new("Move up").build(w, cx)
+                                        })
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |this, _, _, cx| {
+                                                cx.stop_propagation();
+                                                let pb =
+                                                    Arc::clone(&this.app_state.playback);
+                                                tokio::spawn(async move {
+                                                    pb.move_in_queue(
+                                                        queue_idx,
+                                                        queue_idx - 1,
+                                                    )
+                                                    .await;
+                                                });
+                                            }),
+                                        )
+                                })
+                                .child(icon_box(
+                                    theme.icon(WaveIcon::SortUp),
+                                    IconSize::Xs,
+                                    if can_move_up {
+                                        theme.text_secondary
+                                    } else {
+                                        with_alpha(theme.text_tertiary, 0.3)
+                                    },
+                                )),
+                        )
+                        .child(
+                            div()
+                                .id(("queue-down", queue_idx))
+                                .w(px(22.0))
+                                .h(px(22.0))
+                                .rounded(px(5.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(11.0))
+                                .text_color(if can_move_down {
+                                    theme.text_secondary
+                                } else {
+                                    with_alpha(theme.text_tertiary, 0.3)
+                                })
+                                .when(can_move_down, |b| {
+                                    b.cursor_pointer()
+                                        .hover(move |s| {
+                                            s.bg(hover_bg).text_color(theme.text_primary)
+                                        })
+                                        .tooltip(|w, cx| {
+                                            Tooltip::new("Move down").build(w, cx)
+                                        })
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |this, _, _, cx| {
+                                                cx.stop_propagation();
+                                                let pb =
+                                                    Arc::clone(&this.app_state.playback);
+                                                tokio::spawn(async move {
+                                                    pb.move_in_queue(
+                                                        queue_idx,
+                                                        queue_idx + 2,
+                                                    )
+                                                    .await;
+                                                });
+                                            }),
+                                        )
+                                })
+                                .child(icon_box(
+                                    theme.icon(WaveIcon::SortDown),
+                                    IconSize::Xs,
+                                    if can_move_down {
+                                        theme.text_secondary
+                                    } else {
+                                        with_alpha(theme.text_tertiary, 0.3)
+                                    },
+                                )),
+                        ),
+                )
+            })
+            .child(
+                div()
+                    .id(("queue-more", queue_idx))
+                    .w(px(24.0))
+                    .h(px(24.0))
+                    .rounded(px(5.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .text_xs()
+                    .text_color(theme.text_secondary)
+                    .hover(move |s| s.bg(hover_bg).text_color(theme.text_primary))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.app_handle.open_context_menu_with_origin(
+                                track_more.clone(),
+                                ev.position,
+                                ContextMenuOrigin::Queue { index: queue_idx },
+                                cx,
+                            );
+                        }),
+                    )
+                    .child(icon_box(
+                        theme.icon(WaveIcon::More),
+                        IconSize::Xs,
+                        theme.text_secondary,
+                    )),
+            )
+            .when(can_remove, |el| {
+                el.child(
+                    div()
+                        .id(("queue-remove", queue_idx))
+                        .w(px(24.0))
+                        .h(px(24.0))
+                        .rounded(px(5.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .text_xs()
+                        .text_color(theme.text_tertiary)
+                        .hover(move |s| s.bg(hover_bg).text_color(theme.danger))
+                        .tooltip(|w, cx| Tooltip::new("Remove from queue").build(w, cx))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                let pb = Arc::clone(&this.app_state.playback);
+                                tokio::spawn(async move {
+                                    pb.remove_at(queue_idx).await;
+                                });
+                            }),
+                        )
+                        .child(icon_box(
+                            theme.icon(WaveIcon::Close),
+                            IconSize::Xs,
+                            theme.text_tertiary,
+                        )),
+                )
+            });
+        // Bottom pad keeps the old 2px row gap with a uniform item height.
+        div().pb(px(2.0)).child(row).into_any_element()
     }
 
     fn render_now_playing_card(
@@ -926,288 +1212,35 @@ impl Render for QueueView {
                 )
                 .into_any_element()
         } else {
-            let mut list = div()
-                .id("queue-upcoming-scroll")
-                .flex_1()
-                .min_h_0()
-                .track_scroll(&crate::components::persistent_scroll("scroll:views/queue.rs:933")).min_h_0().overflow_y_scroll()
-                .px_2()
-                .py_1()
-                .flex()
-                .flex_col()
-                .gap_0p5();
-
-            for (offset, queue_idx, track) in filtered_upcoming {
-                let art = artwork_tile(
-                    &self.artwork,
-                    track.artwork_url.as_deref(),
-                    &track.title,
-                    38.0,
-                    (theme.radius - 2.0).max(6.0),
-                    theme,
-                    cx,
-                );
-                let dur = if track.duration_ms > 0 {
-                    track.format_duration()
-                } else {
-                    String::new()
-                };
-                let can_move_up = !reorder_disabled && offset > 0 && queue_idx > 0;
-                let can_move_down = !reorder_disabled && offset + 1 < upcoming_total;
-                let can_remove = !self.locked;
-
-                let track_ctx = track.clone();
-                let track_more = track.clone();
-
-                let row = div()
-                    .id(SharedString::from(format!(
-                        "queue-row-{queue_idx}-{offset}"
-                    )))
-                    .h(px(52.0))
-                    .px_2()
-                    .rounded(px((theme.radius).clamp(6.0, 10.0)))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover_bg))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, _cx| {
-                            let pb = Arc::clone(&this.app_state.playback);
-                            tokio::spawn(async move {
-                                pb.seek_to_queue_item(queue_idx).await;
-                            });
-                        }),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
-                            cx.stop_propagation();
-                            this.app_handle.open_context_menu_with_origin(
-                                track_ctx.clone(),
-                                ev.position,
-                                ContextMenuOrigin::Queue { index: queue_idx },
+            // Virtualized: only the visible rows are built, so a 500-track
+            // queue costs the same per frame as a 10-track one.
+            let rows = filtered_upcoming.len();
+            self.filtered_upcoming = filtered_upcoming;
+            uniform_list(
+                "queue-upcoming-list",
+                rows,
+                cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
+                    range
+                        .filter_map(|i| this.filtered_upcoming.get(i).cloned())
+                        .map(|(offset, queue_idx, track)| {
+                            this.render_upcoming_row(
+                                offset,
+                                queue_idx,
+                                track,
+                                upcoming_total,
+                                reorder_disabled,
                                 cx,
-                            );
-                        }),
-                    )
-                    .child(
-                        div()
-                            .w(px(20.0))
-                            .flex_shrink_0()
-                            .text_center()
-                            .text_size(px(11.0))
-                            .text_color(theme.text_tertiary)
-                            .child(format!("{}", offset + 1)),
-                    )
-                    .child(art)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .flex()
-                            .flex_col()
-                            .gap_0p5()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(13.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme.text_primary)
-                                    .child(track.title.clone()),
                             )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_xs()
-                                    .text_color(theme.text_secondary)
-                                    .child(track.artist.clone()),
-                            ),
-                    )
-                    .when(!dur.is_empty(), |el| {
-                        el.child(
-                            div()
-                                .flex_shrink_0()
-                                .text_size(px(11.0))
-                                .text_color(theme.text_tertiary)
-                                .child(dur),
-                        )
-                    })
-                    .when(!reorder_disabled, |el| {
-                        el.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_0p5()
-                                .child(
-                                    div()
-                                        .id(("queue-up", queue_idx))
-                                        .w(px(22.0))
-                                        .h(px(22.0))
-                                        .rounded(px(5.0))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .text_size(px(11.0))
-                                        .text_color(if can_move_up {
-                                            theme.text_secondary
-                                        } else {
-                                            with_alpha(theme.text_tertiary, 0.3)
-                                        })
-                                        .when(can_move_up, |b| {
-                                            b.cursor_pointer()
-                                                .hover(move |s| {
-                                                    s.bg(hover_bg).text_color(theme.text_primary)
-                                                })
-                                                .tooltip(|w, cx| {
-                                                    Tooltip::new("Move up").build(w, cx)
-                                                })
-                                                .on_mouse_down(
-                                                    MouseButton::Left,
-                                                    cx.listener(move |this, _, _, cx| {
-                                                        cx.stop_propagation();
-                                                        let pb =
-                                                            Arc::clone(&this.app_state.playback);
-                                                        tokio::spawn(async move {
-                                                            pb.move_in_queue(
-                                                                queue_idx,
-                                                                queue_idx - 1,
-                                                            )
-                                                            .await;
-                                                        });
-                                                    }),
-                                                )
-                                        })
-                                        .child(icon_box(
-                                            theme.icon(WaveIcon::SortUp),
-                                            IconSize::Xs,
-                                            if can_move_up {
-                                                theme.text_secondary
-                                            } else {
-                                                with_alpha(theme.text_tertiary, 0.3)
-                                            },
-                                        )),
-                                )
-                                .child(
-                                    div()
-                                        .id(("queue-down", queue_idx))
-                                        .w(px(22.0))
-                                        .h(px(22.0))
-                                        .rounded(px(5.0))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .text_size(px(11.0))
-                                        .text_color(if can_move_down {
-                                            theme.text_secondary
-                                        } else {
-                                            with_alpha(theme.text_tertiary, 0.3)
-                                        })
-                                        .when(can_move_down, |b| {
-                                            b.cursor_pointer()
-                                                .hover(move |s| {
-                                                    s.bg(hover_bg).text_color(theme.text_primary)
-                                                })
-                                                .tooltip(|w, cx| {
-                                                    Tooltip::new("Move down").build(w, cx)
-                                                })
-                                                .on_mouse_down(
-                                                    MouseButton::Left,
-                                                    cx.listener(move |this, _, _, cx| {
-                                                        cx.stop_propagation();
-                                                        let pb =
-                                                            Arc::clone(&this.app_state.playback);
-                                                        tokio::spawn(async move {
-                                                            pb.move_in_queue(
-                                                                queue_idx,
-                                                                queue_idx + 2,
-                                                            )
-                                                            .await;
-                                                        });
-                                                    }),
-                                                )
-                                        })
-                                        .child(icon_box(
-                                            theme.icon(WaveIcon::SortDown),
-                                            IconSize::Xs,
-                                            if can_move_down {
-                                                theme.text_secondary
-                                            } else {
-                                                with_alpha(theme.text_tertiary, 0.3)
-                                            },
-                                        )),
-                                ),
-                        )
-                    })
-                    .child(
-                        div()
-                            .id(("queue-more", queue_idx))
-                            .w(px(24.0))
-                            .h(px(24.0))
-                            .rounded(px(5.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .text_xs()
-                            .text_color(theme.text_secondary)
-                            .hover(move |s| s.bg(hover_bg).text_color(theme.text_primary))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
-                                    cx.stop_propagation();
-                                    this.app_handle.open_context_menu_with_origin(
-                                        track_more.clone(),
-                                        ev.position,
-                                        ContextMenuOrigin::Queue { index: queue_idx },
-                                        cx,
-                                    );
-                                }),
-                            )
-                            .child(icon_box(
-                                theme.icon(WaveIcon::More),
-                                IconSize::Xs,
-                                theme.text_secondary,
-                            )),
-                    )
-                    .when(can_remove, |el| {
-                        el.child(
-                            div()
-                                .id(("queue-remove", queue_idx))
-                                .w(px(24.0))
-                                .h(px(24.0))
-                                .rounded(px(5.0))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .text_xs()
-                                .text_color(theme.text_tertiary)
-                                .hover(move |s| s.bg(hover_bg).text_color(theme.danger))
-                                .tooltip(|w, cx| Tooltip::new("Remove from queue").build(w, cx))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        let pb = Arc::clone(&this.app_state.playback);
-                                        tokio::spawn(async move {
-                                            pb.remove_at(queue_idx).await;
-                                        });
-                                    }),
-                                )
-                                .child(icon_box(
-                                    theme.icon(WaveIcon::Close),
-                                    IconSize::Xs,
-                                    theme.text_tertiary,
-                                )),
-                        )
-                    });
-
-                list = list.child(row);
-            }
-
-            list.into_any_element()
+                        })
+                        .collect::<Vec<_>>()
+                }),
+            )
+            .track_scroll(self.upcoming_scroll.clone())
+            .flex_1()
+            .min_h_0()
+            .px_2()
+            .py_1()
+            .into_any_element()
         };
 
         let _ = window;
