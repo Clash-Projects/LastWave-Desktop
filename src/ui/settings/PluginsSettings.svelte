@@ -402,7 +402,7 @@
             {:else if card.hasUpdate}
               Update
             {:else if card.installedRecord}
-              {card.installedRecord.enabled ? 'Active' : 'Enable'}
+              {card.installedRecord.enabled ? 'Disable' : 'Enable'}
             {:else}
               Install
             {/if}
