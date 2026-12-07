@@ -70,11 +70,12 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libgtk-4-dev \
             cmake \
+            binutils \
             ninja-build \
             libappindicator3-dev \
             librsvg2-dev \
-            patchelf \
-            libmpv-dev \
+            curl \
+            xz-utils \
             libxdo-dev \
             libssl-dev \
             libdbus-1-dev
@@ -85,8 +86,11 @@ jobs:
       - name: Build Tauri app (portable)
         run: bun run tauri build --no-bundle
 
-      - name: Stage libmpv for Linux portable bundle
-        run: bash scripts/prepare-libmpv-linux.sh
+      - name: Download pinned Linux playback bundle
+        run: bash scripts/download-libmpv-linux.sh
+
+      - name: Smoke test packaged libmpv
+        run: python3 scripts/test-libmpv-linux.py src-tauri/resources/libmpv/libmpv.so
 
       - name: Prepare Linux portable bundle
         run: |
@@ -96,7 +100,9 @@ jobs:
           # libraries, resource packs and locales in the portable artifact.
           cp target/release/*.so* target/release/*.pak target/release/icudtl.dat portable/lastwave/
           cp target/release/*snapshot*.bin portable/lastwave/
-          cp -r target/release/locales portable/lastwave/locales
+          # Match CEF's default UI locale; website language preferences are separate.
+          mkdir -p portable/lastwave/locales
+          cp target/release/locales/en-US.pak portable/lastwave/locales/
           for file in LICENSE.txt credits.html CREDITS.html; do
             if [ -f "target/release/$file" ]; then
               cp "target/release/$file" portable/lastwave/
@@ -109,6 +115,17 @@ jobs:
           done
           cp -r src-tauri/assets portable/lastwave/assets
           cp -r src-tauri/resources/libmpv portable/lastwave/libmpv
+
+      - name: Strip packaged CEF libraries
+        run: |
+          # Cargo's release profile does not strip prebuilt shared libraries.
+          # Strip the packaging copy: the build copy may be hard-linked to CEF's cache.
+          for library in portable/lastwave/*.so*; do
+            before=$(stat -c %s "$library")
+            strip --strip-unneeded "$library"
+            after=$(stat -c %s "$library")
+            echo "$(basename "$library"): $before -> $after bytes after stripping"
+          done
 
       - name: Upload Linux Artifact
         uses: actions/upload-artifact@v4

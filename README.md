@@ -167,6 +167,14 @@ again under Chromium. Playback, sign-in, tray/window lifecycle, scaling,
 transparency, and X11/XWayland sessions require runtime validation before release.
 The pinned CEF runtime forces X11; Wayland desktops need XWayland.
 
+Linux CI downloads its playback libraries from a pinned release of
+[libmpv-linux-build](https://github.com/Clash-Projects/libmpv-linux-build).
+The release builds FFmpeg and libmpv on Ubuntu 24.04, strips the runtime libraries,
+and tests common audio formats and filters. The release tag and archive SHA-256
+are tracked in `scripts/libmpv-linux-release.json`; run
+`bash scripts/download-libmpv-linux.sh` to install the same runtime locally.
+The system-library packaging helper remains available for development builds.
+
 ### Build Instructions
 
 ```bash
