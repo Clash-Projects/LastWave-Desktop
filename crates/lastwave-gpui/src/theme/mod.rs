@@ -18,6 +18,11 @@ pub struct AppTheme {
     /// Glass is on (not Solid / Performance): draw the baked backdrop that
     /// the translucent chrome frosts over.
     pub glass_backdrop: bool,
+    /// Page background: `bg_base`, or clear over the cover wash in glass mode
+    /// (reference `--lw-bg: transparent`). The window root stays opaque.
+    pub page_bg: Rgba,
+    /// Menus/popovers use the acrylic tint + sheen instead of a solid fill.
+    pub acrylic_menus: bool,
     pub border: Rgba,
     pub border_soft: Rgba,
     pub text_primary: Rgba,
@@ -65,6 +70,15 @@ pub struct GlassMaterial {
     pub border: Rgba,
     pub highlight: Rgba,
     pub radius: f32,
+}
+
+fn rgb_a(r: u8, g: u8, b: u8, a: f32) -> Rgba {
+    Rgba {
+        r: f32::from(r) / 255.0,
+        g: f32::from(g) / 255.0,
+        b: f32::from(b) / 255.0,
+        a,
+    }
 }
 
 pub fn with_alpha(c: Rgba, alpha: f32) -> Rgba {
@@ -180,6 +194,8 @@ impl AppTheme {
 
         Self {
             glass_backdrop: false,
+            page_bg: bg_base,
+            acrylic_menus: false,
             bg_base,
             bg_deep,
             bg_elevated,
@@ -254,7 +270,12 @@ impl AppTheme {
                 _ => 1.0,
             }
         };
-        self.glass_backdrop = !solid;
+        let glass_on = glass;
+        self.glass_backdrop = glass_on;
+        // Reference: flyouts are acrylic unless Performance, or Solid haze
+        // without glass.
+        self.acrylic_menus =
+            !performance && (glass || prefs.haze_material() != "solid");
         let t = &self.schema.theme;
         let scale_alpha = |opacity: f32| {
             if solid {
@@ -279,6 +300,27 @@ impl AppTheme {
             parse_hex(&t.rail_tint, 0x0e0e0e),
             scale_alpha(t.rail_opacity),
         );
+
+        self.page_bg = self.bg_base;
+        if glass_on {
+            // `:root[data-glass="true"]` token set from the reference app.css.
+            let light = self.is_light();
+            let white = |a: f32| Rgba { r: 1.0, g: 1.0, b: 1.0, a };
+            let black = |a: f32| Rgba { r: 0.0, g: 0.0, b: 0.0, a };
+            self.page_bg = with_alpha(self.bg_base, 0.0);
+            self.rail_translucent = with_alpha(self.bg_base, 0.0);
+            if light {
+                self.surface_overlay = black(0.06);
+                self.dock_translucent = white(0.36);
+                self.border = black(0.12);
+                self.border_soft = black(0.07);
+            } else {
+                self.surface_overlay = white(0.07);
+                self.dock_translucent = black(0.36);
+                self.border = white(0.10);
+                self.border_soft = white(0.0);
+            }
+        }
     }
 
     /// Ambient backdrop strength for the current Appearance settings.
@@ -496,6 +538,16 @@ impl AppTheme {
             GlassElevation::Base => (self.bg_glass, self.border, 0.0),
             GlassElevation::Raised => (self.bg_glass, self.border, self.radius_floating),
             GlassElevation::Overlay => (self.surface_raised, self.border, self.radius_floating),
+            GlassElevation::Popover if self.acrylic_menus => {
+                // --lw-acrylic-tint / --lw-acrylic-edge (glass variants).
+                let (tint, edge) = match (light, self.glass_backdrop) {
+                    (false, true) => (rgb_a(16, 16, 22, 0.58), with_alpha(self.text_primary, 0.16)),
+                    (false, false) => (rgb_a(22, 22, 28, 0.72), acrylic_edge),
+                    (true, true) => (rgb_a(248, 248, 252, 0.62), rgb_a(0, 0, 0, 0.11)),
+                    (true, false) => (rgb_a(248, 248, 252, 0.76), acrylic_edge),
+                };
+                (tint, edge, self.radius_menu)
+            }
             GlassElevation::Popover => (self.surface_raised, acrylic_edge, self.radius_menu),
         };
         // The sheen scales with `glow_intensity`; at the 0.6 default it is the

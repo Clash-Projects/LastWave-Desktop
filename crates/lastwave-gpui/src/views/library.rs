@@ -1604,7 +1604,7 @@ impl Render for LibraryView {
                     .child(content)
                     .into_any_element()
             })
-            .bg(theme.bg_base)
+            .bg(theme.page_bg)
     }
 }
 

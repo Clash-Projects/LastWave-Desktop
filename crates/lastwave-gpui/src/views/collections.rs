@@ -4492,7 +4492,7 @@ impl Render for CollectionsView {
             };
             return div()
                 .size_full()
-                .bg(theme.bg_base)
+                .bg(theme.page_bg)
                 .child(
                     div()
                         .id("collections-detail-scroll")
@@ -4528,7 +4528,7 @@ impl Render for CollectionsView {
 
         div()
             .size_full()
-            .bg(theme.bg_base)
+            .bg(theme.page_bg)
             .flex()
             .flex_col()
             .child(

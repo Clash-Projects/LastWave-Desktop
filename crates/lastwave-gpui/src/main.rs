@@ -142,7 +142,7 @@ impl LastWaveApp {
                     (app.modal_host.clone(), app.now_playing_view.clone())
                 };
                 let _ = modal_host.update(cx, |mh, cx| mh.close(cx));
-                let _ = now_playing.update(cx, |v, _| v.suspend_motion());
+                let _ = now_playing.update(cx, |v, cx| v.on_hidden(cx));
             }
             if prefs_for_close.close_to_tray() {
                 // Keep the process (and playback) alive behind the tray icon.
@@ -702,7 +702,7 @@ impl LastWaveApp {
 
     fn apply_route_target(&mut self, route: Route, target: RouteTarget, cx: &mut Context<Self>) {
         if route != Route::NowPlaying {
-            let _ = self.now_playing_view.update(cx, |v, _| v.suspend_motion());
+            let _ = self.now_playing_view.update(cx, |v, cx| v.on_hidden(cx));
         }
         let _ = self
             .jam_view
@@ -801,7 +801,7 @@ impl LastWaveApp {
 
     pub fn toggle_mini_player(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.mini_player_mode = !self.mini_player_mode;
-        let _ = self.now_playing_view.update(cx, |v, _| v.suspend_motion());
+        let _ = self.now_playing_view.update(cx, |v, cx| v.on_hidden(cx));
         if self.mini_player_mode {
             // Match the reference mini-player window (480x148 logical).
             self.restore_bounds = Some(window.bounds());
@@ -1149,42 +1149,47 @@ impl LastWaveApp {
         if !self.theme.glass_backdrop {
             return None;
         }
+        // Reference GlassStage: hidden on Now Playing (it has its own stage).
+        if self.route == Route::NowPlaying {
+            return None;
+        }
+        let light = self.theme.is_light();
+        let fill = || div().absolute().top_0().left_0().right_0().bottom_0();
         let url = self
             .player_state
             .current_track
-            .as_ref()?
-            .artwork_url
-            .clone()
-            .filter(|u| !u.trim().is_empty())?;
-        let image = self.artwork_cache.update(cx, |c, cx| {
-            c.get_or_load(&url, components::artwork::BACKDROP_EDGE, cx)
-        })?;
-        Some(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .right_0()
-                .bottom_0()
-                .overflow_hidden()
-                .child(
-                    gpui::img(image)
-                        .size_full()
-                        .object_fit(gpui::ObjectFit::Cover)
-                        .opacity(0.55),
-                )
-                // Base-color scrim keeps content legible over bright covers.
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .right_0()
-                        .bottom_0()
-                        .bg(theme::with_alpha(self.theme.bg_base, 0.45)),
-                )
-                .into_any_element(),
-        )
+            .as_ref()
+            .and_then(|t| t.artwork_url.clone())
+            .filter(|u| !u.trim().is_empty());
+        let image = url.and_then(|url| {
+            self.artwork_cache.update(cx, |c, cx| {
+                c.get_or_load(&url, components::artwork::BACKDROP_EDGE, cx)
+            })
+        });
+        let veil = self.theme.bg_base;
+        let mut stage = fill().overflow_hidden().bg(veil);
+        stage = match image {
+            // Cover (pre-blurred at decode), then the theme veil at the
+            // reference tint: 0.22 dark (midnight flavor), 0.74 light.
+            Some(image) => stage
+                .child(gpui::img(image).size_full().object_fit(gpui::ObjectFit::Cover))
+                .child(fill().bg(theme::with_alpha(veil, if light { 0.74 } else { 0.22 }))),
+            // No cover yet: accent glow fading into the veil.
+            None => stage.child(fill().bg(gpui::linear_gradient(
+                180.0,
+                gpui::linear_color_stop(theme::with_alpha(self.theme.accent, 0.28), 0.0),
+                gpui::linear_color_stop(theme::with_alpha(veil, 0.0), 1.0),
+            ))),
+        };
+        if !light {
+            // Dock shade: darken 6% at the top to 40% at the bottom.
+            stage = stage.child(fill().bg(gpui::linear_gradient(
+                180.0,
+                gpui::linear_color_stop(gpui::rgba(0x0000000f), 0.0),
+                gpui::linear_color_stop(gpui::rgba(0x00000066), 1.0),
+            )));
+        }
+        Some(stage.into_any_element())
     }
 
     /// Ambient wash element for the current Appearance prefs, or `None`

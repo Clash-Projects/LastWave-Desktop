@@ -5834,7 +5834,7 @@ impl Render for SettingsView {
         );
 
         // Wide layout: search row across the top at 24px / 14px.
-        let mut root = div().size_full().flex().flex_col().bg(theme.bg_base).child(
+        let mut root = div().size_full().flex().flex_col().bg(theme.page_bg).child(
             div()
                 .flex_shrink_0()
                 .px(px(24.0))
