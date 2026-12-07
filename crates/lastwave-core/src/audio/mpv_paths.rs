@@ -32,7 +32,6 @@ pub(crate) fn libmpv_search_dirs() -> Vec<PathBuf> {
     #[cfg(debug_assertions)]
     roots.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")));
     if let Ok(cwd) = std::env::current_dir() {
-        roots.push(cwd.join("src-tauri"));
         roots.push(cwd);
     }
     #[cfg(target_os = "macos")]

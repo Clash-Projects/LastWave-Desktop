@@ -1,9 +1,0 @@
-{
-  "bundle": {
-    "targets": ["appimage"],
-    "resources": {
-      "assets/po_token.html": "assets/po_token.html",
-      "resources/libmpv/": "libmpv/"
-    }
-  }
-}

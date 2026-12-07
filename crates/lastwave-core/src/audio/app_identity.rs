@@ -25,7 +25,7 @@ pub fn install(support_dir: &std::path::Path) {
     }
 
     let icon = support_dir.join("lastwave-app-icon.png");
-    const ICON: &[u8] = include_bytes!("../../../../src-tauri/icons/icon.png");
+    const ICON: &[u8] = include_bytes!("../../../../assets/icons/app_icon.png");
     if std::fs::read(&icon).map(|b| b != ICON).unwrap_or(true) {
         let _ = std::fs::create_dir_all(support_dir);
         let _ = std::fs::write(&icon, ICON);

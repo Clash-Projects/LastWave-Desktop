@@ -4,7 +4,6 @@ members = [
     "crates/firebird-models",
     "crates/lastwave-core",
     "crates/lastwave-gpui",
-    "src-tauri",
 ]
 
 [profile.release]
