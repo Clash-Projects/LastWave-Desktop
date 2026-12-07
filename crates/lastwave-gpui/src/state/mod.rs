@@ -539,31 +539,37 @@ impl AppHandle {
         Self(None)
     }
 
+    /// Runs `f` on the app after the current listener returns. Views call this
+    /// from their own listeners, and the app then updates those same views
+    /// (title bar, modal host, context menu...); doing it synchronously would
+    /// double-lease the view and panic.
     fn with_app(
         &self,
         cx: &mut App,
-        f: impl FnOnce(&mut LastWaveApp, &mut gpui::Context<LastWaveApp>),
+        f: impl FnOnce(&mut LastWaveApp, &mut gpui::Context<LastWaveApp>) + 'static,
     ) {
         if let Some(app) = self.0.as_ref().and_then(WeakEntity::upgrade) {
-            let _ = app.update(cx, f);
+            cx.defer(move |cx| {
+                let _ = app.update(cx, f);
+            });
         }
     }
 
     pub fn navigate(&self, route: Route, cx: &mut App) {
-        self.with_app(cx, |app, cx| app.navigate_to(route, cx));
+        self.with_app(cx, move |app, cx| app.navigate_to(route, cx));
     }
 
     pub fn go_back(&self, cx: &mut App) {
-        self.with_app(cx, |app, cx| app.go_back(cx));
+        self.with_app(cx, move |app, cx| app.go_back(cx));
     }
 
     pub fn go_forward(&self, cx: &mut App) {
-        self.with_app(cx, |app, cx| app.go_forward(cx));
+        self.with_app(cx, move |app, cx| app.go_forward(cx));
     }
 
     pub fn open_search(&self, query: impl Into<String>, cx: &mut App) {
         let query = query.into();
-        self.with_app(cx, |app, cx| app.open_search(query, cx));
+        self.with_app(cx, move |app, cx| app.open_search(query, cx));
     }
 
     pub fn open_album(
@@ -580,7 +586,7 @@ impl AppHandle {
             artist: artist.into(),
             artwork_url,
         };
-        self.with_app(cx, |app, cx| {
+        self.with_app(cx, move |app, cx| {
             app.open_route_target(Route::Collections, target, cx)
         });
     }
@@ -597,7 +603,7 @@ impl AppHandle {
             name: name.into(),
             artwork_url,
         };
-        self.with_app(cx, |app, cx| {
+        self.with_app(cx, move |app, cx| {
             app.open_route_target(Route::Collections, target, cx)
         });
     }
@@ -614,7 +620,7 @@ impl AppHandle {
             title: title.into(),
             source,
         };
-        self.with_app(cx, |app, cx| {
+        self.with_app(cx, move |app, cx| {
             app.open_route_target(Route::Collections, target, cx)
         });
     }
@@ -633,7 +639,7 @@ impl AppHandle {
             params: params.into(),
             title: title.into(),
         };
-        self.with_app(cx, |app, cx| {
+        self.with_app(cx, move |app, cx| {
             app.open_route_target(Route::Moods, target, cx)
         });
     }
@@ -643,26 +649,29 @@ impl AppHandle {
             id: id.into(),
             title: title.into(),
         };
-        self.with_app(cx, |app, cx| {
+        self.with_app(cx, move |app, cx| {
             app.open_route_target(Route::Genres, target, cx)
         });
     }
 
     pub fn toggle_right_panel(&self, panel: RightPanelKind, cx: &mut App) {
-        self.with_app(cx, |app, cx| app.toggle_right_panel(panel, cx));
+        self.with_app(cx, move |app, cx| app.toggle_right_panel(panel, cx));
     }
 
     pub fn toggle_mini_player(&self, window: &mut Window, cx: &mut App) {
-        self.with_app(cx, |app, cx| app.toggle_mini_player(window, cx));
+        // Needs the live window, so it cannot be deferred; it only touches the app itself.
+        if let Some(app) = self.0.as_ref().and_then(WeakEntity::upgrade) {
+            let _ = app.update(cx, |app, cx| app.toggle_mini_player(window, cx));
+        }
     }
 
     /// Import files dropped onto the window into the local library.
     pub fn import_files(&self, paths: Vec<PathBuf>, cx: &mut App) {
-        self.with_app(cx, |app, cx| app.import_dropped_files(paths, cx));
+        self.with_app(cx, move |app, cx| app.import_dropped_files(paths, cx));
     }
 
     pub fn toggle_nav_collapsed(&self, cx: &mut App) {
-        self.with_app(cx, |app, cx| app.toggle_nav_collapsed(cx));
+        self.with_app(cx, move |app, cx| app.toggle_nav_collapsed(cx));
     }
 
     pub fn open_context_menu(&self, track: TrackSummary, position: Point<Pixels>, cx: &mut App) {
@@ -676,13 +685,13 @@ impl AppHandle {
         origin: ContextMenuOrigin,
         cx: &mut App,
     ) {
-        self.with_app(cx, |app, cx| {
+        self.with_app(cx, move |app, cx| {
             app.open_context_menu(track, position, origin, cx)
         });
     }
 
     pub fn close_context_menu(&self, cx: &mut App) {
-        self.with_app(cx, |app, cx| app.close_context_menu(cx));
+        self.with_app(cx, move |app, cx| app.close_context_menu(cx));
     }
 
     pub fn show_toast(
@@ -693,32 +702,32 @@ impl AppHandle {
         cx: &mut App,
     ) {
         let title = title.into();
-        self.with_app(cx, |app, cx| app.push_toast(severity, title, subtitle, cx));
+        self.with_app(cx, move |app, cx| app.push_toast(severity, title, subtitle, cx));
     }
 
     pub fn open_modal(&self, modal: ModalKind, cx: &mut App) {
-        self.with_app(cx, |app, cx| app.open_modal(modal, cx));
+        self.with_app(cx, move |app, cx| app.open_modal(modal, cx));
     }
 
     pub fn close_modal(&self, cx: &mut App) {
-        self.with_app(cx, |app, cx| app.close_modal(cx));
+        self.with_app(cx, move |app, cx| app.close_modal(cx));
     }
 
     pub fn open_command_palette(&self, cx: &mut App) {
-        self.with_app(cx, |app, cx| app.open_command_palette(cx));
+        self.with_app(cx, move |app, cx| app.open_command_palette(cx));
     }
 
     pub fn open_update_dialog(&self, cx: &mut App) {
-        self.with_app(cx, |app, cx| app.open_modal(ModalKind::UpdateDialog, cx));
+        self.with_app(cx, move |app, cx| app.open_modal(ModalKind::UpdateDialog, cx));
     }
 
     pub fn dismiss_playback_error(&self, cx: &mut App) {
-        self.with_app(cx, |app, cx| app.dismiss_playback_error(cx));
+        self.with_app(cx, move |app, cx| app.dismiss_playback_error(cx));
     }
 
     /// Re-syncs the title bar account block after display-name / avatar / auth changes.
     pub fn refresh_account_chrome(&self, cx: &mut App) {
-        self.with_app(cx, |app, cx| {
+        self.with_app(cx, move |app, cx| {
             let state = std::sync::Arc::clone(&app.app_state);
             let _ = app.title_bar.update(cx, |tb, cx| {
                 tb.sync_account(&state);
@@ -730,7 +739,7 @@ impl AppHandle {
 
     /// Notifies playlist-backed views after create/rename/import/add/remove mutations.
     pub fn refresh_playlist_views(&self, cx: &mut App) {
-        self.with_app(cx, |app, cx| {
+        self.with_app(cx, move |app, cx| {
             let _ = app.collections_view.update(cx, |_, cx| cx.notify());
             let _ = app.home_view.update(cx, |_, cx| cx.notify());
             let _ = app.search_view.update(cx, |_, cx| cx.notify());
