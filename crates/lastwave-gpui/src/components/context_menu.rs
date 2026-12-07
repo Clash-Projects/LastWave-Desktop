@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
@@ -24,7 +26,14 @@ pub struct ContextMenuOverlay {
     pub state: Option<ContextMenuState>,
     pub show_playlist_submenu: bool,
     pub remote_playlists: Vec<YouTubePlaylistSummary>,
+    /// Keyboard-highlighted row (Up/Down/Enter), in render order.
+    selected: Option<usize>,
+    /// Row actions collected during the last render, so Enter can run the
+    /// highlighted one.
+    actions: RefCell<Vec<MenuAction>>,
 }
+
+type MenuAction = Rc<dyn Fn(&mut ContextMenuOverlay, &mut Window, &mut Context<ContextMenuOverlay>)>;
 
 impl ContextMenuOverlay {
     pub fn new(
@@ -42,12 +51,46 @@ impl ContextMenuOverlay {
             state: None,
             show_playlist_submenu: false,
             remote_playlists: Vec::new(),
+            selected: None,
+            actions: RefCell::new(Vec::new()),
         }
+    }
+
+    /// Up/Down move the highlight, Enter runs it. Returns whether the key
+    /// was consumed.
+    pub fn handle_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.state.is_none() {
+            return false;
+        }
+        let count = self.actions.borrow().len();
+        if count == 0 {
+            return false;
+        }
+        match key {
+            "down" => {
+                self.selected = Some(self.selected.map_or(0, |i| (i + 1) % count));
+            }
+            "up" => {
+                self.selected = Some(self.selected.map_or(count - 1, |i| (i + count - 1) % count));
+            }
+            "enter" => {
+                let action = self
+                    .selected
+                    .and_then(|i| self.actions.borrow().get(i).cloned());
+                if let Some(action) = action {
+                    action(self, window, cx);
+                }
+            }
+            _ => return false,
+        }
+        cx.notify();
+        true
     }
 
     pub fn open(&mut self, next: ContextMenuState, cx: &mut Context<Self>) {
         self.state = Some(next);
         self.show_playlist_submenu = false;
+        self.selected = None;
         if self.app_state.tube.connection().connected && self.remote_playlists.is_empty() {
             let tube = Arc::clone(&self.app_state.tube);
             cx.spawn(async move |this, cx| {
@@ -81,6 +124,13 @@ impl ContextMenuOverlay {
         let theme = &self.theme;
         let hover_bg = theme.surface_hover;
         let text_color = accent_color.unwrap_or(theme.text_primary);
+        let on_click: MenuAction = Rc::new(on_click);
+        let index = {
+            let mut actions = self.actions.borrow_mut();
+            actions.push(Rc::clone(&on_click));
+            actions.len() - 1
+        };
+        let highlighted = self.selected == Some(index);
         // .lw-menu-row: min-height 32, 6/10/6/12 padding, 10px radius, 14px.
         div()
             .id(id)
@@ -91,6 +141,7 @@ impl ContextMenuOverlay {
             .py(px(6.0))
             .rounded(px((theme.radius_menu - 4.0).max(0.0)))
             .cursor_pointer()
+            .when(highlighted, |el| el.bg(hover_bg))
             .hover(move |s| s.bg(hover_bg))
             .text_size(px(14.0))
             .line_height(gpui::DefiniteLength::Fraction(1.3))
@@ -111,6 +162,7 @@ impl Render for ContextMenuOverlay {
         let Some(menu) = self.state.clone() else {
             return div().into_any_element();
         };
+        self.actions.borrow_mut().clear();
 
         let theme = &self.theme;
         let track = menu.track.clone();

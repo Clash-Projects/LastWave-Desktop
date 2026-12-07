@@ -962,6 +962,16 @@ impl LastWaveApp {
             }
         }
 
+        if matches!(key, "up" | "down" | "enter") {
+            let handled = self
+                .context_menu
+                .update(cx, |menu, cx| menu.handle_key(key, window, cx));
+            if handled {
+                cx.stop_propagation();
+                return;
+            }
+        }
+
         let is_typing = self.is_typing_focused(window, cx);
         let has_modal = self.has_blocking_modal(cx);
 
