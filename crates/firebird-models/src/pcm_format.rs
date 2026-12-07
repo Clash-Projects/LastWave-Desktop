@@ -78,7 +78,7 @@ pub fn pcm_from_stream(bit_depth: i32, sampling_rate_khz: f64, channels: i32) ->
     }
 }
 
-pub fn bit_depth_from_mpv_format(format: Option<&str>, forced_format: Option<&str>) -> i32 {
+pub fn bit_depth_from_mpv_format(format: Option<&str>, _forced_format: Option<&str>) -> i32 {
     let Some(format) = format else {
         return 0;
     };
@@ -96,10 +96,6 @@ pub fn bit_depth_from_mpv_format(format: Option<&str>, forced_format: Option<&st
         return 16;
     }
     if f.contains("s32") || f.contains("32") {
-        // WASAPI 24-bit exclusive is almost always a 32-bit container.
-        if forced_format == Some("s24") {
-            return 24;
-        }
         return 32;
     }
     if f.contains("s8") || f.contains("u8") {
@@ -122,8 +118,9 @@ pub fn mpv_format_is_float(format: Option<&str>) -> bool {
 pub const fn mpv_sample_format(bit_depth: i32) -> &'static str {
     match bit_depth {
         16 => "s16",
-        24 => "s24",
-        32 => "s32",
+        // mpv has no packed 24-bit sample format. Carry 24-bit samples in
+        // a 32-bit integer container; the AO negotiates the hardware format.
+        24 | 32 => "s32",
         _ => {
             if bit_depth > 24 {
                 "s32"
@@ -211,17 +208,19 @@ mod tests {
     #[test]
     fn mpv_format_parsing() {
         assert_eq!(bit_depth_from_mpv_format(Some("floatp"), None), 0);
-        assert_eq!(bit_depth_from_mpv_format(Some("s32"), Some("s24")), 24);
+        assert_eq!(bit_depth_from_mpv_format(Some("s32"), Some("s24")), 32);
         assert_eq!(bit_depth_from_mpv_format(Some("s32"), None), 32);
         assert!(mpv_format_is_float(Some("float")));
-        assert_eq!(mpv_sample_format(24), "s24");
+        assert_eq!(mpv_sample_format(16), "s16");
+        assert_eq!(mpv_sample_format(24), "s32");
+        assert_eq!(mpv_sample_format(32), "s32");
 
         let parsed = pcm_from_mpv_out_params(
             "{format=s32, samplerate=96000, channel-count=2}",
-            Some("s24"),
+            Some("s32"),
             2,
         );
-        assert_eq!(parsed, Some(PcmFormat::new(96000, 24, 2)));
+        assert_eq!(parsed, Some(PcmFormat::new(96000, 32, 2)));
         assert_eq!(
             pcm_from_mpv_out_params("{format=floatp, samplerate=48000}", None, 2),
             None
