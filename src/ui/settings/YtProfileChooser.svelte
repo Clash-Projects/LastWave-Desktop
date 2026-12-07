@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { dismissDialogOnBackdrop } from '$src/app/accessibility';
   import { ipcInvoke, ipcInvokeOrThrow, ipcListen, isTauriRuntime } from '$src/lib/ipc';
+  import { openUrl } from '@tauri-apps/plugin-opener';
   import { featuresStore } from '$src/state/features.svelte';
   import { libraryStore } from '$src/state/library.svelte';
   import { settingsStore } from '$src/state/settings.svelte';
@@ -517,7 +518,7 @@
     <Buttons
       variant="secondary"
       size="sm"
-      onclick={() => window.open('https://music.youtube.com/', '_blank', 'noopener,noreferrer')}
+      onclick={() => openUrl('https://music.youtube.com/')}
     >
       <WaveIcon name="external" size={14} />
       Open music.youtube.com
