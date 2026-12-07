@@ -241,6 +241,10 @@ impl TitleBar {
                 .is_focused(window)
     }
 
+    pub fn has_open_popover(&self) -> bool {
+        self.search_focused || self.profile_menu_open || self.app_menu_open
+    }
+
     pub fn close_popovers(&mut self, cx: &mut Context<Self>) -> bool {
         let had_any = self.search_focused || self.profile_menu_open || self.app_menu_open;
         if had_any {

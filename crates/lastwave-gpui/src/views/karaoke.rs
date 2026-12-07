@@ -2074,7 +2074,7 @@ impl KaraokeView {
         self.clock.lyric_ms()
     }
 
-    fn current_offset_ms(&self) -> i64 {
+    pub(crate) fn current_offset_ms(&self) -> i64 {
         self.track_id
             .as_deref()
             .map(|id| self.app_state.prefs.get_lyrics_offset(id))
@@ -2385,7 +2385,7 @@ impl KaraokeView {
             .map(TrackMeta::from)
     }
 
-    fn refetch_with_provider(&mut self, provider: LyricsProviderId, cx: &mut Context<Self>) {
+    pub(crate) fn refetch_with_provider(&mut self, provider: LyricsProviderId, cx: &mut Context<Self>) {
         let Some(meta) = self.resolve_track_meta() else {
             return;
         };
@@ -2609,7 +2609,40 @@ impl KaraokeView {
         cx.notify();
     }
 
-    fn step_text_scale(&mut self, delta: isize, cx: &mut Context<Self>) {
+    pub(crate) fn show_romanized(&self) -> bool {
+        self.show_romanized
+    }
+
+    /// Next lyrics provider in the picker order (wraps).
+    pub(crate) fn cycle_provider(&mut self, cx: &mut Context<Self>) {
+        let all = LyricsProviderId::ALL;
+        let cur = self.effective_provider_id();
+        let idx = all.iter().position(|p| *p == cur).unwrap_or(0);
+        self.refetch_with_provider(all[(idx + 1) % all.len()], cx);
+    }
+
+    pub(crate) fn cycle_translation(&mut self, cx: &mut Context<Self>) {
+        let cur = self.app_state.prefs.lyrics_translation_lang();
+        let idx = LYRICS_TRANSLATION_OPTIONS
+            .iter()
+            .position(|(id, _)| *id == cur)
+            .unwrap_or(0);
+        let next = LYRICS_TRANSLATION_OPTIONS[(idx + 1) % LYRICS_TRANSLATION_OPTIONS.len()].0;
+        self.set_translation_lang(next, cx);
+    }
+
+    pub(crate) fn cycle_animation(&mut self, cx: &mut Context<Self>) {
+        let cur = self.app_state.prefs.lyrics_animation();
+        let idx = LYRICS_ANIMATION_OPTIONS
+            .iter()
+            .position(|(id, _)| *id == cur)
+            .unwrap_or(0);
+        let next = LYRICS_ANIMATION_OPTIONS[(idx + 1) % LYRICS_ANIMATION_OPTIONS.len()].0;
+        self.app_state.prefs.set_lyrics_animation(next);
+        cx.notify();
+    }
+
+    pub(crate) fn step_text_scale(&mut self, delta: isize, cx: &mut Context<Self>) {
         let cur = self.app_state.prefs.lyrics_text_scale();
         let mut best_idx = 1usize;
         let mut best_diff = f64::MAX;
@@ -2628,7 +2661,7 @@ impl KaraokeView {
         cx.notify();
     }
 
-    fn adjust_offset(&mut self, delta_ms: i64, cx: &mut Context<Self>) {
+    pub(crate) fn adjust_offset(&mut self, delta_ms: i64, cx: &mut Context<Self>) {
         let Some(ref tid) = self.track_id else {
             return;
         };
@@ -2639,7 +2672,7 @@ impl KaraokeView {
         cx.notify();
     }
 
-    fn reset_offset(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn reset_offset(&mut self, cx: &mut Context<Self>) {
         let Some(ref tid) = self.track_id else {
             return;
         };
@@ -2649,13 +2682,13 @@ impl KaraokeView {
         cx.notify();
     }
 
-    fn toggle_word_by_word(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_word_by_word(&mut self, cx: &mut Context<Self>) {
         let next = !self.app_state.prefs.word_by_word();
         self.app_state.prefs.set_word_by_word(next);
         self.rebuild_timeline_preserving_enrichment(cx);
     }
 
-    fn toggle_romanized(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_romanized(&mut self, cx: &mut Context<Self>) {
         self.show_romanized = !self.show_romanized;
         self.app_state
             .prefs
@@ -2666,7 +2699,7 @@ impl KaraokeView {
         cx.notify();
     }
 
-    fn set_translation_lang(&mut self, lang: &str, cx: &mut Context<Self>) {
+    pub(crate) fn set_translation_lang(&mut self, lang: &str, cx: &mut Context<Self>) {
         self.app_state.prefs.set_lyrics_translation_lang(lang);
         self.active_menu = ActiveMenu::None;
         if lang == "off" {
@@ -2798,7 +2831,7 @@ impl KaraokeView {
         }
     }
 
-    fn effective_provider_id(&self) -> LyricsProviderId {
+    pub(crate) fn effective_provider_id(&self) -> LyricsProviderId {
         if !self.timeline.source.is_empty() {
             if let Some(pid) = lyrics_source_to_provider_id(&self.timeline.source) {
                 return LyricsProviderId::from_id(Some(pid));

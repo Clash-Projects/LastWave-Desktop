@@ -1,13 +1,19 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    canvas, deferred, div, fill, prelude::*, px, size, AnyElement, Bounds, Context, Entity,
-    FontWeight, MouseButton, Pixels, Point, Rgba, WeakEntity, Window,
+    canvas, deferred, div, fill, img, linear_color_stop, linear_gradient, prelude::*, px,
+    relative, size, AnyElement, Bounds, Context, Entity, FontWeight, MouseButton, ObjectFit,
+    Pixels, Point, Rgba, WeakEntity, Window,
 };
 use gpui_component::tooltip::Tooltip;
 use lastwave_core::{
     audio::spectrum_stream::SPECTRUM_BANDS,
+    plugins::ui_schema::NavPosition,
+    storage::prefs::{LYRICS_ANIMATION_OPTIONS, LYRICS_TEXT_SCALES, LYRICS_TRANSLATION_OPTIONS},
     models::{lyrics_models::LyricsResult, stream_models::RepeatMode},
     state::AppState,
 };
@@ -17,6 +23,7 @@ use crate::{
         ambient::ambient_backdrop,
         artwork::{artwork_tile, ArtworkCache},
         slider::{WaveSlider, WaveSliderState},
+        video_surface::{resolve_motion, window_hwnd, VideoSurface},
     },
     state::{format_ms, AppHandle, PlayerUiState, RightPanelKind, ToastSeverity, TrackSummary},
     theme::{icon_box, lerp_rgba, with_alpha, AppTheme, IconSize, WaveIcon},
@@ -91,6 +98,14 @@ pub struct NowPlayingView {
     spectrum_bins: Vec<f32>,
     spectrum_rms: f32,
     spectrum_sub_id: Option<u64>,
+
+    /// Muted canvas loop over the Full Bleed art stage. Shared with the
+    /// prepaint closure that keeps the native child window on the art slot.
+    motion_video: Rc<RefCell<Option<VideoSurface>>>,
+    /// Track the canvas lookup ran for, and what it found.
+    motion_track_id: Option<String>,
+    motion_source: Option<(String, HashMap<String, String>)>,
+    motion_seq: u64,
 }
 
 impl Drop for NowPlayingView {
@@ -233,6 +248,10 @@ impl NowPlayingView {
             spectrum_bins: vec![0.0; SPECTRUM_BANDS],
             spectrum_rms: 0.0,
             spectrum_sub_id: Some(sub_id),
+            motion_video: Rc::new(RefCell::new(None)),
+            motion_track_id: None,
+            motion_source: None,
+            motion_seq: 0,
         };
 
         if view.player.is_playing
@@ -420,6 +439,192 @@ impl NowPlayingView {
             }
         })
         .detach();
+    }
+
+    /// Destroys the native canvas surface. Called whenever the Full Bleed
+    /// stage stops being painted (route change, mini player, tray, style
+    /// switch) so no hidden child window keeps decoding.
+    pub fn suspend_motion(&mut self) {
+        if let Some(mut surface) = self.motion_video.borrow_mut().take() {
+            surface.dispose();
+        }
+    }
+
+    fn motion_allowed(&self) -> bool {
+        self.app_state.prefs.canvas_enabled()
+            && !self
+                .app_state
+                .prefs
+                .get_bool("lw_performance_mode")
+                .unwrap_or(false)
+    }
+
+    /// Resolves the canvas loop once per track; artwork shows meanwhile.
+    fn ensure_motion_lookup(&mut self, cx: &mut Context<Self>) {
+        let snap = self.app_state.playback.snapshot();
+        let Some(track) = snap.current.filter(|t| !t.is_podcast) else {
+            self.suspend_motion();
+            self.motion_track_id = None;
+            self.motion_source = None;
+            return;
+        };
+        let id = track.media_id();
+        if self.motion_track_id.as_deref() == Some(id.as_str()) {
+            return;
+        }
+        self.suspend_motion();
+        self.motion_track_id = Some(id);
+        self.motion_source = None;
+        self.motion_seq = self.motion_seq.wrapping_add(1);
+        let seq = self.motion_seq;
+        let state = Arc::clone(&self.app_state);
+        cx.spawn(async move |this, cx| {
+            let found = resolve_motion(state, track, false).await;
+            let _ = this.update(cx, |view, cx| {
+                if view.motion_seq == seq {
+                    view.motion_source = found.map(|m| (m.url, m.headers));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Reference Full Bleed: cover-fit art filling the left of the stage with
+    /// a feathered right edge, lyrics overlaid on the right.
+    fn render_full_bleed(
+        &mut self,
+        track: &TrackSummary,
+        show_lyrics: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let motion_on = self.motion_allowed();
+        if motion_on {
+            self.ensure_motion_lookup(cx);
+        } else {
+            self.suspend_motion();
+        }
+        let slot = Rc::clone(&self.motion_video);
+        if let (true, Some((url, headers))) = (motion_on, self.motion_source.clone()) {
+            let mut video = slot.borrow_mut();
+            if video.is_none() {
+                *video = window_hwnd(window).and_then(|hwnd| VideoSurface::new(hwnd, false));
+            }
+            if let Some(surface) = video.as_mut() {
+                surface.play(&url, &headers, None, true);
+            }
+        }
+
+        let theme = &self.theme;
+        let vw = f32::from(window.viewport_size().width);
+        let vh = f32::from(window.viewport_size().height);
+        // The stage is the window minus a side rail; the right drawer overlays.
+        let layout = &theme.schema.layout;
+        let rail_w = match layout.nav_position {
+            NavPosition::Left | NavPosition::Right if layout.nav_collapsed => 60.0,
+            NavPosition::Left | NavPosition::Right => layout.nav_width.max(60.0),
+            _ => 0.0,
+        };
+        let stage_w = (vw - rail_w).max(1.0);
+        // Reference CSS: cover = clamp(240px, max(44%, 96vh), 52%),
+        // lyrics left = min(44%, cover * 0.90).
+        let cover_w = (stage_w * 0.44).max(vh * 0.96).min(stage_w * 0.52).max(240.0);
+        let lyrics_left = (stage_w * 0.44).min(cover_w * 0.9);
+        let image = track
+            .artwork_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|u| !u.is_empty())
+            .and_then(|u| self.artwork.update(cx, |c, cx| c.get_or_load(u, 1024, cx)));
+
+        // Fade the art into the stage instead of a hard edge (no mask support).
+        let fade_to = with_alpha(theme.bg_base, 1.0);
+        let fade_from = with_alpha(theme.bg_base, 0.0);
+        let app_weak = self.app_handle.0.clone();
+        let art_layer = div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left_0()
+            .w(px(cover_w))
+            .overflow_hidden()
+            .child(match image {
+                Some(image) => img(image)
+                    .size_full()
+                    .object_fit(ObjectFit::Cover)
+                    .into_any_element(),
+                None => div().size_full().bg(theme.bg_elevated).into_any_element(),
+            })
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(relative(0.4))
+                    .right_0()
+                    .bg(linear_gradient(
+                        90.0,
+                        linear_color_stop(fade_from, 0.0),
+                        linear_color_stop(fade_to, 0.92),
+                    )),
+            )
+            .child(
+                // shortcut: the native video cannot be feathered, so it stops where the lyrics begin; a GPU-composited video path would allow the fade.
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left_0()
+                    .w(px(lyrics_left.min(cover_w)))
+                    .child(
+                        canvas(
+                            move |bounds, window, cx| {
+                                // Native child windows paint above GPUI, so hide
+                                // the video while any overlay could sit on top.
+                                let covered = app_weak
+                                    .as_ref()
+                                    .and_then(|w| w.upgrade())
+                                    .is_some_and(|app| app.read(cx).overlay_open(cx));
+                                if let Some(surface) = slot.borrow_mut().as_mut() {
+                                    if covered {
+                                        surface.set_visible(false);
+                                    } else {
+                                        surface.set_bounds(bounds, window.scale_factor(), 0.0);
+                                    }
+                                }
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .size_full(),
+                    ),
+            );
+
+        let mut stage = div().relative().size_full().overflow_hidden().child(art_layer);
+        if show_lyrics {
+            stage = stage.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .bottom_0()
+                    .left(px(lyrics_left))
+                    .pt(px(56.0))
+                    .pr(px(36.0))
+                    .pb(px(24.0))
+                    .pl(px(20.0))
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_hidden()
+                            .child(self.karaoke.clone()),
+                    ),
+            );
+        }
+        stage.into_any_element()
     }
 
     fn set_style(&mut self, style: NowPlayingStyle, cx: &mut Context<Self>) {
@@ -695,15 +900,40 @@ impl NowPlayingView {
             .into_any_element()
     }
 
-    fn render_overflow_menu(&self, track: &TrackSummary, cx: &mut Context<Self>) -> AnyElement {
+    fn render_overflow_menu(&self, _track: &TrackSummary, cx: &mut Context<Self>) -> AnyElement {
         let theme = &self.theme;
         let hover_bg = theme.surface_hover;
         let text_primary = theme.text_primary;
-        let track_key = track.id.clone();
-        let offset_ms = self.app_state.prefs.get_lyrics_offset(&track_key);
+        // Same key the lyrics clock uses, so the readout matches what +/- change.
+        let offset_ms = self.karaoke.read(cx).current_offset_ms();
         // Fine-tuning step shared with the karaoke toolbar (JSON token).
         let offset_step = theme.schema.karaoke.sync_offset_step_ms.max(1);
         let right_panel = self.current_right_panel(cx);
+        let prefs = &self.app_state.prefs;
+        let (provider_label, romanized) = {
+            let k = self.karaoke.read(cx);
+            (k.effective_provider_id().title().to_string(), k.show_romanized())
+        };
+        let word_by_word = prefs.word_by_word();
+        let translation = prefs.lyrics_translation_lang();
+        let translation_on = translation != "off";
+        let translation_label = LYRICS_TRANSLATION_OPTIONS
+            .iter()
+            .find(|(id, _)| *id == translation)
+            .map_or("Off", |(_, l)| *l)
+            .to_string();
+        let scale = prefs.lyrics_text_scale();
+        let scale_label = LYRICS_TEXT_SCALES
+            .iter()
+            .min_by(|a, b| (a.0 - scale).abs().total_cmp(&(b.0 - scale).abs()))
+            .map_or("Medium", |(_, l)| *l)
+            .to_string();
+        let animation = prefs.lyrics_animation();
+        let animation_label = LYRICS_ANIMATION_OPTIONS
+            .iter()
+            .find(|(id, _)| *id == animation)
+            .map_or("Default", |(_, l)| *l)
+            .to_string();
 
         let menu_row =
             |id: &'static str,
@@ -765,9 +995,6 @@ impl NowPlayingView {
                     })
             };
 
-        let tk_minus = track_key.clone();
-        let tk_plus = track_key.clone();
-        let tk_reset = track_key;
 
         div()
             .id("np-overflow-popover")
@@ -775,6 +1002,9 @@ impl NowPlayingView {
             .top(px(38.0))
             .right_0()
             .w(px(280.0))
+            // Fits a 600x330 window: the menu scrolls instead of clipping.
+            .max_h(px(420.0))
+            .overflow_y_scroll()
             .p_2()
             .rounded(px((theme.radius + 4.0).max(12.0)))
             .bg(theme.bg_elevated)
@@ -828,11 +1058,9 @@ impl NowPlayingView {
                                         MouseButton::Left,
                                         cx.listener(move |this, _, _, cx| {
                                             cx.stop_propagation();
-                                            let cur =
-                                                this.app_state.prefs.get_lyrics_offset(&tk_minus);
-                                            this.app_state
-                                                .prefs
-                                                .set_lyrics_offset(&tk_minus, cur - offset_step);
+                                            let _ = this.karaoke.update(cx, |k, cx| {
+                                                k.adjust_offset(-offset_step, cx)
+                                            });
                                             cx.notify();
                                         }),
                                     )
@@ -868,11 +1096,9 @@ impl NowPlayingView {
                                         MouseButton::Left,
                                         cx.listener(move |this, _, _, cx| {
                                             cx.stop_propagation();
-                                            let cur =
-                                                this.app_state.prefs.get_lyrics_offset(&tk_plus);
-                                            this.app_state
-                                                .prefs
-                                                .set_lyrics_offset(&tk_plus, cur + offset_step);
+                                            let _ = this.karaoke.update(cx, |k, cx| {
+                                                k.adjust_offset(offset_step, cx)
+                                            });
                                             cx.notify();
                                         }),
                                     )
@@ -898,7 +1124,9 @@ impl NowPlayingView {
                                             MouseButton::Left,
                                             cx.listener(move |this, _, _, cx| {
                                                 cx.stop_propagation();
-                                                this.app_state.prefs.reset_lyrics_offset(&tk_reset);
+                                                let _ = this
+                                                    .karaoke
+                                                    .update(cx, |k, cx| k.reset_offset(cx));
                                                 cx.notify();
                                             }),
                                         )
@@ -911,6 +1139,82 @@ impl NowPlayingView {
                             }),
                     ),
             )
+            .child(menu_row(
+                "np-menu-source",
+                theme.icon(WaveIcon::Lyrics),
+                "Lyrics source",
+                Some(provider_label),
+                false,
+                Box::new(|this, _, cx| {
+                    let _ = this.karaoke.update(cx, |k, cx| k.cycle_provider(cx));
+                    cx.notify();
+                }),
+            ))
+            .child(menu_row(
+                "np-menu-romanized",
+                theme.icon(WaveIcon::Lyrics),
+                "Romanized",
+                Some(if romanized { "On" } else { "Off" }.to_string()),
+                romanized,
+                Box::new(|this, _, cx| {
+                    let _ = this.karaoke.update(cx, |k, cx| k.toggle_romanized(cx));
+                    cx.notify();
+                }),
+            ))
+            .child(menu_row(
+                "np-menu-translation",
+                theme.icon(WaveIcon::Lyrics),
+                "Translation",
+                Some(translation_label),
+                translation_on,
+                Box::new(|this, _, cx| {
+                    let _ = this.karaoke.update(cx, |k, cx| k.cycle_translation(cx));
+                    cx.notify();
+                }),
+            ))
+            .child(menu_row(
+                "np-menu-wbw",
+                theme.icon(WaveIcon::Lyrics),
+                "Word-by-word",
+                Some(if word_by_word { "On" } else { "Off" }.to_string()),
+                word_by_word,
+                Box::new(|this, _, cx| {
+                    let _ = this.karaoke.update(cx, |k, cx| k.toggle_word_by_word(cx));
+                    cx.notify();
+                }),
+            ))
+            .child(menu_row(
+                "np-menu-size",
+                theme.icon(WaveIcon::Lyrics),
+                "Text size",
+                Some(scale_label),
+                false,
+                Box::new(|this, _, cx| {
+                    // Steps up and wraps back to the smallest size.
+                    let at_max = (this.app_state.prefs.lyrics_text_scale()
+                        - LYRICS_TEXT_SCALES[LYRICS_TEXT_SCALES.len() - 1].0)
+                        .abs()
+                        < 0.01;
+                    let delta = if at_max {
+                        -(LYRICS_TEXT_SCALES.len() as isize)
+                    } else {
+                        1
+                    };
+                    let _ = this.karaoke.update(cx, |k, cx| k.step_text_scale(delta, cx));
+                    cx.notify();
+                }),
+            ))
+            .child(menu_row(
+                "np-menu-animation",
+                theme.icon(WaveIcon::Sparkles),
+                "Animation",
+                Some(animation_label),
+                false,
+                Box::new(|this, _, cx| {
+                    let _ = this.karaoke.update(cx, |k, cx| k.cycle_animation(cx));
+                    cx.notify();
+                }),
+            ))
             .child(div().h(px(1.0)).w_full().bg(theme.border))
             .child(menu_row(
                 "np-menu-lyrics",
@@ -1015,6 +1319,18 @@ impl NowPlayingView {
                 Box::new(|this, _, cx| {
                     this.overflow_open = false;
                     this.app_handle.navigate(Route::Karaoke, cx);
+                }),
+            ))
+            .child(menu_row(
+                "np-menu-fullscreen",
+                theme.icon(WaveIcon::Expand),
+                "Fullscreen",
+                Some("F11".to_string()),
+                false,
+                Box::new(|this, window, cx| {
+                    this.overflow_open = false;
+                    window.toggle_fullscreen();
+                    cx.notify();
                 }),
             ))
             .into_any_element()
@@ -1492,6 +1808,7 @@ impl Render for NowPlayingView {
         }
 
         let Some(track) = self.player.current_track.clone() else {
+            self.suspend_motion();
             return div()
                 .size_full()
                 .bg(self.theme.bg_base)
@@ -1499,9 +1816,15 @@ impl Render for NowPlayingView {
                 .into_any_element();
         };
 
-        let theme = &self.theme;
         let show_lyrics =
             self.lyrics_visible && (self.effective_lyrics_available() || self.lyrics.is_none());
+        let full_bleed = if self.style == NowPlayingStyle::FullBleed {
+            Some(self.render_full_bleed(&track, show_lyrics, window, cx))
+        } else {
+            self.suspend_motion();
+            None
+        };
+        let theme = &self.theme;
         let focus_lyrics_only =
             self.style == NowPlayingStyle::Standard && show_lyrics && self.focus_mode;
 
@@ -1512,72 +1835,7 @@ impl Render for NowPlayingView {
         };
 
         let body = match self.style {
-            NowPlayingStyle::FullBleed => {
-                let art = artwork_tile(
-                    &self.artwork,
-                    track.artwork_url.as_deref(),
-                    &track.title,
-                    380.0,
-                    (theme.radius + 8.0).max(16.0),
-                    theme,
-                    cx,
-                );
-                let left_col = div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .px_8()
-                    .pb_6()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap_4()
-                    .child(
-                        div()
-                            .w(px(380.0))
-                            .max_w_full()
-                            .flex()
-                            .flex_col()
-                            .gap_4()
-                            .child(art),
-                    )
-                    .child(
-                        div()
-                            .w(px(380.0))
-                            .max_w_full()
-                            .flex()
-                            .flex_col()
-                            .gap_3()
-                            .child(self.render_track_meta(&track, cx))
-                            .child(self.render_spectrum())
-                            .child(self.render_transport_and_seek(&track, cx)),
-                    );
-
-                let mut stage = div()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .gap_6()
-                    .child(left_col);
-
-                if show_lyrics {
-                    stage = stage.child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .overflow_hidden()
-                            .pr_6()
-                            .pb_4()
-                            .child(self.karaoke.clone()),
-                    );
-                }
-                stage.into_any_element()
-            }
+            NowPlayingStyle::FullBleed => full_bleed.unwrap_or_else(|| div().into_any_element()),
             NowPlayingStyle::Minimal => {
                 let art_size = if show_lyrics { 340.0 } else { 390.0 };
                 let art = artwork_tile(
