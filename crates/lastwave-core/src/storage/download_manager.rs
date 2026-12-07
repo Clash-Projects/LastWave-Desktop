@@ -209,6 +209,8 @@ pub struct DownloadManager {
     cancel_generation: Mutex<HashMap<String, u64>>,
     cancel_flags: Mutex<HashMap<String, Arc<AtomicBool>>>,
     muted: Mutex<HashSet<String>>,
+    /// Signalled on every state change so watchers can sleep while idle.
+    changed: tokio::sync::Notify,
 }
 
 impl DownloadManager {
@@ -231,6 +233,7 @@ impl DownloadManager {
             cancel_generation: Mutex::new(HashMap::new()),
             cancel_flags: Mutex::new(HashMap::new()),
             muted: Mutex::new(HashSet::new()),
+            changed: tokio::sync::Notify::new(),
         };
         mgr.load_existing();
         mgr
@@ -242,6 +245,11 @@ impl DownloadManager {
             artist.to_lowercase().trim(),
             title.to_lowercase().trim()
         )
+    }
+
+    /// Resolves after the next change to the download list.
+    pub async fn changed(&self) {
+        self.changed.notified().await;
     }
 
     pub fn all(&self) -> Vec<DownloadEntry> {
@@ -302,12 +310,14 @@ impl DownloadManager {
             }
         }
         if let Ok(mut s) = self.state.write() {
+            self.changed.notify_one();
             *s = entries;
         }
     }
 
     fn drop_in_progress(&self, key: &str) {
         if let Ok(mut s) = self.state.write() {
+            self.changed.notify_one();
             s.retain(|e| e.key != key || e.status == DownloadStatus::Done);
         }
     }
@@ -524,6 +534,7 @@ impl DownloadManager {
                 );
             });
             if let Ok(mut s) = self.state.write() {
+            self.changed.notify_one();
                 for entry in s.iter_mut() {
                     if entry.key == key {
                         entry.file_path = Some(dest_str.clone());
@@ -537,6 +548,7 @@ impl DownloadManager {
 
     fn upsert(&self, entry: DownloadEntry) {
         if let Ok(mut s) = self.state.write() {
+            self.changed.notify_one();
             s.retain(|e| e.key != entry.key);
             s.insert(0, entry);
         }
@@ -1063,6 +1075,7 @@ impl DownloadManager {
             let _ = conn.execute("DELETE FROM downloaded_tracks WHERE track_key = ?;", [key]);
         });
         if let Ok(mut s) = self.state.write() {
+            self.changed.notify_one();
             s.retain(|e| e.key != key);
         }
     }
