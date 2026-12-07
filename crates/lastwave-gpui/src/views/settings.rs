@@ -4458,6 +4458,18 @@ impl SettingsView {
                         },
                         cx,
                     ),
+                    self.toggle_row(
+                        "sw-visualizer",
+                        "Spectrum visualizer",
+                        "Frequency bars under the track in Now Playing (Standard and Minimal)",
+                        prefs.visualizer_enabled(),
+                        false,
+                        |this, v, _, cx| {
+                            this.app_state.prefs.set_visualizer_enabled(v);
+                            cx.notify();
+                        },
+                        cx,
+                    ),
                     div()
                         .flex()
                         .flex_wrap()

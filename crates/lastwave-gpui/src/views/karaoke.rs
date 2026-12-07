@@ -2609,6 +2609,37 @@ impl KaraokeView {
         cx.notify();
     }
 
+    /// What the menu shows for the source: the resolved source name
+    /// ("LastWave (Word-Sync)") when lyrics loaded, else the picked provider.
+    pub(crate) fn source_label(&self) -> String {
+        if self.timeline.source.trim().is_empty() {
+            self.effective_provider_id().title().to_string()
+        } else {
+            self.timeline.source.clone()
+        }
+    }
+
+    pub(crate) fn set_romanized(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.show_romanized != on {
+            self.toggle_romanized(cx);
+        }
+    }
+
+    pub(crate) fn set_animation(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.app_state.prefs.set_lyrics_animation(id);
+        cx.notify();
+    }
+
+    pub(crate) fn set_text_scale_index(&mut self, index: usize, cx: &mut Context<Self>) {
+        let cur = self.app_state.prefs.lyrics_text_scale();
+        let at = LYRICS_TEXT_SCALES
+            .iter()
+            .enumerate()
+            .min_by(|a, b| (a.1 .0 - cur).abs().total_cmp(&(b.1 .0 - cur).abs()))
+            .map_or(0, |(i, _)| i);
+        self.step_text_scale(index as isize - at as isize, cx);
+    }
+
     pub(crate) fn show_romanized(&self) -> bool {
         self.show_romanized
     }
@@ -2619,27 +2650,6 @@ impl KaraokeView {
         let cur = self.effective_provider_id();
         let idx = all.iter().position(|p| *p == cur).unwrap_or(0);
         self.refetch_with_provider(all[(idx + 1) % all.len()], cx);
-    }
-
-    pub(crate) fn cycle_translation(&mut self, cx: &mut Context<Self>) {
-        let cur = self.app_state.prefs.lyrics_translation_lang();
-        let idx = LYRICS_TRANSLATION_OPTIONS
-            .iter()
-            .position(|(id, _)| *id == cur)
-            .unwrap_or(0);
-        let next = LYRICS_TRANSLATION_OPTIONS[(idx + 1) % LYRICS_TRANSLATION_OPTIONS.len()].0;
-        self.set_translation_lang(next, cx);
-    }
-
-    pub(crate) fn cycle_animation(&mut self, cx: &mut Context<Self>) {
-        let cur = self.app_state.prefs.lyrics_animation();
-        let idx = LYRICS_ANIMATION_OPTIONS
-            .iter()
-            .position(|(id, _)| *id == cur)
-            .unwrap_or(0);
-        let next = LYRICS_ANIMATION_OPTIONS[(idx + 1) % LYRICS_ANIMATION_OPTIONS.len()].0;
-        self.app_state.prefs.set_lyrics_animation(next);
-        cx.notify();
     }
 
     pub(crate) fn step_text_scale(&mut self, delta: isize, cx: &mut Context<Self>) {

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use gpui::{
     canvas, deferred, div, fill, img, linear_color_stop, linear_gradient, prelude::*, px,
     relative, size, AnyElement, Bounds, Context, Entity, FontWeight, MouseButton, ObjectFit,
-    Pixels, Point, Rgba, WeakEntity, Window,
+    Div, Pixels, Point, Rgba, SharedString, Stateful, Window,
 };
 use gpui_component::tooltip::Tooltip;
 use lastwave_core::{
@@ -25,8 +25,8 @@ use crate::{
         slider::WaveSliderState,
         video_surface::{resolve_motion, window_hwnd, VideoSurface},
     },
-    state::{AppHandle, PlayerUiState, RightPanelKind, TrackSummary},
-    theme::{icon_box, lerp_rgba, with_alpha, AppTheme, IconSize, WaveIcon},
+    state::{AppHandle, PlayerUiState, TrackSummary},
+    theme::{icon_box, lerp_rgba, with_alpha, AppTheme, GlassElevation, IconSize, WaveIcon},
     views::{karaoke::KaraokeView, navigation::Route},
 };
 
@@ -54,13 +54,6 @@ impl NowPlayingStyle {
         }
     }
 
-    fn label(self) -> &'static str {
-        match self {
-            Self::FullBleed => "Full Bleed",
-            Self::Minimal => "Minimal",
-            Self::Standard => "Standard",
-        }
-    }
 }
 
 /// Full-screen Now Playing view (1:1 port of `src/ui/now_playing`).
@@ -106,6 +99,38 @@ pub struct NowPlayingView {
     motion_track_id: Option<String>,
     motion_source: Option<(String, HashMap<String, String>)>,
     motion_seq: u64,
+    /// The source is a music video (synced to the song), not a canvas loop.
+    motion_is_music_video: bool,
+    /// The video has shown a frame; the poster artwork can step aside.
+    motion_has_frames: bool,
+    motion_sync_running: bool,
+    /// Window-space rect of the playing video. GPUI composites above child
+    /// windows, so the shell leaves this rect clear for the video to show.
+    video_hole: Rc<RefCell<Option<Bounds<Pixels>>>>,
+    /// Cascading submenu open beside the overflow menu.
+    np_submenu: Option<NpSubmenu>,
+    menu_seq: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NpSubmenu {
+    Source,
+    Romanisation,
+    Translation,
+    TextSize,
+    Animation,
+    VideoQuality,
+}
+
+/// Reference video quality choices (0 = Auto).
+const VIDEO_QUALITIES: [i64; 7] = [0, 2160, 1440, 1080, 720, 480, 360];
+
+fn video_quality_label(height: i64) -> String {
+    match height {
+        h if h <= 0 => "Auto".to_string(),
+        h if h >= 2160 => "2160p (4K)".to_string(),
+        h => format!("{h}p"),
+    }
 }
 
 impl Drop for NowPlayingView {
@@ -221,6 +246,12 @@ impl NowPlayingView {
             motion_track_id: None,
             motion_source: None,
             motion_seq: 0,
+            motion_is_music_video: false,
+            motion_has_frames: false,
+            motion_sync_running: false,
+            video_hole: Rc::new(RefCell::new(None)),
+            np_submenu: None,
+            menu_seq: 0,
         };
 
         if view.player.is_playing
@@ -432,6 +463,69 @@ impl NowPlayingView {
         if let Some(mut surface) = self.motion_video.borrow_mut().take() {
             surface.dispose();
         }
+        *self.video_hole.borrow_mut() = None;
+        self.motion_has_frames = false;
+    }
+
+    /// The rect the shell must leave unpainted so the video shows through.
+    pub fn video_hole(&self) -> Option<Bounds<Pixels>> {
+        if self.style != NowPlayingStyle::FullBleed || self.motion_video.borrow().is_none() {
+            return None;
+        }
+        *self.video_hole.borrow()
+    }
+
+    /// Keeps a music video locked to the song (seek past 0.55s drift, pause
+    /// with it) and drops the poster once frames arrive. 2.5 Hz, and only
+    /// while a surface exists; a canvas loop stops it after the first frame.
+    fn ensure_motion_sync(&mut self, cx: &mut Context<Self>) {
+        if self.motion_sync_running {
+            return;
+        }
+        self.motion_sync_running = true;
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_millis(400)).await;
+            let keep = this
+                .update(cx, |view, cx| {
+                    let keep = {
+                        let slot = view.motion_video.borrow();
+                        match slot.as_ref() {
+                            None => false,
+                            Some(surface) => {
+                                let pos = surface.position();
+                                if pos.is_some() && !view.motion_has_frames {
+                                    view.motion_has_frames = true;
+                                    cx.notify();
+                                }
+                                if view.motion_is_music_video {
+                                    let snap = view.app_state.playback.snapshot();
+                                    surface.set_paused(!snap.is_playing);
+                                    let target = Duration::from_millis(snap.position_ms);
+                                    if let Some(p) = pos {
+                                        if snap.is_playing
+                                            && (p.as_secs_f64() - target.as_secs_f64()).abs() > 0.55
+                                        {
+                                            surface.seek(target);
+                                        }
+                                    }
+                                    true
+                                } else {
+                                    !view.motion_has_frames
+                                }
+                            }
+                        }
+                    };
+                    if !keep {
+                        view.motion_sync_running = false;
+                    }
+                    keep
+                })
+                .unwrap_or(false);
+            if !keep {
+                break;
+            }
+        })
+        .detach();
     }
 
     /// Stage width: the window minus a side nav rail (the drawer overlays).
@@ -447,7 +541,7 @@ impl NowPlayingView {
     }
 
     fn motion_allowed(&self) -> bool {
-        self.app_state.prefs.canvas_enabled()
+        (self.app_state.prefs.canvas_enabled() || self.app_state.prefs.music_video_enabled())
             && !self
                 .app_state
                 .prefs
@@ -464,7 +558,10 @@ impl NowPlayingView {
             self.motion_source = None;
             return;
         };
-        let id = track.media_id();
+        let want_video = self.app_state.prefs.music_video_enabled();
+        let want_canvas = self.app_state.prefs.canvas_enabled();
+        // Toggling Motion/Video re-runs the lookup for the same track.
+        let id = format!("{}|{want_video}|{want_canvas}", track.media_id());
         if self.motion_track_id.as_deref() == Some(id.as_str()) {
             return;
         }
@@ -475,9 +572,12 @@ impl NowPlayingView {
         let seq = self.motion_seq;
         let state = Arc::clone(&self.app_state);
         cx.spawn(async move |this, cx| {
-            let found = resolve_motion(state, track, false).await;
+            let found = resolve_motion(state, track, want_video)
+                .await
+                .filter(|m| !m.looping || want_canvas);
             let _ = this.update(cx, |view, cx| {
                 if view.motion_seq == seq {
+                    view.motion_is_music_video = found.as_ref().is_some_and(|m| !m.looping);
                     view.motion_source = found.map(|m| (m.url, m.headers));
                     cx.notify();
                 }
@@ -502,15 +602,48 @@ impl NowPlayingView {
             self.suspend_motion();
         }
         let slot = Rc::clone(&self.motion_video);
+        let music_video = self.motion_is_music_video;
         if let (true, Some((url, headers))) = (motion_on, self.motion_source.clone()) {
-            let mut video = slot.borrow_mut();
-            if video.is_none() {
-                *video = window_hwnd(window).and_then(|hwnd| VideoSurface::new(hwnd, false));
+            {
+                let mut video = slot.borrow_mut();
+                if video.is_none() {
+                    *video = window_hwnd(window).and_then(|hwnd| VideoSurface::new(hwnd, false));
+                    if let Some(surface) = video.as_ref() {
+                        surface.set_cover(true);
+                    }
+                }
+                if let Some(surface) = video.as_mut() {
+                    // A music video opens at the song's position; the sync
+                    // loop keeps it there.
+                    let start = music_video.then(|| {
+                        Duration::from_millis(self.app_state.playback.snapshot().position_ms)
+                    });
+                    surface.play(&url, &headers, start, !music_video);
+                }
             }
-            if let Some(surface) = video.as_mut() {
-                surface.play(&url, &headers, None, true);
-            }
+            self.ensure_motion_sync(cx);
         }
+        let video_live = slot.borrow().is_some() && self.motion_has_frames;
+        let hole = Rc::clone(&self.video_hole);
+        // Keeps the native video on its slot and publishes the clear rect.
+        let video_slot = move |slot: Rc<RefCell<Option<VideoSurface>>>| {
+            let hole = Rc::clone(&hole);
+            canvas(
+                move |bounds, window, _cx| {
+                    if let Some(surface) = slot.borrow_mut().as_mut() {
+                        surface.set_bounds(bounds, window.scale_factor(), 0.0);
+                        if *hole.borrow() != Some(bounds) {
+                            *hole.borrow_mut() = Some(bounds);
+                            // The shell painted this frame already: redraw it
+                            // next frame with the hole left clear.
+                            window.on_next_frame(|window, _| window.refresh());
+                        }
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .size_full()
+        };
 
         let theme = &self.theme;
         let vh = f32::from(window.viewport_size().height);
@@ -529,7 +662,6 @@ impl NowPlayingView {
         // Fade the art into the stage instead of a hard edge (no mask support).
         let fade_to = with_alpha(theme.bg_base, 1.0);
         let fade_from = with_alpha(theme.bg_base, 0.0);
-        let app_weak = self.app_handle.0.clone();
         let art_layer = div()
             .absolute()
             .top_0()
@@ -537,12 +669,21 @@ impl NowPlayingView {
             .left_0()
             .w(px(cover_w))
             .overflow_hidden()
-            .child(match image {
-                Some(image) => img(image)
-                    .size_full()
-                    .object_fit(ObjectFit::Cover)
-                    .into_any_element(),
-                None => div().size_full().bg(theme.bg_elevated).into_any_element(),
+            .when(!music_video, |el| el.child(video_slot(Rc::clone(&slot))))
+            .when(!video_live, |el| {
+                el.child(match image {
+                    Some(image) => img(image)
+                        .absolute()
+                        .inset_0()
+                        .size_full()
+                        .object_fit(ObjectFit::Cover)
+                        .into_any_element(),
+                    None => div()
+                        .absolute()
+                        .inset_0()
+                        .bg(theme.bg_elevated)
+                        .into_any_element(),
+                })
             })
             .child(
                 div()
@@ -556,39 +697,25 @@ impl NowPlayingView {
                         linear_color_stop(fade_from, 0.0),
                         linear_color_stop(fade_to, 0.92),
                     )),
-            )
-            .child(
-                // shortcut: the native video cannot be feathered, so it stops where the lyrics begin; a GPU-composited video path would allow the fade.
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left_0()
-                    .w(px(lyrics_left.min(cover_w)))
-                    .child(
-                        canvas(
-                            move |bounds, window, cx| {
-                                // Native child windows paint above GPUI, so hide
-                                // the video while any overlay could sit on top.
-                                let covered = app_weak
-                                    .as_ref()
-                                    .and_then(|w| w.upgrade())
-                                    .is_some_and(|app| app.read(cx).overlay_open(cx));
-                                if let Some(surface) = slot.borrow_mut().as_mut() {
-                                    if covered {
-                                        surface.set_visible(false);
-                                    } else {
-                                        surface.set_bounds(bounds, window.scale_factor(), 0.0);
-                                    }
-                                }
-                            },
-                            |_, _, _, _| {},
-                        )
-                        .size_full(),
-                    ),
             );
 
-        let mut stage = div().relative().size_full().overflow_hidden().child(art_layer);
+        let mut stage = div().relative().size_full().overflow_hidden();
+        stage = if music_video {
+            // Reference: the music video fills the stage, cover-fit, with a
+            // left-to-right scrim so the lyrics stay legible over it.
+            stage
+                .child(div().absolute().inset_0().child(video_slot(Rc::clone(&slot))))
+                .when(!video_live, |el| el.child(art_layer))
+                .when(video_live && show_lyrics, |el| {
+                    el.child(div().absolute().inset_0().bg(linear_gradient(
+                        90.0,
+                        linear_color_stop(gpui::rgba(0x00000000), 0.36),
+                        linear_color_stop(gpui::rgba(0x0000008f), 1.0),
+                    )))
+                })
+        } else {
+            stage.child(art_layer)
+        };
         if show_lyrics {
             stage = stage.child(
                 div()
@@ -635,43 +762,11 @@ impl NowPlayingView {
         cx.notify();
     }
 
-    fn toggle_focus_mode(&mut self, cx: &mut Context<Self>) {
-        self.focus_mode = !self.focus_mode;
-        if self.focus_mode && !self.lyrics_visible {
-            self.lyrics_visible = true;
-            self.app_state
-                .prefs
-                .set_bool("lw_now_playing_lyrics_visible", true);
-        }
-        cx.notify();
-    }
-
-    fn toggle_visualizer(&mut self, cx: &mut Context<Self>) {
-        self.visualizer_enabled = !self.visualizer_enabled;
-        self.app_state
-            .prefs
-            .set_visualizer_enabled(self.visualizer_enabled);
-        if !self.visualizer_enabled {
-            self.spectrum_bins.fill(0.0);
-            self.spectrum_rms = 0.0;
-        }
-        cx.notify();
-    }
-
     fn effective_lyrics_available(&self) -> bool {
         let Some(ref l) = self.lyrics else {
             return false;
         };
         !l.is_instrumental && (!l.lines.is_empty() || !l.plain_lyrics.trim().is_empty())
-    }
-
-    fn current_right_panel(&self, cx: &gpui::App) -> RightPanelKind {
-        self.app_handle
-            .0
-            .as_ref()
-            .and_then(WeakEntity::upgrade)
-            .map(|app| app.read(cx).right_panel)
-            .unwrap_or(RightPanelKind::None)
     }
 
     fn format_offset(ms: i64) -> String {
@@ -693,98 +788,38 @@ impl NowPlayingView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = &self.theme;
-        let hover_bg = theme.surface_hover;
-        let text_primary = theme.text_primary;
 
-        // The reference header exposes these through the overflow menu only.
-        let _style_switcher = div()
-            .flex()
-            .items_center()
-            .gap_0p5()
-            .p_0p5()
-            .rounded(px(9.0))
-            .bg(with_alpha(theme.bg_elevated, 0.72))
-            .border_1()
-            .border_color(theme.border)
-            .children(
-                [
-                    NowPlayingStyle::FullBleed,
-                    NowPlayingStyle::Minimal,
-                    NowPlayingStyle::Standard,
-                ]
-                .into_iter()
-                .enumerate()
-                .map(|(idx, st)| {
-                    let active = self.style == st;
-                    div()
-                        .id(("np-style-tab", idx))
-                        .px_2p5()
-                        .py_1()
-                        .rounded(px(7.0))
-                        .cursor_pointer()
-                        .text_xs()
-                        .font_weight(if active {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::NORMAL
-                        })
-                        .bg(if active {
-                            theme.accent_soft
-                        } else {
-                            Rgba::default()
-                        })
-                        .text_color(if active {
-                            theme.accent
-                        } else {
-                            theme.text_secondary
-                        })
-                        .when(!active, |el| {
-                            el.hover(move |s| s.bg(hover_bg).text_color(text_primary))
-                        })
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.set_style(st, cx);
-                            }),
-                        )
-                        .child(st.label())
-                }),
-            );
-
+        // .np-quick-btn: 32px, 10px radius, 12% edge, 6% fill; accent when on.
+        // .np-more-btn is the same, round, 14%/8%.
+        let ink = theme.text_primary;
         let quick_btn =
             |id: &'static str,
-             icon: String,
+             icon: WaveIcon,
              tip: &'static str,
              active: bool,
+             round: bool,
              on_click: Box<dyn Fn(&mut Self, &mut Window, &mut Context<Self>)>| {
+                let fg = if active { theme.accent } else { theme.text_secondary };
                 div()
                     .id(id)
-                    .w(px(32.0))
-                    .h(px(32.0))
-                    .rounded(px(9.0))
+                    .size(px(32.0))
+                    .rounded(px(if round { 16.0 } else { 10.0 }))
                     .border_1()
                     .border_color(if active {
                         with_alpha(theme.accent, 0.45)
                     } else {
-                        theme.border
+                        with_alpha(ink, if round { 0.14 } else { 0.12 })
                     })
                     .bg(if active {
-                        theme.accent_soft
+                        with_alpha(theme.accent, 0.16)
                     } else {
-                        with_alpha(theme.bg_elevated, 0.72)
-                    })
-                    .text_color(if active {
-                        theme.accent
-                    } else {
-                        theme.text_secondary
+                        with_alpha(ink, if round { 0.08 } else { 0.06 })
                     })
                     .flex()
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .text_xs()
-                    .hover(move |s| s.bg(hover_bg).text_color(text_primary))
+                    .hover(move |s| s.bg(with_alpha(ink, if round { 0.16 } else { 0.12 })))
                     .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
                     .on_mouse_down(
                         MouseButton::Left,
@@ -793,16 +828,11 @@ impl NowPlayingView {
                             on_click(this, w, cx);
                         }),
                     )
-                    .child(icon_box(
-                        icon,
-                        IconSize::Xs,
-                        if active {
-                            theme.accent
-                        } else {
-                            theme.text_secondary
-                        },
-                    ))
+                    .child(icon_box(theme.icon(icon), IconSize::Sm, fg))
             };
+        let video_found = self.motion_is_music_video && self.motion_source.is_some();
+        let video_on = self.app_state.prefs.music_video_enabled();
+        let fullscreen = window.is_fullscreen();
 
         // .now-header: 17px top, clamp(18px, 3vw, 39px) sides, 14px gap.
         let header_pad = (f32::from(window.viewport_size().width) * 0.03).clamp(18.0, 39.0);
@@ -842,16 +872,44 @@ impl NowPlayingView {
                     .flex()
                     .items_center()
                     .gap(px(6.0))
+                    .when(video_found, |el| {
+                        el.child(quick_btn(
+                            "np-video-btn",
+                            WaveIcon::Video,
+                            if video_on { "Switch to cover art" } else { "Watch music video" },
+                            video_on,
+                            false,
+                            Box::new(|this, _, cx| {
+                                let next = !this.app_state.prefs.music_video_enabled();
+                                this.app_state.prefs.set_music_video_enabled(next);
+                                cx.notify();
+                            }),
+                        ))
+                    })
+                    .child(quick_btn(
+                        "np-fullscreen-btn",
+                        if fullscreen { WaveIcon::MiniContract } else { WaveIcon::Expand },
+                        if fullscreen { "Exit fullscreen (F11)" } else { "Fullscreen (F11)" },
+                        fullscreen,
+                        false,
+                        Box::new(|_, window, cx| {
+                            window.toggle_fullscreen();
+                            cx.notify();
+                        }),
+                    ))
                     .child(
                         div()
                             .relative()
                             .child(quick_btn(
                                 "np-overflow-btn",
-                                theme.icon(WaveIcon::More),
+                                WaveIcon::More,
                                 "More options",
-                                self.overflow_open,
+                                false,
+                                true,
                                 Box::new(|this, _, cx| {
                                     this.overflow_open = !this.overflow_open;
+                                    this.np_submenu = None;
+                                    this.menu_seq = this.menu_seq.wrapping_add(1);
                                     cx.notify();
                                 }),
                             ))
@@ -863,440 +921,582 @@ impl NowPlayingView {
             .into_any_element()
     }
 
+    /// Reference overflow menu: offset stepper, rows that open a cascading
+    /// submenu to the left, Lyrics/Motion/Video tiles, video quality, and the
+    /// style switcher.
     fn render_overflow_menu(&self, _track: &TrackSummary, cx: &mut Context<Self>) -> AnyElement {
         let theme = &self.theme;
-        let hover_bg = theme.surface_hover;
-        let text_primary = theme.text_primary;
-        // Same key the lyrics clock uses, so the readout matches what +/- change.
-        let offset_ms = self.karaoke.read(cx).current_offset_ms();
-        // Fine-tuning step shared with the karaoke toolbar (JSON token).
-        let offset_step = theme.schema.karaoke.sync_offset_step_ms.max(1);
-        let right_panel = self.current_right_panel(cx);
         let prefs = &self.app_state.prefs;
-        let (provider_label, romanized) = {
+        let ink = theme.text_primary;
+        let wash = |a: f32| with_alpha(ink, a);
+        let accent = theme.accent;
+        let glass = theme.glass(GlassElevation::Popover);
+
+        let offset_ms = self.karaoke.read(cx).current_offset_ms();
+        let offset_step = theme.schema.karaoke.sync_offset_step_ms.max(1);
+        let (source_label, provider, romanized) = {
             let k = self.karaoke.read(cx);
-            (k.effective_provider_id().title().to_string(), k.show_romanized())
+            (k.source_label(), k.effective_provider_id(), k.show_romanized())
         };
-        let word_by_word = prefs.word_by_word();
+        let provider_custom = provider.id() != "auto";
         let translation = prefs.lyrics_translation_lang();
-        let translation_on = translation != "off";
         let translation_label = LYRICS_TRANSLATION_OPTIONS
             .iter()
             .find(|(id, _)| *id == translation)
-            .map_or("Off", |(_, l)| *l)
-            .to_string();
+            .map_or("Off", |(_, l)| *l);
         let scale = prefs.lyrics_text_scale();
-        let scale_label = LYRICS_TEXT_SCALES
+        let scale_idx = LYRICS_TEXT_SCALES
             .iter()
-            .min_by(|a, b| (a.0 - scale).abs().total_cmp(&(b.0 - scale).abs()))
-            .map_or("Medium", |(_, l)| *l)
-            .to_string();
+            .enumerate()
+            .min_by(|a, b| (a.1 .0 - scale).abs().total_cmp(&(b.1 .0 - scale).abs()))
+            .map_or(0, |(i, _)| i);
         let animation = prefs.lyrics_animation();
         let animation_label = LYRICS_ANIMATION_OPTIONS
             .iter()
             .find(|(id, _)| *id == animation)
-            .map_or("Default", |(_, l)| *l)
-            .to_string();
+            .map_or("Default", |(_, l)| *l);
+        let quality = prefs.video_quality();
+        let canvas_on = prefs.canvas_enabled();
+        let video_on = prefs.music_video_enabled();
+        let video_found = self.motion_is_music_video && self.motion_source.is_some();
+        let sub = self.np_submenu;
 
-        let menu_row =
-            |id: &'static str,
-             icon: String,
-             label: &'static str,
-             badge: Option<String>,
-             active: bool,
-             on_click: Box<dyn Fn(&mut Self, &mut Window, &mut Context<Self>)>| {
+        // .lw-menu-sep: 1px, 5px margins, 10% ink.
+        let sep = || div().h(px(1.0)).my(px(5.0)).bg(wash(0.10));
+        let close_sub = cx.listener(|this, hovered: &bool, _, cx| {
+            if *hovered && this.np_submenu.is_some() {
+                this.np_submenu = None;
+                cx.notify();
+            }
+        });
+
+        // .lw-menu-row: 32px min, 6/10/6/12 padding, 10px gap, 10px radius, 14px.
+        let row = |id: &'static str,
+                   icon: WaveIcon,
+                   label: &'static str,
+                   value: String,
+                   on: bool,
+                   key: NpSubmenu,
+                   cx: &mut Context<Self>| {
+            let open = sub == Some(key);
+            div()
+                .id(id)
+                .min_h(px(32.0))
+                .pt(px(6.0))
+                .pr(px(10.0))
+                .pb(px(6.0))
+                .pl(px(12.0))
+                .rounded(px(10.0))
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .text_size(px(14.0))
+                .text_color(ink)
+                .cursor_pointer()
+                .when(open, |el| el.bg(theme.surface_hover))
+                .hover(|s| s.bg(theme.surface_hover))
+                .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                    if *hovered && this.np_submenu != Some(key) {
+                        this.np_submenu = Some(key);
+                        cx.notify();
+                    }
+                }))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.np_submenu = if this.np_submenu == Some(key) { None } else { Some(key) };
+                        cx.notify();
+                    }),
+                )
+                .child(icon_box(
+                    theme.icon(icon),
+                    IconSize::Sm,
+                    if on { accent } else { theme.text_secondary },
+                ))
+                .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(label))
+                .child(
+                    div()
+                        .max_w(px(116.0))
+                        .truncate()
+                        .text_size(px(12.0))
+                        .when(on, |el| el.font_weight(FontWeight::SEMIBOLD))
+                        .text_color(if on { accent } else { theme.text_tertiary })
+                        .child(value),
+                )
+                .child(icon_box(theme.icon(WaveIcon::ChevronRight), IconSize::Xs, theme.text_tertiary))
+        };
+
+        // Submenu option: check column + label; applies and closes the menu.
+        let option = |id: SharedString,
+                      label: String,
+                      checked: bool,
+                      on_pick: Rc<dyn Fn(&mut Self, &mut Context<Self>)>,
+                      cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .min_h(px(32.0))
+                .py(px(6.0))
+                .pr(px(10.0))
+                .pl(px(12.0))
+                .rounded(px(10.0))
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .text_size(px(14.0))
+                .text_color(ink)
+                .cursor_pointer()
+                .hover(|s| s.bg(theme.surface_hover))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        on_pick(this, cx);
+                        this.np_submenu = None;
+                        this.overflow_open = false;
+                        cx.notify();
+                    }),
+                )
+                .child(div().w(px(13.0)).flex_shrink_0().flex().justify_center().when(checked, |el| {
+                    el.child(icon_box(theme.icon(WaveIcon::Check), IconSize::Xs, accent))
+                }))
+                .child(div().flex_1().min_w_0().truncate().child(label))
+                .into_any_element()
+        };
+        // Cascading panel: hangs off the left edge of its row, 10px gap.
+        let panel = |width: f32, items: Vec<AnyElement>| {
+            div()
+                .absolute()
+                .top(px(-4.0))
+                .right(relative(1.0))
+                .pr(px(10.0))
+                .w(px(width + 10.0))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    div()
+                        .id("np-submenu")
+                        .max_h(px(352.0))
+                        .overflow_y_scroll()
+                        .p(px(4.0))
+                        .rounded(px(glass.radius))
+                        .bg(glass.fill)
+                        .border_1()
+                        .border_color(glass.border)
+                        .shadow_xl()
+                        .children(items),
+                )
+        };
+        let with_sub = |row: Stateful<Div>, key: NpSubmenu, width: f32, items: &dyn Fn(&mut Context<Self>) -> Vec<AnyElement>, cx: &mut Context<Self>| {
+            let open = sub == Some(key);
+            div()
+                .relative()
+                .child(row)
+                .when(open, |el| el.child(panel(width, items(cx))))
+        };
+
+        // Rows
+        let source_row = row("np-row-source", WaveIcon::Lyrics, "Lyrics source", source_label, provider_custom, NpSubmenu::Source, cx);
+        let source = with_sub(source_row, NpSubmenu::Source, 240.0, &|cx| {
+            let mut items: Vec<AnyElement> = lastwave_core::integrations::lyrics::lyrics_providers::LyricsProviderId::ALL
+                .iter()
+                .map(|p| {
+                    let p = *p;
+                    option(
+                        SharedString::from(format!("np-src-{}", p.id())),
+                        p.title().to_string(),
+                        p == provider,
+                        Rc::new(move |this: &mut Self, cx| {
+                            let _ = this.karaoke.update(cx, |k, cx| k.refetch_with_provider(p, cx));
+                        }),
+                        cx,
+                    )
+                })
+                .collect();
+            items.push(sep().into_any_element());
+            items.push(
                 div()
-                    .id(id)
-                    .w_full()
-                    .px_2p5()
-                    .py_1p5()
-                    .rounded(px(7.0))
-                    .cursor_pointer()
+                    .id("np-src-next")
+                    .min_h(px(32.0))
+                    .py(px(6.0))
+                    .px(px(12.0))
+                    .rounded(px(10.0))
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .text_xs()
-                    .bg(if active {
-                        theme.accent_soft
-                    } else {
-                        Rgba::default()
-                    })
-                    .text_color(if active {
-                        theme.accent
-                    } else {
-                        theme.text_primary
-                    })
-                    .hover(move |s| s.bg(hover_bg))
+                    .gap(px(10.0))
+                    .text_size(px(14.0))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme.surface_hover))
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |this, _, w, cx| {
+                        cx.listener(|this, _, _, cx| {
                             cx.stop_propagation();
-                            on_click(this, w, cx);
+                            let _ = this.karaoke.update(cx, |k, cx| k.cycle_provider(cx));
+                            this.np_submenu = None;
+                            this.overflow_open = false;
+                            cx.notify();
                         }),
                     )
-                    .child(div().w(px(16.0)).text_center().child(icon_box(
-                        icon,
-                        IconSize::Xs,
-                        if active {
-                            theme.accent
-                        } else {
-                            theme.text_primary
-                        },
-                    )))
-                    .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(label))
-                    .when_some(badge, |el, b| {
-                        el.child(
-                            div()
-                                .text_size(px(10.5))
-                                .text_color(if active {
-                                    theme.accent
-                                } else {
-                                    theme.text_tertiary
-                                })
-                                .child(b),
+                    .child(icon_box(theme.icon(WaveIcon::Refresh), IconSize::Xs, theme.text_secondary))
+                    .child("Try another source")
+                    .into_any_element(),
+            );
+            items
+        }, cx);
+
+        let roman_row = row("np-row-roman", WaveIcon::ReadingMode, "Romanisation", if romanized { "On" } else { "Off" }.to_string(), romanized, NpSubmenu::Romanisation, cx);
+        let roman = with_sub(roman_row, NpSubmenu::Romanisation, 184.0, &|cx| {
+            [(false, "Off"), (true, "On")]
+                .into_iter()
+                .map(|(v, l)| {
+                    option(
+                        SharedString::from(format!("np-roman-{l}")),
+                        l.to_string(),
+                        romanized == v,
+                        Rc::new(move |this: &mut Self, cx| {
+                            let _ = this.karaoke.update(cx, |k, cx| k.set_romanized(v, cx));
+                        }),
+                        cx,
+                    )
+                })
+                .collect()
+        }, cx);
+
+        let trans_row = row("np-row-trans", WaveIcon::LocaleLanguage, "Translation", translation_label.to_string(), translation != "off", NpSubmenu::Translation, cx);
+        let trans = with_sub(trans_row, NpSubmenu::Translation, 200.0, &|cx| {
+            LYRICS_TRANSLATION_OPTIONS
+                .iter()
+                .map(|(id, l)| {
+                    let id = *id;
+                    option(
+                        SharedString::from(format!("np-trans-{id}")),
+                        l.to_string(),
+                        translation == id,
+                        Rc::new(move |this: &mut Self, cx| {
+                            let _ = this.karaoke.update(cx, |k, cx| k.set_translation_lang(id, cx));
+                        }),
+                        cx,
+                    )
+                })
+                .collect()
+        }, cx);
+
+        let size_row = row("np-row-size", WaveIcon::FontSize, "Text size", LYRICS_TEXT_SCALES[scale_idx].1.to_string(), false, NpSubmenu::TextSize, cx);
+        let size = with_sub(size_row, NpSubmenu::TextSize, 184.0, &|cx| {
+            LYRICS_TEXT_SCALES
+                .iter()
+                .enumerate()
+                .map(|(i, (_, l))| {
+                    option(
+                        SharedString::from(format!("np-size-{i}")),
+                        l.to_string(),
+                        i == scale_idx,
+                        Rc::new(move |this: &mut Self, cx| {
+                            let _ = this.karaoke.update(cx, |k, cx| k.set_text_scale_index(i, cx));
+                        }),
+                        cx,
+                    )
+                })
+                .collect()
+        }, cx);
+
+        let anim_row = row("np-row-anim", WaveIcon::Brush, "Animation style", animation_label.to_string(), false, NpSubmenu::Animation, cx);
+        let anim = with_sub(anim_row, NpSubmenu::Animation, 220.0, &|cx| {
+            LYRICS_ANIMATION_OPTIONS
+                .iter()
+                .map(|(id, l)| {
+                    let id = *id;
+                    option(
+                        SharedString::from(format!("np-anim-{id}")),
+                        l.to_string(),
+                        animation == id,
+                        Rc::new(move |this: &mut Self, cx| {
+                            let _ = this.karaoke.update(cx, |k, cx| k.set_animation(id, cx));
+                        }),
+                        cx,
+                    )
+                })
+                .collect()
+        }, cx);
+
+        let vq_row = row("np-row-vq", WaveIcon::Gauge, "Video quality", video_quality_label(quality), quality != 0, NpSubmenu::VideoQuality, cx);
+        let vq = with_sub(vq_row, NpSubmenu::VideoQuality, 224.0, &|cx| {
+            VIDEO_QUALITIES
+                .iter()
+                .map(|q| {
+                    let q = *q;
+                    option(
+                        SharedString::from(format!("np-vq-{q}")),
+                        video_quality_label(q),
+                        quality == q,
+                        Rc::new(move |this: &mut Self, cx| {
+                            this.app_state.prefs.set_video_quality(q);
+                            // Re-resolve so the new cap picks its stream.
+                            this.suspend_motion();
+                            this.motion_track_id = None;
+                            this.motion_source = None;
+                            cx.notify();
+                        }),
+                        cx,
+                    )
+                })
+                .collect()
+        }, cx);
+
+        // .np-tile: 48px, 10px radius, icon over a 10.5px label; accent when on.
+        let tile = |id: &'static str,
+                    icon: WaveIcon,
+                    label: &'static str,
+                    on: bool,
+                    disabled: bool,
+                    tip: &'static str,
+                    on_click: Rc<dyn Fn(&mut Self, &mut Context<Self>)>,
+                    cx: &mut Context<Self>| {
+            let fg = if on { accent } else { theme.text_secondary };
+            div()
+                .id(id)
+                .flex_1()
+                .min_w_0()
+                .h(px(48.0))
+                .rounded(px(10.0))
+                .border_1()
+                .border_color(if on { with_alpha(accent, 0.45) } else { with_alpha(ink, 0.0) })
+                .bg(if on { with_alpha(accent, 0.16) } else { wash(0.05) })
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(3.0))
+                .text_size(px(10.5))
+                .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                .text_color(fg)
+                .when(disabled, |el| el.opacity(0.45))
+                .when(!disabled, |el| {
+                    el.cursor_pointer()
+                        .hover(|s| s.bg(wash(0.10)))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                on_click(this, cx);
+                                cx.notify();
+                            }),
                         )
-                    })
-            };
-
-
-        div()
-            .id("np-overflow-popover")
-            .absolute()
-            .top(px(38.0))
-            .right_0()
-            .w(px(280.0))
-            // Fits a 600x330 window: the menu scrolls instead of clipping.
-            .max_h(px(420.0))
-            .overflow_y_scroll()
-            .p_2()
-            .rounded(px((theme.radius + 4.0).max(12.0)))
-            .bg(theme.bg_elevated)
-            .border_1()
-            .border_color(theme.border)
-            .shadow_lg()
+                })
+                .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
+                .child(icon_box(theme.icon(icon), IconSize::Sm, fg))
+                .child(div().max_w_full().truncate().child(label))
+        };
+        let video_missing = video_on
+            && self.motion_track_id.is_some()
+            && self.motion_source.is_some()
+            && !self.motion_is_music_video;
+        let tiles = div()
+            .id("np-tiles")
             .flex()
-            .flex_col()
-            .gap_1()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .gap(px(4.0))
+            .pt(px(2.0))
+            .px(px(6.0))
+            .pb(px(4.0))
+            .on_hover(close_sub)
+            .child(tile(
+                "np-tile-lyrics",
+                WaveIcon::Lyrics,
+                "Lyrics",
+                self.lyrics_visible,
+                false,
+                if self.lyrics_visible { "Hide lyrics" } else { "Show lyrics" },
+                Rc::new(|this: &mut Self, cx| this.toggle_lyrics(cx)),
+                cx,
+            ))
+            .child(tile(
+                "np-tile-motion",
+                WaveIcon::Star,
+                "Motion",
+                canvas_on,
+                false,
+                if canvas_on { "Animated artwork: on" } else { "Animated artwork: off" },
+                Rc::new(|this: &mut Self, _| {
+                    let next = !this.app_state.prefs.canvas_enabled();
+                    this.app_state.prefs.set_canvas_enabled(next);
+                }),
+                cx,
+            ))
+            .child(tile(
+                "np-tile-video",
+                WaveIcon::Video,
+                "Video",
+                video_on && (video_found || !video_missing),
+                video_missing,
+                if video_missing { "Music video: not found" } else if video_on { "Music video: on" } else { "Music video: off" },
+                Rc::new(|this: &mut Self, _| {
+                    let next = !this.app_state.prefs.music_video_enabled();
+                    this.app_state.prefs.set_music_video_enabled(next);
+                }),
+                cx,
+            ));
+
+        // Style switcher: 3 segments in an 8px track; selected gets an accent edge.
+        let styles = div()
+            .id("np-styles")
+            .px(px(10.0))
+            .pt(px(2.0))
+            .pb(px(6.0))
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                if *hovered && this.np_submenu.is_some() {
+                    this.np_submenu = None;
+                    cx.notify();
+                }
+            }))
             .child(
-                // Lyrics offset row
                 div()
-                    .px_2p5()
-                    .py_1()
+                    .flex()
+                    .gap(px(2.0))
+                    .p(px(3.0))
+                    .rounded(px(8.0))
+                    .border_1()
+                    .border_color(wash(0.10))
+                    .bg(wash(0.08))
+                    .children(
+                        [
+                            (NowPlayingStyle::FullBleed, "Full Bleed"),
+                            (NowPlayingStyle::Minimal, "Minimal"),
+                            (NowPlayingStyle::Standard, "Old"),
+                        ]
+                        .into_iter()
+                        .map(|(st, label)| {
+                            let selected = self.style == st;
+                            div()
+                                .id(SharedString::from(format!("np-style-{label}")))
+                                .flex_1()
+                                .py(px(6.0))
+                                .rounded(px(6.0))
+                                .border_1()
+                                .border_color(if selected { with_alpha(accent, 0.5) } else { with_alpha(ink, 0.0) })
+                                .when(selected, |el| el.bg(wash(0.16)))
+                                .text_center()
+                                .text_size(px(11.5))
+                                .font_weight(if selected { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                                .text_color(if selected { ink } else { theme.text_secondary })
+                                .cursor_pointer()
+                                .when(!selected, |el| el.hover(|s| s.text_color(ink)))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.set_style(st, cx);
+                                    }),
+                                )
+                                .child(label)
+                        }),
+                    ),
+            );
+
+        // Offset stepper: 24px buttons in a 10px-radius pill.
+        let step_btn = |id: &'static str, icon: WaveIcon, tip: &'static str, cx: &mut Context<Self>, f: Rc<dyn Fn(&mut Self, &mut Context<Self>)>| {
+            div()
+                .id(id)
+                .size(px(24.0))
+                .rounded(px(7.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(|s| s.bg(theme.surface_hover))
+                .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        f(this, cx);
+                        cx.notify();
+                    }),
+                )
+                .child(icon_box(theme.icon(icon), IconSize::Xs, theme.text_secondary))
+        };
+        let offset = div()
+            .id("np-offset")
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .px(px(12.0))
+            .pt(px(4.0))
+            .pb(px(4.0))
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                if *hovered && this.np_submenu.is_some() {
+                    this.np_submenu = None;
+                    cx.notify();
+                }
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(13.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(ink)
+                    .child("Lyrics offset"),
+            )
+            .child(
+                div()
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .gap_2()
+                    .gap(px(2.0))
+                    .p(px(3.0))
+                    .rounded(px(10.0))
+                    .border_1()
+                    .border_color(wash(0.12))
+                    .bg(wash(0.08))
+                    .child(step_btn("np-offset-minus", WaveIcon::Remove, "Earlier", cx, Rc::new(move |this: &mut Self, cx| {
+                        let _ = this.karaoke.update(cx, |k, cx| k.adjust_offset(-offset_step, cx));
+                    })))
                     .child(
                         div()
-                            .text_xs()
+                            .min_w(px(42.0))
+                            .text_center()
+                            .text_size(px(12.0))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.text_primary)
-                            .child("Lyrics offset"),
+                            .text_color(if offset_ms != 0 { accent } else { ink })
+                            .child(Self::format_offset(offset_ms)),
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .rounded(px(8.0))
-                            .bg(theme.surface_overlay)
-                            .border_1()
-                            .border_color(theme.border)
-                            .p_0p5()
-                            .child(
-                                div()
-                                    .id("np-offset-minus")
-                                    .w(px(22.0))
-                                    .h(px(22.0))
-                                    .rounded(px(5.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .text_xs()
-                                    .text_color(theme.text_secondary)
-                                    .hover(move |s| s.bg(hover_bg).text_color(text_primary))
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(move |this, _, _, cx| {
-                                            cx.stop_propagation();
-                                            let _ = this.karaoke.update(cx, |k, cx| {
-                                                k.adjust_offset(-offset_step, cx)
-                                            });
-                                            cx.notify();
-                                        }),
-                                    )
-                                    .child("−"),
-                            )
-                            .child(
-                                div()
-                                    .min_w(px(40.0))
-                                    .text_center()
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(if offset_ms != 0 {
-                                        theme.accent
-                                    } else {
-                                        theme.text_primary
-                                    })
-                                    .child(Self::format_offset(offset_ms)),
-                            )
-                            .child(
-                                div()
-                                    .id("np-offset-plus")
-                                    .w(px(22.0))
-                                    .h(px(22.0))
-                                    .rounded(px(5.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .text_xs()
-                                    .text_color(theme.text_secondary)
-                                    .hover(move |s| s.bg(hover_bg).text_color(text_primary))
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(move |this, _, _, cx| {
-                                            cx.stop_propagation();
-                                            let _ = this.karaoke.update(cx, |k, cx| {
-                                                k.adjust_offset(offset_step, cx)
-                                            });
-                                            cx.notify();
-                                        }),
-                                    )
-                                    .child("+"),
-                            )
-                            .when(offset_ms != 0, |el| {
-                                el.child(
-                                    div()
-                                        .id("np-offset-reset")
-                                        .w(px(22.0))
-                                        .h(px(22.0))
-                                        .rounded(px(5.0))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .cursor_pointer()
-                                        .text_xs()
-                                        .text_color(theme.text_secondary)
-                                        .hover(move |s| {
-                                            s.bg(hover_bg).text_color(theme.text_primary)
-                                        })
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(move |this, _, _, cx| {
-                                                cx.stop_propagation();
-                                                let _ = this
-                                                    .karaoke
-                                                    .update(cx, |k, cx| k.reset_offset(cx));
-                                                cx.notify();
-                                            }),
-                                        )
-                                        .child(icon_box(
-                                            theme.icon(WaveIcon::Reset),
-                                            IconSize::Xs,
-                                            theme.text_secondary,
-                                        )),
-                                )
-                            }),
-                    ),
-            )
-            .child(menu_row(
-                "np-menu-source",
-                theme.icon(WaveIcon::Lyrics),
-                "Lyrics source",
-                Some(provider_label),
-                false,
-                Box::new(|this, _, cx| {
-                    let _ = this.karaoke.update(cx, |k, cx| k.cycle_provider(cx));
-                    cx.notify();
-                }),
-            ))
-            .child(menu_row(
-                "np-menu-romanized",
-                theme.icon(WaveIcon::Lyrics),
-                "Romanized",
-                Some(if romanized { "On" } else { "Off" }.to_string()),
-                romanized,
-                Box::new(|this, _, cx| {
-                    let _ = this.karaoke.update(cx, |k, cx| k.toggle_romanized(cx));
-                    cx.notify();
-                }),
-            ))
-            .child(menu_row(
-                "np-menu-translation",
-                theme.icon(WaveIcon::Lyrics),
-                "Translation",
-                Some(translation_label),
-                translation_on,
-                Box::new(|this, _, cx| {
-                    let _ = this.karaoke.update(cx, |k, cx| k.cycle_translation(cx));
-                    cx.notify();
-                }),
-            ))
-            .child(menu_row(
-                "np-menu-wbw",
-                theme.icon(WaveIcon::Lyrics),
-                "Word-by-word",
-                Some(if word_by_word { "On" } else { "Off" }.to_string()),
-                word_by_word,
-                Box::new(|this, _, cx| {
-                    let _ = this.karaoke.update(cx, |k, cx| k.toggle_word_by_word(cx));
-                    cx.notify();
-                }),
-            ))
-            .child(menu_row(
-                "np-menu-size",
-                theme.icon(WaveIcon::Lyrics),
-                "Text size",
-                Some(scale_label),
-                false,
-                Box::new(|this, _, cx| {
-                    // Steps up and wraps back to the smallest size.
-                    let at_max = (this.app_state.prefs.lyrics_text_scale()
-                        - LYRICS_TEXT_SCALES[LYRICS_TEXT_SCALES.len() - 1].0)
-                        .abs()
-                        < 0.01;
-                    let delta = if at_max {
-                        -(LYRICS_TEXT_SCALES.len() as isize)
-                    } else {
-                        1
-                    };
-                    let _ = this.karaoke.update(cx, |k, cx| k.step_text_scale(delta, cx));
-                    cx.notify();
-                }),
-            ))
-            .child(menu_row(
-                "np-menu-animation",
-                theme.icon(WaveIcon::Sparkles),
-                "Animation",
-                Some(animation_label),
-                false,
-                Box::new(|this, _, cx| {
-                    let _ = this.karaoke.update(cx, |k, cx| k.cycle_animation(cx));
-                    cx.notify();
-                }),
-            ))
-            .child(div().h(px(1.0)).w_full().bg(theme.border))
-            .child(menu_row(
-                "np-menu-lyrics",
-                theme.icon(WaveIcon::Lyrics),
-                "Lyrics panel",
-                Some(if self.lyrics_visible { "On" } else { "Off" }.to_string()),
-                self.lyrics_visible,
-                Box::new(|this, _, cx| {
-                    this.toggle_lyrics(cx);
-                    this.overflow_open = false;
-                }),
-            ))
-            .child(menu_row(
-                "np-menu-focus",
-                theme.icon(WaveIcon::Compass),
-                "Focus mode (lyrics only)",
-                Some(if self.focus_mode { "On" } else { "Off" }.to_string()),
-                self.focus_mode,
-                Box::new(|this, _, cx| {
-                    this.toggle_focus_mode(cx);
-                    this.overflow_open = false;
-                }),
-            ))
-            .child(menu_row(
-                "np-menu-ambient",
-                theme.icon(WaveIcon::Sparkles),
-                "Ambient backdrop",
-                Some(if self.ambient_enabled { "On" } else { "Off" }.to_string()),
-                self.ambient_enabled,
-                Box::new(|this, _, cx| {
-                    this.ambient_enabled = !this.ambient_enabled;
-                    this.overflow_open = false;
-                    cx.notify();
-                }),
-            ))
-            .child(menu_row(
-                "np-menu-viz",
-                theme.icon(WaveIcon::Visualizer),
-                "Spectrum visualizer",
-                Some(if self.visualizer_enabled { "On" } else { "Off" }.to_string()),
-                self.visualizer_enabled,
-                Box::new(|this, _, cx| {
-                    this.toggle_visualizer(cx);
-                    this.overflow_open = false;
-                }),
-            ))
-            .child(div().h(px(1.0)).w_full().bg(theme.border))
-            .child(menu_row(
-                "np-menu-queue",
-                theme.icon(WaveIcon::Queue),
-                "Open Queue",
-                None,
-                right_panel == RightPanelKind::Queue,
-                Box::new(|this, _, cx| {
-                    this.overflow_open = false;
-                    this.app_handle
-                        .toggle_right_panel(RightPanelKind::Queue, cx);
-                }),
-            ))
-            .child(menu_row(
-                "np-menu-eq",
-                theme.icon(WaveIcon::Eq),
-                "Open Equalizer",
-                None,
-                right_panel == RightPanelKind::Equalizer,
-                Box::new(|this, _, cx| {
-                    this.overflow_open = false;
-                    this.app_handle
-                        .toggle_right_panel(RightPanelKind::Equalizer, cx);
-                }),
-            ))
-            .child(menu_row(
-                "np-menu-output",
-                theme.icon(WaveIcon::StreamPath),
-                "Open Output Path",
-                None,
-                right_panel == RightPanelKind::OutputPath,
-                Box::new(|this, _, cx| {
-                    this.overflow_open = false;
-                    this.app_handle
-                        .toggle_right_panel(RightPanelKind::OutputPath, cx);
-                }),
-            ))
-            .child(menu_row(
-                "np-menu-motion",
-                theme.icon(WaveIcon::Video),
-                "Motion Art & Canvas",
-                None,
-                false,
-                Box::new(|this, _, cx| {
-                    this.overflow_open = false;
-                    this.app_handle
-                        .open_modal(crate::state::ModalKind::MotionArt, cx);
-                }),
-            ))
-            .child(menu_row(
-                "np-menu-karaoke",
-                theme.icon(WaveIcon::Lyrics),
-                "Open Full Karaoke View",
-                None,
-                false,
-                Box::new(|this, _, cx| {
-                    this.overflow_open = false;
-                    this.app_handle.navigate(Route::Karaoke, cx);
-                }),
-            ))
-            .child(menu_row(
-                "np-menu-fullscreen",
-                theme.icon(WaveIcon::Expand),
-                "Fullscreen",
-                Some("F11".to_string()),
-                false,
-                Box::new(|this, window, cx| {
-                    this.overflow_open = false;
-                    window.toggle_fullscreen();
-                    cx.notify();
-                }),
-            ))
-            .into_any_element()
+                    .child(step_btn("np-offset-plus", WaveIcon::Plus, "Later", cx, Rc::new(move |this: &mut Self, cx| {
+                        let _ = this.karaoke.update(cx, |k, cx| k.adjust_offset(offset_step, cx));
+                    })))
+                    .when(offset_ms != 0, |el| {
+                        el.child(step_btn("np-offset-reset", WaveIcon::Clear, "Reset to 0.0s", cx, Rc::new(|this: &mut Self, cx| {
+                            let _ = this.karaoke.update(cx, |k, cx| k.reset_offset(cx));
+                        })))
+                    }),
+            );
+
+        let menu = div()
+            .id("np-overflow-popover")
+            .absolute()
+            .top(px(40.0))
+            .right_0()
+            .w(px(300.0))
+            .p(px(4.0))
+            .rounded(px(glass.radius))
+            .bg(glass.fill)
+            .border_1()
+            .border_color(glass.border)
+            .shadow_xl()
+            .flex()
+            .flex_col()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(offset)
+            .child(sep())
+            .child(source)
+            .child(roman)
+            .child(trans)
+            .child(size)
+            .child(anim)
+            .child(sep())
+            .child(tiles)
+            .child(vq)
+            .child(sep())
+            .child(styles);
+        crate::components::context_menu::menu_enter(menu, ("np-menu-open", self.menu_seq as usize), px(40.0))
     }
 
     fn render_spectrum(&self) -> AnyElement {
@@ -1697,12 +1897,13 @@ impl Render for NowPlayingView {
             }
         };
 
+        let hole_open = self.video_hole().is_some();
         div()
             .id("now-playing-root")
             .relative()
             .size_full()
             .overflow_hidden()
-            .bg(theme.bg_base)
+            .when(!hole_open, |el| el.bg(theme.bg_base))
             .flex()
             .flex_col()
             .on_mouse_down(
@@ -1714,7 +1915,7 @@ impl Render for NowPlayingView {
                     }
                 }),
             )
-            .when_some(ambient_layer, |el, layer| el.child(layer))
+            .when(!hole_open, |el| el.when_some(ambient_layer, |el, layer| el.child(layer)))
             .when(self.style == NowPlayingStyle::Standard, |el| {
                 el.child(self.render_header(&track, false, window, cx))
             })
