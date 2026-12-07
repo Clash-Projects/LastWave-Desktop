@@ -185,6 +185,7 @@ impl RenderOnce for TrackRow {
         let like_group = group_id.clone();
         let menu_group = group_id.clone();
 
+        let fade_key = SharedString::from(format!("hf:{row_id}"));
         div()
             .id(row_id)
             .group(group_id)
@@ -192,8 +193,7 @@ impl RenderOnce for TrackRow {
             .w_full()
             .px_2()
             .rounded(px(theme.radius))
-            .bg(row_bg)
-            .hover(move |s| s.bg(hover_bg))
+            .map(|el| crate::components::motion::hover_fade(el, fade_key, row_bg, hover_bg, window, cx))
             .flex()
             .items_center()
             .overflow_hidden()

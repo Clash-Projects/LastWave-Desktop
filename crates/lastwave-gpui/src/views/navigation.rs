@@ -1,7 +1,7 @@
 //! 1:1 port of `src/ui/navigation/{SideRail.svelte, destinations.ts}`.
 
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, FontWeight, MouseButton, SharedString, Window,
+    div, prelude::*, px, AnyElement, Context, Rgba, FontWeight, MouseButton, SharedString, Window,
 };
 use gpui_component::tooltip::Tooltip;
 use lastwave_core::plugins::ui_schema::NavPosition;
@@ -175,6 +175,7 @@ impl NavRail {
         collapsed: bool,
         is_top: bool,
         nav_pos: NavPosition,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let is_active = self.is_route_highlighted(route);
@@ -199,6 +200,7 @@ impl NavRail {
         let id = SharedString::from(format!("nav-item-{}", route.key()));
         // Unique per item so hovering one row never styles another row's icon.
         let group_id = SharedString::from(format!("nav-item-group-{}", route.key()));
+        let fade_key = SharedString::from(format!("hf:nav-{}", route.key()));
 
         if is_top {
             let label_tip = label.clone();
@@ -217,7 +219,9 @@ impl NavRail {
                 .text_color(fg)
                 .when(is_active, |el| el.bg(active_bg))
                 .when(!is_active, |el| {
-                    el.hover(move |s| s.bg(hover_bg).text_color(text_primary))
+                    let rest = Rgba { a: 0.0, ..hover_bg };
+                    crate::components::motion::hover_fade(el, fade_key.clone(), rest, hover_bg, window, cx)
+                        .group_hover(group_id.clone(), move |s| s.text_color(text_primary))
                 })
                 .on_mouse_down(
                     MouseButton::Left,
@@ -279,7 +283,9 @@ impl NavRail {
             .text_color(fg)
             .when(is_active, |el| el.bg(active_bg))
             .when(!is_active, |el| {
-                el.hover(move |s| s.bg(hover_bg).text_color(text_primary))
+                let rest = Rgba { a: 0.0, ..hover_bg };
+                crate::components::motion::hover_fade(el, fade_key.clone(), rest, hover_bg, window, cx)
+                    .group_hover(group_id.clone(), move |s| s.text_color(text_primary))
             })
             .on_mouse_down(
                 MouseButton::Left,
@@ -345,7 +351,7 @@ impl NavRail {
 }
 
 impl Render for NavRail {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let layout = &self.theme.schema.layout;
         if layout.nav_position == NavPosition::Hidden {
             return div().into_any_element();
@@ -378,32 +384,32 @@ impl Render for NavRail {
             let v_sep = |border: gpui::Rgba| div().w(px(1.0)).h(px(18.0)).mx_1().bg(border);
 
             for r in listen {
-                if let Some(el) = self.render_rail_item(r, collapsed, true, nav_pos, cx) {
+                if let Some(el) = self.render_rail_item(r, collapsed, true, nav_pos, window, cx) {
                     top_bar = top_bar.child(el);
                 }
             }
             top_bar = top_bar.child(v_sep(theme.border));
             for r in collection {
-                if let Some(el) = self.render_rail_item(r, collapsed, true, nav_pos, cx) {
+                if let Some(el) = self.render_rail_item(r, collapsed, true, nav_pos, window, cx) {
                     top_bar = top_bar.child(el);
                 }
             }
             top_bar = top_bar.child(v_sep(theme.border));
             for r in offline {
-                if let Some(el) = self.render_rail_item(r, collapsed, true, nav_pos, cx) {
+                if let Some(el) = self.render_rail_item(r, collapsed, true, nav_pos, window, cx) {
                     top_bar = top_bar.child(el);
                 }
             }
 
             if self.active.is_secondary() {
-                if let Some(el) = self.render_rail_item(self.active, collapsed, true, nav_pos, cx) {
+                if let Some(el) = self.render_rail_item(self.active, collapsed, true, nav_pos, window, cx) {
                     top_bar = top_bar.child(v_sep(theme.border)).child(el);
                 }
             }
 
             top_bar = top_bar.child(div().flex_1());
             for r in system {
-                if let Some(el) = self.render_rail_item(r, collapsed, true, nav_pos, cx) {
+                if let Some(el) = self.render_rail_item(r, collapsed, true, nav_pos, window, cx) {
                     top_bar = top_bar.child(el);
                 }
             }
@@ -436,28 +442,28 @@ impl Render for NavRail {
         scroll_area = scroll_area.children(
             listen
                 .into_iter()
-                .filter_map(|r| self.render_rail_item(r, collapsed, false, nav_pos, cx)),
+                .filter_map(|r| self.render_rail_item(r, collapsed, false, nav_pos, window, cx)),
         );
         scroll_area = scroll_area.child(group_sep());
 
         scroll_area = scroll_area.children(
             collection
                 .into_iter()
-                .filter_map(|r| self.render_rail_item(r, collapsed, false, nav_pos, cx)),
+                .filter_map(|r| self.render_rail_item(r, collapsed, false, nav_pos, window, cx)),
         );
         scroll_area = scroll_area.child(group_sep());
 
         scroll_area = scroll_area.children(
             offline
                 .into_iter()
-                .filter_map(|r| self.render_rail_item(r, collapsed, false, nav_pos, cx)),
+                .filter_map(|r| self.render_rail_item(r, collapsed, false, nav_pos, window, cx)),
         );
 
 
         let system_group = div().flex().flex_col().gap(px(3.0)).children(
             system
                 .into_iter()
-                .filter_map(|r| self.render_rail_item(r, collapsed, false, nav_pos, cx)),
+                .filter_map(|r| self.render_rail_item(r, collapsed, false, nav_pos, window, cx)),
         );
 
         // .rail-nav { padding: 6px 6px 8px }

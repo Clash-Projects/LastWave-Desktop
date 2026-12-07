@@ -93,8 +93,7 @@ impl MediaCard {
 }
 
 impl RenderOnce for MediaCard {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let _ = cx;
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let on_click = self.on_click;
         let on_context = self.on_context_menu;
         let align_center = self.align_center;
@@ -128,13 +127,17 @@ impl RenderOnce for MediaCard {
                 )
         });
 
+        let fade_key = SharedString::from(format!("hf:{}", self.id));
         div()
             .id(self.id)
             .group("media-card")
             .rounded(px(12.0))
             .p(px(self.padding))
             .cursor_pointer()
-            .hover(move |s| s.bg(hover_bg))
+            .map(|el| {
+                let rest = Rgba { a: 0.0, ..hover_bg };
+                crate::components::motion::hover_fade(el, fade_key, rest, hover_bg, window, cx)
+            })
             .flex()
             .flex_col()
             .when(align_center, |el| el.items_center())

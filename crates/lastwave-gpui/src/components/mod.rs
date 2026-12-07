@@ -3,6 +3,7 @@ pub mod artwork;
 pub mod context_menu;
 pub mod media_card;
 pub mod modal_host;
+pub mod motion;
 pub mod scroll;
 pub mod slider;
 pub mod toast_host;
