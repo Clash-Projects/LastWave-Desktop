@@ -15,6 +15,9 @@ pub struct AppTheme {
     pub surface_pressed: Rgba,
     pub dock_translucent: Rgba,
     pub rail_translucent: Rgba,
+    /// Glass is on (not Solid / Performance): draw the baked backdrop that
+    /// the translucent chrome frosts over.
+    pub glass_backdrop: bool,
     pub border: Rgba,
     pub border_soft: Rgba,
     pub text_primary: Rgba,
@@ -176,6 +179,7 @@ impl AppTheme {
         });
 
         Self {
+            glass_backdrop: false,
             bg_base,
             bg_deep,
             bg_elevated,
@@ -250,6 +254,7 @@ impl AppTheme {
                 _ => 1.0,
             }
         };
+        self.glass_backdrop = !solid;
         let t = &self.schema.theme;
         let scale_alpha = |opacity: f32| {
             if solid {

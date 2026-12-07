@@ -20,6 +20,9 @@ const MAX_MEMORY_ENTRIES: usize = 192;
 const SMALL_EDGE: u32 = 256;
 /// The large Now Playing / hero artwork uses a 512px budget.
 const LARGE_EDGE: u32 = 512;
+/// Decode budget for the baked glass backdrop: tiny and pre-blurred, so the
+/// GPU's upscale of it reads as frosted glass with no per-frame blur work.
+pub const BACKDROP_EDGE: u32 = 40;
 
 /// App-level artwork cache: bounded LRU of decoded images + in-flight
 /// deduplication backed by `AppState.http` and
@@ -198,6 +201,9 @@ fn decode_downscaled(bytes: &[u8], max_edge: u32) -> Option<Arc<RenderImage>> {
         decoded
     };
     let mut rgba = scaled.to_rgba8();
+    if max_edge == BACKDROP_EDGE {
+        rgba = image::imageops::blur(&rgba, 2.5);
+    }
     // GPUI's renderer expects BGRA; swap R and B in place (same as gpui's
     // own image decoder does before wrapping the buffer in a Frame).
     for pixel in rgba.chunks_exact_mut(4) {
