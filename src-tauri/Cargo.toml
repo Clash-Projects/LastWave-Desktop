@@ -110,6 +110,8 @@ souvlaki = { version = "0.8", default-features = false }
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version = "5", default-features = false, features = ["tokio"] }
 tauri-runtime-cef = "=3.0.0-alpha.7"
+cef = "=154.5.0"
+x11-dl = "2.21"
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 tauri-runtime-wry = "=3.0.0-alpha.6"

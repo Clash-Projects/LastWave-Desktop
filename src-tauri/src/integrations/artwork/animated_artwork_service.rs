@@ -34,9 +34,12 @@ pub const ANIMATED_ARTWORK_BASE_URL: &str = "https://artwork.m8tec.top";
 const ANIM_HIT: &str = "anim";
 const ANIM_TIDAL_HIT: &str = "anim-tidal";
 const ANIM_COMMUNITY_HIT: &str = "anim-community";
-const ANIM_MISS: &str = "anim-v3-miss";
+// Invalidate older misses that could hide recovered provider responses for 12 hours.
+const ANIM_MISS: &str = "anim-v4-miss";
 const HIT_TTL_MS: i64 = 30 * 24 * 3600 * 1000;
-const MISS_TTL_MS: i64 = 12 * 3600 * 1000;
+// A provider outage is also returned as None; retry soon instead of treating it
+// as proof that a release has no motion artwork for the rest of the session.
+const MISS_TTL_MS: i64 = 5 * 60 * 1000;
 
 fn now_ms() -> i64 {
     SystemTime::now()
@@ -392,17 +395,33 @@ pub type AlbumLookupFn = Arc<
 struct MemoryCache {
     map: HashMap<String, Option<AnimatedArtwork>>,
     order: Vec<String>,
+    miss_expiries: HashMap<String, i64>,
     track_album_keys: HashMap<String, String>,
 }
 
 impl MemoryCache {
+    fn expire_misses_at(&mut self, now: i64) {
+        self.miss_expiries.retain(|key, expiry| {
+            if *expiry > now { return true; }
+            self.map.remove(key);
+            self.order.retain(|entry| entry != key);
+            false
+        });
+    }
+
     fn store(&mut self, key: String, val: Option<AnimatedArtwork>) {
+        if val.is_none() {
+            self.miss_expiries.insert(key.clone(), now_ms() + MISS_TTL_MS);
+        } else {
+            self.miss_expiries.remove(&key);
+        }
         self.order.retain(|k| k != &key);
         self.map.insert(key.clone(), val);
         self.order.push(key);
         if self.order.len() > 256 {
             let oldest = self.order.remove(0);
             self.map.remove(&oldest);
+            self.miss_expiries.remove(&oldest);
         }
     }
 }
@@ -505,7 +524,8 @@ impl AnimatedArtworkService {
         let key = query.cache_key();
 
         {
-            let mem = self.memory.lock().await;
+            let mut mem = self.memory.lock().await;
+            mem.expire_misses_at(now_ms());
             if let Some(cached) = mem.map.get(&key) {
                 if let Some(hit) = cached {
                     return Some(hit.clone());
@@ -919,7 +939,7 @@ impl AnimatedArtworkService {
         parse_animated_artwork_payload(&val)
     }
 
-    async fn resolve_playable_if_needed(&self, url: &str) -> String {
+    pub async fn resolve_playable_if_needed(&self, url: &str) -> String {
         if url.contains(".m3u8") {
             self.resolve_playable_url(url, 1080).await
         } else {
@@ -1013,6 +1033,39 @@ clip.mp4
             pick_animated_artwork_file(variant, "https://cdn.apple.com/sub/mid.m3u8"),
             Some("https://cdn.apple.com/sub/clip.mp4".to_string())
         );
+    }
+
+    #[test]
+    fn cached_misses_expire_and_old_disk_misses_are_retried() {
+        let mut memory = MemoryCache::default();
+        memory.store("missing".into(), None);
+        let expiry = memory.miss_expiries["missing"];
+        memory.expire_misses_at(expiry - 1);
+        assert!(memory.map.contains_key("missing"));
+        memory.expire_misses_at(expiry);
+        assert!(!memory.map.contains_key("missing"));
+        assert!(!memory.order.contains(&"missing".to_string()));
+
+        let db = Arc::new(AppDatabase::in_memory());
+        db.save_artwork_entry("missing", "", "anim-v3-miss");
+        let service = AnimatedArtworkService::new(reqwest::Client::new(), Some(db.clone()), None, None);
+        assert!(service.read_disk("missing").is_none());
+        db.save_artwork_entry("missing", "", ANIM_MISS);
+        assert!(matches!(service.read_disk("missing"), Some((None, true))));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires live Apple Music catalog and CDN access"]
+    async fn artwork_live_lookup() {
+        let client = crate::extractor::http_client::HttpClientFactory::create().unwrap();
+        let service = AnimatedArtworkService::new(client, None, None, None);
+        let query = AnimatedArtworkQuery::new("The Weeknd", "After Hours", "Blinding Lights");
+        let artwork = tokio::time::timeout(Duration::from_secs(90), service.lookup(&query))
+            .await.expect("artwork lookup timed out")
+            .expect("known animated album must resolve");
+        assert!(artwork.matches(&query.title, &query.artist, Some(&query.album)));
+        assert!(CanvasDiskCache::is_cacheable_mp4(&artwork.url), "must resolve HLS to MP4");
+        eprintln!("Live artwork lookup succeeded via {:?}", artwork.source);
     }
 
     #[test]

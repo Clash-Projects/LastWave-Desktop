@@ -299,7 +299,7 @@
   color: var(--lw-text-primary);
 }
 
-:root[data-theme="light"]:is([data-haze-material="solid"]:not([data-glass="true"]), [data-performance="true"], [data-platform="linux"]) .lw-dark-stage {
+:root[data-theme="light"]:is([data-haze-material="solid"]:not([data-glass="true"]), [data-performance="true"]) .lw-dark-stage {
   --lw-panel-translucent: var(--lw-surface-raised);
   --lw-dock-translucent: #161616;
 }
@@ -315,15 +315,13 @@
 }
 
 :root[data-haze-material="solid"]:not([data-glass="true"]),
-:root[data-performance="true"],
-:root[data-platform="linux"]:not([data-glass="true"]) {
+:root[data-performance="true"] {
   --lw-panel-translucent: var(--lw-surface-raised);
   --lw-dock-translucent: var(--lw-surface);
   --lw-rail-translucent: var(--lw-bg);
 }
 
-:root[data-glass="true"][data-performance="true"],
-:root[data-glass="true"][data-platform="linux"] {
+:root[data-glass="true"][data-performance="true"] {
   --lw-panel-translucent: var(--lw-surface-raised);
   --lw-dock-translucent: var(--lw-glass-veil);
   --lw-rail-translucent: var(--lw-bg);
@@ -601,8 +599,8 @@
     height: 0;
   }
 
-  :root:not([data-performance="true"]):not([data-haze-material="solid"]):not([data-platform="linux"]) .lw-flyout-surface:not(.lw-has-cascade),
-  :root[data-glass="true"]:not([data-performance="true"]):not([data-platform="linux"]) .lw-flyout-surface:not(.lw-has-cascade) {
+  :root:not([data-performance="true"]):not([data-haze-material="solid"]) .lw-flyout-surface:not(.lw-has-cascade),
+  :root[data-glass="true"]:not([data-performance="true"]) .lw-flyout-surface:not(.lw-has-cascade) {
     background: var(--lw-acrylic-sheen), var(--lw-acrylic-tint);
     background-clip: padding-box;
     background-origin: padding-box;
@@ -634,8 +632,8 @@
     box-shadow: var(--lw-shadow-flyout);
   }
 
-  :root:not([data-performance="true"]):not([data-haze-material="solid"]):not([data-platform="linux"]) .lw-flyout-surface.lw-has-cascade::before,
-  :root[data-glass="true"]:not([data-performance="true"]):not([data-platform="linux"]) .lw-flyout-surface.lw-has-cascade::before {
+  :root:not([data-performance="true"]):not([data-haze-material="solid"]) .lw-flyout-surface.lw-has-cascade::before,
+  :root[data-glass="true"]:not([data-performance="true"]) .lw-flyout-surface.lw-has-cascade::before {
     background: var(--lw-acrylic-sheen), var(--lw-acrylic-tint);
     background-clip: padding-box;
     background-origin: padding-box;
@@ -1207,15 +1205,7 @@
   }
 }
 
-/* WebKitGTK's backdrop-filter compositor produces horizontal scanline corruption on
-   menus, popovers, and translucent haze panels; disable backdrop-filter on Linux
-   while keeping clean elevated surfaces and GlassStage blur intact. */
-:root[data-platform="linux"] [data-haze-level] {
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-}
-
-:root:is([data-platform="linux"], [data-performance="true"], [data-haze-material="solid"]:not([data-glass="true"])) .artwork-mode-toggle {
+:root:is([data-performance="true"], [data-haze-material="solid"]:not([data-glass="true"])) .artwork-mode-toggle {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   background: rgb(16 18 22 / 92%);

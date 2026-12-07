@@ -1045,7 +1045,42 @@ pub async fn artwork_lookup_animated(
     title: String,
 ) -> Result<Option<AnimatedArtwork>, String> {
     let query = AnimatedArtworkQuery::new(artist, album, title);
-    Ok(state.animated_artwork.lookup(&query).await)
+    let Some(mut artwork) = state.animated_artwork.lookup(&query).await else {
+        crate::storage::diagnostics_log::DiagnosticsLog::info(&format!(
+            "animated-artwork: no matching clip artist={:?} album={:?} title={:?}",
+            query.artist, query.album, query.title,
+        ));
+        return Ok(None);
+    };
+    crate::storage::diagnostics_log::DiagnosticsLog::info(&format!(
+        "animated-artwork: resolved via {:?} artist={:?} album={:?} title={:?}",
+        artwork.source, query.artist, query.album, query.title,
+    ));
+    artwork.url = prepare_animated_artwork_video(&state, &artwork.url).await;
+    if let Some(fallback) = artwork.fallback_url.as_mut() {
+        *fallback = prepare_animated_artwork_video(&state, fallback).await;
+    }
+    Ok(Some(artwork))
+}
+
+// Use the same range-capable local delivery as music videos. A browser <video>
+// cannot send the provider's required Origin/Referer/User-Agent headers.
+async fn prepare_animated_artwork_video(state: &AppState, url: &str) -> String {
+    // Disk cache entries may still hold HLS URLs from earlier lookups. Resolve
+    // them on delivery too, rather than handing a playlist to Chromium's video.
+    let playable = state.animated_artwork.resolve_playable_if_needed(url).await;
+    if !crate::integrations::artwork::animated_artwork_service::CanvasDiskCache::is_cacheable_mp4(&playable) {
+        return playable;
+    }
+    crate::integrations::addons::local_media_server::LocalMediaServer::global()
+        .url_for_video(
+            state.http.clone(),
+            &playable,
+            "video/mp4",
+            crate::integrations::artwork::animated_artwork_service::headers_for_animated_artwork_url(&playable),
+        )
+        .await
+        .unwrap_or(playable)
 }
 
 #[tauri::command]
@@ -1054,10 +1089,10 @@ pub async fn artwork_lookup_artist_banner(
     artist: String,
     track_titles: Vec<String>,
 ) -> Result<Option<String>, String> {
-    Ok(state
-        .animated_artwork
-        .lookup_artist_banner(&artist, &track_titles)
-        .await)
+    let Some(url) = state.animated_artwork.lookup_artist_banner(&artist, &track_titles).await else {
+        return Ok(None);
+    };
+    Ok(Some(prepare_animated_artwork_video(&state, &url).await))
 }
 
 // Home, Feed, Search, Stats, Updates commands

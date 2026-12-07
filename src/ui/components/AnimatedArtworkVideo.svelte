@@ -5,6 +5,7 @@
   import { renderGovernor } from '$src/app/renderGovernor.svelte';
   import { settingsStore } from '$src/state/settings.svelte';
   import Artwork from './Artwork.svelte';
+  import { ipcInvoke } from '$src/lib/ipc';
 
   interface Props {
     posterUrl?: string;
@@ -370,7 +371,16 @@
         }}
         onerror={(event) => {
           clearPendingReveal();
-          const failed = event.currentTarget.getAttribute('src');
+          const video = event.currentTarget as HTMLVideoElement;
+          const failed = video.getAttribute('src');
+          console.warn('[artwork-video] Playback failed', {
+            code: video.error?.code,
+            message: video.error?.message,
+            source: isSyncedVideo ? 'music-video' : 'animated-artwork',
+          });
+          void ipcInvoke('diagnostics_log_info', {
+            line: `artwork-video: ${isSyncedVideo ? 'music-video' : 'animated-artwork'} failed code=${video.error?.code} message=${video.error?.message} h264=${video.canPlayType('video/mp4; codecs="avc1.640028"') || 'unsupported'}`,
+          });
           if (!failed) return;
           if (isSyncedVideo) {
             musicVideoStore.markFailed(failed);

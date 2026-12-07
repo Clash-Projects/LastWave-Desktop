@@ -88,7 +88,7 @@ export function applyWaveThemeToDocument(opts: WaveThemeOptions) {
   const isCustomOrArtwork = opts.mode === 'custom' || (opts.mode === 'artwork' && Boolean(opts.artworkColor));
   // Flutter `effectiveGlass`: performance mode drops glass entirely.
   const glass = opts.glass && !opts.performanceMode;
-  const forceSolidSurfaces = Boolean(opts.performanceMode || platform === 'linux');
+  const forceSolidSurfaces = Boolean(opts.performanceMode);
   const effectiveLight =
     opts.mode === 'light' || (opts.mode === 'custom' && isLightBase(opts.customBase));
 

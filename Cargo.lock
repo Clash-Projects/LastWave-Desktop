@@ -3264,6 +3264,7 @@ dependencies = [
  "aes",
  "axum",
  "base64 0.22.1",
+ "cef",
  "chrono",
  "ctr",
  "des",
@@ -3309,6 +3310,7 @@ dependencies = [
  "windows 0.58.0",
  "windows-core 0.58.0",
  "windows-core 0.62.2",
+ "x11-dl",
  "zbus",
  "zip",
 ]

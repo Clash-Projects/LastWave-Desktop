@@ -5,6 +5,8 @@ pub mod integrations;
 pub use firebird_models as models;
 pub mod storage;
 mod tray;
+#[cfg(target_os = "linux")]
+mod cef_focus;
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -905,7 +907,36 @@ pub fn run() {
 
             Ok(())
         })
+        .on_page_load(|webview, payload| {
+            // The CEF GTK host and its browser child have separate focus. The
+            // initial window-focus event can arrive before the child exists.
+            #[cfg(target_os = "linux")]
+            if payload.event() == tauri::webview::PageLoadEvent::Finished
+                && webview.label() == "main"
+            {
+                let webview = webview.clone();
+                // Let CEF finish its load callback before scheduling native
+                // focus work. Do not synchronously query the host window here.
+                tauri::async_runtime::spawn_blocking(move || {
+                    if let Err(err) = webview.eval(include_str!("cef_input_trace.js")) {
+                        DiagnosticsLog::info(&format!("cef-input trace installation failed: {err}"));
+                    }
+                    cef_focus::focus_browser(&webview);
+                });
+            }
+            #[cfg(not(target_os = "linux"))]
+            let _ = (webview, payload);
+        })
         .on_window_event(|window, event| {
+            #[cfg(target_os = "linux")]
+            if matches!(event, tauri::WindowEvent::Focused(true)) {
+                let window = window.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    if let Some(webview) = window.app_handle().get_webview_window(window.label()) {
+                        cef_focus::focus_browser(webview.as_ref());
+                    }
+                });
+            }
             if window.label() != "main" {
                 return;
             }
