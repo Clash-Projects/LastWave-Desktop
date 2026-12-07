@@ -1292,19 +1292,20 @@ impl Render for LastWaveApp {
                     .prefs
                     .get_bool("lw_performance_mode")
                     .unwrap_or(false);
-                let page = if reduce_motion {
-                    page.into_any_element()
-                } else {
+                let page = if let (false, Some(d)) =
+                    (reduce_motion, crate::components::motion::dur(180))
+                {
                     // One-shot fade + 8px rise per route; the id changes with the
                     // route so each switch restarts it, and a finished animation
                     // requests no further frames.
                     page.with_animation(
                         ("route-enter", self.route as usize),
-                        gpui::Animation::new(std::time::Duration::from_millis(180))
-                            .with_easing(gpui::ease_out_quint()),
+                        gpui::Animation::new(d).with_easing(gpui::ease_out_quint()),
                         |el, t| el.opacity(t).top(px(8.0 * (1.0 - t))),
                     )
                     .into_any_element()
+                } else {
+                    page.into_any_element()
                 };
                 div().flex_1().min_w_0().overflow_hidden().child(page)
             })
@@ -1589,6 +1590,12 @@ fn run_app() {
     // Apply the saved Appearance prefs (glass / haze / performance) on top of
     // the persisted theme JSON, exactly like the reference CSS attributes.
     let (base_theme, startup_theme_error) = load_startup_theme(&theme_path);
+    crate::components::motion::set_speed_key(
+        &app_state
+            .prefs
+            .get_string("lw_animation_speed")
+            .unwrap_or_else(|| "normal".to_string()),
+    );
     let initial_theme = AppTheme::from_schema_with_prefs(base_theme.schema, &app_state.prefs);
 
     Application::new()

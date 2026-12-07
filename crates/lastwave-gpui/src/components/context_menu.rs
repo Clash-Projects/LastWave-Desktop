@@ -716,11 +716,13 @@ pub fn menu_enter(
     top: Pixels,
 ) -> gpui::AnyElement {
     use gpui::AnimationExt as _;
+    let Some(d) = crate::components::motion::dur(140) else {
+        return panel.into_any_element();
+    };
     panel
         .with_animation(
             id,
-            gpui::Animation::new(std::time::Duration::from_millis(140))
-                .with_easing(gpui::ease_out_quint()),
+            gpui::Animation::new(d).with_easing(gpui::ease_out_quint()),
             move |el, t| el.opacity(t).top(top - px(6.0 * (1.0 - t))),
         )
         .into_any_element()

@@ -4365,6 +4365,11 @@ impl SettingsView {
         let haze_mat = prefs.haze_material();
         let haze_int = prefs.haze_intensity();
 
+        let anim_speed = self
+            .app_state
+            .prefs
+            .get_string("lw_animation_speed")
+            .unwrap_or_else(|| "normal".to_string());
         let theme_card =
             self.card_group(
                 "appearance.theme",
@@ -4500,6 +4505,33 @@ impl SettingsView {
                                     )
                                 }),
                         )
+                        .into_any_element(),
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.text_secondary)
+                                .child("Animations:"),
+                        )
+                        .children(crate::components::motion::SPEEDS.into_iter().map(
+                            |(key, lbl, _)| {
+                                self.chip_btn(
+                                    format!("anim-speed-{key}"),
+                                    lbl,
+                                    anim_speed == key,
+                                    move |this, _, cx| {
+                                        this.app_state.prefs.set_string("lw_animation_speed", key);
+                                        crate::components::motion::set_speed_key(key);
+                                        cx.notify();
+                                    },
+                                    cx,
+                                )
+                            },
+                        ))
                         .into_any_element(),
                     div()
                         .flex()

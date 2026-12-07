@@ -2519,7 +2519,8 @@ impl Render for CommandPalette {
             )
             .with_animation(
                 ("cmd-palette-open", self.open_seq as usize),
-                gpui::Animation::new(std::time::Duration::from_millis(140))
+                // Off: a zero-length animation lands on its final frame at once.
+                gpui::Animation::new(crate::components::motion::dur(140).unwrap_or_default())
                     .with_easing(gpui::ease_out_quint()),
                 |el, t| el.opacity(t).pt(px(80.0 - 8.0 * (1.0 - t))),
             )

@@ -146,7 +146,7 @@ impl ArtworkCache {
                 match loaded {
                     Some(image) => {
                         cache.failed.remove(&key);
-                        if max_edge != BACKDROP_EDGE {
+                        if max_edge != BACKDROP_EDGE && crate::components::motion::dur(1).is_some() {
                             cache.fresh.insert(key.clone(), Instant::now());
                             cache.start_fade_ticker(cx);
                         }
