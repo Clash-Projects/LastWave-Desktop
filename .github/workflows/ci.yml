@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - gpui
     tags:
       - 'v*'
     paths-ignore:
@@ -90,6 +91,8 @@ jobs:
 
   build-windows:
     name: Build Windows (x64)
+    # The gpui branch has no legacy frontend/shell to build.
+    if: github.ref != 'refs/heads/gpui'
     runs-on: windows-latest
     env:
       ADDON_CLIENT_SECRET: ${{ secrets.ADDON_CLIENT_SECRET }}
@@ -282,6 +285,7 @@ jobs:
 
   build-linux:
     name: Build Linux (x64)
+    if: github.ref != 'refs/heads/gpui'
     runs-on: ubuntu-22.04
     env:
       ADDON_CLIENT_SECRET: ${{ secrets.ADDON_CLIENT_SECRET }}
@@ -401,6 +405,7 @@ jobs:
 
   build-macos:
     name: Build macOS (Apple Silicon)
+    if: github.ref != 'refs/heads/gpui'
     runs-on: macos-latest
     env:
       ADDON_CLIENT_SECRET: ${{ secrets.ADDON_CLIENT_SECRET }}
