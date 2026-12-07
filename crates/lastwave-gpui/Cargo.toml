@@ -1,0 +1,24 @@
+[package]
+name = "lastwave-gpui"
+version = "3.1.0"
+description = "LastWave Desktop (Native GPUI)"
+authors = ["Clash-Projects"]
+edition = "2021"
+
+[dependencies]
+lastwave-core = { path = "../lastwave-core" }
+firebird-models = { path = "../firebird-models" }
+gpui = "0.2"
+gpui-component = "0.3"
+# Decode + downscale artwork off the UI thread before it reaches GPUI's atlas.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff"] }
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = "0.4"
+dirs = "6"
+raw-window-handle = "0.6"
+tray-icon = { version = "0.27", default-features = false }
+# Sign-in webview (WebView2 / WKWebView) hosted inside the GPUI window.
+wry = { version = "0.58", default-features = false }
