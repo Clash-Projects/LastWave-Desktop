@@ -13,7 +13,7 @@ use gpui::{
     Rgba, RenderOnce, SharedString, Window,
 };
 
-use crate::theme::AppTheme;
+use crate::theme::{icon_box_px, AppTheme, WaveIcon};
 
 pub type MediaCardCallback = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>;
 
@@ -26,6 +26,9 @@ pub struct MediaCard {
     subtitle: Option<SharedString>,
     subtitle_color: Rgba,
     hover_bg: Rgba,
+    accent: Rgba,
+    on_accent: Rgba,
+    play_icon: String,
     align_center: bool,
     padding: f32,
     title_gap: f32,
@@ -50,6 +53,9 @@ impl MediaCard {
             subtitle,
             subtitle_color: theme.text_secondary,
             hover_bg: theme.surface_hover,
+            accent: theme.accent,
+            on_accent: theme.on_accent,
+            play_icon: theme.icon(WaveIcon::Play),
             align_center: false,
             padding: 6.0,
             title_gap: 8.0,
@@ -93,9 +99,38 @@ impl RenderOnce for MediaCard {
         let on_context = self.on_context_menu;
         let align_center = self.align_center;
         let hover_bg = self.hover_bg;
+        // Reference shelf card: on hover a bottom scrim and a 44px accent play
+        // disc fade in over the art. Pure group-hover style, no frames.
+        let overlay = (!align_center).then(|| {
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(gpui::linear_gradient(
+                    180.0,
+                    gpui::linear_color_stop(gpui::rgba(0x00000000), 0.0),
+                    gpui::linear_color_stop(gpui::rgba(0x0000008c), 1.0),
+                ))
+                .opacity(0.0)
+                .group_hover("media-card", |s| s.opacity(1.0))
+                .child(
+                    div()
+                        .size(px(44.0))
+                        .rounded_full()
+                        .bg(self.accent)
+                        .shadow_md()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon_box_px(self.play_icon.clone(), 18.0, self.on_accent)),
+                )
+        });
 
         div()
             .id(self.id)
+            .group("media-card")
             .rounded(px(12.0))
             .p(px(self.padding))
             .cursor_pointer()
@@ -119,7 +154,9 @@ impl RenderOnce for MediaCard {
                     .when_some(self.artwork_max_width, |el, max| {
                         el.max_w(px(max)).mx_auto()
                     })
-                    .child(self.artwork),
+                    .relative()
+                    .child(self.artwork)
+                    .children(overlay),
             )
             .child(
                 div()
