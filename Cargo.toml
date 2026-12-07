@@ -2,6 +2,8 @@
 resolver = "2"
 members = [
     "crates/firebird-models",
+    "crates/lastwave-core",
+    "crates/lastwave-gpui",
     "src-tauri",
 ]
 
