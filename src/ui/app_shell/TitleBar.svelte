@@ -11,6 +11,7 @@
   import Artwork from '$src/ui/components/Artwork.svelte';
   import Buttons from '$src/ui/components/Buttons.svelte';
   import Input from '$src/ui/components/Input.svelte';
+  import ProfileAvatar from '$src/ui/components/ProfileAvatar.svelte';
   import { contextMenu } from '$src/ui/components/contextMenuState.svelte';
   import { waveTooltip } from '$src/ui/components/tooltip';
   import { fetchSearchResults, openSearchResult, rememberSearchResults, searchMatches, searchResultDetails, type SearchResults } from '$src/ui/search/searchResults';
@@ -508,13 +509,7 @@
           class="lw-press flex h-[32px] w-[32px] cursor-pointer items-center justify-center rounded-full p-[2px] hover:bg-[var(--lw-wash-hover)]"
         >
           <span class="flex h-[26px] w-[26px] items-center justify-center overflow-hidden rounded-full border border-[var(--lw-divider)] bg-[var(--lw-surface-raised)] text-[11px] font-semibold text-[var(--lw-text-primary)]">
-            {#if avatarSrc}
-              <img src={avatarSrc} alt="" class="h-full w-full object-cover" />
-            {:else if initialLetter}
-              {initialLetter}
-            {:else}
-              <WaveIcon name="contact" size={13} class="text-[var(--lw-text-secondary)]" />
-            {/if}
+            <ProfileAvatar src={avatarSrc} initial={initialLetter} />
           </span>
         </button>
 
