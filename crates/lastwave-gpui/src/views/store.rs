@@ -1462,8 +1462,17 @@ impl StoreView {
 }
 
 impl Render for StoreView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = &self.theme;
+        let viewport_w = f32::from(window.viewport_size().width);
+        // px-4 md:px-6 xl:px-7, pt-[22px] pb-12, space-y-5.
+        let side_pad = if viewport_w >= 1280.0 {
+            28.0
+        } else if viewport_w >= 768.0 {
+            24.0
+        } else {
+            16.0
+        };
         let active_count = if self.safe_mode || self.disabled_all {
             0
         } else {
@@ -1475,20 +1484,22 @@ impl Render for StoreView {
             .size_full()
             .min_h_0().scroll_y("scroll:views/store.rs:1442")
             .bg(theme.page_bg)
-            .p_6()
+            .px(px(side_pad))
+            .pt(px(22.0))
+            .pb(px(48.0))
             .flex()
             .flex_col()
-            .gap_4()
+            .gap_5()
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap_1()
+                    .gap_0p5()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(10.0))
                             .font_weight(FontWeight::BOLD)
-                            .text_color(theme.accent)
+                            .text_color(theme.text_tertiary)
                             .child("PLUGIN STOREFRONT"),
                     )
                     .child(
@@ -1500,9 +1511,9 @@ impl Render for StoreView {
                     )
                     .child(
                         div()
-                            .text_sm()
+                            .text_size(px(12.5))
                             .text_color(theme.text_secondary)
-                            .child("Discover Palettes, Themes, Snippets, and Widgets from Clash-Projects/lastwave-plugins or load ui_theme_layout.json presets."),
+                            .child("Discover Palettes, Themes, Snippets, and Sandboxed Widgets from Clash-Projects/lastwave-plugins or install from local disk."),
                     ),
             );
 
