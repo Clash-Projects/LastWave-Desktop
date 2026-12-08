@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    div, img, prelude::*, px, AnyElement, Context, Entity, FontWeight, MouseButton, MouseDownEvent,
-    SharedString, Window,
+    div, img, prelude::*, px, AnyElement, Context, Entity, FontWeight, MouseButton,
+    MouseDownEvent, SharedString, Window,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use lastwave_core::{
@@ -25,7 +25,7 @@ use lastwave_core::{
 };
 
 use crate::{
-    components::artwork::{artwork_tile, ArtworkCache},
+    components::{artwork::{artwork_tile, ArtworkCache}, painter::{font_with, tracked_text}},
     state::{non_empty_opt, AppHandle, PlaylistSource, ToastSeverity, TrackSummary},
     theme::{icon_box, icon_box_px, with_alpha, AppTheme, IconSize, WaveIcon},
     views::navigation::Route,
@@ -788,11 +788,15 @@ impl HomeView {
                         .flex_col()
                         .gap(px(6.0))
                         .child(
-                            div()
-                                .text_size(px(10.0))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(theme.text_tertiary)
-                                .child(kicker.to_string()),
+                            // tracking-[1px] uppercase kicker.
+                            tracked_text(
+                                kicker.to_string(),
+                                font_with(theme.font_family.clone(), FontWeight::BOLD),
+                                10.0,
+                                1.0,
+                                theme.text_tertiary,
+                                14.0,
+                            ),
                         )
                         .child(
                             div()
@@ -907,12 +911,14 @@ impl HomeView {
                     .child(
                         right_col
                             .child(
-                                div()
-                                    .mb(px(8.0))
-                                    .text_size(px(9.5))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(theme.text_tertiary)
-                                    .child("MORE FOR YOU"),
+                                div().mb(px(8.0)).child(tracked_text(
+                                    "MORE FOR YOU",
+                                    font_with(theme.font_family.clone(), FontWeight::BOLD),
+                                    9.5,
+                                    1.0,
+                                    theme.text_tertiary,
+                                    13.0,
+                                )),
                             )
                             .children(companions.into_iter().enumerate().map(|(idx, item)| {
                                 let art_small = artwork_tile(
@@ -2481,13 +2487,15 @@ impl Render for HomeView {
                             .flex_col()
                             .gap_0p5()
                             .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(22.0))
-                                    .line_height(gpui::DefiniteLength::Fraction(1.2))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(theme.text_primary)
-                                    .child(heading),
+                                // tracking-[-0.4px] via the tracked-text painter.
+                                tracked_text(
+                                    heading,
+                                    font_with(theme.font_family.clone(), FontWeight::BOLD),
+                                    22.0,
+                                    -0.4,
+                                    theme.text_primary,
+                                    26.4,
+                                ),
                             )
                             .child(
                                 div()

@@ -30,6 +30,7 @@ use crate::{
     components::{
         artwork::{artwork_tile, ArtworkCache},
         media_card::MediaCard,
+        painter::{font_with, tracked_text},
         track_row::TrackRow,
     },
     state::{AppHandle, ModalKind, PlaylistSource, ToastSeverity, TrackSummary},
@@ -1523,14 +1524,14 @@ impl Render for LibraryView {
                     .pb(px(4.0))
                     .flex()
                     .flex_col()
-                    .child(
-                        div()
-                            .text_size(px(22.0))
-                            .line_height(gpui::DefiniteLength::Fraction(1.25))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme.text_primary)
-                            .child("Library"),
-                    )
+                    .child(tracked_text(
+                        "Library",
+                        font_with(theme.font_family.clone(), FontWeight::BOLD),
+                        22.0,
+                        -0.4,
+                        theme.text_primary,
+                        27.5,
+                    ))
                     // Underline tab row: 20px right margin, 2px bottom border,
                     // 2/8 padding, 13.5px text.
                     .child(
