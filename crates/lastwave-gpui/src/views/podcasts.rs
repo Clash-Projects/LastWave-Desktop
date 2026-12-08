@@ -1096,10 +1096,15 @@ impl PodcastsView {
 }
 
 impl Render for PodcastsView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = &self.theme;
         let hover_bg = theme.surface_hover;
         let hover_fg = theme.text_primary;
+        let side_pad = if f32::from(window.viewport_size().width) >= 768.0 {
+            32.0
+        } else {
+            24.0
+        };
 
         let header = div()
             .flex()
@@ -1113,14 +1118,15 @@ impl Render for PodcastsView {
                     .gap_0p5()
                     .child(
                         div()
-                            .text_2xl()
+                            .text_size(px(22.0))
+                            .line_height(gpui::DefiniteLength::Fraction(1.15))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_primary)
                             .child("Podcasts"),
                     )
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(12.5))
                             .text_color(theme.text_secondary)
                             .child("YouTube Music shows & episodes"),
                     ),
@@ -1280,12 +1286,12 @@ impl Render for PodcastsView {
             .id("podcasts-view-scroll")
             .size_full()
             .min_h_0().scroll_y("scroll:views/podcasts.rs:1269")
-            .px_6()
+            .px(px(side_pad))
             .py_6()
             .pb_12()
             .flex()
             .flex_col()
-            .gap_5()
+            .gap_6()
             .child(header)
             .child(search_bar)
             .child(content)
