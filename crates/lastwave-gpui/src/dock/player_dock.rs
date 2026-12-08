@@ -27,7 +27,7 @@ use crate::{
     state::{
         format_ms, AppHandle, ModalKind, PlayerUiState, RightPanelKind, ToastSeverity, TrackSummary,
     },
-    theme::{icon_box, with_alpha, AppTheme, IconSize, WaveIcon, SVG_ICON_PREFIX},
+    theme::{icon_box, icon_box_px, with_alpha, AppTheme, IconSize, WaveIcon, SVG_ICON_PREFIX},
     views::navigation::Route,
 };
 
@@ -477,7 +477,7 @@ impl PlayerDock {
             .text_sm()
             .text_color(fg)
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-            .child(icon_box(icon, IconSize::Lg, fg));
+            .child(icon_box_px(icon, 15.0, fg));
 
         if !disabled {
             btn = btn
@@ -740,7 +740,7 @@ impl PlayerDock {
             .font_weight(FontWeight::BOLD)
             .text_color(theme.on_accent)
             .tooltip(move |window, cx| Tooltip::new(play_tip).build(window, cx))
-            .child(icon_box(play_icon, IconSize::Lg, theme.on_accent));
+            .child(icon_box_px(play_icon, 17.0, theme.on_accent));
 
         if has_track {
             play_btn = play_btn
