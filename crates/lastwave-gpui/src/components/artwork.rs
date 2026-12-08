@@ -9,7 +9,7 @@ use gpui::{
 };
 use lastwave_core::storage::artwork_cache::ArtworkCache as DiskArtworkCache;
 
-use crate::theme::{icon_box_px, AppTheme, WaveIcon};
+use crate::theme::{icon_box_px, with_alpha, AppTheme, WaveIcon};
 
 /// Bounded LRU of decoded, downscaled GPU-ready images.
 ///
@@ -429,15 +429,49 @@ pub fn artwork_tile_sized(
             .into_any_element();
     }
 
-    // Fallback: first letter of the label, or the unified music icon when the
-    // label is empty. Never mixes emoji into the icon family.
-    let initial = fallback_label
-        .trim()
-        .chars()
-        .find(|c| c.is_alphanumeric())
-        .map(|c| c.to_uppercase().to_string());
-
-    let font_size = (min_dim * 0.36).clamp(11.0, 40.0);
+    // Fallback: duo-tone hue tile with up to two initials and a short bar,
+    // matching the reference Artwork fallback.
+    let display_label = fallback_label.trim();
+    let initials = {
+        let parts: Vec<&str> = display_label.split_whitespace().collect();
+        match parts.as_slice() {
+            [] => String::new(),
+            [one] => one.chars().take(2).collect::<String>().to_uppercase(),
+            [first, second, ..] => format!(
+                "{}{}",
+                first.chars().next().unwrap_or(' '),
+                second.chars().next().unwrap_or(' ')
+            )
+            .to_uppercase(),
+        }
+    };
+    let hue = {
+        let mut hash: i32 = 0;
+        for ch in display_label.chars() {
+            hash = hash.wrapping_mul(31).wrapping_add(ch as i32);
+        }
+        (hash.unsigned_abs() % 360) as f32
+    };
+    let light = theme.is_light();
+    let (from, to) = if light {
+        (
+            gpui::hsla(hue, 0.28, 0.82, 1.0),
+            gpui::hsla(hue + 28.0, 0.30, 0.72, 1.0),
+        )
+    } else {
+        (
+            gpui::hsla(hue, 0.22, 0.22, 1.0),
+            gpui::hsla(hue + 28.0, 0.26, 0.14, 1.0),
+        )
+    };
+    let ink: gpui::Rgba = if light {
+        gpui::rgba(0x0000009e)
+    } else {
+        gpui::rgba(0xffffffd1)
+    };
+    let font_size = (min_dim * 0.24).max(10.0);
+    let bar_w = (min_dim * 0.22).max(10.0);
+    let bar_gap = (min_dim * 0.06).max(2.0);
 
     div()
         .w(px(width_px))
@@ -445,27 +479,43 @@ pub fn artwork_tile_sized(
         .flex_shrink_0()
         .overflow_hidden()
         .rounded(px(radius))
-        .bg(theme.surface_overlay)
-        .border_1()
-        .border_color(theme.border)
+        .bg(gpui::linear_gradient(
+            135.0,
+            gpui::linear_color_stop(from, 0.0),
+            gpui::linear_color_stop(to, 1.0),
+        ))
         .flex()
         .items_center()
         .justify_center()
-        .child(match initial {
-            Some(initial) => div()
-                .w_full()
-                .min_w_0()
-                .px(px(2.0))
-                .text_center()
-                .truncate()
-                .line_height(gpui::rems(1.0))
-                .text_size(px(font_size))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.text_secondary)
-                .child(initial)
-                .into_any_element(),
-            None => icon_box_px(theme.icon(WaveIcon::Music), font_size, theme.text_secondary)
-                .into_any_element(),
-        })
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .child(match initials.is_empty() {
+                    false => div()
+                        .line_height(gpui::rems(1.0))
+                        .text_size(px(font_size))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(ink)
+                        .child(initials)
+                        .into_any_element(),
+                    true => icon_box_px(
+                        theme.icon(WaveIcon::Music),
+                        (min_dim * 0.3).max(14.0),
+                        ink,
+                    )
+                    .into_any_element(),
+                })
+                .child(
+                    div()
+                        .mt(px(bar_gap))
+                        .w(px(bar_w))
+                        .h(px(2.0))
+                        .rounded(px(2.0))
+                        .bg(with_alpha(ink, 0.42)),
+                ),
+        )
         .into_any_element()
 }
