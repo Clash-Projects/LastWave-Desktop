@@ -1669,7 +1669,7 @@ impl Render for JamView {
             )
             .child(
                 div()
-                    .text_sm()
+                    .text_size(px(13.0))
                     .text_color(theme.text_secondary)
                     .child(if active {
                         "Playback stays in sync with everyone in the room."
