@@ -1,3 +1,4 @@
+use crate::components::controls::LwButton;
 use crate::components::ScrollSurface as _;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -8,10 +9,8 @@ use gpui::{
     ScrollHandle, SharedString, Subscription, Window,
 };
 use gpui_component::{
-    button::{Button, ButtonVariants as _},
     input::{InputEvent, InputState, TextInput},
     switch::Switch,
-    Disableable as _, Sizable as _,
 };
 use lastwave_core::{
     integrations::jam::jam_client::{
@@ -533,9 +532,9 @@ impl JamView {
                                 .child("Always-on rooms"),
                         )
                         .child(
-                            Button::new("jam-refresh-counts")
+                            LwButton::new("jam-refresh-counts", theme)
                                 .ghost()
-                                .xsmall()
+                                .dense()
                                 .child(icon_box(
                                     theme.icon(WaveIcon::Refresh),
                                     IconSize::Xs,
@@ -589,7 +588,7 @@ impl JamView {
                                         ),
                                 )
                                 .child(
-                                    Button::new(SharedString::from(format!("jam-station-{code}")))
+                                    LwButton::new(SharedString::from(format!("jam-station-{code}")), theme)
                                         .primary()
                                         .small()
                                         .label("Join")
@@ -681,7 +680,7 @@ impl JamView {
                 )
                 .child(
                     div().child(
-                        Button::new("jam-create-room")
+                        LwButton::new("jam-create-room", theme)
                             .primary()
                             .label(if busy { "Connecting…" } else { "Create room" })
                             .disabled(busy)
@@ -738,7 +737,7 @@ impl JamView {
                                 ),
                         )
                         .child(
-                            Button::new("jam-join-code")
+                            LwButton::new("jam-join-code", theme)
                                 .outline()
                                 .label("Join")
                                 .disabled(busy)
@@ -810,9 +809,9 @@ impl JamView {
                             .child(text),
                     )
                     .child(
-                        Button::new("jam-dismiss-notice")
+                        LwButton::new("jam-dismiss-notice", theme)
                             .ghost()
-                            .xsmall()
+                            .dense()
                             .child(icon_box(
                                 theme.icon(WaveIcon::Close),
                                 IconSize::Xs,
@@ -908,7 +907,7 @@ impl JamView {
                         .gap_2()
                         .child(
                             div().flex_1().child(
-                                Button::new("jam-copy-invite")
+                                LwButton::new("jam-copy-invite", theme)
                                     .primary()
                                     .label(if self.copied { "Copied" } else { "Copy invite" })
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -917,7 +916,7 @@ impl JamView {
                             ),
                         )
                         .child(
-                            Button::new("jam-leave-room")
+                            LwButton::new("jam-leave-room", theme)
                                 .outline()
                                 .label("Leave")
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1124,9 +1123,9 @@ impl JamView {
                         .child(self.render_label(queue_title))
                         .when(snap.is_host && !snap.radio, |el| {
                             el.child(
-                                Button::new("jam-broadcast-queue")
+                                LwButton::new("jam-broadcast-queue", theme)
                                     .ghost()
-                                    .xsmall()
+                                    .dense()
                                     .label("Broadcast")
                                     .tooltip("Sync upcoming queue to room")
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1258,11 +1257,11 @@ impl JamView {
                                     })
                                     .when(snap.radio && is_main_host && !is_self, |el| {
                                         el.child(
-                                            Button::new(SharedString::from(format!(
+                                            LwButton::new(SharedString::from(format!(
                                                 "jam-admin-{uid_admin}"
-                                            )))
+                                            )), theme)
                                             .outline()
-                                            .xsmall()
+                                            .dense()
                                             .label("Make admin")
                                             .on_click(cx.listener(move |this, _, _, _| {
                                                 let jam = Arc::clone(&this.app_state.jam);
@@ -1278,11 +1277,11 @@ impl JamView {
                                         |el| {
                                             if person.is_co_host {
                                                 el.child(
-                                                    Button::new(SharedString::from(format!(
+                                                    LwButton::new(SharedString::from(format!(
                                                         "jam-revoke-{uid_revoke}"
-                                                    )))
+                                                    )), theme)
                                                     .outline()
-                                                    .xsmall()
+                                                    .dense()
                                                     .label("Remove host")
                                                     .on_click(cx.listener(move |this, _, _, _| {
                                                         let jam = Arc::clone(&this.app_state.jam);
@@ -1294,11 +1293,11 @@ impl JamView {
                                                 )
                                             } else if snap.co_host_id.is_empty() {
                                                 el.child(
-                                                    Button::new(SharedString::from(format!(
+                                                    LwButton::new(SharedString::from(format!(
                                                         "jam-grant-{uid_grant}"
-                                                    )))
+                                                    )), theme)
                                                     .outline()
-                                                    .xsmall()
+                                                    .dense()
                                                     .label("Make host")
                                                     .on_click(cx.listener(move |this, _, _, _| {
                                                         let jam = Arc::clone(&this.app_state.jam);
@@ -1565,9 +1564,9 @@ impl JamView {
                                 ),
                         )
                         .child(
-                            Button::new("jam-cancel-reply")
+                            LwButton::new("jam-cancel-reply", theme)
                                 .ghost()
-                                .xsmall()
+                                .dense()
                                 .child(icon_box(
                                     theme.icon(WaveIcon::Close),
                                     IconSize::Xs,
@@ -1605,7 +1604,7 @@ impl JamView {
                             ),
                     )
                     .child(
-                        Button::new("jam-send-chat")
+                        LwButton::new("jam-send-chat", theme)
                             .primary()
                             .label("Send")
                             .on_click(cx.listener(|this, _, window, cx| {
