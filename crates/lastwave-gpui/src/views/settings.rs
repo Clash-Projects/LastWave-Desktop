@@ -1,3 +1,4 @@
+use crate::components::ScrollSurface as _;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -5801,7 +5802,7 @@ impl Render for SettingsView {
             .pr(px(12.0))
             .pb(px(20.0))
             .pl(px(24.0))
-            .track_scroll(&crate::components::persistent_scroll("scroll:views/settings.rs:5730")).min_h_0().overflow_y_scroll()
+            .min_h_0().scroll_y("scroll:views/settings.rs:5730")
             .flex()
             .flex_col()
             .child(
@@ -5903,7 +5904,7 @@ impl Render for SettingsView {
                     .flex_1()
                     .min_h_0()
                     .min_w_0()
-                    .track_scroll(&crate::components::persistent_scroll("scroll:views/settings.rs:5832")).min_h_0().overflow_y_scroll()
+                    .min_h_0().scroll_y("scroll:views/settings.rs:5832")
                     .px_4()
                     .py_4()
                     .child(
@@ -5931,7 +5932,7 @@ impl Render for SettingsView {
                         .flex_1()
                         .min_h_0()
                         .min_w_0()
-                        .track_scroll(&crate::components::persistent_scroll("scroll:views/settings.rs:5860")).min_h_0().overflow_y_scroll()
+                        .min_h_0().scroll_y("scroll:views/settings.rs:5860")
                         .px(px(24.0))
                         .pt(px(20.0))
                         .pb(px(24.0))

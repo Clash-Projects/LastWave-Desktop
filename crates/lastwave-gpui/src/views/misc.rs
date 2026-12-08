@@ -1,3 +1,4 @@
+use crate::components::ScrollSurface as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -616,7 +617,7 @@ impl Render for MiscView {
                     div()
                         .id("misc-playdiag-scroll")
                         .max_h(px(220.0))
-                        .track_scroll(&crate::components::persistent_scroll("scroll:views/misc.rs:619")).min_h_0().overflow_y_scroll()
+                        .min_h_0().scroll_y("scroll:views/misc.rs:619")
                         .rounded(px(10.0))
                         .border_1()
                         .border_color(theme.border)
@@ -695,7 +696,7 @@ impl Render for MiscView {
         div()
             .id("misc-view-scroll")
             .size_full()
-            .track_scroll(&crate::components::persistent_scroll("scroll:views/misc.rs:698")).min_h_0().overflow_y_scroll()
+            .min_h_0().scroll_y("scroll:views/misc.rs:698")
             .px_6()
             .pt_5()
             .pb_12()

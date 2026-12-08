@@ -1,3 +1,4 @@
+use crate::components::ScrollSurface as _;
 use std::collections::HashSet;
 use std::f32::consts::PI;
 use std::hash::{Hash, Hasher};
@@ -3341,7 +3342,7 @@ impl KaraokeView {
             .right_0()
             .w(px(220.0))
             .max_h(px(320.0))
-            .track_scroll(&crate::components::persistent_scroll("scroll:views/karaoke.rs:2465")).min_h_0().overflow_y_scroll()
+            .min_h_0().scroll_y("scroll:views/karaoke.rs:2465")
             .p_1p5()
             .rounded(px(10.0))
             .bg(theme.bg_elevated)
@@ -3405,7 +3406,7 @@ impl KaraokeView {
             .right_0()
             .w(px(196.0))
             .max_h(px(300.0))
-            .track_scroll(&crate::components::persistent_scroll("scroll:views/karaoke.rs:2529")).min_h_0().overflow_y_scroll()
+            .min_h_0().scroll_y("scroll:views/karaoke.rs:2529")
             .p_1p5()
             .rounded(px(10.0))
             .bg(theme.bg_elevated)
@@ -3476,7 +3477,7 @@ impl KaraokeView {
             .right_0()
             .w(px(184.0))
             .max_h(px(300.0))
-            .track_scroll(&crate::components::persistent_scroll("scroll:views/karaoke.rs:2600")).min_h_0().overflow_y_scroll()
+            .min_h_0().scroll_y("scroll:views/karaoke.rs:2600")
             .p_1p5()
             .rounded(px(10.0))
             .bg(theme.bg_elevated)

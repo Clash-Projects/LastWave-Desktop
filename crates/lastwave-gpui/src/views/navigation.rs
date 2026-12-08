@@ -1,4 +1,5 @@
 //! 1:1 port of `src/ui/navigation/{SideRail.svelte, destinations.ts}`.
+use crate::components::ScrollSurface as _;
 
 use gpui::{
     div, prelude::*, px, AnyElement, Context, Rgba, FontWeight, MouseButton, SharedString, Window,
@@ -434,7 +435,7 @@ impl Render for NavRail {
             .id("nav-rail-scroll")
             .flex_1()
             .min_h_0()
-            .track_scroll(&crate::components::persistent_scroll("scroll:views/navigation.rs:493")).min_h_0().overflow_y_scroll()
+            .min_h_0().scroll_y("scroll:views/navigation.rs:493")
             .flex()
             .flex_col()
             .gap(px(3.0));

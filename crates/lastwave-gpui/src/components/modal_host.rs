@@ -1,3 +1,4 @@
+use crate::components::ScrollSurface as _;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -1166,7 +1167,7 @@ impl Render for ModalHost {
                             div()
                                 .id("save-queue-existing-list")
                                 .max_h(px(210.0))
-                                .track_scroll(&crate::components::persistent_scroll("scroll:components/modal_host.rs:893")).min_h_0().overflow_y_scroll()
+                                .min_h_0().scroll_y("scroll:components/modal_host.rs:893")
                                 .rounded(px(10.0))
                                 .border_1()
                                 .border_color(theme.border)

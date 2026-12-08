@@ -1,3 +1,4 @@
+use crate::components::ScrollSurface as _;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -1597,7 +1598,7 @@ impl Render for LibraryView {
                     .id("library-scroll")
                     .flex_1()
                     .min_h_0()
-                    .track_scroll(&crate::components::persistent_scroll("scroll:views/library.rs:1547")).min_h_0().overflow_y_scroll()
+                    .min_h_0().scroll_y("scroll:views/library.rs:1547")
                     .px(px(side_pad))
                     .py_4()
                     .pb_10()

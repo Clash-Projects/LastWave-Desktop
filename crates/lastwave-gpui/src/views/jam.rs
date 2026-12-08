@@ -1,3 +1,4 @@
+use crate::components::ScrollSurface as _;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -753,7 +754,7 @@ impl JamView {
             .id("jam-entry-scroll")
             .flex_1()
             .min_h_0()
-            .track_scroll(&crate::components::persistent_scroll("scroll:views/jam.rs:732")).min_h_0().overflow_y_scroll()
+            .min_h_0().scroll_y("scroll:views/jam.rs:732")
             .pr_1()
             .pb_8()
             .child(
@@ -1322,7 +1323,7 @@ impl JamView {
             .w(px(340.0))
             .flex_shrink_0()
             .h_full()
-            .track_scroll(&crate::components::persistent_scroll("scroll:views/jam.rs:1302")).min_h_0().overflow_y_scroll()
+            .min_h_0().scroll_y("scroll:views/jam.rs:1302")
             .pr_1()
             .pb_4()
             .flex()
@@ -1526,6 +1527,8 @@ impl JamView {
                     .flex_1()
                     .min_h_0()
                     .min_h_0().overflow_y_scroll()
+                    // Keep the wheel from also scrolling the Jam page behind the chat.
+                    .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
                     .p_4()
                     .child(chat_messages),
             )

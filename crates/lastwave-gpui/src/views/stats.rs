@@ -1,3 +1,4 @@
+use crate::components::ScrollSurface as _;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -5095,7 +5096,7 @@ impl Render for StatsView {
         div()
             .id("stats-view-scroll")
             .size_full()
-            .track_scroll(&crate::components::persistent_scroll("scroll:views/stats.rs:5086")).min_h_0().overflow_y_scroll()
+            .min_h_0().scroll_y("scroll:views/stats.rs:5086")
             .px_6()
             .pt_5()
             .pb_12()

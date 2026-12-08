@@ -1,3 +1,4 @@
+use crate::components::ScrollSurface as _;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -1382,7 +1383,7 @@ impl PlayerDock {
             let mut list = div()
                 .max_h(px(180.0))
                 .id("overflow-device-list")
-                .track_scroll(&crate::components::persistent_scroll("scroll:dock/player_dock.rs:1376")).min_h_0().overflow_y_scroll()
+                .min_h_0().scroll_y("scroll:dock/player_dock.rs:1376")
                 .p_1()
                 .rounded(px(6.0))
                 .bg(theme.bg_base)

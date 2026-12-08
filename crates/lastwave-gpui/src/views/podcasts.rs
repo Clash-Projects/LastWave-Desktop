@@ -1,3 +1,4 @@
+use crate::components::ScrollSurface as _;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -917,7 +918,7 @@ impl PodcastsView {
                     sec = sec.child(
                         div()
                             .id(("podcast-shelf-shows", s_idx))
-                            .track_scroll(&crate::components::persistent_scroll(format!("podcast-shelf-shows-{s_idx}"))).min_w_0().overflow_x_scroll()
+                            .min_w_0().scroll_x(format!("podcast-shelf-shows-{s_idx}"))
                             .py_1()
                             .flex()
                             .gap_3p5()
@@ -980,7 +981,7 @@ impl PodcastsView {
                     sec = sec.child(
                         div()
                             .id(("podcast-shelf-eps", s_idx))
-                            .track_scroll(&crate::components::persistent_scroll(format!("podcast-shelf-eps-{s_idx}"))).min_w_0().overflow_x_scroll()
+                            .min_w_0().scroll_x(format!("podcast-shelf-eps-{s_idx}"))
                             .py_1()
                             .flex()
                             .gap_3p5()
@@ -1278,7 +1279,7 @@ impl Render for PodcastsView {
         div()
             .id("podcasts-view-scroll")
             .size_full()
-            .track_scroll(&crate::components::persistent_scroll("scroll:views/podcasts.rs:1269")).min_h_0().overflow_y_scroll()
+            .min_h_0().scroll_y("scroll:views/podcasts.rs:1269")
             .px_6()
             .py_6()
             .pb_12()

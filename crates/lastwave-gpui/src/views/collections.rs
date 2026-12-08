@@ -1,3 +1,4 @@
+use crate::components::ScrollSurface as _;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -4497,7 +4498,7 @@ impl Render for CollectionsView {
                     div()
                         .id("collections-detail-scroll")
                         .size_full()
-                        .track_scroll(&crate::components::persistent_scroll("scroll:views/collections.rs:4488")).min_h_0().overflow_y_scroll()
+                        .min_h_0().scroll_y("scroll:views/collections.rs:4488")
                         .px(px(32.0))
                         .pt(px(32.0))
                         .pb(px(40.0))
@@ -4606,7 +4607,7 @@ impl Render for CollectionsView {
                     .id("collections-overview-scroll")
                     .flex_1()
                     .min_h_0()
-                    .track_scroll(&crate::components::persistent_scroll("scroll:views/collections.rs:4597")).min_h_0().overflow_y_scroll()
+                    .min_h_0().scroll_y("scroll:views/collections.rs:4597")
                     .px_6()
                     .py_5()
                     .pb_10()

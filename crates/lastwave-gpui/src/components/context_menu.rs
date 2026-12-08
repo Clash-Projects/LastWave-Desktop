@@ -1,3 +1,4 @@
+use crate::components::ScrollSurface as _;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -369,7 +370,7 @@ impl Render for ContextMenuOverlay {
                 .border_color(theme.border)
                 .max_h(px(180.0))
                 .id("ctx-playlist-submenu")
-                .track_scroll(&crate::components::persistent_scroll("scroll:components/context_menu.rs:320")).min_h_0().overflow_y_scroll()
+                .min_h_0().scroll_y("scroll:components/context_menu.rs:320")
                 .flex()
                 .flex_col()
                 .gap_0p5()

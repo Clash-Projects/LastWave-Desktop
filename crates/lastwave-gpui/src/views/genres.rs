@@ -1,3 +1,4 @@
+use crate::components::ScrollSurface as _;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -287,7 +288,7 @@ impl GenresView {
         div()
             .id("genres-scroll")
             .size_full()
-            .track_scroll(&crate::components::persistent_scroll("scroll:views/genres.rs:290")).min_h_0().overflow_y_scroll()
+            .min_h_0().scroll_y("scroll:views/genres.rs:290")
             .px_7()
             .py_5()
             .pb_12()
@@ -451,7 +452,7 @@ impl GenresView {
         let mut page = div()
             .id("genres-scroll")
             .size_full()
-            .track_scroll(&crate::components::persistent_scroll("scroll:views/genres.rs:454")).min_h_0().overflow_y_scroll()
+            .min_h_0().scroll_y("scroll:views/genres.rs:454")
             .px_7()
             .py_5()
             .pb_12()

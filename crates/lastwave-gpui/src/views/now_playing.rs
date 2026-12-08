@@ -1,3 +1,4 @@
+use crate::components::ScrollSurface as _;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -1076,7 +1077,7 @@ impl NowPlayingView {
                     div()
                         .id("np-submenu")
                         .max_h(px(352.0))
-                        .overflow_y_scroll()
+                        .scroll_y("np-submenu")
                         .p(px(4.0))
                         .rounded(px(glass.radius))
                         .bg(glass.fill)

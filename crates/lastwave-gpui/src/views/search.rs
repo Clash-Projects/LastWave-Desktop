@@ -1,3 +1,4 @@
+use crate::components::ScrollSurface as _;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
@@ -1949,7 +1950,7 @@ impl Render for SearchView {
         div()
             .id("search-view-scroll")
             .size_full()
-            .track_scroll(&crate::components::persistent_scroll("scroll:views/search.rs:1946")).min_h_0().overflow_y_scroll()
+            .min_h_0().scroll_y("scroll:views/search.rs:1946")
             .px(px(side_pad))
             .pt(px(24.0))
             .pb(px(48.0))

@@ -1,3 +1,4 @@
+use crate::components::ScrollSurface as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -471,7 +472,7 @@ impl Render for UpdatesView {
                             div()
                                 .id("updates-changelog-scroll")
                                 .max_h(px(240.0))
-                                .track_scroll(&crate::components::persistent_scroll("scroll:views/updates.rs:474")).min_h_0().overflow_y_scroll()
+                                .min_h_0().scroll_y("scroll:views/updates.rs:474")
                                 .rounded(px(10.0))
                                 .border_1()
                                 .border_color(theme.border)
@@ -770,7 +771,7 @@ impl Render for UpdatesView {
         div()
             .id("updates-view-scroll")
             .size_full()
-            .track_scroll(&crate::components::persistent_scroll("scroll:views/updates.rs:773")).min_h_0().overflow_y_scroll()
+            .min_h_0().scroll_y("scroll:views/updates.rs:773")
             .px_6()
             .pt_5()
             .pb_12()

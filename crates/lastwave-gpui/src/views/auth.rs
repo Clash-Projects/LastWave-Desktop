@@ -1,3 +1,4 @@
+use crate::components::ScrollSurface as _;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -1508,7 +1509,7 @@ impl Render for AuthView {
         div()
             .id("auth-view-scroll")
             .size_full()
-            .track_scroll(&crate::components::persistent_scroll("scroll:views/auth.rs:1500")).min_h_0().overflow_y_scroll()
+            .min_h_0().scroll_y("scroll:views/auth.rs:1500")
             .px_6()
             .pt_5()
             .pb_12()

@@ -1,4 +1,5 @@
 //! 1:1 port of `src/ui/app_shell/{TitleBar,CommandPalette}.svelte`.
+use crate::components::ScrollSurface as _;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -2312,7 +2313,7 @@ impl Render for CommandPalette {
         let mut list = div()
             .id("command-palette-list")
             .max_h(px(340.0))
-            .track_scroll(&crate::components::persistent_scroll("scroll:app_shell/mod.rs:2304")).min_h_0().overflow_y_scroll()
+            .min_h_0().scroll_y("scroll:app_shell/mod.rs:2304")
             .px_1p5()
             .py_1p5()
             .flex()

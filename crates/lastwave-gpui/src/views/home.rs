@@ -1,3 +1,4 @@
+use crate::components::ScrollSurface as _;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 #[cfg(not(windows))]
@@ -745,16 +746,6 @@ impl HomeView {
                         this.app_handle
                             .open_context_menu(t_ctx.clone(), ev.position, cx);
                     }),
-                )
-                .child(
-                    // Subtle accent glow wash in the top-left corner behind the cover
-                    div()
-                        .absolute()
-                        .top(px(-40.0))
-                        .left(px(-30.0))
-                        .size(px(220.0))
-                        .rounded_full()
-                        .bg(with_alpha(theme.accent, 0.14)),
                 );
 
             // flex-[58] against the companion column's flex-[42].
@@ -873,10 +864,12 @@ impl HomeView {
             left_col.style().flex_basis =
                 Some(gpui::Length::Definite(gpui::DefiniteLength::Fraction(0.0)));
 
+            // gap-5 between cover column, divider and "More for you".
             let mut row = div()
                 .flex()
                 .flex_wrap()
                 .items_center()
+                .gap_5()
                 .child(left_col);
 
             if !companions.is_empty() {
@@ -1504,7 +1497,7 @@ impl HomeView {
             let mut rail = div()
                 .id(SharedString::from(rail_id.clone()))
                 .w_full()
-                .track_scroll(&crate::components::persistent_scroll(rail_id.clone())).min_w_0().overflow_x_scroll()
+                .min_w_0().scroll_x(rail_id.clone())
                 .pb_2()
                 .flex()
                 .items_start()
@@ -1689,7 +1682,7 @@ impl HomeView {
         let mut rail = div()
             .id("fallback-albums-rail")
             .w_full()
-            .track_scroll(&crate::components::persistent_scroll("fallback-albums-rail")).min_w_0().overflow_x_scroll()
+            .min_w_0().scroll_x("fallback-albums-rail")
             .pb_2()
             .flex()
             .items_start()
@@ -1791,7 +1784,7 @@ impl HomeView {
                 let mut rail = div()
                     .id("fb-mix-rail")
                     .w_full()
-                    .track_scroll(&crate::components::persistent_scroll("fb-mix-rail")).min_w_0().overflow_x_scroll()
+                    .min_w_0().scroll_x("fb-mix-rail")
                     .pb_2()
                     .flex()
                     .items_start()
@@ -1894,7 +1887,7 @@ impl HomeView {
         let mut rail = div()
             .id("fb-artists-rail")
             .w_full()
-            .track_scroll(&crate::components::persistent_scroll("fb-artists-rail")).min_w_0().overflow_x_scroll()
+            .min_w_0().scroll_x("fb-artists-rail")
             .pb_2()
             .flex()
             .items_start()
@@ -2178,7 +2171,7 @@ impl HomeView {
             let mut rail = div()
                 .id(SharedString::from(format!("sp-home-rail-{s_idx}")))
                 .w_full()
-                .track_scroll(&crate::components::persistent_scroll(format!("sp-home-rail-{s_idx}"))).min_w_0().overflow_x_scroll()
+                .min_w_0().scroll_x(format!("sp-home-rail-{s_idx}"))
                 .pb_2()
                 .flex()
                 .items_start()
@@ -2330,7 +2323,7 @@ impl Render for HomeView {
         let mut content = div()
             .id("home-scroll")
             .size_full()
-            .track_scroll(&crate::components::persistent_scroll("scroll:views/home.rs:2161")).min_h_0().overflow_y_scroll()
+            .min_h_0().scroll_y("scroll:views/home.rs:2161")
             .px(px(side_pad))
             .pt(px(20.0))
             .pb(px(44.0))

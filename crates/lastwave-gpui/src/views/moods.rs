@@ -1,3 +1,4 @@
+use crate::components::ScrollSurface as _;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -288,7 +289,7 @@ impl MoodsView {
         let mut page = div()
             .id("moods-scroll")
             .size_full()
-            .track_scroll(&crate::components::persistent_scroll("scroll:views/moods.rs:291")).min_h_0().overflow_y_scroll()
+            .min_h_0().scroll_y("scroll:views/moods.rs:291")
             .px_7()
             .py_5()
             .pb_12()
@@ -496,7 +497,7 @@ impl MoodsView {
         let mut page = div()
             .id("moods-scroll")
             .size_full()
-            .track_scroll(&crate::components::persistent_scroll("scroll:views/moods.rs:499")).min_h_0().overflow_y_scroll()
+            .min_h_0().scroll_y("scroll:views/moods.rs:499")
             .px_7()
             .py_5()
             .pb_12()

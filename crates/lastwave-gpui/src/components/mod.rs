@@ -21,7 +21,7 @@ pub use ambient::ambient_backdrop;
 pub use artwork::{artwork_tile, ArtworkCache};
 pub use context_menu::ContextMenuOverlay;
 pub use modal_host::ModalHost;
-pub use scroll::persistent_scroll;
+pub use scroll::{persistent_scroll, ScrollSurface};
 #[allow(unused_imports)]
 pub use slider::{WaveSlider, WaveSliderEvent, WaveSliderState};
 pub use toast_host::ToastHost;

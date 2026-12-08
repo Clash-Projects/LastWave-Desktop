@@ -1,4 +1,5 @@
 //! 1:1 port of `src/features/{audio_output,equalizer}`.
+use crate::components::ScrollSurface as _;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -1169,7 +1170,7 @@ impl EqualizerPanel {
                     div()
                         .id("eq-autoeq-results")
                         .max_h(px(210.0))
-                        .track_scroll(&crate::components::persistent_scroll("scroll:features/mod.rs:1172")).min_h_0().overflow_y_scroll()
+                        .min_h_0().scroll_y("scroll:features/mod.rs:1172")
                         .rounded(px(10.0))
                         .border_1()
                         .border_color(theme.border)
@@ -2744,7 +2745,7 @@ impl Render for EqualizerPanel {
             .id("eq-scroll-body")
             .flex_1()
             .min_h_0()
-            .track_scroll(&crate::components::persistent_scroll("scroll:features/mod.rs:2747")).min_h_0().overflow_y_scroll()
+            .min_h_0().scroll_y("scroll:features/mod.rs:2747")
             .p_4()
             .flex()
             .flex_col()
@@ -4082,7 +4083,7 @@ impl Render for OutputPathSheet {
                     .id("output-path-scroll")
                     .flex_1()
                     .min_h_0()
-                    .track_scroll(&crate::components::persistent_scroll("scroll:features/mod.rs:4087")).min_h_0().overflow_y_scroll()
+                    .min_h_0().scroll_y("scroll:features/mod.rs:4087")
                     .p_4()
                     .flex()
                     .flex_col()

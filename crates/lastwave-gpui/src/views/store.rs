@@ -1,3 +1,4 @@
+use crate::components::ScrollSurface as _;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -1472,7 +1473,7 @@ impl Render for StoreView {
         let mut root = div()
             .id("store-scroll")
             .size_full()
-            .track_scroll(&crate::components::persistent_scroll("scroll:views/store.rs:1442")).min_h_0().overflow_y_scroll()
+            .min_h_0().scroll_y("scroll:views/store.rs:1442")
             .bg(theme.page_bg)
             .p_6()
             .flex()

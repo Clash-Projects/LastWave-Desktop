@@ -1,3 +1,4 @@
+use crate::components::ScrollSurface as _;
 use std::sync::Arc;
 
 use gpui::{
@@ -581,7 +582,7 @@ impl Render for CanvasView {
             .flex()
             .flex_col()
             .gap_3p5()
-            .track_scroll(&crate::components::persistent_scroll("scroll:views/canvas.rs:584")).min_h_0().overflow_y_scroll()
+            .min_h_0().scroll_y("scroll:views/canvas.rs:584")
             .child(header)
             .child(preview_card)
             .child(media_card)
