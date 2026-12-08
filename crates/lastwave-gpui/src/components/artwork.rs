@@ -42,6 +42,8 @@ pub struct ArtworkCache {
     fade_ticking: bool,
     /// Baked radial-gradient textures keyed by colour+size (spotlight aura).
     glows: HashMap<u64, Arc<RenderImage>>,
+    /// Fine grain texture for the glass-stage dither layer.
+    noise: Option<Arc<RenderImage>>,
 }
 
 impl ArtworkCache {
@@ -56,6 +58,7 @@ impl ArtworkCache {
             fresh: HashMap::new(),
             fade_ticking: false,
             glows: HashMap::new(),
+            noise: None,
         }
     }
 
@@ -100,6 +103,30 @@ impl ArtworkCache {
         }
         let image = Arc::new(RenderImage::new(vec![image::Frame::new(rgba)]));
         self.glows.insert(key, image.clone());
+        image
+    }
+
+    /// Fine 128px grain texture for the glass-stage dither layer (breaks
+    /// 8-bit gradient banding). Generated once with a deterministic PRNG.
+    pub fn noise_texture(&mut self) -> Arc<RenderImage> {
+        if let Some(hit) = &self.noise {
+            return hit.clone();
+        }
+        let size = 128u32;
+        let mut rgba = image::RgbaImage::new(size, size);
+        let mut seed: u32 = 0x1234_abcd;
+        for y in 0..size {
+            for x in 0..size {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let v = (seed >> 24) as u8;
+                rgba.put_pixel(x, y, image::Rgba([v, v, v, 255]));
+            }
+        }
+        for pixel in rgba.chunks_exact_mut(4) {
+            pixel.swap(0, 2);
+        }
+        let image = Arc::new(RenderImage::new(vec![image::Frame::new(rgba)]));
+        self.noise = Some(image.clone());
         image
     }
 

@@ -1212,6 +1212,13 @@ impl LastWaveApp {
             gpui::linear_color_stop(sheen_color, 0.0),
             gpui::linear_color_stop(theme::with_alpha(sheen_color, 0.0), 0.6),
         )));
+        // Fine grain to break 8-bit banding (GlassStage's .dither at 3.5%).
+        let noise = self
+            .artwork_cache
+            .update(cx, |cache, _| cache.noise_texture());
+        stage = stage.child(
+            crate::components::painter::tiled_image(noise, 128.0).opacity(0.035),
+        );
         Some(stage.into_any_element())
     }
 
