@@ -87,6 +87,8 @@ pub struct SearchView {
     moods_loading: bool,
     cache: HashMap<String, CachedSearchBundle>,
     cache_order: VecDeque<String>,
+    /// Last window width seen in render; drives responsive table headers.
+    viewport_w: f32,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -167,6 +169,7 @@ impl SearchView {
             moods_loading: false,
             cache: HashMap::new(),
             cache_order: VecDeque::new(),
+            viewport_w: 0.0,
             _subscriptions: vec![sub],
         };
         view.load_recent_searches(cx);
@@ -1108,8 +1111,11 @@ impl SearchView {
                         let tr_play = track.clone();
                         let list_play = all_tracks.clone();
                         let tr_ctx = track.clone();
+                        let row_group =
+                            SharedString::from(format!("search-side-group-{idx}"));
                         div()
                             .id(("search-side-song", idx))
+                            .group(row_group.clone())
                             .w_full()
                             .px_2()
                             .py_1p5()
@@ -1137,7 +1143,30 @@ impl SearchView {
                                     );
                                 }),
                             )
-                            .child(art)
+                            .child(
+                                // Hover play scrim over the 44px art.
+                                div()
+                                    .relative()
+                                    .flex_shrink_0()
+                                    .child(art)
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .inset_0()
+                                            .rounded(px(8.0))
+                                            .bg(with_alpha(gpui::rgb(0x000000).into(), 0.45))
+                                            .opacity(0.0)
+                                            .group_hover(row_group, |s| s.opacity(1.0))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(icon_box(
+                                                theme.icon(WaveIcon::Play),
+                                                IconSize::Md,
+                                                gpui::rgb(0xffffff).into(),
+                                            )),
+                                    ),
+                            )
                             .child(
                                 div()
                                     .flex_1()
@@ -1147,7 +1176,7 @@ impl SearchView {
                                     .child(
                                         div()
                                             .truncate()
-                                            .text_sm()
+                                            .text_size(px(13.5))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.text_primary)
                                             .child(track.title.clone()),
@@ -1193,8 +1222,17 @@ impl SearchView {
         div()
             .flex()
             .flex_col()
-            .gap_0p5()
-            .children(tracks.iter().enumerate().map(|(idx, track)| {
+            .child(crate::components::track_row::track_list_header(
+                &self.theme,
+                true,
+                self.viewport_w >= 1024.0,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .children(tracks.iter().enumerate().map(|(idx, track)| {
                 let is_curr = current_id.as_deref() == Some(track.id.as_str())
                     || (!track.video_id.is_empty()
                         && current_id.as_deref() == Some(track.video_id.as_str()));
@@ -1254,7 +1292,7 @@ impl SearchView {
                             .toggle_liked(liked_track.to_stored());
                     }
                 })
-            }))
+            })))
             .into_any_element()
     }
 
@@ -1678,6 +1716,7 @@ impl SearchView {
 
 impl Render for SearchView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.viewport_w = f32::from(window.viewport_size().width);
         // Detect external updates to `self.query` (e.g. TitleBar / CommandPalette navigation).
         let external_q = self.query.trim().to_string();
         if external_q != self.last_synced_query {
@@ -2030,48 +2069,18 @@ impl Render for SearchView {
                         .items_center()
                         .gap_1p5()
                         .children(filters.into_iter().enumerate().map(|(idx, (f, label))| {
-                            // Buttons variant="chip" size="sm": 34px tall, 14px inline
-                            // padding, pill, outline-soft hairline; active fills accent.
-                            let is_active = self.filter == f;
-                            div()
-                                .id(SharedString::from(format!("search-chip-{idx}")))
-                                .h(px(34.0))
-                                .px(px(14.0))
-                                .rounded_full()
-                                .border_1()
-                                .border_color(if is_active {
-                                    with_alpha(theme.accent, 0.0)
-                                } else {
-                                    theme.border_soft
-                                })
-                                .bg(if is_active {
-                                    theme.accent
-                                } else {
-                                    theme.bg_elevated
-                                })
-                                .text_size(px(13.0))
-                                .line_height(gpui::DefiniteLength::Fraction(1.0))
-                                .when(is_active, |el| el.font_weight(FontWeight::SEMIBOLD))
-                                .text_color(if is_active {
-                                    theme.on_accent
-                                } else {
-                                    theme.text_secondary
-                                })
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .when(!is_active, move |el| {
-                                    el.hover(move |s| s.bg(hover_bg).text_color(hover_fg))
-                                })
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.filter = f;
-                                        cx.notify();
-                                    }),
-                                )
-                                .child(label)
+                            crate::components::controls::LwButton::new(
+                                format!("search-chip-{idx}"),
+                                theme,
+                            )
+                            .chip()
+                            .small()
+                            .active(self.filter == f)
+                            .label(label)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.filter = f;
+                                cx.notify();
+                            }))
                         }))
                         .when(self.searching, |row| {
                             row.child(
