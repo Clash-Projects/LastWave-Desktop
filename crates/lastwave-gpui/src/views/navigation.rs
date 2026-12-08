@@ -491,7 +491,7 @@ impl Render for NavRail {
         let bg = theme.rail_translucent;
 
         // .rail-sep { height:1px; margin:7px 10px } with the 3px group gap above.
-        let group_sep = || div().h(px(1.0)).mx(px(10.0)).my(px(4.0)).bg(border_color);
+        let group_sep = || div().h(px(1.0)).mx(px(10.0)).my(px(7.0)).bg(border_color);
 
         let mut scroll_area = div()
             .id("nav-rail-scroll")
