@@ -595,7 +595,7 @@ impl PlayerDock {
                             div()
                                 .id("dock-title-link")
                                 .truncate()
-                                .text_size(px(13.5))
+                                .text_size(px(crate::components::typography::LABEL))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text_primary)
                                 .cursor_pointer()
@@ -617,7 +617,7 @@ impl PlayerDock {
                             div()
                                 .id("dock-artist-link")
                                 .truncate()
-                                .text_size(px(12.0))
+                                .text_size(px(crate::components::typography::SMALL))
                                 .text_color(theme.text_secondary)
                                 .when(has_artist, |el| {
                                     let q = artist_query.clone();
@@ -1851,7 +1851,7 @@ impl Render for PlayerDock {
 
         // .player-dock: 68px tall, 12px inline padding, 10px gaps,
         // dock-translucent fill with a 1px divider on the window edge.
-        let divider = self.theme.border_soft;
+        let divider = self.theme.divider;
         let mut dock = div()
             .id("player-dock-bar")
             .relative()

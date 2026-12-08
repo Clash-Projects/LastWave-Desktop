@@ -54,24 +54,25 @@ impl Route {
     }
 
     pub fn default_label(self) -> &'static str {
+        use crate::l10n::t;
         match self {
-            Route::Home => "Home",
-            Route::Search => "Search",
-            Route::Library => "Library",
-            Route::Collections => "Playlists",
+            Route::Home => t("nav.home", "Home"),
+            Route::Search => t("nav.search", "Search"),
+            Route::Library => t("nav.library", "Library"),
+            Route::Collections => t("nav.playlists", "Playlists"),
             Route::Genres => "Genres",
             Route::Moods => "Moods",
-            Route::Podcasts => "Podcasts",
+            Route::Podcasts => t("nav.podcasts", "Podcasts"),
             Route::NowPlaying => "Now Playing",
             Route::Karaoke => "Karaoke",
             Route::Queue => "Queue",
-            Route::Jam => "Jam",
-            Route::Stats => "Stats",
-            Route::Store => "Store",
+            Route::Jam => t("nav.jam", "Jam"),
+            Route::Stats => t("nav.stats", "Stats"),
+            Route::Store => t("nav.store", "Store"),
             Route::Auth => "Account",
             Route::Updates => "Updates",
             Route::Misc => "Diagnostics",
-            Route::Settings => "Settings",
+            Route::Settings => t("nav.settings", "Settings"),
         }
     }
 
@@ -317,7 +318,7 @@ impl NavRail {
                     .min_w_0()
                     .pr_2p5()
                     .truncate()
-                    .text_size(px(13.0))
+                    .text_size(px(crate::components::typography::BODY))
                     .font_weight(if is_active {
                         FontWeight::SEMIBOLD
                     } else {
@@ -422,7 +423,7 @@ impl Render for NavRail {
             layout.nav_width.max(60.0)
         };
         // The rail's right edge is a 1px divider, not a strong outline.
-        let border_color = theme.border_soft;
+        let border_color = theme.divider;
         let bg = theme.rail_translucent;
 
         // .rail-sep { height:1px; margin:7px 10px } with the 3px group gap above.

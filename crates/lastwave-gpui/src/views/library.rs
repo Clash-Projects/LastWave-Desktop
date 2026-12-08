@@ -49,6 +49,7 @@ pub enum LibraryTab {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[allow(dead_code)]
 enum LibrarySort {
     Default,
     Title,
@@ -57,6 +58,7 @@ enum LibrarySort {
     Duration,
 }
 
+#[allow(dead_code)]
 impl LibrarySort {
     fn label(self) -> &'static str {
         match self {
@@ -86,7 +88,7 @@ pub struct LibraryView {
     pub app_handle: AppHandle,
     pub artwork: Entity<ArtworkCache>,
     pub tab: LibraryTab,
-    filter_input: Entity<InputState>,
+    _filter_input: Entity<InputState>,
     folder_input: Entity<InputState>,
     filter_query: String,
     sort_by: LibrarySort,
@@ -155,7 +157,7 @@ impl LibraryView {
             app_handle,
             artwork,
             tab: LibraryTab::Songs,
-            filter_input,
+            _filter_input: filter_input,
             folder_input,
             filter_query: String::new(),
             sort_by: LibrarySort::Default,
@@ -1541,7 +1543,7 @@ impl Render for LibraryView {
                             .flex_wrap()
                             .items_center()
                             .border_b_1()
-                            .border_color(theme.border_soft)
+                            .border_color(theme.divider)
                             .children(tabs.into_iter().map(|(t, label)| {
                                 let active = self.tab == t;
                                 div()

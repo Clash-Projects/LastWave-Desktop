@@ -124,7 +124,10 @@ impl TitleBar {
         cx: &mut Context<Self>,
     ) -> Self {
         let search_input = cx
-            .new(|cx| InputState::new(window, cx).placeholder("Search"));
+            .new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(crate::l10n::t("titlebar.search", "Search"))
+            });
         let sub = cx.subscribe_in(
             &search_input,
             window,
@@ -724,7 +727,9 @@ impl TitleBar {
             .text_xs()
             .text_color(theme.text_secondary)
             .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
-            .tooltip(|window, cx| Tooltip::new("Minimize").build(window, cx))
+            .tooltip(|window, cx| {
+                Tooltip::new(crate::l10n::t("titlebar.minimize", "Minimize")).build(window, cx)
+            })
             .child(icon_box(
                 theme.icon(WaveIcon::ChromeMinimize),
                 IconSize::Xs,
@@ -757,9 +762,9 @@ impl TitleBar {
                 let label = if window.is_fullscreen() {
                     "Exit full screen"
                 } else if window.is_maximized() {
-                    "Restore"
+                    crate::l10n::t("titlebar.restore", "Restore")
                 } else {
-                    "Maximize"
+                    crate::l10n::t("titlebar.maximize", "Maximize")
                 };
                 Tooltip::new(label).build(window, cx)
             })
@@ -787,7 +792,9 @@ impl TitleBar {
             .text_xs()
             .text_color(theme.text_secondary)
             .hover(move |s| s.bg(close_hover_bg).text_color(close_hover_fg))
-            .tooltip(|window, cx| Tooltip::new("Close").build(window, cx))
+            .tooltip(|window, cx| {
+                Tooltip::new(crate::l10n::t("titlebar.close", "Close")).build(window, cx)
+            })
             .child(icon_box(
                 theme.icon(WaveIcon::Close),
                 IconSize::Xs,
@@ -920,7 +927,7 @@ impl Render for TitleBar {
             .child(self.render_bar_button(
                 "titlebar-rail-toggle",
                 theme.icon(WaveIcon::PanelLeft),
-                "Toggle navigation".to_string(),
+                crate::l10n::t("titlebar.toggle_navigation", "Toggle navigation").to_string(),
                 false,
                 |this, _, cx| this.app_handle.toggle_nav_collapsed(cx),
                 cx,
@@ -928,7 +935,7 @@ impl Render for TitleBar {
             .child(self.render_bar_button(
                 "titlebar-back",
                 theme.icon(WaveIcon::ChevronLeft),
-                "Back".to_string(),
+                crate::l10n::t("titlebar.back", "Back").to_string(),
                 !self.can_go_back,
                 |this, window, cx| (this.on_back)(window, cx),
                 cx,
@@ -936,7 +943,7 @@ impl Render for TitleBar {
             .child(self.render_bar_button(
                 "titlebar-forward",
                 theme.icon(WaveIcon::ChevronRight),
-                "Forward".to_string(),
+                crate::l10n::t("titlebar.forward", "Forward").to_string(),
                 !self.can_go_forward,
                 |this, window, cx| (this.on_forward)(window, cx),
                 cx,
@@ -1274,7 +1281,11 @@ impl Render for TitleBar {
         let cmd_palette_btn = self.render_bar_button(
             "titlebar-cmd-palette",
             theme.icon(WaveIcon::Command),
-            format!("Commands ({mod_key}+K)"),
+            crate::l10n::t_fmt(
+                "titlebar.commands_with_mod",
+                "Commands ({mod}+K)",
+                &[("mod", mod_key)],
+            ),
             false,
             |this, _, cx| this.app_handle.open_command_palette(cx),
             cx,
@@ -1489,7 +1500,7 @@ impl Render for TitleBar {
             .child(self.render_bar_button(
                 "titlebar-app-menu-btn",
                 theme.icon(WaveIcon::More),
-                "Menu".to_string(),
+                crate::l10n::t("titlebar.menu", "Menu").to_string(),
                 false,
                 |this, _, cx| {
                     this.app_menu_open = !this.app_menu_open;
@@ -1725,7 +1736,7 @@ impl Render for TitleBar {
             .items_center()
             .bg(theme.rail_translucent)
             .border_b_1()
-            .border_color(theme.border_soft);
+            .border_color(theme.divider);
 
         if frameless && !controls_right {
             bar = bar.child(self.render_window_controls(window));

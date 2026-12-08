@@ -32,12 +32,23 @@ pub struct AppTheme {
     pub acrylic_menus: bool,
     pub border: Rgba,
     pub border_soft: Rgba,
+    /// Hairline for cards (`--lw-outline-soft`), separate from the separator
+    /// colour (`--lw-divider`) they are equal to in dark but not in light.
+    pub outline_soft: Rgba,
+    pub divider: Rgba,
     pub text_primary: Rgba,
     pub text_secondary: Rgba,
     pub text_tertiary: Rgba,
     pub accent: Rgba,
+    /// Accent used as ink on the page (darkened in the light theme so pale
+    /// accents stay readable) - `--lw-accent-ink`.
+    pub accent_ink: Rgba,
     pub accent_soft: Rgba,
     pub on_accent: Rgba,
+    /// Fluent control resources (`--lw-control-fill*` / `--lw-control-stroke`).
+    pub control_fill: Rgba,
+    pub control_fill_hover: Rgba,
+    pub control_stroke: Rgba,
     pub success: Rgba,
     pub warn: Rgba,
     pub danger: Rgba,
@@ -219,12 +230,18 @@ impl AppTheme {
             rail_translucent,
             border,
             border_soft,
+            outline_soft: border_soft,
+            divider: border_soft,
             text_primary,
             text_secondary,
             text_tertiary,
             accent,
+            accent_ink: accent,
             accent_soft,
             on_accent,
+            control_fill: Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.06 },
+            control_fill_hover: Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.084 },
+            control_stroke: Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.07 },
             success: parse_hex(&t.success, 0x7be3a8),
             warn: parse_hex(&t.warn, 0xe0a030),
             danger: parse_hex(&t.danger, 0xe0506a),
@@ -324,6 +341,22 @@ impl AppTheme {
             self.card_fill_secondary = Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.03 };
             self.card_stroke = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.10 };
         }
+        if self.is_light() {
+            self.outline_soft = parse_hex("#edebe9", 0xedebe9);
+            self.divider = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.10 };
+            // --lw-accent-ink: color-mix(in oklab, accent 56%, #000)
+            self.accent_ink = lerp_rgba(self.accent, Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }, 0.44);
+            self.control_fill = Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.70 };
+            self.control_fill_hover = Rgba { r: 249.0 / 255.0, g: 249.0 / 255.0, b: 249.0 / 255.0, a: 0.50 };
+            self.control_stroke = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.06 };
+        } else {
+            self.outline_soft = self.border_soft;
+            self.divider = self.border_soft;
+            self.accent_ink = self.accent;
+            self.control_fill = Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.06 };
+            self.control_fill_hover = Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.084 };
+            self.control_stroke = Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.07 };
+        }
         self.panel_translucent = if solid {
             self.surface_raised
         } else if self.is_light() {
@@ -350,6 +383,8 @@ impl AppTheme {
                 self.dock_translucent = white(0.36);
                 self.border = black(0.12);
                 self.border_soft = black(0.07);
+                self.outline_soft = black(0.07);
+                self.divider = black(0.07);
             } else {
                 self.surface_overlay = white(0.07);
                 self.dock_translucent = black(0.36);
@@ -357,6 +392,8 @@ impl AppTheme {
                 // Card hairlines vanish in the reference, but this token also
                 // draws dividers (--lw-divider: 6%), so keep it at that.
                 self.border_soft = white(0.06);
+                self.outline_soft = gpui::rgba(0x00000000).into();
+                self.divider = white(0.06);
             }
         }
     }
