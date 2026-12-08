@@ -558,14 +558,12 @@ impl QueueView {
             &self.artwork,
             current.artwork_url.as_deref(),
             &current.title,
-            40.0,
-            (theme.radius - 1.0).max(6.0),
+            38.0,
+            8.0,
             theme,
             cx,
         );
         let ctx_track = current.clone();
-        let menu_track = current.clone();
-        let hover_bg = theme.surface_hover;
 
         div()
             .px_4()
@@ -575,7 +573,7 @@ impl QueueView {
             .gap_1p5()
             .child(
                 div()
-                    .text_size(px(10.0))
+                    .text_size(px(9.5))
                     .font_weight(FontWeight::BOLD)
                     .text_color(theme.text_tertiary)
                     .child("NOW PLAYING"),
@@ -583,12 +581,11 @@ impl QueueView {
             .child(
                 div()
                     .id("queue-now-playing-card")
-                    .px_2p5()
-                    .py_2()
-                    .rounded(px((theme.radius + 2.0).max(10.0)))
+                    .mt(px(6.0))
+                    .h(px(52.0))
+                    .px_2()
+                    .rounded(px(12.0))
                     .bg(theme.accent_soft)
-                    .border_1()
-                    .border_color(with_alpha(theme.accent, 0.35))
                     .flex()
                     .items_center()
                     .gap_2p5()
@@ -619,7 +616,7 @@ impl QueueView {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_xs()
+                                    .text_size(px(11.5))
                                     .text_color(theme.text_secondary)
                                     .child(current.artist.clone()),
                             ),
@@ -628,39 +625,9 @@ impl QueueView {
                         div()
                             .mr_1p5()
                             .child(crate::components::eq_bars(theme.accent, self.is_playing)),
-                    )
-                    .child(
-                        div()
-                            .id("queue-current-more")
-                            .w(px(26.0))
-                            .h(px(26.0))
-                            .rounded(px(6.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .text_xs()
-                            .text_color(theme.text_secondary)
-                            .hover(move |s| s.bg(hover_bg).text_color(theme.text_primary))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
-                                    cx.stop_propagation();
-                                    this.app_handle.open_context_menu(
-                                        menu_track.clone(),
-                                        ev.position,
-                                        cx,
-                                    );
-                                }),
-                            )
-                            .child(icon_box(
-                                theme.icon(WaveIcon::More),
-                                IconSize::Xs,
-                                theme.text_secondary,
-                            )),
                     ),
             )
-            .child(div().h(px(1.0)).mt_1p5().bg(theme.border))
+            .child(div().mx_4().my_2p5().h(px(1.0)).bg(theme.divider))
             .into_any_element()
     }
 }
