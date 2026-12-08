@@ -9,7 +9,7 @@ use lastwave_core::plugins::ui_schema::NavPosition;
 
 use crate::theme::{icon_box, with_alpha, AppTheme, GlassElevation, IconSize, WaveIcon};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Route {
     Home,
     Search,
@@ -123,6 +123,8 @@ pub struct NavRail {
     pub active: Route,
     pub theme: AppTheme,
     pub show_more: bool,
+    /// Stable focus handles per destination so Tab reaches the rail.
+    focus_handles: std::collections::HashMap<Route, gpui::FocusHandle>,
     pub on_navigate: Box<dyn Fn(Route, &mut Window, &mut Context<Self>) + 'static>,
 }
 
@@ -136,8 +138,65 @@ impl NavRail {
             active,
             theme,
             show_more: false,
+            focus_handles: std::collections::HashMap::new(),
             on_navigate: Box::new(on_navigate),
         }
+    }
+
+    /// Create (once) and return the stable focus handle for a destination.
+    fn ensure_focus_handles(&mut self, cx: &mut Context<Self>) {
+        for route in [
+            Route::Home,
+            Route::Stats,
+            Route::Search,
+            Route::Podcasts,
+            Route::Collections,
+            Route::Library,
+            Route::Store,
+            Route::Jam,
+            Route::Settings,
+            self.active,
+        ] {
+            if !self.focus_handles.contains_key(&route) {
+                let handle = cx.focus_handle();
+                self.focus_handles.insert(route, handle);
+            }
+        }
+    }
+
+    /// Keyboard contract for a rail destination: focusable by Tab, a visible
+    /// accent ring, and Enter/Space activation matching the mouse handler.
+    fn with_focus(
+        item: gpui::Stateful<gpui::Div>,
+        handle: Option<gpui::FocusHandle>,
+        route: Route,
+        accent: gpui::Hsla,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let Some(handle) = handle else {
+            return item;
+        };
+        item.track_focus(&handle)
+            .tab_index(0)
+            .focus(move |s| {
+                s.shadow(vec![gpui::BoxShadow {
+                    color: accent,
+                    offset: gpui::Point {
+                        x: px(0.0),
+                        y: px(0.0),
+                    },
+                    blur_radius: px(0.0),
+                    spread_radius: px(2.0),
+                }])
+            })
+            .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    cx.stop_propagation();
+                    this.active = route;
+                    (this.on_navigate)(route, window, cx);
+                    cx.notify();
+                }
+            }))
     }
 
     /// Resolves label + glyph for a route through the unified icon resolver,
@@ -200,6 +259,8 @@ impl NavRail {
         // Unique per item so hovering one row never styles another row's icon.
         let group_id = SharedString::from(format!("nav-item-group-{}", route.key()));
         let fade_key = SharedString::from(format!("hf:nav-{}", route.key()));
+        let focus = self.focus_handles.get(&route).cloned();
+        let ring = with_alpha(accent, 0.6).into();
 
         if is_top {
             let label_tip = label.clone();
@@ -264,6 +325,7 @@ impl NavRail {
                         .bg(accent),
                 );
             }
+            item = Self::with_focus(item, focus, route, ring, cx);
             return Some(item.into_any_element());
         }
 
@@ -344,6 +406,7 @@ impl NavRail {
             item = item.child(pill);
         }
 
+        item = Self::with_focus(item, focus, route, ring, cx);
         Some(item.into_any_element())
     }
 
@@ -351,11 +414,12 @@ impl NavRail {
 
 impl Render for NavRail {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let layout = &self.theme.schema.layout;
-        if layout.nav_position == NavPosition::Hidden {
+        if self.theme.schema.layout.nav_position == NavPosition::Hidden {
             return div().into_any_element();
         }
+        self.ensure_focus_handles(cx);
 
+        let layout = &self.theme.schema.layout;
         let theme = &self.theme;
         let glass = theme.glass(GlassElevation::Base);
         let nav_pos = layout.nav_position;
