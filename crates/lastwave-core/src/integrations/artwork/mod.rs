@@ -6,6 +6,7 @@ pub mod artwork_resolver;
 pub mod community_canvas;
 pub mod official_artwork_service;
 pub mod tidal_canvas;
+pub mod sized_url;
 
 use std::collections::HashMap;
 use std::sync::LazyLock;

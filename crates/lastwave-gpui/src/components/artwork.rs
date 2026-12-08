@@ -15,14 +15,18 @@ use super::palette::{palette_from_pixels, ArtworkPalette};
 
 /// Bounded LRU of decoded, downscaled GPU-ready images.
 ///
-/// Every entry is at most `MAX_EDGE` pixels on its longest edge, so the worst
-/// case is `MAX_MEMORY_ENTRIES * 256 * 256 * 4` bytes (~48 MB at 192 entries)
-/// instead of retaining full 1200x1200 decoded covers forever.
+/// Entries are downscaled to their display-size budget, rather than retaining
+/// full-size original covers. Small track-row images use the 96px bucket.
 const MAX_MEMORY_ENTRIES: usize = 192;
-/// Card/row thumbnails never need more than 256px.
-const SMALL_EDGE: u32 = 256;
-/// The large Now Playing / hero artwork uses a 512px budget.
-const LARGE_EDGE: u32 = 512;
+/// Bound retained pixel data as well as entry count; large covers cost much
+/// more than row thumbnails. GPU atlas copies are additional to this budget.
+const MAX_MEMORY_BYTES: usize = 48 * 1024 * 1024;
+/// Bound the entire read/fetch/decode pipeline, including encoded bytes waiting
+/// for a decoder. A warm disk cache can otherwise dispatch a whole page of
+/// full-size decodes to Tokio's blocking pool at startup.
+const MAX_CONCURRENT_LOADS: usize = 12;
+/// Fetches may overlap network latency, but full-size pixel buffers stay bounded.
+const MAX_CONCURRENT_DECODES: usize = 4;
 /// Decode budget for the baked glass backdrop: tiny and pre-blurred, so the
 /// GPU's upscale of it reads as frosted glass with no per-frame blur work.
 pub const BACKDROP_EDGE: u32 = 40;
@@ -35,7 +39,10 @@ const FADE_IN: Duration = Duration::from_millis(160);
 pub struct ArtworkCache {
     http: reqwest::Client,
     disk: Arc<DiskArtworkCache>,
+    load_slots: Arc<tokio::sync::Semaphore>,
+    decode_slots: Arc<tokio::sync::Semaphore>,
     entries: HashMap<String, Arc<RenderImage>>,
+    memory_bytes: usize,
     order: VecDeque<String>,
     in_flight: HashSet<String>,
     failed: HashSet<String>,
@@ -55,7 +62,10 @@ impl ArtworkCache {
         Self {
             http,
             disk: Arc::new(DiskArtworkCache::new(&app_support_dir)),
+            load_slots: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_LOADS)),
+            decode_slots: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_DECODES)),
             entries: HashMap::with_capacity(64),
+            memory_bytes: 0,
             order: VecDeque::with_capacity(MAX_MEMORY_ENTRIES),
             in_flight: HashSet::new(),
             failed: HashSet::new(),
@@ -176,12 +186,14 @@ impl ArtworkCache {
         for (_, image) in self.entries.drain() {
             cx.drop_image(image, None);
         }
+        self.memory_bytes = 0;
         self.order.clear();
         self.failed.clear();
     }
 
     pub fn invalidate(&mut self, url: &str, cx: &mut App) {
         if let Some(image) = self.entries.remove(url) {
+            self.memory_bytes -= image_bytes(&image);
             cx.drop_image(image, None);
         }
         self.order.retain(|k| k != url);
@@ -252,10 +264,12 @@ impl ArtworkCache {
 
         let http = self.http.clone();
         let disk = Arc::clone(&self.disk);
+        let load_slots = Arc::clone(&self.load_slots);
+        let decode_slots = Arc::clone(&self.decode_slots);
         let url_owned = trimmed.to_string();
 
         cx.spawn(async move |this, cx| {
-            let loaded = load_image_async(http, disk, url_owned, max_edge).await;
+            let loaded = load_image_async(http, disk, load_slots, decode_slots, url_owned, max_edge).await;
             let _ = this.update(cx, |cache, cx| {
                 cache.in_flight.remove(&key);
                 match loaded {
@@ -294,14 +308,18 @@ impl ArtworkCache {
 
     fn insert_lru(&mut self, key: String, image: Arc<RenderImage>) -> Vec<Arc<RenderImage>> {
         self.order.retain(|k| k != &key);
-        self.entries.insert(key.clone(), image);
+        self.memory_bytes += image_bytes(&image);
+        if let Some(previous) = self.entries.insert(key.clone(), image) {
+            self.memory_bytes -= image_bytes(&previous);
+        }
         self.order.push_back(key);
         let mut evicted = Vec::new();
-        while self.entries.len() > MAX_MEMORY_ENTRIES {
+        while self.entries.len() > MAX_MEMORY_ENTRIES || self.memory_bytes > MAX_MEMORY_BYTES {
             let Some(oldest) = self.order.pop_front() else {
                 break;
             };
             if let Some(old) = self.entries.remove(&oldest) {
+                self.memory_bytes -= image_bytes(&old);
                 evicted.push(old);
             }
         }
@@ -309,9 +327,36 @@ impl ArtworkCache {
     }
 }
 
+fn image_bytes(image: &RenderImage) -> usize {
+    (0..image.frame_count())
+        .filter_map(|frame| image.as_bytes(frame))
+        .map(<[u8]>::len)
+        .sum()
+}
+
 async fn load_image_async(
     http: reqwest::Client,
     disk: Arc<DiskArtworkCache>,
+    load_slots: Arc<tokio::sync::Semaphore>,
+    decode_slots: Arc<tokio::sync::Semaphore>,
+    source: String,
+    max_edge: u32,
+) -> Option<Arc<RenderImage>> {
+    // Acquire before reading bytes, rather than queuing buffers for every image.
+    let _slot = load_slots.acquire_owned().await.ok()?;
+    let sized = lastwave_core::integrations::artwork::sized_url::sized_artwork_url(&source, max_edge);
+    if sized != source {
+        if let Some(image) = load_image_source(&http, &disk, &decode_slots, sized, max_edge).await {
+            return Some(image);
+        }
+    }
+    load_image_source(&http, &disk, &decode_slots, source, max_edge).await
+}
+
+async fn load_image_source(
+    http: &reqwest::Client,
+    disk: &Arc<DiskArtworkCache>,
+    decode_slots: &Arc<tokio::sync::Semaphore>,
     source: String,
     max_edge: u32,
 ) -> Option<Arc<RenderImage>> {
@@ -319,7 +364,7 @@ async fn load_image_async(
         decode_data_uri(&source)?
     } else if source.starts_with("http://") || source.starts_with("https://") {
         let url_for_disk = source.clone();
-        let disk_read = Arc::clone(&disk);
+        let disk_read = Arc::clone(disk);
         let cached_bytes = tokio::task::spawn_blocking(move || disk_read.get(&url_for_disk))
             .await
             .ok()
@@ -336,6 +381,7 @@ async fn load_image_async(
 
             let url_for_put = source;
             let bytes_for_put = bytes.clone();
+            let disk = Arc::clone(disk);
             tokio::task::spawn_blocking(move || {
                 let _ = disk.put(&url_for_put, &bytes_for_put);
             })
@@ -349,7 +395,13 @@ async fn load_image_async(
 
     // Decoding and downscaling are CPU-heavy: keep them off the UI thread and
     // hand GPUI an already-small BGRA frame.
-    tokio::task::spawn_blocking(move || decode_downscaled(&bytes, max_edge))
+    let decode_slot = Arc::clone(decode_slots).acquire_owned().await.ok()?;
+    tokio::task::spawn_blocking(move || {
+        // Keep the permit until blocking work finishes even if its async caller
+        // is cancelled: spawn_blocking work cannot be cancelled once running.
+        let _decode_slot = decode_slot;
+        decode_downscaled(&bytes, max_edge)
+    })
         .await
         .ok()
         .flatten()
@@ -533,12 +585,15 @@ pub fn artwork_tile_sized(
     theme: &AppTheme,
     cx: &mut App,
 ) -> AnyElement {
-    // Big hero/now-playing art gets the 512px budget; everything else 256px.
-    let max_edge = if width_px.max(height_px) >= 300.0 {
-        LARGE_EDGE
-    } else {
-        SMALL_EDGE
-    };
+    // This helper has no Window; use a conservative 2x display scale until the
+    // call sites can supply the actual scale. Snap to Tauri's CDN size buckets.
+    let display_edge = width_px.max(height_px).max(1.0);
+    // CDN buckets must not increase the retained decode budgets: a 256px
+    // decode may fetch a 320px CDN response, but still retains only 256px.
+    let decode_cap = if display_edge >= 300.0 { 512 } else { 256 };
+    let max_edge = lastwave_core::integrations::artwork::sized_url::bucket(
+        (display_edge * 2.0).ceil() as u32,
+    ).min(decode_cap);
     let maybe_img = url
         .map(str::trim)
         .filter(|u| !u.is_empty())
