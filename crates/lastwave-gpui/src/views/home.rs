@@ -760,6 +760,7 @@ impl HomeView {
                 .relative()
                 .overflow_hidden()
                 .w_full()
+                .flex_shrink_0()
                 .p_5()
                 .rounded(px(radius))
                 .bg(theme.bg_elevated)
@@ -2447,10 +2448,19 @@ impl Render for HomeView {
         let viewport_w = f32::from(window.viewport_size().width);
         // .home-page { gap:22px; padding:20px clamp(18px,2.5vw,32px) 44px }
         let side_pad = (viewport_w * 0.025).clamp(18.0, 32.0).round();
-        let mut content = div()
+        // Constrain the viewport, not the feed. Putting every shelf directly
+        // in a height-constrained flex column lets flex-shrink collapse the
+        // spotlight to its padding instead of producing scrollable overflow.
+        let scroll = div()
             .id("home-scroll")
             .size_full()
-            .min_h_0().scroll_y("scroll:views/home.rs:2161")
+            .min_h_0()
+            .scroll_y("scroll:views/home.rs:2161")
+            .flex()
+            .flex_col();
+        let mut content = div()
+            .w_full()
+            .flex_shrink_0()
             .px(px(side_pad))
             .pt(px(20.0))
             .pb(px(44.0))
@@ -2492,12 +2502,12 @@ impl Render for HomeView {
         if spotify_mode {
             content =
                 content.child(self.render_spotify_home(featured.as_ref(), &hero_pool, kicker, viewport_w, cx));
-            return content;
+            return scroll.child(content);
         }
 
         if featured.is_none() && self.yt_shelves.is_empty() && self.loading {
             content = content.child(self.render_skeleton());
-            return content;
+            return scroll.child(content);
         }
 
         content = content.child(self.render_spotlight(
@@ -2552,7 +2562,7 @@ impl Render for HomeView {
             }
         }
 
-        content
+        scroll.child(content)
     }
 }
 
