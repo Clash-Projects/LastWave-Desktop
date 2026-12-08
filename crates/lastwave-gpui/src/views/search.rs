@@ -28,7 +28,7 @@ use crate::{
         track_row::TrackRow,
     },
     state::{format_ms, non_empty_opt, AppHandle, PlaylistSource, TrackSummary},
-    theme::{icon_box, lerp_rgba, parse_hex, with_alpha, AppTheme, IconSize, WaveIcon},
+    theme::{icon_box, icon_box_px, lerp_rgba, parse_hex, with_alpha, AppTheme, IconSize, WaveIcon},
 };
 
 const MOOD_TILE_COUNT: usize = 10;
@@ -890,8 +890,12 @@ impl SearchView {
         let artist_id = top.artist_browse_id.clone();
         let artist_name = top.artist.clone();
 
-        let card_bg = lerp_rgba(theme.bg_elevated, theme.accent, 0.08);
-        let card_hover = lerp_rgba(theme.bg_elevated, theme.accent, 0.13);
+        let card_bg = gpui::linear_gradient(
+            135.0,
+            gpui::linear_color_stop(lerp_rgba(theme.bg_elevated, theme.accent, 0.09), 0.0),
+            gpui::linear_color_stop(theme.bg_elevated, 1.0),
+        );
+        let card_hover = lerp_rgba(theme.bg_elevated, theme.accent, 0.12);
 
         div()
             .flex()
@@ -899,7 +903,7 @@ impl SearchView {
             .gap_2p5()
             .child(
                 div()
-                    .text_base()
+                    .text_size(px(15.0))
                     .font_weight(FontWeight::BOLD)
                     .text_color(theme.text_primary)
                     .child("Top result"),
@@ -907,16 +911,17 @@ impl SearchView {
             .child(
                 div()
                     .id("search-top-result-card")
-                    .p_4()
+                    // .top-card: 18px padding + gap, 16px radius, outline-soft hairline.
+                    .p(px(18.0))
                     .rounded(px(16.0))
                     .bg(card_bg)
                     .border_1()
-                    .border_color(theme.border)
-                    .hover(move |s| s.bg(card_hover))
+                    .border_color(theme.border_soft)
+                    .hover(move |s| s.bg(card_hover).border_color(theme.border))
                     .cursor_pointer()
                     .flex()
                     .items_center()
-                    .gap_4()
+                    .gap(px(18.0))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
@@ -956,16 +961,18 @@ impl SearchView {
                             .gap_1()
                             .child(
                                 div()
-                                    .text_xl()
+                                    .text_size(px(22.0))
+                                    .line_height(gpui::DefiniteLength::Fraction(1.15))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(theme.text_primary)
-                                    .truncate()
+                                    .line_clamp(2)
                                     .child(top.name.clone()),
                             )
                             .when(!subtitle.is_empty(), |el| {
                                 el.child(
                                     div()
-                                        .text_xs()
+                                        .mt(px(4.0))
+                                        .text_size(px(12.5))
                                         .text_color(theme.text_secondary)
                                         .truncate()
                                         .child(subtitle),
@@ -973,41 +980,81 @@ impl SearchView {
                             })
                             .child(
                                 div()
-                                    .mt_2()
+                                    .mt(px(14.0))
                                     .flex()
                                     .flex_wrap()
                                     .items_center()
                                     .gap_2()
                                     .child(
-                                        Button::new("search-top-primary")
-                                            .primary()
-                                            .when(primary_is_play, |b| {
-                                                b.child(icon_box(
+                                        // Buttons sm: h-34, px-14, 13px, radius 10.
+                                        div()
+                                            .id("search-top-primary")
+                                            .h(px(34.0))
+                                            .px(px(14.0))
+                                            .rounded(px(10.0))
+                                            .bg(theme.accent)
+                                            .text_color(theme.on_accent)
+                                            .text_size(px(13.0))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .gap_2()
+                                            .cursor_pointer()
+                                            .hover(|s| s.opacity(0.92))
+                                            .when(primary_is_play, |el| {
+                                                el.child(icon_box_px(
                                                     theme.icon(WaveIcon::Play),
-                                                    IconSize::Sm,
+                                                    13.0,
                                                     theme.on_accent,
                                                 ))
                                             })
                                             .child(primary_label)
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                cx.stop_propagation();
-                                                this.open_top_result(&top_for_btn, cx);
-                                            })),
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(move |this, _, _, cx| {
+                                                    cx.stop_propagation();
+                                                    this.open_top_result(&top_for_btn, cx);
+                                                }),
+                                            ),
                                     )
                                     .when(has_artist_btn, |el| {
                                         el.child(
-                                            Button::new("search-top-artist")
-                                                .ghost()
-                                                .label(artist_name.clone())
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    cx.stop_propagation();
-                                                    this.app_handle.open_artist(
-                                                        artist_id.clone(),
-                                                        artist_name.clone(),
-                                                        None,
-                                                        cx,
-                                                    );
-                                                })),
+                                            div()
+                                                .id("search-top-artist")
+                                                .h(px(34.0))
+                                                .px(px(14.0))
+                                                .rounded(px(10.0))
+                                                .bg(with_alpha(theme.text_primary, 0.06))
+                                                .border_1()
+                                                .border_color(with_alpha(theme.text_primary, 0.07))
+                                                .text_color(theme.text_primary)
+                                                .text_size(px(13.0))
+                                                .flex()
+                                                .items_center()
+                                                .gap_2()
+                                                .cursor_pointer()
+                                                .hover(move |s| {
+                                                    s.bg(with_alpha(theme.text_primary, 0.084))
+                                                })
+                                                .child(icon_box_px(
+                                                    theme.icon(WaveIcon::Artist),
+                                                    13.0,
+                                                    theme.text_primary,
+                                                ))
+                                                .child(artist_name.clone())
+                                                .on_mouse_down(
+                                                    MouseButton::Left,
+                                                    cx.listener(move |this, _, _, cx| {
+                                                        cx.stop_propagation();
+                                                        this.app_handle.open_artist(
+                                                            artist_id.clone(),
+                                                            artist_name.clone(),
+                                                            None,
+                                                            cx,
+                                                        );
+                                                    }),
+                                                ),
                                         )
                                     }),
                             ),
@@ -1671,9 +1718,9 @@ impl Render for SearchView {
             .flex()
             .items_center()
             .gap(px(10.0))
-            .child(icon_box(
+            .child(icon_box_px(
                 theme.icon(WaveIcon::Search),
-                IconSize::Md,
+                18.0,
                 theme.text_secondary,
             ))
             .child(
@@ -1708,9 +1755,9 @@ impl Render for SearchView {
                                 });
                             }),
                         )
-                        .child(icon_box(
+                        .child(icon_box_px(
                             theme.icon(WaveIcon::Close),
-                            IconSize::Xs,
+                            13.0,
                             theme.text_secondary,
                         )),
                 )
@@ -1812,7 +1859,7 @@ impl Render for SearchView {
                                 div()
                                     .flex_1()
                                     .min_w(px(240.0))
-                                    .max_w(px(420.0))
+                                    .max_w(px(440.0))
                                     .child(self.render_top_result_card(top, cx)),
                             );
                         }
