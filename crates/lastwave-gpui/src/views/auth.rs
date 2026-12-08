@@ -1,3 +1,4 @@
+use crate::components::controls::LwButton;
 use crate::components::ScrollSurface as _;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -7,9 +8,7 @@ use gpui::{
     Subscription, Window,
 };
 use gpui_component::{
-    button::{Button, ButtonVariants as _},
     input::{InputEvent, InputState, TextInput},
-    Disableable as _, Sizable as _,
 };
 use lastwave_core::{
     commands::extractor::{
@@ -986,7 +985,7 @@ impl Render for AuthView {
                             .items_center()
                             .gap_2()
                             .child(
-                                Button::new("yt-verify-btn")
+                                LwButton::new("yt-verify-btn", theme)
                                     .outline()
                                     .small()
                                     .label(if self.yt_busy {
@@ -1000,7 +999,7 @@ impl Render for AuthView {
                                     })),
                             )
                             .child(
-                                Button::new("yt-signout-btn")
+                                LwButton::new("yt-signout-btn", theme)
                                     .ghost()
                                     .small()
                                     .label("Sign Out")
@@ -1035,10 +1034,10 @@ impl Render for AuthView {
                                 let active_ch = ch.page_id == conn.active_page_id;
                                 let pid = ch.page_id.clone();
                                 let aid = acc_id.clone();
-                                Button::new(SharedString::from(format!(
+                                LwButton::new(SharedString::from(format!(
                                     "yt-ch-{}",
                                     if pid.is_empty() { "main" } else { &pid }
-                                )))
+                                )), theme)
                                 .small()
                                 .label(if ch.name.is_empty() {
                                     "Main Account".to_string()
@@ -1142,12 +1141,12 @@ impl Render for AuthView {
                             )
                             .when(!is_active, |el| {
                                 el.child(
-                                    Button::new(SharedString::from(format!(
+                                    LwButton::new(SharedString::from(format!(
                                         "yt-prof-use-{}",
                                         prof.account_id
-                                    )))
+                                    )), theme)
                                     .outline()
-                                    .xsmall()
+                                    .dense()
                                     .label("Switch")
                                     .disabled(self.yt_busy)
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1165,12 +1164,12 @@ impl Render for AuthView {
                                 )
                             })
                             .child(
-                                Button::new(SharedString::from(format!(
+                                LwButton::new(SharedString::from(format!(
                                     "yt-prof-rm-{}",
                                     prof.account_id
-                                )))
+                                )), theme)
                                 .ghost()
-                                .xsmall()
+                                .dense()
                                 .label("Remove")
                                 .disabled(self.yt_busy)
                                 .on_click(cx.listener(
@@ -1241,7 +1240,7 @@ impl Render for AuthView {
                         .flex_col()
                         .gap_2()
                         .child(
-                            Button::new("yt-web-login")
+                            LwButton::new("yt-web-login", theme)
                                 .primary()
                                 .label("Sign in with Google")
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1301,7 +1300,7 @@ impl Render for AuthView {
                                         ),
                                 )
                                 .child(
-                                    Button::new("yt-import-cookies")
+                                    LwButton::new("yt-import-cookies", theme)
                                         .primary()
                                         .label(if self.yt_busy {
                                             "Connecting…"
@@ -1399,9 +1398,9 @@ impl Render for AuthView {
                                     .child(self.lastfm_state.message.clone()),
                             )
                             .child(
-                                Button::new("lfm-clear-err")
+                                LwButton::new("lfm-clear-err", theme)
                                     .ghost()
-                                    .xsmall()
+                                    .dense()
                                     .label("Dismiss")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         let repo = Arc::clone(&this.app_state.auth_repo);
@@ -1441,7 +1440,7 @@ impl Render for AuthView {
                                     .items_center()
                                     .gap_2()
                                     .child(
-                                        Button::new("lfm-reopen-url")
+                                        LwButton::new("lfm-reopen-url", theme)
                                             .ghost()
                                             .small()
                                             .label("Open Link")
@@ -1450,7 +1449,7 @@ impl Render for AuthView {
                                             }),
                                     )
                                     .child(
-                                        Button::new("lfm-complete-auth")
+                                        LwButton::new("lfm-complete-auth", theme)
                                             .primary()
                                             .small()
                                             .label("Complete Sign-In")
@@ -1460,7 +1459,7 @@ impl Render for AuthView {
                                             })),
                                     )
                                     .child(
-                                        Button::new("lfm-cancel-auth")
+                                        LwButton::new("lfm-cancel-auth", theme)
                                             .ghost()
                                             .small()
                                             .label("Cancel")
@@ -1479,7 +1478,7 @@ impl Render for AuthView {
                         .items_center()
                         .gap_2()
                         .child(
-                            Button::new("lfm-api-keys")
+                            LwButton::new("lfm-api-keys", theme)
                                 .outline()
                                 .small()
                                 .label(if lfm_configured {
@@ -1493,7 +1492,7 @@ impl Render for AuthView {
                         )
                         .when(self.lastfm_state.status != AuthStatus::SignedIn, |el| {
                             el.child(
-                                Button::new("lfm-web-signin")
+                                LwButton::new("lfm-web-signin", theme)
                                     .primary()
                                     .small()
                                     .label(if self.lastfm_busy {
@@ -1509,7 +1508,7 @@ impl Render for AuthView {
                         })
                         .when(self.lastfm_state.status == AuthStatus::SignedIn, |el| {
                             el.child(
-                                Button::new("lfm-signout")
+                                LwButton::new("lfm-signout", theme)
                                     .ghost()
                                     .small()
                                     .label("Sign Out of Last.fm")
@@ -1538,7 +1537,7 @@ impl Render for AuthView {
                         })
                         .when(lfm_configured, |el| {
                             el.child(
-                                Button::new("lfm-clear-keys")
+                                LwButton::new("lfm-clear-keys", theme)
                                     .ghost()
                                     .small()
                                     .label("Clear Keys")
@@ -1604,7 +1603,7 @@ impl Render for AuthView {
                             ),
                     )
                     .child(
-                        Button::new("auth-refresh")
+                        LwButton::new("auth-refresh", theme)
                             .ghost()
                             .small()
                             .label(format!(
