@@ -1,12 +1,12 @@
 use crate::components::ScrollSurface as _;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 #[cfg(not(windows))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    div, img, prelude::*, px, AnyElement, Context, Entity, FontWeight, MouseButton,
-    MouseDownEvent, SharedString, Window,
+    div, img, list, prelude::*, px, AnyElement, Context, Entity, FontWeight, ListAlignment,
+    ListState, MouseButton, MouseDownEvent, SharedString, Window,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use lastwave_core::{
@@ -25,7 +25,11 @@ use lastwave_core::{
 };
 
 use crate::{
-    components::{artwork::{artwork_tile, ArtworkCache}, motion::pulse, painter::{font_with, tracked_text}},
+    components::{
+        artwork::{artwork_tile_scaled, ArtworkCache},
+        motion::pulse,
+        painter::{font_with, tracked_text},
+    },
     state::{non_empty_opt, AppHandle, PlaylistSource, ToastSeverity, TrackSummary},
     theme::{icon_box, icon_box_px, with_alpha, AppTheme, IconSize, WaveIcon},
     views::navigation::Route,
@@ -45,9 +49,9 @@ enum FallbackShelfId {
     RecentPlays,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 enum HomeRenderEntry {
-    Yt(YtHomeShelf),
+    Yt(usize),
     Fallback(FallbackShelfId),
     Spotify,
 }
@@ -68,6 +72,52 @@ struct HomeArtistCard {
     artwork_url: Option<String>,
 }
 
+/// The exact widths of omitted cards, including inter-card gaps, preserve the
+/// scroll extent. Render one additional card width on either side of the view.
+struct RailWindow {
+    visible: std::ops::Range<usize>,
+    before: f32,
+    after: f32,
+}
+
+impl RailWindow {
+    fn new(widths: &[f32], offset: f32, viewport: f32) -> Self {
+        let start = (offset - 172.0).max(0.0);
+        let end = offset + viewport + 172.0;
+        let mut x = 0.0;
+        let mut first = widths.len();
+        let mut last = 0;
+        for (idx, width) in widths.iter().enumerate() {
+            if x + width >= start && x <= end {
+                first = first.min(idx);
+                last = idx + 1;
+            }
+            x += width + 12.0;
+        }
+        // An old offset can temporarily exceed a newly refreshed rail's size.
+        if first == widths.len() && !widths.is_empty() {
+            first = widths.len() - 1;
+            last = widths.len();
+        }
+        let extent = |slice: &[f32]| {
+            if slice.is_empty() {
+                0.0
+            } else {
+                slice.iter().sum::<f32>() + (slice.len() - 1) as f32 * 12.0
+            }
+        };
+        Self {
+            visible: first..last,
+            before: extent(&widths[..first]),
+            after: extent(&widths[last..]),
+        }
+    }
+
+    fn spacer(width: f32) -> gpui::Div {
+        div().w(px(width)).h(px(1.0)).flex_shrink_0()
+    }
+}
+
 /// Home feed view (1:1 port of `src/ui/home/{HomePage,HomeSpotlight,SpotifyHome}.svelte`
 /// and `src/app/AuthGate.svelte`), wired to `YtLibraryProviders`, `FeedRepository`,
 /// `home_providers`, and `SpotifyApi`.
@@ -79,6 +129,7 @@ pub struct HomeView {
     pub quick_picks: Vec<TrackSummary>,
     pub loading: bool,
     yt_shelves: Vec<YtHomeShelf>,
+    yt_tracks: Vec<(Arc<Vec<TrackSummary>>, Arc<Vec<TrackSummary>>)>,
     feed_data: FeedData,
     new_albums: Vec<HomeAlbumCard>,
     personal_mix: Option<PersonalMixData>,
@@ -90,6 +141,11 @@ pub struct HomeView {
     home_error: Option<String>,
     home_swr: Arc<SwrState>,
     load_seq: u64,
+    feed_list: ListState,
+    feed_revision: u64,
+    list_key: Option<(u64, String, bool)>,
+    display_scale: f32,
+    viewport_width: f32,
 }
 
 impl HomeView {
@@ -109,6 +165,7 @@ impl HomeView {
             quick_picks: Vec::new(),
             loading: false,
             yt_shelves: Vec::new(),
+            yt_tracks: Vec::new(),
             feed_data: FeedData::default(),
             new_albums: Vec::new(),
             personal_mix: None,
@@ -120,6 +177,11 @@ impl HomeView {
             home_error: None,
             home_swr: Arc::new(SwrState::default()),
             load_seq: 0,
+            feed_list: ListState::new(0, ListAlignment::Top, px(64.0)),
+            feed_revision: 0,
+            list_key: None,
+            display_scale: 1.0,
+            viewport_width: 1280.0,
         };
         view.refresh(cx);
         view
@@ -168,6 +230,7 @@ impl HomeView {
                     if view.load_seq != seq {
                         return;
                     }
+                    view.feed_revision = view.feed_revision.wrapping_add(1);
                     view.spotify_connected = spotify_connected;
                     view.spotify_failed = filtered.is_empty();
                     view.spotify_sections = Some(filtered);
@@ -216,8 +279,10 @@ impl HomeView {
                         if view.load_seq != seq {
                             return;
                         }
+                        view.feed_revision = view.feed_revision.wrapping_add(1);
                         view.spotify_connected = spotify_connected;
                         view.yt_shelves = cached_shelves;
+                        view.prepare_yt_tracks();
                         if !cached_picks.is_empty() {
                             view.quick_picks = cached_picks;
                         }
@@ -355,12 +420,14 @@ impl HomeView {
                 if view.load_seq != seq {
                     return;
                 }
+                view.feed_revision = view.feed_revision.wrapping_add(1);
                 view.spotify_connected = spotify_connected;
                 // Stale-while-revalidate: never wipe shelves that are already
                 // on screen because a live fetch came back empty (offline,
                 // signed out, quota, or a transient YouTube failure).
                 if !shelves.is_empty() {
                     view.yt_shelves = shelves;
+                    view.prepare_yt_tracks();
                 }
                 if !feed.is_empty() {
                     view.feed_data = feed;
@@ -396,6 +463,26 @@ impl HomeView {
             });
         })
         .detach();
+    }
+
+    fn prepare_yt_tracks(&mut self) {
+        self.yt_tracks = self
+            .yt_shelves
+            .iter()
+            .map(|shelf| {
+                (
+                    Arc::new(shelf.tracks.iter().map(TrackSummary::from).collect()),
+                    Arc::new(shelf.track_cards.iter().map(TrackSummary::from).collect()),
+                )
+            })
+            .collect();
+    }
+
+    fn rail_window(&self, id: &str, widths: &[f32]) -> RailWindow {
+        let handle = crate::components::persistent_scroll(id);
+        // Window width is a conservative upper bound on the rail viewport;
+        // this avoids missing cards beside the navigation/sidebar chrome.
+        RailWindow::new(widths, -f32::from(handle.offset().x), self.viewport_width)
     }
 
     fn current_playing_id(&self) -> Option<String> {
@@ -477,14 +564,14 @@ impl HomeView {
         let mut entries = Vec::new();
 
         if !self.yt_shelves.is_empty() {
-            let mut grouped: HashMap<&'static str, Vec<YtHomeShelf>> = HashMap::new();
-            let mut unmatched: Vec<YtHomeShelf> = Vec::new();
+            let mut grouped: BTreeMap<&'static str, Vec<usize>> = BTreeMap::new();
+            let mut unmatched: Vec<usize> = Vec::new();
 
-            for shelf in &self.yt_shelves {
+            for (idx, shelf) in self.yt_shelves.iter().enumerate() {
                 if let Some(id) = classify_yt_shelf(&shelf.title) {
-                    grouped.entry(id).or_default().push(shelf.clone());
+                    grouped.entry(id).or_default().push(idx);
                 } else {
-                    unmatched.push(shelf.clone());
+                    unmatched.push(idx);
                 }
             }
 
@@ -501,8 +588,8 @@ impl HomeView {
                     continue;
                 }
                 if let Some(matched) = grouped.get(item.id.as_str()) {
-                    for shelf in matched {
-                        entries.push(HomeRenderEntry::Yt(shelf.clone()));
+                    for &shelf in matched {
+                        entries.push(HomeRenderEntry::Yt(shelf));
                     }
                 }
             }
@@ -716,13 +803,15 @@ impl HomeView {
                 .cloned()
                 .collect();
 
-            let art = artwork_tile(
+            let art = artwork_tile_scaled(
                 &self.artwork,
                 track.artwork_url.as_deref(),
                 &track.title,
                 art_size,
+                art_size,
                 12.0,
                 theme,
+                self.display_scale,
                 cx,
             );
             // -inset-16 radial accent aura at 30%, baked to a texture
@@ -879,8 +968,7 @@ impl HomeView {
                                             theme.text_primary,
                                         ))
                                         .child("Radio"),
-                                )
-
+                                ),
                         ),
                 );
             left_col.style().flex_grow = Some(58.0);
@@ -904,24 +992,24 @@ impl HomeView {
                     .child(div().w(px(1.0)).h(px(168.0)).bg(theme.border))
                     .child(
                         right_col
-                            .child(
-                                div().mb(px(8.0)).child(tracked_text(
-                                    "MORE FOR YOU",
-                                    font_with(theme.font_family.clone(), FontWeight::BOLD),
-                                    9.5,
-                                    1.0,
-                                    theme.text_tertiary,
-                                    13.0,
-                                )),
-                            )
+                            .child(div().mb(px(8.0)).child(tracked_text(
+                                "MORE FOR YOU",
+                                font_with(theme.font_family.clone(), FontWeight::BOLD),
+                                9.5,
+                                1.0,
+                                theme.text_tertiary,
+                                13.0,
+                            )))
                             .children(companions.into_iter().enumerate().map(|(idx, item)| {
-                                let art_small = artwork_tile(
+                                let art_small = artwork_tile_scaled(
                                     &self.artwork,
                                     item.artwork_url.as_deref(),
                                     &item.title,
                                     42.0,
+                                    42.0,
                                     8.0,
                                     theme,
+                                    self.display_scale,
                                     cx,
                                 );
                                 let item_play = item.clone();
@@ -959,29 +1047,25 @@ impl HomeView {
                                         }),
                                     )
                                     .child(
-                                        div()
-                                            .relative()
-                                            .flex_shrink_0()
-                                            .child(art_small)
-                                            .child(
-                                                // Hover scrim + 14px play glyph,
-                                                // like the reference companion rows.
-                                                div()
-                                                    .absolute()
-                                                    .inset_0()
-                                                    .rounded(px(8.0))
-                                                    .bg(with_alpha(gpui::rgb(0x000000).into(), 0.55))
-                                                    .opacity(0.0)
-                                                    .group_hover(comp_group, |s| s.opacity(1.0))
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .child(icon_box_px(
-                                                        theme.icon(WaveIcon::Play),
-                                                        14.0,
-                                                        gpui::rgb(0xffffff).into(),
-                                                    )),
-                                            ),
+                                        div().relative().flex_shrink_0().child(art_small).child(
+                                            // Hover scrim + 14px play glyph,
+                                            // like the reference companion rows.
+                                            div()
+                                                .absolute()
+                                                .inset_0()
+                                                .rounded(px(8.0))
+                                                .bg(with_alpha(gpui::rgb(0x000000).into(), 0.55))
+                                                .opacity(0.0)
+                                                .group_hover(comp_group, |s| s.opacity(1.0))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .child(icon_box_px(
+                                                    theme.icon(WaveIcon::Play),
+                                                    14.0,
+                                                    gpui::rgb(0xffffff).into(),
+                                                )),
+                                        ),
                                     )
                                     .child(
                                         div()
@@ -1000,7 +1084,9 @@ impl HomeView {
                                             .child(
                                                 div()
                                                     .truncate()
-                                                    .text_size(px(crate::components::typography::MICRO))
+                                                    .text_size(px(
+                                                        crate::components::typography::MICRO,
+                                                    ))
                                                     .text_color(theme.text_secondary)
                                                     .child(item.artist),
                                             ),
@@ -1261,7 +1347,7 @@ impl HomeView {
             tracks.len()
         };
         let visible_tracks = &tracks[..grid_count];
-        let all_for_play = tracks.to_vec();
+        let all_for_play = Arc::new(tracks.to_vec());
         let hover_bg = theme.surface_hover;
 
         // .quick-picks-grid { grid-template-columns: repeat(3, minmax(0,1fr)); gap: 4px 10px }
@@ -1273,20 +1359,18 @@ impl HomeView {
         } else {
             3
         };
-        let mut grid = div()
-            .grid()
-            .grid_cols(cols)
-            .gap_x(px(10.0))
-            .gap_y(px(4.0));
+        let mut grid = div().grid().grid_cols(cols).gap_x(px(10.0)).gap_y(px(4.0));
         for (idx, track) in visible_tracks.iter().enumerate() {
             let is_playing_here = current_id.as_deref() == Some(track.id.as_str());
-            let art = artwork_tile(
+            let art = artwork_tile_scaled(
                 &self.artwork,
                 track.artwork_url.as_deref(),
                 &track.title,
                 44.0,
+                44.0,
                 8.0,
                 theme,
+                self.display_scale,
                 cx,
             );
             let hover_group = SharedString::from(format!("{id_prefix}-qp-group-{idx}"));
@@ -1452,11 +1536,7 @@ impl HomeView {
                     );
                 }),
             )
-            .child(icon_box_px(
-                theme.icon(WaveIcon::ChevronLeft),
-                14.0,
-                fg,
-            ));
+            .child(icon_box_px(theme.icon(WaveIcon::ChevronLeft), 14.0, fg));
 
         let right_handle = crate::components::persistent_scroll(rail_id.to_string());
         let right_rail = rail_id.to_string();
@@ -1486,11 +1566,7 @@ impl HomeView {
                     );
                 }),
             )
-            .child(icon_box_px(
-                theme.icon(WaveIcon::ChevronRight),
-                14.0,
-                fg,
-            ));
+            .child(icon_box_px(theme.icon(WaveIcon::ChevronRight), 14.0, fg));
 
         div()
             .flex()
@@ -1506,7 +1582,7 @@ impl HomeView {
         id_prefix: &str,
         title: &str,
         eyebrow: Option<&str>,
-        play_all: Option<(&str, Vec<TrackSummary>)>,
+        play_all: Option<(&str, Arc<Vec<TrackSummary>>)>,
         see_all: Option<(&str, Route)>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1568,7 +1644,10 @@ impl HomeView {
                                         MouseButton::Left,
                                         cx.listener(move |this, _, _, cx| {
                                             cx.stop_propagation();
-                                            this.play_track_now(first_track.clone(), list.clone());
+                                            this.play_track_now(
+                                                first_track.clone(),
+                                                list.as_ref().clone(),
+                                            );
                                             cx.notify();
                                         }),
                                     )
@@ -1614,14 +1693,16 @@ impl HomeView {
         let theme = &self.theme;
         let hover_bg = theme.surface_hover;
 
-        let track_summaries: Vec<TrackSummary> =
-            shelf.tracks.iter().map(TrackSummary::from).collect();
-        let card_summaries: Vec<TrackSummary> =
-            shelf.track_cards.iter().map(TrackSummary::from).collect();
-        let play_list: Vec<TrackSummary> = if !track_summaries.is_empty() {
-            track_summaries.clone()
+        let source_idx = self
+            .yt_shelves
+            .iter()
+            .position(|source| std::ptr::eq(source, shelf))
+            .expect("rendered shelf belongs to the current feed");
+        let (track_summaries, card_summaries) = &self.yt_tracks[source_idx];
+        let play_list = if !track_summaries.is_empty() {
+            Arc::clone(track_summaries)
         } else {
-            card_summaries.clone()
+            Arc::clone(card_summaries)
         };
 
         let rail_id = format!("{prefix}-rail");
@@ -1660,23 +1741,57 @@ impl HomeView {
         }
 
         if !card_summaries.is_empty() || !shelf.entities.is_empty() {
+            // Mixed artist/album rails must retain the tallest card's height
+            // even when that card is outside the horizontal viewport.
+            let art_height = if !card_summaries.is_empty()
+                || shelf
+                    .entities
+                    .iter()
+                    .any(|entity| entity.kind != YouTubeEntityKind::Artist)
+            {
+                152.0
+            } else {
+                128.0
+            };
+            let rail_height = art_height + 24.0 + 25.0 * (theme.line_height / theme.font_size_base);
             let mut rail = div()
                 .id(SharedString::from(rail_id.clone()))
                 .w_full()
-                .min_w_0().scroll_x_snapped(rail_id.clone(), 172.0)
+                .min_h(px(rail_height))
+                .min_w_0()
+                .scroll_x(rail_id.clone())
                 .pb_2()
                 .flex()
                 .items_start()
-                .gap_3();
+                .gap(px(12.0));
 
-            for (c_idx, track) in card_summaries.into_iter().enumerate() {
-                let art = artwork_tile(
+            let widths: Vec<f32> = std::iter::repeat_n(160.0, card_summaries.len())
+                .chain(shelf.entities.iter().map(|entity| {
+                    if entity.kind == YouTubeEntityKind::Artist {
+                        148.0
+                    } else {
+                        160.0
+                    }
+                }))
+                .collect();
+            let visible = self.rail_window(&rail_id, &widths);
+            let track_count = card_summaries.len();
+            if visible.before > 0.0 {
+                rail = rail.child(RailWindow::spacer(visible.before));
+            }
+            for (c_idx, track) in card_summaries.iter().enumerate() {
+                if !visible.visible.contains(&c_idx) {
+                    continue;
+                }
+                let art = artwork_tile_scaled(
                     &self.artwork,
                     track.artwork_url.as_deref(),
                     &track.title,
                     152.0,
+                    152.0,
                     12.0,
                     theme,
+                    self.display_scale,
                     cx,
                 );
                 let t_click = track.clone();
@@ -1750,27 +1865,32 @@ impl HomeView {
                                 .text_size(px(13.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text_primary)
-                                .child(track.title),
+                                .child(track.title.clone()),
                         )
                         .child(
                             div()
                                 .truncate()
                                 .text_xs()
                                 .text_color(theme.text_secondary)
-                                .child(track.artist),
+                                .child(track.artist.clone()),
                         ),
                 );
             }
 
             for (e_idx, entity) in shelf.entities.iter().enumerate() {
+                if !visible.visible.contains(&(track_count + e_idx)) {
+                    continue;
+                }
                 let is_artist = entity.kind == YouTubeEntityKind::Artist;
-                let art = artwork_tile(
+                let art = artwork_tile_scaled(
                     &self.artwork,
                     non_empty_opt(&entity.artwork_url).as_deref(),
                     &entity.name,
                     if is_artist { 128.0 } else { 152.0 },
+                    if is_artist { 128.0 } else { 152.0 },
                     if is_artist { 64.0 } else { 12.0 },
                     theme,
+                    self.display_scale,
                     cx,
                 );
                 let ent_click = entity.clone();
@@ -1832,6 +1952,9 @@ impl HomeView {
                 }
                 rail = rail.child(card);
             }
+            if visible.after > 0.0 {
+                rail = rail.child(RailWindow::spacer(visible.after));
+            }
 
             section = section.child(rail);
         }
@@ -1848,20 +1971,30 @@ impl HomeView {
         let mut rail = div()
             .id("fallback-albums-rail")
             .w_full()
-            .min_w_0().scroll_x_snapped("fallback-albums-rail", 172.0)
+            .min_w_0()
+            .scroll_x("fallback-albums-rail")
             .pb_2()
             .flex()
             .items_start()
-            .gap_3();
+            .gap(px(12.0));
 
+        let visible = self.rail_window("fallback-albums-rail", &vec![160.0; self.new_albums.len()]);
+        if visible.before > 0.0 {
+            rail = rail.child(RailWindow::spacer(visible.before));
+        }
         for (idx, album) in self.new_albums.iter().enumerate() {
-            let art = artwork_tile(
+            if !visible.visible.contains(&idx) {
+                continue;
+            }
+            let art = artwork_tile_scaled(
                 &self.artwork,
                 album.artwork_url.as_deref(),
                 &album.title,
                 152.0,
+                152.0,
                 12.0,
                 theme,
+                self.display_scale,
                 cx,
             );
             let a_id = album.id.clone();
@@ -1912,6 +2045,9 @@ impl HomeView {
                     ),
             );
         }
+        if visible.after > 0.0 {
+            rail = rail.child(RailWindow::spacer(visible.after));
+        }
 
         Some(
             div()
@@ -1950,20 +2086,30 @@ impl HomeView {
                 let mut rail = div()
                     .id("fb-mix-rail")
                     .w_full()
-                    .min_w_0().scroll_x_snapped("fb-mix-rail", 172.0)
+                    .min_w_0()
+                    .scroll_x("fb-mix-rail")
                     .pb_2()
                     .flex()
                     .items_start()
-                    .gap_3();
+                    .gap(px(12.0));
 
+                let visible = self.rail_window("fb-mix-rail", &vec![160.0; tracks.len()]);
+                if visible.before > 0.0 {
+                    rail = rail.child(RailWindow::spacer(visible.before));
+                }
                 for (idx, track) in tracks.iter().enumerate() {
-                    let art = artwork_tile(
+                    if !visible.visible.contains(&idx) {
+                        continue;
+                    }
+                    let art = artwork_tile_scaled(
                         &self.artwork,
                         track.artwork_url.as_deref(),
                         &track.title,
                         152.0,
+                        152.0,
                         12.0,
                         theme,
+                        self.display_scale,
                         cx,
                     );
                     let t_click = track.clone();
@@ -2017,6 +2163,9 @@ impl HomeView {
                             ),
                     );
                 }
+                if visible.after > 0.0 {
+                    rail = rail.child(RailWindow::spacer(visible.after));
+                }
 
                 let subtitle = format!("Inspired by {}", mix.seed.artist);
                 return Some(
@@ -2034,7 +2183,7 @@ impl HomeView {
                                     "fb-mix",
                                     "Personal Mix",
                                     Some(subtitle.as_str()),
-                                    Some(("Play all", tracks)),
+                                    Some(("Play all", Arc::new(tracks))),
                                     None,
                                     cx,
                                 ))
@@ -2053,20 +2202,31 @@ impl HomeView {
         let mut rail = div()
             .id("fb-artists-rail")
             .w_full()
-            .min_w_0().scroll_x_snapped("fb-artists-rail", 160.0)
+            .min_w_0()
+            .scroll_x("fb-artists-rail")
             .pb_2()
             .flex()
             .items_start()
-            .gap_3();
+            .gap(px(12.0));
 
+        let visible =
+            self.rail_window("fb-artists-rail", &vec![148.0; self.fallback_artists.len()]);
+        if visible.before > 0.0 {
+            rail = rail.child(RailWindow::spacer(visible.before));
+        }
         for (idx, artist) in self.fallback_artists.iter().enumerate() {
-            let art = artwork_tile(
+            if !visible.visible.contains(&idx) {
+                continue;
+            }
+            let art = artwork_tile_scaled(
                 &self.artwork,
                 artist.artwork_url.as_deref(),
                 &artist.name,
                 124.0,
+                124.0,
                 62.0,
                 theme,
+                self.display_scale,
                 cx,
             );
             let a_id = artist.id.clone();
@@ -2118,6 +2278,9 @@ impl HomeView {
                             .child(artist.subtitle.clone()),
                     ),
             );
+        }
+        if visible.after > 0.0 {
+            rail = rail.child(RailWindow::spacer(visible.after));
         }
 
         Some(
@@ -2175,20 +2338,22 @@ impl HomeView {
                     "fb-charts",
                     "Trending Now",
                     Some("CHARTS"),
-                    Some(("Play all", all_charts)),
+                    Some(("Play all", Arc::new(all_charts))),
                     None,
                     cx,
                 ))
                 .child(div().flex().flex_col().gap_0p5().children(
                     charts.into_iter().enumerate().map(|(i, track)| {
                         let is_playing_here = current_id.as_deref() == Some(track.id.as_str());
-                        let art = artwork_tile(
+                        let art = artwork_tile_scaled(
                             &self.artwork,
                             track.artwork_url.as_deref(),
                             &track.title,
                             40.0,
+                            40.0,
                             8.0,
                             theme,
+                            self.display_scale,
                             cx,
                         );
                         let t_click = track.clone();
@@ -2289,7 +2454,6 @@ impl HomeView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = &self.theme;
-        let hover_bg = theme.surface_hover;
 
         if self.spotify_failed || self.spotify_sections.as_ref().is_some_and(Vec::is_empty) {
             return div()
@@ -2325,111 +2489,144 @@ impl HomeView {
                 .into_any_element();
         }
 
-        let Some(ref sections) = self.spotify_sections else {
+        if self.spotify_sections.is_none() {
             return self.render_skeleton();
-        };
-
-        let mut container = div().flex().flex_col().gap_6();
-        if featured.is_some() {
-            container = container.child(self.render_spotlight(featured, hero_pool, kicker, viewport_w, cx));
         }
+        if featured.is_some() {
+            self.render_spotlight(featured, hero_pool, kicker, viewport_w, cx)
+        } else {
+            div().into_any_element()
+        }
+    }
 
-        for (s_idx, section) in sections.iter().enumerate() {
-            let mut rail = div()
-                .id(SharedString::from(format!("sp-home-rail-{s_idx}")))
-                .w_full()
-                .min_w_0().scroll_x(format!("sp-home-rail-{s_idx}"))
-                .pb_2()
-                .flex()
-                .items_start()
-                .gap_3();
+    fn render_spotify_section(&self, s_idx: usize, cx: &mut Context<Self>) -> AnyElement {
+        let theme = &self.theme;
+        let hover_bg = theme.surface_hover;
+        let Some(section) = self
+            .spotify_sections
+            .as_ref()
+            .and_then(|sections| sections.get(s_idx))
+        else {
+            return div().into_any_element();
+        };
+        let art_height = if section.items.iter().any(|item| item.kind != "artist") {
+            152.0
+        } else {
+            128.0
+        };
+        let rail_height = art_height + 24.0 + 25.0 * (theme.line_height / theme.font_size_base);
+        let mut rail = div()
+            .id(SharedString::from(format!("sp-home-rail-{s_idx}")))
+            .w_full()
+            .min_h(px(rail_height))
+            .min_w_0()
+            .scroll_x(format!("sp-home-rail-{s_idx}"))
+            .pb_2()
+            .flex()
+            .items_start()
+            .gap(px(12.0));
 
-            for (i_idx, item) in section.items.iter().enumerate() {
-                let is_artist = item.kind == "artist";
-                let art = artwork_tile(
-                    &self.artwork,
-                    non_empty_opt(&item.artwork_url).as_deref(),
-                    &item.name,
-                    if is_artist { 128.0 } else { 152.0 },
-                    if is_artist { 64.0 } else { 12.0 },
-                    theme,
-                    cx,
-                );
-                let item_click = item.clone();
-                rail = rail.child(
-                    div()
-                        .id(SharedString::from(format!("sp-home-{s_idx}-{i_idx}")))
-                        .w(px(if is_artist { 148.0 } else { 160.0 }))
-                        .flex_shrink_0()
-                        .p_1()
-                        .rounded(px(12.0))
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover_bg))
-                        .flex()
-                        .flex_col()
-                        .when(is_artist, |el| el.items_center())
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.open_spotify_item(&item_click, cx);
-                            }),
-                        )
-                        .child(art)
-                        .child(
-                            div()
-                                .mt_2()
-                                .w_full()
-                                .truncate()
-                                .when(is_artist, |el| el.text_center())
-                                .text_size(px(13.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.text_primary)
-                                .child(item.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .w_full()
-                                .truncate()
-                                .when(is_artist, |el| el.text_center())
-                                .text_xs()
-                                .text_color(theme.text_secondary)
-                                .child(item.subtitle.clone()),
-                        ),
-                );
+        let visible = self.rail_window(
+            &format!("sp-home-rail-{s_idx}"),
+            &section
+                .items
+                .iter()
+                .map(|item| if item.kind == "artist" { 148.0 } else { 160.0 })
+                .collect::<Vec<_>>(),
+        );
+        if visible.before > 0.0 {
+            rail = rail.child(RailWindow::spacer(visible.before));
+        }
+        for (i_idx, item) in section.items.iter().enumerate() {
+            if !visible.visible.contains(&i_idx) {
+                continue;
             }
-
-            container = container.child(
+            let is_artist = item.kind == "artist";
+            let art = artwork_tile_scaled(
+                &self.artwork,
+                non_empty_opt(&item.artwork_url).as_deref(),
+                &item.name,
+                if is_artist { 128.0 } else { 152.0 },
+                if is_artist { 128.0 } else { 152.0 },
+                if is_artist { 64.0 } else { 12.0 },
+                theme,
+                self.display_scale,
+                cx,
+            );
+            let item_click = item.clone();
+            rail = rail.child(
                 div()
+                    .id(SharedString::from(format!("sp-home-{s_idx}-{i_idx}")))
+                    .w(px(if is_artist { 148.0 } else { 160.0 }))
+                    .flex_shrink_0()
+                    .p_1()
+                    .rounded(px(12.0))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover_bg))
                     .flex()
                     .flex_col()
-                    .gap_2p5()
+                    .when(is_artist, |el| el.items_center())
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.open_spotify_item(&item_click, cx);
+                        }),
+                    )
+                    .child(art)
                     .child(
                         div()
-                            .flex()
-                            .items_end()
-                            .justify_between()
-                            .gap_3()
-                            .child(self.render_shelf_header(
-                                &format!("sp-shelf-{s_idx}"),
-                                &section.title,
-                                None,
-                                None,
-                                None,
-                                cx,
-                            ))
-                            .child(self.rail_arrows(&format!("sp-home-rail-{s_idx}"), cx)),
+                            .mt_2()
+                            .w_full()
+                            .truncate()
+                            .when(is_artist, |el| el.text_center())
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text_primary)
+                            .child(item.name.clone()),
                     )
-                    .child(rail),
+                    .child(
+                        div()
+                            .w_full()
+                            .truncate()
+                            .when(is_artist, |el| el.text_center())
+                            .text_xs()
+                            .text_color(theme.text_secondary)
+                            .child(item.subtitle.clone()),
+                    ),
             );
         }
+        if visible.after > 0.0 {
+            rail = rail.child(RailWindow::spacer(visible.after));
+        }
 
-        container.into_any_element()
+        div()
+            .flex()
+            .flex_col()
+            .gap_2p5()
+            .child(
+                div()
+                    .flex()
+                    .items_end()
+                    .justify_between()
+                    .gap_3()
+                    .child(self.render_shelf_header(
+                        &format!("sp-shelf-{s_idx}"),
+                        &section.title,
+                        None,
+                        None,
+                        None,
+                        cx,
+                    ))
+                    .child(self.rail_arrows(&format!("sp-home-rail-{s_idx}"), cx)),
+            )
+            .child(rail)
+            .into_any_element()
     }
 }
 
-impl Render for HomeView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl HomeView {
+    fn render_feed_header(&self, viewport_w: f32, cx: &mut Context<Self>) -> AnyElement {
         let theme = &self.theme;
         let conn = self.app_state.tube.connection();
         let yt_connected = conn.connected;
@@ -2460,12 +2657,20 @@ impl Render for HomeView {
         let first_yt_pool: Vec<TrackSummary> = ordered_entries
             .iter()
             .find_map(|entry| match entry {
-                HomeRenderEntry::Yt(shelf) if !shelf.tracks.is_empty() => {
-                    Some(shelf.tracks.iter().map(TrackSummary::from).collect())
-                }
-                HomeRenderEntry::Yt(shelf) if !shelf.track_cards.is_empty() => {
-                    Some(shelf.track_cards.iter().map(TrackSummary::from).collect())
-                }
+                HomeRenderEntry::Yt(idx) if !self.yt_shelves[*idx].tracks.is_empty() => Some(
+                    self.yt_shelves[*idx]
+                        .tracks
+                        .iter()
+                        .map(TrackSummary::from)
+                        .collect(),
+                ),
+                HomeRenderEntry::Yt(idx) if !self.yt_shelves[*idx].track_cards.is_empty() => Some(
+                    self.yt_shelves[*idx]
+                        .track_cards
+                        .iter()
+                        .map(TrackSummary::from)
+                        .collect(),
+                ),
                 _ => None,
             })
             .unwrap_or_default();
@@ -2484,71 +2689,58 @@ impl Render for HomeView {
             "FOR YOU Â· FEATURED MIX"
         };
 
-        let viewport_w = f32::from(window.viewport_size().width);
         // .home-page { gap:22px; padding:20px clamp(18px,2.5vw,32px) 44px }
         let side_pad = (viewport_w * 0.025).clamp(18.0, 32.0).round();
-        // Constrain the viewport, not the feed. Putting every shelf directly
-        // in a height-constrained flex column lets flex-shrink collapse the
-        // spotlight to its padding instead of producing scrollable overflow.
-        let scroll = div()
-            .id("home-scroll")
-            .size_full()
-            .min_h_0()
-            .scroll_y("scroll:views/home.rs:2161")
-            .flex()
-            .flex_col();
         let mut content = div()
             .w_full()
             .flex_shrink_0()
             .px(px(side_pad))
             .pt(px(20.0))
-            .pb(px(44.0))
+            .pb(px(22.0))
             .flex()
             .flex_col()
             .gap(px(22.0))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_4()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .flex()
-                            .flex_col()
-                            .gap_0p5()
-                            .child(
-                                // tracking-[-0.4px] via the tracked-text painter.
-                                tracked_text(
-                                    heading,
-                                    font_with(theme.font_family.clone(), FontWeight::BOLD),
-                                    22.0,
-                                    -0.4,
-                                    theme.text_primary,
-                                    26.4,
-                                ),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(13.0))
-                                    .text_color(theme.text_secondary)
-                                    .child(subheading),
-                            ),
-                    ),
+                div().flex().items_center().justify_between().gap_4().child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(22.0))
+                                .line_height(gpui::DefiniteLength::Fraction(1.2))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(theme.text_primary)
+                                .child(heading),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(13.0))
+                                .text_color(theme.text_secondary)
+                                .child(subheading),
+                        ),
+                ),
             );
 
         if spotify_mode {
-            content =
-                content.child(self.render_spotify_home(featured.as_ref(), &hero_pool, kicker, viewport_w, cx));
-            return scroll.child(content);
+            content = content.child(self.render_spotify_home(
+                featured.as_ref(),
+                &hero_pool,
+                kicker,
+                viewport_w,
+                cx,
+            ));
+            return content.into_any_element();
         }
 
         if featured.is_none() && self.yt_shelves.is_empty() && self.loading {
             content = content.child(self.render_skeleton());
-            return scroll.child(content);
+            return content.into_any_element();
         }
 
         content = content.child(self.render_spotlight(
@@ -2567,46 +2759,117 @@ impl Render for HomeView {
             content = content.child(self.render_discover_banner(yt_connected, cx));
         }
 
-        for (idx, entry) in ordered_entries.iter().enumerate() {
-            match entry {
-                HomeRenderEntry::Yt(shelf) => {
-                    content = content.child(self.render_yt_shelf(idx, shelf, viewport_w, cx));
-                }
-                HomeRenderEntry::Fallback(FallbackShelfId::QuickPicks) => {
-                    if !self.quick_picks.is_empty() {
-                        content = content.child(self.render_quick_picks_grid(
-                            "fb-qp",
-                            "Quick Picks",
-                            None,
-                            &self.quick_picks,
-                            viewport_w,
-                            cx,
-                        ));
-                    }
-                }
-                HomeRenderEntry::Fallback(FallbackShelfId::Albums) => {
-                    if let Some(el) = self.render_albums_shelf(cx) {
-                        content = content.child(el);
-                    }
-                }
-                HomeRenderEntry::Fallback(FallbackShelfId::PersonalMix) => {
-                    if let Some(el) = self.render_artists_or_mix_shelf(cx) {
-                        content = content.child(el);
-                    }
-                }
-                HomeRenderEntry::Fallback(FallbackShelfId::RecentPlays) => {
-                    if let Some(el) = self.render_charts_section(cx) {
-                        content = content.child(el);
-                    }
-                }
-                HomeRenderEntry::Spotify => {}
-            }
-        }
+        content.into_any_element()
+    }
 
-        scroll.child(content)
+    fn render_feed_shelf(
+        &self,
+        idx: usize,
+        entry: HomeRenderEntry,
+        viewport_w: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let shelf = match entry {
+            HomeRenderEntry::Yt(shelf_idx) => {
+                Some(self.render_yt_shelf(idx, &self.yt_shelves[shelf_idx], viewport_w, cx))
+            }
+            HomeRenderEntry::Fallback(FallbackShelfId::QuickPicks) => {
+                (!self.quick_picks.is_empty()).then(|| {
+                    self.render_quick_picks_grid(
+                        "fb-qp",
+                        "Quick Picks",
+                        None,
+                        &self.quick_picks,
+                        viewport_w,
+                        cx,
+                    )
+                })
+            }
+            HomeRenderEntry::Fallback(FallbackShelfId::Albums) => self.render_albums_shelf(cx),
+            HomeRenderEntry::Fallback(FallbackShelfId::PersonalMix) => {
+                self.render_artists_or_mix_shelf(cx)
+            }
+            HomeRenderEntry::Fallback(FallbackShelfId::RecentPlays) => {
+                self.render_charts_section(cx)
+            }
+            HomeRenderEntry::Spotify => None,
+        };
+        let side_pad = (viewport_w * 0.025).clamp(18.0, 32.0).round();
+        div()
+            .w_full()
+            .px(px(side_pad))
+            .when_some(shelf, |el, shelf| el.pb(px(22.0)).child(shelf))
+            .into_any_element()
     }
 }
 
+impl Render for HomeView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.display_scale = window.scale_factor();
+        self.viewport_width = f32::from(window.viewport_size().width);
+        let spotify_mode =
+            self.app_state.prefs.recommendation_source() == "spotify" && self.spotify_connected;
+        let ordered_entries = self.ordered_home_entries();
+        let count = 1 + if spotify_mode {
+            self.spotify_sections.as_ref().map_or(0, Vec::len)
+        } else {
+            ordered_entries.len()
+        };
+        let key = (
+            self.feed_revision,
+            format!("{:?}", self.home_layout_config()),
+            spotify_mode,
+        );
+        if self.list_key.as_ref() != Some(&key) || self.feed_list.item_count() != count {
+            // Data/layout changes invalidate cached heights. Preserve position
+            // during SWR updates; ordinary redraws never reset measured rows.
+            let top = self.feed_list.logical_scroll_top();
+            self.feed_list.reset(count);
+            if self
+                .list_key
+                .as_ref()
+                .is_some_and(|old| old.2 == spotify_mode)
+            {
+                self.feed_list.scroll_to(gpui::ListOffset {
+                    item_ix: top.item_ix.min(count.saturating_sub(1)),
+                    offset_in_item: top.offset_in_item,
+                });
+            }
+            self.list_key = Some(key);
+        }
+        let view = cx.entity().downgrade();
+        let viewport_w = f32::from(window.viewport_size().width);
+        div().id("home-scroll").size_full().min_h_0().child(
+            list(self.feed_list.clone(), move |row, _, cx| {
+                let element = view
+                    .update(cx, |this, cx| {
+                        if row == 0 {
+                            this.render_feed_header(viewport_w, cx)
+                        } else if spotify_mode {
+                            let side_pad = (viewport_w * 0.025).clamp(18.0, 32.0).round();
+                            div()
+                                .w_full()
+                                .px(px(side_pad))
+                                .pb(px(24.0))
+                                .child(this.render_spotify_section(row - 1, cx))
+                                .into_any_element()
+                        } else {
+                            this.render_feed_shelf(
+                                row - 1,
+                                ordered_entries[row - 1],
+                                viewport_w,
+                                cx,
+                            )
+                        }
+                    })
+                    .unwrap_or_else(|_| div().into_any_element());
+                element
+            })
+            .size_full()
+            .pb(px(22.0)),
+        )
+    }
+}
 
 fn first_picks_from_shelves(shelves: &[YtHomeShelf]) -> Vec<TrackSummary> {
     for s in shelves {
@@ -2861,4 +3124,40 @@ fn local_calendar_fields() -> (u16, u16, u16, u16) {
     let d = (doy - (153 * mp + 2) / 5 + 1) as u16;
     let m = (if mp < 10 { mp + 3 } else { mp - 9 }) as u16;
     (hour, weekday, m, d)
+}
+
+#[cfg(test)]
+mod rail_tests {
+    use super::RailWindow;
+
+    #[test]
+    fn mixed_card_widths_preserve_full_scroll_extent() {
+        let widths: Vec<_> = (0..40)
+            .map(|i| if i % 3 == 0 { 148.0 } else { 160.0 })
+            .collect();
+        let full = widths.iter().sum::<f32>() + (widths.len() - 1) as f32 * 12.0;
+        for offset in [0.0, 600.0, 1800.0, 4000.0] {
+            let visible = RailWindow::new(&widths, offset, 800.0);
+            let mut parts = widths[visible.visible.clone()].to_vec();
+            if visible.before > 0.0 {
+                parts.insert(0, visible.before);
+            }
+            if visible.after > 0.0 {
+                parts.push(visible.after);
+            }
+            let actual = parts.iter().sum::<f32>() + (parts.len() - 1) as f32 * 12.0;
+            assert_eq!(actual, full);
+            assert!(visible.visible.len() < widths.len());
+        }
+    }
+
+    #[test]
+    fn overscan_includes_viewport_and_handles_refreshed_short_rails() {
+        let visible = RailWindow::new(&[160.0; 20], 600.0, 800.0);
+        assert!(visible.visible.contains(&3));
+        assert!(visible.visible.contains(&8));
+        assert!(!visible.visible.contains(&19));
+        assert_eq!(RailWindow::new(&[160.0; 2], 5000.0, 800.0).visible, 1..2);
+        assert_eq!(RailWindow::new(&[], 0.0, 800.0).visible, 0..0);
+    }
 }

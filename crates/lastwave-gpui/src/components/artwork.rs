@@ -4,8 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, img, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, ObjectFit,
-    RenderImage,
+    div, img, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, ObjectFit, RenderImage,
 };
 use lastwave_core::storage::artwork_cache::ArtworkCache as DiskArtworkCache;
 
@@ -222,7 +221,9 @@ impl ArtworkCache {
         }
         self.fade_ticking = true;
         cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(Duration::from_millis(16)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(16))
+                .await;
             let keep = this
                 .update(cx, |cache, cx| {
                     cache.fresh.retain(|_, at| at.elapsed() < FADE_IN);
@@ -269,13 +270,15 @@ impl ArtworkCache {
         let url_owned = trimmed.to_string();
 
         cx.spawn(async move |this, cx| {
-            let loaded = load_image_async(http, disk, load_slots, decode_slots, url_owned, max_edge).await;
+            let loaded =
+                load_image_async(http, disk, load_slots, decode_slots, url_owned, max_edge).await;
             let _ = this.update(cx, |cache, cx| {
                 cache.in_flight.remove(&key);
                 match loaded {
                     Some(image) => {
                         cache.failed.remove(&key);
-                        if max_edge != BACKDROP_EDGE && crate::components::motion::dur(1).is_some() {
+                        if max_edge != BACKDROP_EDGE && crate::components::motion::dur(1).is_some()
+                        {
                             cache.fresh.insert(key.clone(), Instant::now());
                             cache.start_fade_ticker(cx);
                         }
@@ -334,6 +337,45 @@ fn image_bytes(image: &RenderImage) -> usize {
         .sum()
 }
 
+#[cfg(test)]
+mod decode_tests {
+    use super::*;
+
+    fn encoded_cover(width: u32, height: u32) -> Vec<u8> {
+        let cover = image::RgbaImage::from_pixel(width, height, image::Rgba([17, 34, 51, 255]));
+        let mut output = std::io::Cursor::new(Vec::new());
+        cover
+            .write_to(&mut output, image::ImageFormat::Png)
+            .unwrap();
+        output.into_inner()
+    }
+
+    #[test]
+    fn retained_sizes_follow_scale_independently_of_cdn_buckets() {
+        assert_eq!(retained_edge(152.0, 1.0), 160);
+        assert_eq!(retained_edge(152.0, 1.5), 240);
+        assert_eq!(retained_edge(152.0, 2.0), 304);
+        assert_eq!(retained_edge(44.0, 1.0), 48);
+        assert_eq!(retained_edge(44.0, f32::NAN), 48);
+        assert_eq!(retained_edge(500.0, 2.0), 1008);
+    }
+
+    #[test]
+    fn decoding_preserves_pixels_and_uses_bgra() {
+        let cover = decode_downscaled(&encoded_cover(16, 8), 64).unwrap();
+        assert_eq!(cover.size(0), gpui::size(16.into(), 8.into()));
+        assert_eq!(&cover.as_bytes(0).unwrap()[..4], &[51, 34, 17, 255]);
+    }
+
+    #[test]
+    fn decoding_bounds_retained_pixels_and_preserves_aspect() {
+        let cover = decode_downscaled(&encoded_cover(800, 400), 128).unwrap();
+        assert_eq!(cover.size(0), gpui::size(128.into(), 64.into()));
+        assert_eq!(image_bytes(&cover), 128 * 64 * 4);
+        assert!(decode_downscaled(b"invalid artwork", 128).is_none());
+    }
+}
+
 async fn load_image_async(
     http: reqwest::Client,
     disk: Arc<DiskArtworkCache>,
@@ -344,7 +386,8 @@ async fn load_image_async(
 ) -> Option<Arc<RenderImage>> {
     // Acquire before reading bytes, rather than queuing buffers for every image.
     let _slot = load_slots.acquire_owned().await.ok()?;
-    let sized = lastwave_core::integrations::artwork::sized_url::sized_artwork_url(&source, max_edge);
+    let sized =
+        lastwave_core::integrations::artwork::sized_url::sized_artwork_url(&source, max_edge);
     if sized != source {
         if let Some(image) = load_image_source(&http, &disk, &decode_slots, sized, max_edge).await {
             return Some(image);
@@ -360,8 +403,8 @@ async fn load_image_source(
     source: String,
     max_edge: u32,
 ) -> Option<Arc<RenderImage>> {
-    let bytes = if source.starts_with("data:") {
-        decode_data_uri(&source)?
+    let bytes: bytes::Bytes = if source.starts_with("data:") {
+        decode_data_uri(&source)?.into()
     } else if source.starts_with("http://") || source.starts_with("https://") {
         let url_for_disk = source.clone();
         let disk_read = Arc::clone(disk);
@@ -371,26 +414,28 @@ async fn load_image_source(
             .flatten();
 
         if let Some(bytes) = cached_bytes {
-            bytes
+            bytes.into()
         } else {
             let resp = http.get(&source).send().await.ok()?;
             if !resp.status().is_success() {
                 return None;
             }
-            let bytes = resp.bytes().await.ok()?.to_vec();
+            let bytes = resp.bytes().await.ok()?;
 
             let url_for_put = source;
             let bytes_for_put = bytes.clone();
             let disk = Arc::clone(disk);
-            tokio::task::spawn_blocking(move || {
+            let _ = tokio::task::spawn_blocking(move || {
                 let _ = disk.put(&url_for_put, &bytes_for_put);
             })
-            .detach_or_ignore_handle();
+            // Keep the load permit until the write finishes, bounding queued
+            // disk jobs and their encoded buffers along with fetch/decode work.
+            .await;
             bytes
         }
     } else {
         let path = resolve_local_path(&source)?;
-        tokio::fs::read(&path).await.ok()?
+        tokio::fs::read(&path).await.ok()?.into()
     };
 
     // Decoding and downscaling are CPU-heavy: keep them off the UI thread and
@@ -402,9 +447,9 @@ async fn load_image_source(
         let _decode_slot = decode_slot;
         decode_downscaled(&bytes, max_edge)
     })
-        .await
-        .ok()
-        .flatten()
+    .await
+    .ok()
+    .flatten()
 }
 
 /// Decodes encoded image bytes and downscales to `max_edge` (longest edge),
@@ -417,13 +462,14 @@ fn decode_downscaled(bytes: &[u8], max_edge: u32) -> Option<Arc<RenderImage>> {
     } else {
         decoded
     };
-    let mut rgba = scaled.to_rgba8();
+    let mut rgba = scaled.into_rgba8();
     if max_edge == BACKDROP_EDGE {
         rgba = image::imageops::blur(&rgba, 4.0);
         // Upscale 8x with a smooth filter here: a 40px texture stretched over the
         // whole window by the GPU's bilinear sampler shows faceted, blocky bands.
         let (w, h) = rgba.dimensions();
-        rgba = image::imageops::resize(&rgba, w * 8, h * 8, image::imageops::FilterType::CatmullRom);
+        rgba =
+            image::imageops::resize(&rgba, w * 8, h * 8, image::imageops::FilterType::CatmullRom);
         // GlassStage also lays a soft radial vignette over the cover
         // (transparent to 18% black at the corners). It is low-frequency, so
         // baking it into the texture is free at paint time.
@@ -450,16 +496,6 @@ fn decode_downscaled(bytes: &[u8], max_edge: u32) -> Option<Arc<RenderImage>> {
     }
     let frame = image::Frame::new(rgba);
     Some(Arc::new(RenderImage::new(vec![frame])))
-}
-
-trait JoinHandleIgnoreExt {
-    fn detach_or_ignore_handle(self);
-}
-
-impl<T> JoinHandleIgnoreExt for tokio::task::JoinHandle<T> {
-    fn detach_or_ignore_handle(self) {
-        drop(self);
-    }
 }
 
 fn resolve_local_path(source: &str) -> Option<PathBuf> {
@@ -551,6 +587,23 @@ fn decode_base64(input: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+fn retained_edge(display_edge: f32, scale: f32) -> u32 {
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    let edge = display_edge.max(1.0);
+    let cap = if edge >= 300.0 { 1024 } else { 512 };
+    // 16px steps avoid variants for every pixel during window resizing. CDN
+    // request buckets are selected separately by load_image_async.
+    ((edge * scale).ceil() as u32)
+        .saturating_add(15)
+        .saturating_div(16)
+        .saturating_mul(16)
+        .clamp(16, cap)
+}
+
 /// Renders a cached artwork tile or a clean themed fallback glyph/initial tile.
 pub fn artwork_tile(
     cache: &Entity<ArtworkCache>,
@@ -585,15 +638,62 @@ pub fn artwork_tile_sized(
     theme: &AppTheme,
     cx: &mut App,
 ) -> AnyElement {
-    // This helper has no Window; use a conservative 2x display scale until the
-    // call sites can supply the actual scale. Snap to Tauri's CDN size buckets.
-    let display_edge = width_px.max(height_px).max(1.0);
-    // CDN buckets must not increase the retained decode budgets: a 256px
-    // decode may fetch a 320px CDN response, but still retains only 256px.
-    let decode_cap = if display_edge >= 300.0 { 512 } else { 256 };
-    let max_edge = lastwave_core::integrations::artwork::sized_url::bucket(
-        (display_edge * 2.0).ceil() as u32,
-    ).min(decode_cap);
+    // Preserve the budgets of callers that have not supplied a Window yet.
+    let edge = width_px.max(height_px).max(1.0);
+    let cap = if edge >= 300.0 { 512 } else { 256 };
+    let max_edge =
+        lastwave_core::integrations::artwork::sized_url::bucket((edge * 2.0).ceil() as u32)
+            .min(cap);
+    artwork_tile_decoded(
+        cache,
+        url,
+        fallback_label,
+        width_px,
+        height_px,
+        radius_px,
+        theme,
+        max_edge,
+        cx,
+    )
+}
+
+/// A tile whose retained pixels follow the window's physical display scale.
+pub fn artwork_tile_scaled(
+    cache: &Entity<ArtworkCache>,
+    url: Option<&str>,
+    fallback_label: &str,
+    width_px: f32,
+    height_px: f32,
+    radius_px: f32,
+    theme: &AppTheme,
+    scale: f32,
+    cx: &mut App,
+) -> AnyElement {
+    let max_edge = retained_edge(width_px.max(height_px), scale);
+    artwork_tile_decoded(
+        cache,
+        url,
+        fallback_label,
+        width_px,
+        height_px,
+        radius_px,
+        theme,
+        max_edge,
+        cx,
+    )
+}
+
+fn artwork_tile_decoded(
+    cache: &Entity<ArtworkCache>,
+    url: Option<&str>,
+    fallback_label: &str,
+    width_px: f32,
+    height_px: f32,
+    radius_px: f32,
+    theme: &AppTheme,
+    max_edge: u32,
+    cx: &mut App,
+) -> AnyElement {
     let maybe_img = url
         .map(str::trim)
         .filter(|u| !u.is_empty())
@@ -613,7 +713,12 @@ pub fn artwork_tile_sized(
             .overflow_hidden()
             .rounded(px(radius))
             .bg(theme.surface_overlay)
-            .child(img(image).size_full().object_fit(ObjectFit::Fill).opacity(opacity))
+            .child(
+                img(image)
+                    .size_full()
+                    .object_fit(ObjectFit::Fill)
+                    .opacity(opacity),
+            )
             .into_any_element();
     }
 
@@ -689,12 +794,10 @@ pub fn artwork_tile_sized(
                         .text_color(ink)
                         .child(initials)
                         .into_any_element(),
-                    true => icon_box_px(
-                        theme.icon(WaveIcon::Music),
-                        (min_dim * 0.3).max(14.0),
-                        ink,
-                    )
-                    .into_any_element(),
+                    true => {
+                        icon_box_px(theme.icon(WaveIcon::Music), (min_dim * 0.3).max(14.0), ink)
+                            .into_any_element()
+                    }
                 })
                 .child(
                     div()

@@ -4004,6 +4004,7 @@ dependencies = [
 name = "lastwave-gpui"
 version = "3.1.0"
 dependencies = [
+ "bytes",
  "chrono",
  "dirs 6.0.0",
  "firebird-models",
