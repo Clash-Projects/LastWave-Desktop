@@ -13,6 +13,7 @@ use gpui::{
 use gpui_component::tooltip::Tooltip;
 use lastwave_core::{
     audio::spectrum_stream::SPECTRUM_BANDS,
+    models::stream_models::RepeatMode,
     plugins::ui_schema::NavPosition,
     storage::prefs::{LYRICS_ANIMATION_OPTIONS, LYRICS_TEXT_SCALES, LYRICS_TRANSLATION_OPTIONS},
     models::lyrics_models::LyricsResult,
@@ -24,10 +25,10 @@ use crate::{
         ambient::ambient_backdrop,
         artwork::{artwork_tile, ArtworkCache},
         palette::ArtworkPalette,
-        slider::WaveSliderState,
+        slider::{WaveSlider, WaveSliderState},
         video_surface::{resolve_motion, window_hwnd, VideoSurface},
     },
-    state::{AppHandle, PlayerUiState, TrackSummary},
+    state::{format_ms, AppHandle, PlayerUiState, TrackSummary},
     theme::{icon_box, icon_box_px, lerp_rgba, with_alpha, AppTheme, GlassElevation, IconSize, WaveIcon},
     views::{karaoke::KaraokeView, navigation::Route},
 };
@@ -70,6 +71,13 @@ pub struct NowPlayingView {
 
     karaoke: Entity<KaraokeView>,
     seek_slider: Entity<WaveSliderState>,
+    volume_slider: Entity<WaveSliderState>,
+    /// Immersive controls faded out after the idle delay.
+    controls_idle: bool,
+    /// Generation counter so only the latest idle timer hides the controls.
+    idle_seq: u64,
+    /// When the idle timer was last (re)started, to coalesce mouse-move pings.
+    last_ping_at: Option<Instant>,
     seek_preview_ms: Option<u64>,
     display_position_ms: u64,
     last_synced_pos_ms: u64,
@@ -218,8 +226,35 @@ impl NowPlayingView {
                 })
         });
 
-        let ambient_seed = ArtworkPalette::seeded(&theme);
-        let mut view = Self {
+        // Immersive dock volume slider (same behavior as the player dock).
+        let init_vol = if player.muted {
+            0.0
+        } else {
+            player.volume.clamp(0.0, 1.0)
+        };
+        let audio_for_vol = Arc::clone(&app_state.audio_output);
+        let weak_vol = cx.entity().downgrade();
+        let volume_slider = cx.new(|_| {
+            WaveSliderState::new(0.0, 1.0, init_vol)
+                .step(0.01)
+                .default_value(1.0)
+                .on_preview(move |vol, _window, cx| {
+                    let v = vol.clamp(0.0, 1.0);
+                    if let Some(ent) = weak_vol.upgrade() {
+                        let _ = ent.update(cx, |view, cx| {
+                            view.player.volume = v;
+                            view.player.muted = v <= 0.0001;
+                            cx.notify();
+                        });
+                    }
+                    let audio = Arc::clone(&audio_for_vol);
+                    tokio::spawn(async move {
+                        audio.set_volume(f64::from(v)).await;
+                    });
+                })
+        });
+
+        let ambient_seed = ArtworkPalette::seeded(&theme);        let mut view = Self {
             theme,
             app_state,
             app_handle,
@@ -234,6 +269,10 @@ impl NowPlayingView {
             lyrics: None,
             karaoke,
             seek_slider,
+            volume_slider,
+            controls_idle: false,
+            idle_seq: 0,
+            last_ping_at: None,
             seek_preview_ms: None,
             last_tick_at: Some(Instant::now()),
             interpolation_active: false,
@@ -516,6 +555,387 @@ impl NowPlayingView {
     pub fn on_hidden(&mut self, cx: &mut Context<Self>) {
         self.suspend_motion();
         self.sync_spectrum(false, cx);
+    }
+
+    /// Pointer/keyboard activity: show the immersive controls and restart the
+    /// idle timer (reference `immersiveState.ping`).
+    fn ping_controls(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let was_idle = self.controls_idle;
+        if was_idle {
+            self.controls_idle = false;
+            cx.notify();
+        }
+        // Coalesce the burst of mouse-move events into one timer restart per
+        // 300ms; an idle timer that fires just after a skip only hides the
+        // controls until the next move.
+        let now = Instant::now();
+        let recent = self
+            .last_ping_at
+            .is_some_and(|t| now.duration_since(t) < Duration::from_millis(300));
+        self.last_ping_at = Some(now);
+        if recent && !was_idle {
+            return;
+        }
+        let secs = self.app_state.prefs.now_playing_auto_hide_seconds();
+        let delay_ms = if secs > 0 {
+            secs.max(0) as u64 * 1000
+        } else if window.is_fullscreen() {
+            3500
+        } else {
+            return;
+        };
+        self.idle_seq = self.idle_seq.wrapping_add(1);
+        let seq = self.idle_seq;
+        cx.spawn(async move |this, cx| {
+            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+            let _ = this.update(cx, |view, cx| {
+                if view.idle_seq == seq {
+                    view.controls_idle = true;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// 28px immersive transport glyph.
+    fn immersive_glyph(
+        &self,
+        id: &'static str,
+        icon: WaveIcon,
+        active: bool,
+        on_click: Box<dyn Fn(&mut Self, &mut Context<Self>)>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = &self.theme;
+        let fg = if active {
+            theme.accent_ink
+        } else {
+            theme.text_secondary
+        };
+        let wash = theme.surface_hover;
+        div()
+            .id(id)
+            .size(px(28.0))
+            .flex_shrink_0()
+            .rounded(px(8.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .text_color(fg)
+            .hover(move |s| s.bg(wash))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    on_click(this, cx);
+                }),
+            )
+            .child(icon_box(theme.icon(icon), IconSize::Xs, fg))
+            .into_any_element()
+    }
+
+    /// Floating immersive player dock (reference `ImmersivePlayerDock.svelte`):
+    /// identity + like, transport + seek, mute + volume, in one glass pill.
+    fn render_immersive_dock(
+        &self,
+        track: &TrackSummary,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = &self.theme;
+        let glass = theme.glass(GlassElevation::Popover);
+        let light = theme.is_light();
+        let stage_ink = if light {
+            theme.text_primary
+        } else {
+            gpui::rgb(0xffffff)
+        };
+
+        let is_liked = self
+            .app_state
+            .playlists
+            .liked_key_set()
+            .contains(&track.queue_key());
+        let like_track = track.clone();
+
+        let play_bg = if light {
+            gpui::rgb(0x141418)
+        } else {
+            gpui::rgb(0xffffff)
+        };
+        let play_fg = if light {
+            gpui::rgb(0xffffff)
+        } else {
+            gpui::rgb(0x141418)
+        };
+        let play_icon = if self.player.is_buffering {
+            "◌".to_string()
+        } else if self.player.is_playing {
+            theme.icon(WaveIcon::Pause)
+        } else {
+            theme.icon(WaveIcon::Play)
+        };
+
+        let narrow = f32::from(window.viewport_size().width) < 680.0;
+        let pos = self.seek_preview_ms.unwrap_or(self.display_position_ms);
+        let dur = self.player.duration_ms;
+
+        let transport = div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(self.immersive_glyph(
+                "imm-shuffle",
+                WaveIcon::Shuffle,
+                self.player.shuffle,
+                Box::new(|this, cx| {
+                    this.player.shuffle = !this.player.shuffle;
+                    let pb = Arc::clone(&this.app_state.playback);
+                    tokio::spawn(async move {
+                        pb.toggle_shuffle().await;
+                    });
+                    cx.notify();
+                }),
+                cx,
+            ))
+            .child(self.immersive_glyph(
+                "imm-prev",
+                WaveIcon::Prev,
+                false,
+                Box::new(|this, _| {
+                    let pb = Arc::clone(&this.app_state.playback);
+                    tokio::spawn(async move {
+                        pb.previous().await;
+                    });
+                }),
+                cx,
+            ))
+            .child(
+                div()
+                    .id("imm-play")
+                    .size(px(32.0))
+                    .flex_shrink_0()
+                    .rounded_full()
+                    .bg(play_bg)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(|s| s.opacity(0.92))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.player.is_playing = !this.player.is_playing;
+                            let pb = Arc::clone(&this.app_state.playback);
+                            tokio::spawn(async move {
+                                pb.toggle().await;
+                            });
+                            cx.notify();
+                        }),
+                    )
+                    .child(icon_box(play_icon, IconSize::Xs, play_fg)),
+            )
+            .child(self.immersive_glyph(
+                "imm-next",
+                WaveIcon::Next,
+                false,
+                Box::new(|this, _| {
+                    let pb = Arc::clone(&this.app_state.playback);
+                    tokio::spawn(async move {
+                        pb.next().await;
+                    });
+                }),
+                cx,
+            ))
+            .child(self.immersive_glyph(
+                "imm-repeat",
+                match self.player.repeat_mode {
+                    RepeatMode::One => WaveIcon::RepeatOne,
+                    _ => WaveIcon::Repeat,
+                },
+                self.player.repeat_mode != RepeatMode::Off,
+                Box::new(|this, cx| {
+                    this.player.repeat_mode = match this.player.repeat_mode {
+                        RepeatMode::Off => RepeatMode::All,
+                        RepeatMode::All => RepeatMode::One,
+                        RepeatMode::One => RepeatMode::Off,
+                    };
+                    let pb = Arc::clone(&this.app_state.playback);
+                    tokio::spawn(async move {
+                        pb.cycle_repeat().await;
+                    });
+                    cx.notify();
+                }),
+                cx,
+            ));
+
+        let slider = WaveSlider::horizontal(&self.seek_slider, theme.clone())
+            .track_thickness(3.0)
+            .thumb_size(10.0)
+            .show_thumb_always(false)
+            .tooltip(|secs| format_ms((secs.max(0.0) * 1000.0).round() as u64));
+        let time_style = |secs: u64| {
+            div()
+                .min_w(px(34.0))
+                .text_size(px(11.0))
+                .text_color(theme.text_secondary)
+                .child(format_ms(secs))
+        };
+
+        let volume = WaveSlider::horizontal(&self.volume_slider, theme.clone())
+            .track_thickness(3.0)
+            .thumb_size(10.0)
+            .show_thumb_always(false);
+
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom(px(20.0))
+            .px(px(20.0))
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(760.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(16.0))
+                    .px(px(14.0))
+                    .py(px(8.0))
+                    .rounded(px(16.0))
+                    .bg(glass.fill)
+                    .border_1()
+                    .border_color(glass.border)
+                    .shadow_xl()
+                    .text_color(stage_ink)
+                    .when(!narrow, |el| {
+                        el.child(
+                            div()
+                                .w(px(196.0))
+                                .flex_shrink_0()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .gap(px(10.0))
+                                .child(artwork_tile(
+                                    &self.artwork,
+                                    track.artwork_url.as_deref(),
+                                    &track.title,
+                                    36.0,
+                                    8.0,
+                                    theme,
+                                    cx,
+                                ))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .flex_1()
+                                        .flex()
+                                        .flex_col()
+                                        .child(
+                                            div()
+                                                .truncate()
+                                                .text_size(px(12.5))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(theme.text_primary)
+                                                .child(track.title.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .truncate()
+                                                .text_size(px(11.0))
+                                                .text_color(theme.text_secondary)
+                                                .child(track.artist.clone()),
+                                        ),
+                                )
+                                .child(self.immersive_glyph(
+                                    "imm-like",
+                                    if is_liked {
+                                        WaveIcon::HeartFilled
+                                    } else {
+                                        WaveIcon::Heart
+                                    },
+                                    is_liked,
+                                    Box::new(move |this, cx| this.toggle_like(like_track.clone(), cx)),
+                                    cx,
+                                )),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap(px(2.0))
+                            .child(transport)
+                            .child(
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .child(time_style(pos))
+                                    .child(div().flex_1().min_w_0().child(slider))
+                                    .child(time_style(dur)),
+                            ),
+                    )
+                    .when(!narrow, |el| {
+                        el.child(
+                            div()
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(self.immersive_glyph(
+                                    "imm-mute",
+                                    if self.player.muted || self.player.volume <= 0.0001 {
+                                        WaveIcon::VolumeMute
+                                    } else {
+                                        WaveIcon::Volume
+                                    },
+                                    false,
+                                    Box::new(|this, cx| {
+                                        let muted = !this.player.muted;
+                                        this.player.muted = muted;
+                                        let vol = if muted { 0.0 } else { this.player.volume };
+                                        let audio = Arc::clone(&this.app_state.audio_output);
+                                        tokio::spawn(async move {
+                                            audio.set_volume(f64::from(vol)).await;
+                                        });
+                                        cx.notify();
+                                    }),
+                                    cx,
+                                ))
+                                .child(div().w(px(74.0)).child(volume)),
+                        )
+                    }),
+            )
+            .into_any_element()
+    }
+
+    fn toggle_like(&mut self, track: TrackSummary, cx: &mut Context<Self>) {
+        let now_liked = self.app_state.playlists.toggle_liked(track.to_stored());
+        if !track.video_id.is_empty() && self.app_state.tube.connection().connected {
+            let tube = Arc::clone(&self.app_state.tube);
+            let vid = track.video_id.clone();
+            tokio::spawn(async move {
+                if now_liked {
+                    let _ = tube.like_video(&vid).await;
+                } else {
+                    let _ = tube.remove_video_like(&vid).await;
+                }
+            });
+        }
+        let handle = self.app_handle.clone();
+        cx.defer(move |cx| handle.refresh_playlist_views(cx));
+        cx.notify();
     }
 
     /// Destroys the native canvas surface. Called whenever the Full Bleed
@@ -2029,6 +2449,11 @@ impl Render for NowPlayingView {
         };
 
         let hole_open = self.video_hole().is_some();
+        let immersive_dock = if window.is_fullscreen() && !self.controls_idle {
+            Some(self.render_immersive_dock(&track, window, cx))
+        } else {
+            None
+        };
         div()
             .id("now-playing-root")
             .relative()
@@ -2037,9 +2462,13 @@ impl Render for NowPlayingView {
             .when(!hole_open, |el| el.bg(theme.bg_base))
             .flex()
             .flex_col()
+            .on_mouse_move(cx.listener(|this, _, window, cx| {
+                this.ping_controls(window, cx);
+            }))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
+                cx.listener(|this, _, window, cx| {
+                    this.ping_controls(window, cx);
                     if this.overflow_open {
                         this.overflow_open = false;
                         cx.notify();
@@ -2047,7 +2476,7 @@ impl Render for NowPlayingView {
                 }),
             )
             .when(!hole_open, |el| el.when_some(ambient_layer, |el, layer| el.child(layer)))
-            .when(self.style == NowPlayingStyle::Standard, |el| {
+            .when(self.style == NowPlayingStyle::Standard && !self.controls_idle, |el| {
                 el.child(self.render_header(&track, false, window, cx))
             })
             .child(
@@ -2059,9 +2488,10 @@ impl Render for NowPlayingView {
                     .flex()
                     .child(body),
             )
-            .when(self.style != NowPlayingStyle::Standard, |el| {
+            .when(self.style != NowPlayingStyle::Standard && !self.controls_idle, |el| {
                 el.child(self.render_header(&track, true, window, cx))
             })
+            .when_some(immersive_dock, |el, dock| el.child(dock))
             .into_any_element()
     }
 }

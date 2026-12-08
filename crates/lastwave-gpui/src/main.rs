@@ -1481,10 +1481,18 @@ impl Render for LastWaveApp {
         };
         match layout.dock_position {
             DockPosition::Top => {
-                root = root.child(dock).child(body);
+                if !immersive {
+                    root = root.child(dock).child(body);
+                } else {
+                    root = root.child(body);
+                }
             }
             DockPosition::Bottom | DockPosition::Floating => {
-                root = root.child(body).child(dock);
+                if !immersive {
+                    root = root.child(body).child(dock);
+                } else {
+                    root = root.child(body);
+                }
             }
         }
 
