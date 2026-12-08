@@ -590,7 +590,6 @@ impl SearchView {
 
     fn render_empty_query_view(&self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = &self.theme;
-        let hover_bg = theme.surface_hover;
         let overlay_bg = theme.surface_overlay;
         let mut root = div().flex().flex_col().gap_7();
 
@@ -643,17 +642,16 @@ impl SearchView {
                             let q_remove = item.clone();
                             div()
                                 .id(("recent-search-card", idx))
-                                .w(px(230.0))
-                                .px_2p5()
-                                .py_1p5()
-                                .rounded(px((theme.radius + 1.0).max(8.0)))
+                                .flex_1()
+                                .min_w(px(220.0))
+                                .rounded(px(9.0))
                                 .bg(theme.bg_elevated)
                                 .border_1()
                                 .border_color(theme.border)
-                                .hover(move |s| s.bg(hover_bg))
+                                .hover(move |s| s.bg(theme.surface_raised))
                                 .flex()
                                 .items_center()
-                                .gap_2()
+                                .pr(px(5.0))
                                 .cursor_pointer()
                                 .on_mouse_down(
                                     MouseButton::Left,
@@ -663,48 +661,57 @@ impl SearchView {
                                     }),
                                 )
                                 .child(
+                                    // 6/7 padding, 9px gap, 36px history glyph.
                                     div()
-                                        .size(px(30.0))
-                                        .flex_shrink_0()
-                                        .rounded(px(6.0))
-                                        .bg(theme.surface_overlay)
                                         .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .text_xs()
-                                        .text_color(theme.text_secondary)
-                                        .child(icon_box(
-                                            theme.icon(WaveIcon::History),
-                                            IconSize::Xs,
-                                            theme.text_secondary,
-                                        )),
-                                )
-                                .child(
-                                    div()
                                         .flex_1()
                                         .min_w_0()
-                                        .flex()
-                                        .flex_col()
+                                        .items_center()
+                                        .gap(px(9.0))
+                                        .px(px(7.0))
+                                        .py(px(6.0))
                                         .child(
                                             div()
-                                                .truncate()
-                                                .text_xs()
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(theme.text_primary)
-                                                .child(item.clone()),
+                                                .w(px(36.0))
+                                                .h(px(36.0))
+                                                .flex_shrink_0()
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .child(icon_box_px(
+                                                    theme.icon(WaveIcon::History),
+                                                    17.0,
+                                                    theme.text_secondary,
+                                                )),
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(11.0))
-                                                .text_color(theme.text_secondary)
-                                                .child("Search"),
+                                                .flex_1()
+                                                .min_w_0()
+                                                .flex()
+                                                .flex_col()
+                                                .child(
+                                                    div()
+                                                        .truncate()
+                                                        .text_size(px(13.0))
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(theme.text_primary)
+                                                        .child(item.clone()),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .truncate()
+                                                        .text_size(px(11.5))
+                                                        .text_color(theme.text_secondary)
+                                                        .child("Search"),
+                                                ),
                                         ),
                                 )
                                 .child(
                                     div()
                                         .id(("recent-search-rm", idx))
-                                        .w(px(24.0))
-                                        .h(px(24.0))
+                                        .w(px(28.0))
+                                        .h(px(28.0))
                                         .rounded(px(5.0))
                                         .flex()
                                         .items_center()
@@ -726,9 +733,9 @@ impl SearchView {
                                                 cx.notify();
                                             }),
                                         )
-                                        .child(icon_box(
+                                        .child(icon_box_px(
                                             theme.icon(WaveIcon::Close),
-                                            IconSize::Xs,
+                                            12.0,
                                             theme.text_secondary,
                                         )),
                                 )
