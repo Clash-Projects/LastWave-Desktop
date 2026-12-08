@@ -64,6 +64,8 @@ pub struct PlayerDock {
     overflow_open: bool,
     overflow_submenu: Option<DockSubmenu>,
     volume_flyout_open: bool,
+    /// Glyph under the pointer: icons scale 1.2x on hover like `.dock-glyph:hover`.
+    hovered_glyph: Option<SharedString>,
 }
 
 /// Splits a leading `svg:` icon marker off a label (for example
@@ -195,6 +197,7 @@ impl PlayerDock {
             overflow_open: false,
             overflow_submenu: None,
             volume_flyout_open: false,
+            hovered_glyph: None,
         };
         dock.sync_fields_from_player(cx);
         if dock.player.is_playing
@@ -460,6 +463,8 @@ impl PlayerDock {
             theme.text_primary
         };
         let id: SharedString = id.into();
+        let hovered = self.hovered_glyph.as_ref() == Some(&id);
+        let hover_id = id.clone();
         // The overflow trigger and the volume flyout manage their own flyouts; every
         // other glyph dismisses open ones.
         let dismiss_flyouts =
@@ -477,12 +482,21 @@ impl PlayerDock {
             .text_sm()
             .text_color(fg)
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-            .child(icon_box_px(icon, 15.0, fg));
+            // .dock-glyph:hover > .lw-glyph { scale: 1.2 }
+            .child(icon_box_px(icon, if hovered { 18.0 } else { 15.0 }, fg));
 
         if !disabled {
             btn = btn
                 .cursor_pointer()
                 .hover(move |s| s.text_color(hover_fg))
+                .on_hover(cx.listener(move |this, is_hovered, _, cx| {
+                    if *is_hovered {
+                        this.hovered_glyph = Some(hover_id.clone());
+                    } else if this.hovered_glyph.as_ref() == Some(&hover_id) {
+                        this.hovered_glyph = None;
+                    }
+                    cx.notify();
+                }))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, ev, window, cx| {
