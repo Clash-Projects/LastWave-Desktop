@@ -19,14 +19,6 @@ use crate::{
     theme::{icon_box, AppTheme, IconSize, WaveIcon},
 };
 
-const MINI_STYLES: [(&str, &str); 5] = [
-    ("classic", "Classic"),
-    ("compact", "Compact"),
-    ("card", "Card"),
-    ("ambient", "Ambient"),
-    ("lyrics", "Lyrics"),
-];
-
 /// Compact mini player view (1:1 port of `src/ui/mini_player`), supporting all 5 `MiniPlayerStyle` modes.
 pub struct MiniPlayerView {
     pub theme: AppTheme,
@@ -304,62 +296,6 @@ impl MiniPlayerView {
         let handle = self.app_handle.clone();
         cx.defer(move |cx| handle.refresh_playlist_views(cx));
         cx.notify();
-    }
-
-    fn render_style_pills(&self, active_style: &str, cx: &mut Context<Self>) -> AnyElement {
-        let theme = &self.theme;
-        let hover_bg = theme.surface_hover;
-        div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .children(
-                MINI_STYLES
-                    .into_iter()
-                    .enumerate()
-                    .map(|(idx, (key, label))| {
-                        let is_active = active_style == key;
-                        div()
-                            .id(("mini-style-pill", idx))
-                            .px_2()
-                            .py_0p5()
-                            .rounded_full()
-                            .cursor_pointer()
-                            .bg(if is_active {
-                                theme.accent_soft
-                            } else {
-                                theme.surface_overlay
-                            })
-                            .border_1()
-                            .border_color(if is_active {
-                                theme.accent
-                            } else {
-                                theme.border
-                            })
-                            .text_size(px(10.5))
-                            .font_weight(if is_active {
-                                FontWeight::SEMIBOLD
-                            } else {
-                                FontWeight::MEDIUM
-                            })
-                            .text_color(if is_active {
-                                theme.accent
-                            } else {
-                                theme.text_secondary
-                            })
-                            .hover(move |s| s.bg(hover_bg))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.app_state.prefs.set_mini_player_style(key);
-                                    cx.notify();
-                                }),
-                            )
-                            .child(label)
-                    }),
-            )
-            .into_any_element()
     }
 
     fn render_window_controls(&self, _on_dark: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -699,40 +635,25 @@ impl Render for MiniPlayerView {
 
         let style = self.app_state.prefs.mini_player_style();
         let theme = &self.theme;
-        let top_bar = div()
-            .w_full()
-            .px_3()
-            .py_2()
-            .border_b_1()
-            .border_color(theme.border)
-            .bg(theme.bg_elevated)
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme.text_primary)
-                            .child("Mini Player"),
-                    )
-                    .child(self.render_style_pills(&style, cx)),
-            )
+        // Window controls float over the content and fade in with the window
+        // hover, matching the reference mini player chrome (no title strip).
+        let controls_overlay = div()
+            .absolute()
+            .top(px(6.0))
+            .right(px(6.0))
+            .opacity(0.0)
+            .group_hover("mini-player", |s| s.opacity(1.0))
+            .hover(|s| s.opacity(1.0))
             .child(self.render_window_controls(false, cx));
 
         let Some(track) = self.player.current_track.clone() else {
             return div()
                 .size_full()
+                .relative()
+                .group("mini-player")
                 .flex()
                 .flex_col()
                 .bg(theme.bg_base)
-                .child(top_bar)
                 .child(
                     div()
                         .flex_1()
@@ -786,6 +707,7 @@ impl Render for MiniPlayerView {
                                 .child("Return to Full Player"),
                         ),
                 )
+                .child(controls_overlay)
                 .into_any_element();
         };
 
@@ -1098,10 +1020,11 @@ impl Render for MiniPlayerView {
 
         div()
             .size_full()
+            .relative()
+            .group("mini-player")
             .flex()
             .flex_col()
             .bg(theme.bg_base)
-            .child(top_bar)
             .child(
                 div()
                     .flex_1()
@@ -1111,6 +1034,7 @@ impl Render for MiniPlayerView {
                     .justify_center()
                     .child(body),
             )
+            .child(controls_overlay)
             .into_any_element()
     }
 }
