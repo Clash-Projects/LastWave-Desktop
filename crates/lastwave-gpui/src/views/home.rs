@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, Entity, FontWeight, MouseButton, MouseDownEvent,
+    div, img, prelude::*, px, AnyElement, Context, Entity, FontWeight, MouseButton, MouseDownEvent,
     SharedString, Window,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -731,6 +731,24 @@ impl HomeView {
                 theme,
                 cx,
             );
+            // -inset-16 radial accent aura at 30%, baked to a texture
+            // (GPUI has no radial gradients).
+            let glow = self
+                .artwork
+                .update(cx, |cache, _| cache.radial_glow(theme.accent, 256));
+            let art = div()
+                .relative()
+                .flex_shrink_0()
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(-64.0))
+                        .left(px(-64.0))
+                        .size(px(art_size + 128.0))
+                        .opacity(0.3)
+                        .child(img(glow).size_full()),
+                )
+                .child(art);
 
             let t_play = track.clone();
             let pool_play = hero_pool.to_vec();

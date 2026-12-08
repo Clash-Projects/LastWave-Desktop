@@ -40,6 +40,8 @@ pub struct ArtworkCache {
     /// Load time of images still fading in; empty at rest.
     fresh: HashMap<String, Instant>,
     fade_ticking: bool,
+    /// Baked radial-gradient textures keyed by colour+size (spotlight aura).
+    glows: HashMap<u64, Arc<RenderImage>>,
 }
 
 impl ArtworkCache {
@@ -53,7 +55,52 @@ impl ArtworkCache {
             failed: HashSet::new(),
             fresh: HashMap::new(),
             fade_ticking: false,
+            glows: HashMap::new(),
         }
+    }
+
+    /// A soft radial glow texture in `color` (transparent at the edge), baked
+    /// once per colour and cached. GPUI has no radial gradients, so the
+    /// reference's `radial-gradient(circle, accent 0%, transparent 70%)`
+    /// aura is drawn as a stretched image instead.
+    pub fn radial_glow(&mut self, color: gpui::Rgba, size: u32) -> Arc<RenderImage> {
+        let mut key = u64::from(size);
+        for v in [color.r, color.g, color.b, color.a] {
+            key = key.rotate_left(13) ^ u64::from(v.to_bits());
+        }
+        if let Some(hit) = self.glows.get(&key) {
+            return hit.clone();
+        }
+
+        let size = size.max(2);
+        let center = (size as f32 - 1.0) / 2.0;
+        let mut rgba = image::RgbaImage::new(size, size);
+        for y in 0..size {
+            for x in 0..size {
+                let dx = (x as f32 - center) / center;
+                let dy = (y as f32 - center) / center;
+                let d = (dx * dx + dy * dy).sqrt().clamp(0.0, 1.0);
+                // Fade to zero at 70% radius, smoothstep for a soft edge.
+                let t = (d / 0.7).clamp(0.0, 1.0);
+                let a = 1.0 - t * t * (3.0 - 2.0 * t);
+                rgba.put_pixel(
+                    x,
+                    y,
+                    image::Rgba([
+                        (color.r * 255.0) as u8,
+                        (color.g * 255.0) as u8,
+                        (color.b * 255.0) as u8,
+                        (a * color.a * 255.0) as u8,
+                    ]),
+                );
+            }
+        }
+        for pixel in rgba.chunks_exact_mut(4) {
+            pixel.swap(0, 2);
+        }
+        let image = Arc::new(RenderImage::new(vec![image::Frame::new(rgba)]));
+        self.glows.insert(key, image.clone());
+        image
     }
 
     /// Drops every cached texture from the sprite atlas.
@@ -257,6 +304,24 @@ fn decode_downscaled(bytes: &[u8], max_edge: u32) -> Option<Arc<RenderImage>> {
         // whole window by the GPU's bilinear sampler shows faceted, blocky bands.
         let (w, h) = rgba.dimensions();
         rgba = image::imageops::resize(&rgba, w * 8, h * 8, image::imageops::FilterType::CatmullRom);
+        // GlassStage also lays a soft radial vignette over the cover
+        // (transparent to 18% black at the corners). It is low-frequency, so
+        // baking it into the texture is free at paint time.
+        let (w, h) = rgba.dimensions();
+        let cx0 = (w as f32 - 1.0) / 2.0;
+        let cy0 = (h as f32 - 1.0) / 2.0;
+        let max_r = (cx0 * cx0 + cy0 * cy0).sqrt().max(1.0);
+        for (x, y, px) in rgba.enumerate_pixels_mut() {
+            let dx = (x as f32 - cx0) / max_r;
+            let dy = (y as f32 - cy0) / max_r;
+            let r = (dx * dx + dy * dy).sqrt();
+            // smoothstep 0.25 -> 0.95 of the uv radius, x0.18
+            let t = ((r - 0.25) / 0.70).clamp(0.0, 1.0);
+            let shade = 1.0 - 0.18 * (t * t * (3.0 - 2.0 * t));
+            px[0] = (f32::from(px[0]) * shade).round() as u8;
+            px[1] = (f32::from(px[1]) * shade).round() as u8;
+            px[2] = (f32::from(px[2]) * shade).round() as u8;
+        }
     }
     // GPUI's renderer expects BGRA; swap R and B in place (same as gpui's
     // own image decoder does before wrapping the buffer in a Frame).
