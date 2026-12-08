@@ -87,7 +87,7 @@ jobs:
             libwebkitgtk-6.0-dev \
             librsvg2-dev \
             patchelf \
-            libmpv1 \
+            libmpv2 \
             libdbus-1-dev
       - name: Cargo check (workspace)
         run: cargo check --workspace
