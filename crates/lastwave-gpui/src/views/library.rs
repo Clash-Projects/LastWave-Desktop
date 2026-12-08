@@ -558,7 +558,7 @@ impl LibraryView {
             .collect()
     }
 
-    fn render_songs_tab(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_songs_tab(&mut self, viewport_w: f32, cx: &mut Context<Self>) -> AnyElement {
         let tracks = self.filtered_tracks();
         self.songs_queue = Arc::new(tracks.iter().map(TrackSummary::to_playable).collect());
         self.songs_rows = Arc::new(tracks);
@@ -671,6 +671,11 @@ impl LibraryView {
                             ),
                     ),
             )
+            .child(crate::components::track_row::track_list_header(
+                theme,
+                true,
+                viewport_w >= 1024.0,
+            ))
             .child(list)
             .into_any_element()
     }
@@ -1459,7 +1464,8 @@ impl LibraryView {
 
 impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let side_pad = if f32::from(window.viewport_size().width) >= 768.0 {
+        let viewport_w = f32::from(window.viewport_size().width);
+        let side_pad = if viewport_w >= 768.0 {
             32.0
         } else {
             24.0
@@ -1474,7 +1480,7 @@ impl Render for LibraryView {
         ];
 
         let content: AnyElement = match self.tab {
-            LibraryTab::Songs => self.render_songs_tab(cx),
+            LibraryTab::Songs => self.render_songs_tab(viewport_w, cx),
             LibraryTab::Albums => self.render_albums_tab(cx),
             LibraryTab::Artists => self.render_artists_tab(cx),
             LibraryTab::Playlists => self.render_playlists_tab(cx),

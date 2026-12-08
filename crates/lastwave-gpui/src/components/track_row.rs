@@ -426,3 +426,45 @@ impl RenderOnce for TrackRow {    fn render(self, window: &mut Window, cx: &mut 
             )
     }
 }
+
+/// Column header for desktop track tables (reference `DesktopTable`):
+/// `# · art · Title · Album · Format · Time`, 10px uppercase tertiary over a
+/// divider. Mirrors `TrackRow`'s column widths so the labels line up.
+pub fn track_list_header(
+    theme: &AppTheme,
+    show_album: bool,
+    show_quality: bool,
+) -> AnyElement {
+    let grow = |g: f32| {
+        let mut col = div().ml_3().min_w_0();
+        col.style().flex_grow = Some(g);
+        col.style().flex_basis = Some(gpui::Length::Definite(gpui::DefiniteLength::Fraction(0.0)));
+        col
+    };
+    div()
+        .flex()
+        .items_center()
+        .px_2()
+        .pb_2()
+        .border_b_1()
+        .border_color(theme.divider)
+        .text_size(px(10.0))
+        .font_weight(FontWeight::BOLD)
+        .text_color(theme.text_tertiary)
+        .child(div().w(px(30.0)).flex_shrink_0().text_center().child("#"))
+        .child(div().w(px(40.0)).flex_shrink_0())
+        .child(grow(5.0).child("TITLE"))
+        .when(show_album, |el| el.child(grow(3.0).child("ALBUM")))
+        .when(show_quality, |el| {
+            el.child(div().ml_2().w(px(64.0)).flex_shrink_0().child("FORMAT"))
+        })
+        .child(
+            div()
+                .ml_2()
+                .w(px(118.0))
+                .flex_shrink_0()
+                .text_right()
+                .child("TIME"),
+        )
+        .into_any_element()
+}

@@ -217,6 +217,8 @@ pub struct CollectionsView {
     yt_shelf_tracks: Vec<TrackSummary>,
     yt_shelf_loading: bool,
     detail_gen: u64,
+    /// Last window width seen in render; drives responsive column headers.
+    viewport_w: f32,
     /// Deferred until the Collections route is first opened.
     initialized: bool,
     _subscriptions: Vec<Subscription>,
@@ -291,6 +293,7 @@ impl CollectionsView {
             yt_shelf_tracks: Vec::new(),
             yt_shelf_loading: false,
             detail_gen: 0,
+            viewport_w: 0.0,
             initialized: false,
             _subscriptions: vec![sub_filter, sub_add],
         };
@@ -1360,7 +1363,16 @@ impl CollectionsView {
                 }),
             );
         }
-        list.into_any_element()
+        div()
+            .flex()
+            .flex_col()
+            .child(crate::components::track_row::track_list_header(
+                theme,
+                show_album,
+                self.viewport_w >= 1024.0,
+            ))
+            .child(list)
+            .into_any_element()
     }
 
     fn render_playlists_overview(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -4486,7 +4498,8 @@ fn extract_year(s: &str) -> String {
 }
 
 impl Render for CollectionsView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.viewport_w = f32::from(window.viewport_size().width);
         let theme = &self.theme;
 
         if let Some(ref detail) = self.detail {
