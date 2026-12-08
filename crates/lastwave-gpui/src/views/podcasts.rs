@@ -1131,7 +1131,7 @@ impl Render for PodcastsView {
             .child(
                 div()
                     .flex_1()
-                    .h(px(38.0))
+                    .h(px(34.0))
                     .px_3()
                     .rounded(px(10.0))
                     .bg(theme.bg_elevated)
