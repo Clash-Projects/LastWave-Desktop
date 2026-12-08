@@ -240,8 +240,9 @@ impl Render for ToastHost {
             })
             .children(self.toasts.iter().map(|toast| {
                 let (accent, icon) = match toast.severity {
-                    ToastSeverity::Info => (theme.accent, WaveIcon::Info),
-                    ToastSeverity::Success => (theme.success, WaveIcon::Check),
+                    // InfobarHost: success uses the primary ink, info secondary.
+                    ToastSeverity::Info => (theme.text_secondary, WaveIcon::Info),
+                    ToastSeverity::Success => (theme.text_primary, WaveIcon::Check),
                     ToastSeverity::Warning => (theme.warn, WaveIcon::Alert),
                     ToastSeverity::Error => (theme.danger, WaveIcon::Error),
                 };
@@ -261,7 +262,7 @@ impl Render for ToastHost {
                     .border_color(theme.border)
                     .shadow_md()
                     .flex()
-                    .items_start()
+                    .items_center()
                     .justify_between()
                     .gap(px(10.0))
                     .child(
@@ -277,7 +278,7 @@ impl Render for ToastHost {
                                     .items_center()
                                     .gap_1p5()
                                     .min_w_0()
-                                    .child(icon_box(theme.icon(icon), IconSize::Xs, accent))
+                                    .child(icon_box(theme.icon(icon), IconSize::Md, accent))
                                     .child(
                                         div()
                                             .min_w_0()
@@ -306,7 +307,14 @@ impl Render for ToastHost {
                         div()
                             .id(("toast-close", toast_id))
                             .flex_shrink_0()
+                            .w(px(26.0))
+                            .h(px(26.0))
+                            .rounded(px(5.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .cursor_pointer()
+                            .hover(|s| s.bg(theme.surface_hover))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, _, _, cx| {
