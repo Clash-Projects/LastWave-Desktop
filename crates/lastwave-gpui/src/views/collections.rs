@@ -9,7 +9,6 @@ use gpui::{
     Subscription, Window,
 };
 use gpui_component::{
-    button::{Button, ButtonVariants as _},
     input::{InputEvent, InputState, TextInput},
     tooltip::Tooltip,
 };
@@ -38,6 +37,7 @@ use crate::{
     bridge::AppDownloadStreamResolver,
     components::{
         artwork::{artwork_tile, ArtworkCache},
+        controls::LwButton,
         track_row::TrackRow,
     },
     state::{
@@ -1656,7 +1656,7 @@ impl CollectionsView {
                     .child(div().w(px(260.0)).child(TextInput::new(&self.filter_input)))
                     .children(filters.into_iter().map(|(f, lbl)| {
                         let btn =
-                            Button::new(SharedString::from(format!("col-src-{lbl}"))).label(lbl);
+                            LwButton::new(SharedString::from(format!("col-src-{lbl}")), theme).label(lbl);
                         let btn = if self.source_filter == f {
                             btn.primary()
                         } else {
@@ -1674,7 +1674,7 @@ impl CollectionsView {
                     .items_center()
                     .gap_2()
                     .child(
-                        Button::new("col-new-playlist")
+                        LwButton::new("col-new-playlist", theme)
                             .primary()
                             .child(icon_box(
                                 theme.icon(WaveIcon::Plus),
@@ -1692,7 +1692,7 @@ impl CollectionsView {
                             })),
                     )
                     .child(
-                        Button::new("col-import-playlist")
+                        LwButton::new("col-import-playlist", theme)
                             .outline()
                             .label("Import")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -1783,7 +1783,7 @@ impl CollectionsView {
                             .child("No matching playlists"),
                     )
                     .child(
-                        Button::new("col-pl-clear-filter")
+                        LwButton::new("col-pl-clear-filter", theme)
                             .outline()
                             .label("Clear filters")
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -1906,7 +1906,7 @@ impl CollectionsView {
                             .items_center()
                             .gap_2()
                             .child(
-                                Button::new("liked-play-all")
+                                LwButton::new("liked-play-all", theme)
                                     .primary()
                                     .label("Play Liked")
                                     .on_click(cx.listener(move |this, _, _, _| {
@@ -1922,7 +1922,7 @@ impl CollectionsView {
                                     })),
                             )
                             .child(
-                                Button::new("liked-shuffle")
+                                LwButton::new("liked-shuffle", theme)
                                     .outline()
                                     .label("Shuffle")
                                     .on_click(cx.listener(move |this, _, _, _| {
@@ -1937,7 +1937,7 @@ impl CollectionsView {
                                     })),
                             )
                             .child(
-                                Button::new("liked-src-local")
+                                LwButton::new("liked-src-local", theme)
                                     .label("Local")
                                     .when(!is_yt, |b| b.primary())
                                     .when(is_yt, |b| b.ghost())
@@ -1947,7 +1947,7 @@ impl CollectionsView {
                                     })),
                             )
                             .child(
-                                Button::new("liked-src-yt")
+                                LwButton::new("liked-src-yt", theme)
                                     .label("YouTube Music")
                                     .when(is_yt, |b| b.primary())
                                     .when(!is_yt, |b| b.ghost())
@@ -1961,7 +1961,7 @@ impl CollectionsView {
                             )
                             .when(is_yt && yt_connected, |el| {
                                 el.child(
-                                    Button::new("liked-yt-sync")
+                                    LwButton::new("liked-yt-sync", theme)
                                         .outline()
                                         .label(if self.yt_liked_loading {
                                             "Syncing…"
@@ -2270,7 +2270,7 @@ impl CollectionsView {
                 ))
                 .when(has_active, |el| {
                     el.child(
-                        Button::new("col-dl-cancel-all")
+                        LwButton::new("col-dl-cancel-all", theme)
                             .outline()
                             .label("Cancel all")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -2446,7 +2446,7 @@ impl CollectionsView {
 
             if dl.status == DownloadStatus::Done {
                 row = row.child(
-                    Button::new(SharedString::from(format!("col-dl-play-{idx}")))
+                    LwButton::new(SharedString::from(format!("col-dl-play-{idx}")), theme)
                         .primary()
                         .label("Play")
                         .on_click(cx.listener(move |this, _, _, _| {
@@ -2473,7 +2473,7 @@ impl CollectionsView {
             }
             if dl.status == DownloadStatus::Error {
                 row = row.child(
-                    Button::new(SharedString::from(format!("col-dl-retry-{idx}")))
+                    LwButton::new(SharedString::from(format!("col-dl-retry-{idx}")), theme)
                         .outline()
                         .label("Retry")
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -2499,7 +2499,7 @@ impl CollectionsView {
             }
             if active {
                 row = row.child(
-                    Button::new(SharedString::from(format!("col-dl-cancel-{idx}")))
+                    LwButton::new(SharedString::from(format!("col-dl-cancel-{idx}")), theme)
                         .ghost()
                         .label("Cancel")
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -2510,7 +2510,7 @@ impl CollectionsView {
                 );
             } else {
                 row = row.child(
-                    Button::new(SharedString::from(format!("col-dl-del-{idx}")))
+                    LwButton::new(SharedString::from(format!("col-dl-del-{idx}")), theme)
                         .ghost()
                         .label("Delete")
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -2545,7 +2545,7 @@ impl CollectionsView {
                     .child("Recently played across Local & YouTube Music"),
             )
             .child(
-                Button::new("col-hist-refresh")
+                LwButton::new("col-hist-refresh", theme)
                     .outline()
                     .when(self.history_loading, |b| b.label("Refreshing…"))
                     .when(!self.history_loading, |b| {
@@ -2609,7 +2609,7 @@ impl CollectionsView {
                     .child("Curated tracks from YouTube Music InnerTube feed"),
             )
             .child(
-                Button::new("col-ytshelf-refresh")
+                LwButton::new("col-ytshelf-refresh", theme)
                     .outline()
                     .when(self.yt_shelf_loading, |b| b.label("Loading…"))
                     .when(!self.yt_shelf_loading, |b| {
@@ -2657,7 +2657,7 @@ impl CollectionsView {
             .items_center()
             .gap_2()
             .child(
-                Button::new("col-detail-back")
+                LwButton::new("col-detail-back", &self.theme)
                     .ghost()
                     .child(icon_box(
                         self.theme.icon(WaveIcon::ArrowLeft),
@@ -2768,7 +2768,7 @@ impl CollectionsView {
                             .items_center()
                             .gap_2()
                             .child(
-                                Button::new("alb-play")
+                                LwButton::new("alb-play", theme)
                                     .primary()
                                     .label("Play Album")
                                     .on_click(cx.listener(move |this, _, _, _| {
@@ -2784,7 +2784,7 @@ impl CollectionsView {
                                     })),
                             )
                             .child(
-                                Button::new("alb-shuffle")
+                                LwButton::new("alb-shuffle", theme)
                                     .outline()
                                     .label("Shuffle")
                                     .on_click(cx.listener(move |this, _, _, _| {
@@ -2799,7 +2799,7 @@ impl CollectionsView {
                                     })),
                             )
                             .child(
-                                Button::new("alb-queue")
+                                LwButton::new("alb-queue", theme)
                                     .outline()
                                     .label("Add to Queue")
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -2821,7 +2821,7 @@ impl CollectionsView {
                                     })),
                             )
                             .child(
-                                Button::new("alb-download")
+                                LwButton::new("alb-download", theme)
                                     .ghost()
                                     .label("Save offline")
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -2898,7 +2898,7 @@ impl CollectionsView {
                 .flex_col()
                 .gap_4()
                 .child(
-                    Button::new("art-pop-back")
+                    LwButton::new("art-pop-back", theme)
                         .ghost()
                         .child(icon_box(
                             theme.icon(WaveIcon::ArrowLeft),
@@ -2937,7 +2937,7 @@ impl CollectionsView {
                                 ),
                         )
                         .child(
-                            Button::new("art-pop-play")
+                            LwButton::new("art-pop-play", theme)
                                 .primary()
                                 .label("Play all")
                                 .on_click(cx.listener(move |this, _, _, _| {
@@ -3064,7 +3064,7 @@ impl CollectionsView {
                             .items_center()
                             .gap_2()
                             .child(
-                                Button::new("art-play")
+                                LwButton::new("art-play", theme)
                                     .primary()
                                     .label("Play top tracks")
                                     .on_click(cx.listener(move |this, _, _, _| {
@@ -3080,7 +3080,7 @@ impl CollectionsView {
                                     })),
                             )
                             .child(
-                                Button::new("art-shuffle")
+                                LwButton::new("art-shuffle", theme)
                                     .outline()
                                     .label("Shuffle")
                                     .on_click(cx.listener(move |this, _, _, _| {
@@ -3097,7 +3097,7 @@ impl CollectionsView {
                             .when(!channel_id.is_empty(), |el| {
                                 let ch = channel_id.clone();
                                 el.child(
-                                    Button::new("art-follow")
+                                    LwButton::new("art-follow", theme)
                                         .when(subscribed, |b| {
                                             b.child(icon_box(
                                                 theme.icon(WaveIcon::Check),
@@ -3266,7 +3266,7 @@ impl CollectionsView {
                             )
                             .when(st.top_tracks.len() > 10, |el| {
                                 el.child(
-                                    Button::new("art-show-all-popular")
+                                    LwButton::new("art-show-all-popular", theme)
                                         .ghost()
                                         .label("Show all")
                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -3701,7 +3701,7 @@ impl CollectionsView {
                             .items_center()
                             .gap_2()
                             .child(
-                                Button::new("pl-play-all")
+                                LwButton::new("pl-play-all", theme)
                                     .primary()
                                     .label("Play All")
                                     .on_click(cx.listener(move |this, _, _, _| {
@@ -3717,7 +3717,7 @@ impl CollectionsView {
                                     })),
                             )
                             .child(
-                                Button::new("pl-shuffle")
+                                LwButton::new("pl-shuffle", theme)
                                     .outline()
                                     .label("Shuffle")
                                     .on_click(cx.listener(move |this, _, _, _| {
@@ -3732,7 +3732,7 @@ impl CollectionsView {
                                     })),
                             )
                             .child(
-                                Button::new("pl-add-queue")
+                                LwButton::new("pl-add-queue", theme)
                                     .outline()
                                     .label("Add to Queue")
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -3757,7 +3757,7 @@ impl CollectionsView {
                                 st.source == PlaylistSource::Local && numeric_id != 0,
                                 |el| {
                                     el.child(
-                                        Button::new("pl-pin")
+                                        LwButton::new("pl-pin", theme)
                                             .label(if is_pinned { "Pinned" } else { "Pin" })
                                             .when(is_pinned, |b| b.primary())
                                             .when(!is_pinned, |b| b.outline())
@@ -3771,7 +3771,7 @@ impl CollectionsView {
                                 },
                             )
                             .child(
-                                Button::new("pl-export-m3u")
+                                LwButton::new("pl-export-m3u", theme)
                                     .outline()
                                     .label("Export M3U")
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -3784,7 +3784,7 @@ impl CollectionsView {
                                     })),
                             )
                             .child(
-                                Button::new("pl-export-csv")
+                                LwButton::new("pl-export-csv", theme)
                                     .outline()
                                     .label("Export CSV")
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -3798,7 +3798,7 @@ impl CollectionsView {
                             )
                             .when(can_edit_local, |el| {
                                 let t_ren = title_rename.clone();
-                                el.child(Button::new("pl-rename").ghost().label("Rename").on_click(
+                                el.child(LwButton::new("pl-rename", theme).ghost().label("Rename").on_click(
                                     cx.listener(move |this, _, _, cx| {
                                         this.app_handle.open_modal(
                                             ModalKind::RenamePlaylist {
@@ -3811,7 +3811,7 @@ impl CollectionsView {
                                     }),
                                 ))
                                 .child(
-                                    Button::new("pl-delete-ask")
+                                    LwButton::new("pl-delete-ask", theme)
                                         .ghost()
                                         .label("Delete")
                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -3860,7 +3860,7 @@ impl CollectionsView {
                             .items_center()
                             .gap_2()
                             .child(
-                                Button::new("pl-delete-cancel")
+                                LwButton::new("pl-delete-cancel", theme)
                                     .ghost()
                                     .label("Cancel")
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -3871,7 +3871,7 @@ impl CollectionsView {
                                     })),
                             )
                             .child(
-                                Button::new("pl-delete-confirm")
+                                LwButton::new("pl-delete-confirm", theme)
                                     .primary()
                                     .label("Confirm Delete")
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -3911,7 +3911,7 @@ impl CollectionsView {
                                 .child(TextInput::new(&self.add_track_input)),
                         )
                         .child(
-                            Button::new("pl-add-search-btn")
+                            LwButton::new("pl-add-search-btn", theme)
                                 .outline()
                                 .label(if self.add_track_busy {
                                     "Searching…"
@@ -3950,7 +3950,7 @@ impl CollectionsView {
                                     .child(format!("{} — {}", hit.title, hit.artist)),
                             )
                             .child(
-                                Button::new(SharedString::from(format!("pl-add-do-{r_idx}")))
+                                LwButton::new(SharedString::from(format!("pl-add-do-{r_idx}")), theme)
                                     .primary()
                                     .child(icon_box(
                                         theme.icon(WaveIcon::Plus),
@@ -4024,7 +4024,7 @@ impl CollectionsView {
             .gap_2()
             .child(div().w(px(280.0)).child(TextInput::new(&self.filter_input)))
             .child(
-                Button::new("pl-sort-cycle")
+                LwButton::new("pl-sort-cycle", theme)
                     .outline()
                     .child(icon_box(
                         theme.icon(if st.sort_asc {
@@ -4045,7 +4045,7 @@ impl CollectionsView {
                     })),
             )
             .child(
-                Button::new("pl-sort-dir")
+                LwButton::new("pl-sort-dir", theme)
                     .ghost()
                     .label(if st.sort_asc { "Asc" } else { "Desc" })
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -4572,7 +4572,7 @@ impl Render for CollectionsView {
                                     .child("Collections"),
                             )
                             .child(
-                                Button::new("col-overview-refresh")
+                                LwButton::new("col-overview-refresh", theme)
                                     .ghost()
                                     .child(icon_box(
                                         theme.icon(WaveIcon::Refresh),
@@ -4587,7 +4587,7 @@ impl Render for CollectionsView {
                     )
                     .child(div().flex().flex_wrap().items_center().gap_2().children(
                         tabs.into_iter().map(|(t, label)| {
-                            let btn = Button::new(SharedString::from(format!("col-tab-{label}")))
+                            let btn = LwButton::new(SharedString::from(format!("col-tab-{label}")), theme)
                                 .label(label);
                             let btn = if self.tab == t {
                                 btn.primary()
