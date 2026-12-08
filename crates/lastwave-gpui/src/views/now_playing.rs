@@ -27,7 +27,7 @@ use crate::{
         video_surface::{resolve_motion, window_hwnd, VideoSurface},
     },
     state::{AppHandle, PlayerUiState, TrackSummary},
-    theme::{icon_box, lerp_rgba, with_alpha, AppTheme, GlassElevation, IconSize, WaveIcon},
+    theme::{icon_box, icon_box_px, lerp_rgba, with_alpha, AppTheme, GlassElevation, IconSize, WaveIcon},
     views::{karaoke::KaraokeView, navigation::Route},
 };
 
@@ -860,9 +860,9 @@ impl NowPlayingView {
                     .text_size(px(12.0))
                     .font_weight(FontWeight::BOLD)
                     .text_color(theme.text_secondary)
-                    .child(icon_box(
+                    .child(icon_box_px(
                         theme.icon(WaveIcon::Headphones),
-                        IconSize::Md,
+                        17.0,
                         theme.text_secondary,
                     ))
                     .child("Now playing"),
@@ -1619,7 +1619,7 @@ impl NowPlayingView {
             .into_any_element()
     }
 
-    fn render_empty_state(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_empty_state(&self, viewport_w: f32, cx: &mut Context<Self>) -> AnyElement {
         let theme = &self.theme;
         // .now-empty: max-width 90%, 22/28/50 padding, centred.
         div()
@@ -1644,15 +1644,16 @@ impl NowPlayingView {
                     .items_center()
                     .justify_center()
                     .text_color(theme.accent)
-                    .child(icon_box(
+                    .child(icon_box_px(
                         theme.icon(WaveIcon::Music),
-                        IconSize::Xl,
+                        32.0,
                         theme.accent,
                     )),
             )
             .child(
                 div()
-                    .text_size(px(46.0))
+                    // clamp(29px, 4vw, 46px)
+                    .text_size(px((viewport_w * 0.04).clamp(29.0, 46.0)))
                     .font_weight(FontWeight::BOLD)
                     .text_color(theme.text_primary)
                     .child("Nothing playing"),
@@ -1687,9 +1688,9 @@ impl NowPlayingView {
                             this.app_handle.navigate(Route::Home, cx);
                         }),
                     )
-                    .child(icon_box(
+                    .child(icon_box_px(
                         theme.icon(WaveIcon::Search),
-                        IconSize::Sm,
+                        16.0,
                         theme.on_accent,
                     ))
                     .child("Browse music"),
@@ -1726,7 +1727,10 @@ impl Render for NowPlayingView {
             return div()
                 .size_full()
                 .bg(self.theme.bg_base)
-                .child(self.render_empty_state(cx))
+                .child(self.render_empty_state(
+                    f32::from(window.viewport_size().width),
+                    cx,
+                ))
                 .into_any_element();
         };
 
