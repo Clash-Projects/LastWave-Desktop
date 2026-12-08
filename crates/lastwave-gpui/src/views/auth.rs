@@ -3,8 +3,8 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, Entity, FontWeight, SharedString, Subscription,
-    Window,
+    div, prelude::*, px, AnyElement, Context, Entity, FontWeight, MouseButton, SharedString,
+    Subscription, Window,
 };
 use gpui_component::{
     button::{Button, ButtonVariants as _},
@@ -24,7 +24,7 @@ use lastwave_core::{
 use crate::{
     components::artwork::{artwork_tile, ArtworkCache},
     state::{AppHandle, ModalKind, ToastSeverity},
-    theme::{icon_box, with_alpha, AppTheme, IconSize, WaveIcon},
+    theme::{icon_box_px, with_alpha, AppTheme, WaveIcon},
     views::navigation::Route,
 };
 
@@ -719,106 +719,169 @@ impl Render for AuthView {
         // Welcome / Guest Hero Card (matching WelcomePage.svelte)
         let welcome_card = self.render_card(
             div()
+                .w_full()
                 .flex()
-                .flex_wrap()
+                .flex_col()
                 .items_center()
-                .justify_between()
-                .gap_4()
+                .text_center()
                 .child(
+                    // h-14 w-14 rounded-[14px] bordered app badge.
                     div()
+                        .size(px(56.0))
+                        .rounded(px(14.0))
+                        .border_1()
+                        .border_color(theme.border_soft)
+                        .bg(theme.surface_raised)
                         .flex()
                         .items_center()
-                        .gap_4()
-                        .child(
-                            div()
-                                .size(px(52.0))
-                                .rounded(px(14.0))
-                                .border_1()
-                                .border_color(theme.border)
-                                .bg(theme.surface_overlay)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(icon_box(
-                                    theme.icon(WaveIcon::Music),
-                                    IconSize::Xl,
-                                    theme.accent,
-                                )),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .text_lg()
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(theme.text_primary)
-                                        .child("LastWave Desktop"),
-                                )
-                                .child(
-                                    div()
-                                        .max_w(px(460.0))
-                                        .text_xs()
-                                        .text_color(theme.text_secondary)
-                                        .child("Audiophile playback with lossless signal paths, 15-band EQ, synced word-by-word lyrics, and plugins."),
-                                )
-                                .child(
-                                    div()
-                                        .pt_1()
-                                        .flex()
-                                        .flex_wrap()
-                                        .gap_2()
-                                        .children(["Bit-Perfect", "Word Sync", "Studio DSP"].into_iter().map(|tag| {
-                                            div()
-                                                .px_2p5()
-                                                .py_0p5()
-                                                .rounded(px(8.0))
-                                                .border_1()
-                                                .border_color(theme.border)
-                                                .bg(theme.surface_overlay)
-                                                .text_size(px(11.0))
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(theme.text_secondary)
-                                                .child(tag)
-                                        })),
-                                ),
+                        .justify_center()
+                        .child(icon_box_px(
+                            theme.icon(WaveIcon::Music),
+                            28.0,
+                            theme.accent,
+                        )),
+                )
+                .child(
+                    div()
+                        .mt(px(20.0))
+                        .text_size(px(22.0))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(theme.text_primary)
+                        .child("LastWave Desktop"),
+                )
+                .child(
+                    div()
+                        .mt(px(8.0))
+                        .max_w(px(360.0))
+                        .text_size(px(13.0))
+                        .line_height(gpui::DefiniteLength::Fraction(1.45))
+                        .text_color(theme.text_secondary)
+                        .child("Audiophile playback with lossless signal paths, 15-band EQ, synced word-by-word lyrics, and plugins."),
+                )
+                .child(
+                    // 3 feature tiles, 11px caption.
+                    div()
+                        .mt(px(24.0))
+                        .w_full()
+                        .grid()
+                        .grid_cols(3)
+                        .gap_2()
+                        .text_size(px(11.0))
+                        .text_color(theme.text_secondary)
+                        .children(
+                            [
+                                (WaveIcon::Eq, "Bit-Perfect"),
+                                (WaveIcon::Artist, "Word Sync"),
+                                (WaveIcon::Gauge, "Studio DSP"),
+                            ]
+                            .into_iter()
+                            .map(|(icon, label)| {
+                                div()
+                                    .rounded(px(10.0))
+                                    .border_1()
+                                    .border_color(theme.border_soft)
+                                    .bg(theme.surface_overlay)
+                                    .px(px(10.0))
+                                    .py(px(10.0))
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .child(icon_box_px(
+                                        theme.icon(icon),
+                                        15.0,
+                                        theme.accent,
+                                    ))
+                                    .child(
+                                        div()
+                                            .mt(px(4.0))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .child(label),
+                                    )
+                            }),
                         ),
                 )
                 .child(
                     div()
+                        .mt(px(24.0))
+                        .w_full()
                         .flex()
-                        .flex_wrap()
-                        .items_center()
+                        .flex_col()
                         .gap_2()
                         .child(
-                            Button::new("auth-open-home")
-                                .primary()
-                                .label("Open LastWave")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.app_handle.navigate(Route::Home, cx);
-                                })),
+                            // Primary md button: h-9, 14px, radius 10, full width.
+                            div()
+                                .id("auth-open-home")
+                                .h(px(36.0))
+                                .w_full()
+                                .rounded(px(10.0))
+                                .bg(theme.accent)
+                                .text_color(theme.on_accent)
+                                .text_size(px(14.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(|s| s.opacity(0.92))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.app_handle.navigate(Route::Home, cx);
+                                    }),
+                                )
+                                .child("Open LastWave"),
                         )
                         .child(
-                            Button::new("auth-guest-mode")
-                                .outline()
-                                .label("Continue as Guest")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.enter_guest_mode(cx);
-                                })),
-                        )
+                            // Secondary md button: Fluent control fill + hairline.
+                            div()
+                                .id("auth-guest-mode")
+                                .h(px(36.0))
+                                .w_full()
+                                .rounded(px(10.0))
+                                .bg(with_alpha(theme.text_primary, 0.06))
+                                .border_1()
+                                .border_color(with_alpha(theme.text_primary, 0.07))
+                                .text_color(theme.text_primary)
+                                .text_size(px(14.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(with_alpha(theme.text_primary, 0.084)))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.enter_guest_mode(cx);
+                                    }),
+                                )
+                                .child("Continue as Guest"),
+                        ),
+                )
+                .child(
+                    div()
+                        .mt(px(20.0))
+                        .flex()
+                        .justify_center()
                         .child(
-                            Button::new("auth-github-link")
-                                .ghost()
-                                .small()
-                                .label(format!(
-                                    "{} GitHub",
-                                    theme.icon(WaveIcon::External)
-                                ))
-                                .on_click(|_, _, cx| {
+                            div()
+                                .id("auth-github-link")
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .text_size(px(11.5))
+                                .text_color(theme.text_tertiary)
+                                .cursor_pointer()
+                                .hover(move |s| s.text_color(theme.text_primary))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                     cx.open_url(GITHUB_URL);
-                                }),
+                                })
+                                .child(icon_box_px(
+                                    theme.icon(WaveIcon::External),
+                                    12.0,
+                                    theme.text_tertiary,
+                                ))
+                                .child("github.com/Clash-Projects/LastWave-Desktop"),
                         ),
                 )
                 .into_any_element(),
@@ -1553,7 +1616,7 @@ impl Render for AuthView {
                             })),
                     ),
             )
-            .child(welcome_card)
+            .child(div().w_full().max_w(px(440.0)).mx_auto().child(welcome_card))
             .child(yt_card)
             .child(lastfm_card)
     }
