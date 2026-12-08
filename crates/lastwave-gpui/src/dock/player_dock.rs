@@ -465,6 +465,7 @@ impl PlayerDock {
         let id: SharedString = id.into();
         let hovered = self.hovered_glyph.as_ref() == Some(&id);
         let hover_id = id.clone();
+        let icon_color = if hovered { hover_fg } else { fg };
         // The overflow trigger and the volume flyout manage their own flyouts; every
         // other glyph dismisses open ones.
         let dismiss_flyouts =
@@ -483,7 +484,7 @@ impl PlayerDock {
             .text_color(fg)
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             // .dock-glyph:hover > .lw-glyph { scale: 1.2 }
-            .child(icon_box_px(icon, if hovered { 18.0 } else { 15.0 }, fg));
+            .child(icon_box_px(icon, if hovered { 18.0 } else { 15.0 }, icon_color));
 
         if !disabled {
             btn = btn

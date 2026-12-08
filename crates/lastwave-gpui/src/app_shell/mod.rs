@@ -104,6 +104,10 @@ pub struct TitleBar {
     search_seq: u64,
     profile_menu_open: bool,
     app_menu_open: bool,
+    /// Bar button under the pointer; its glyph switches to the hover ink.
+    hovered_btn: Option<SharedString>,
+    /// Window control under the pointer (0 min, 1 max, 2 close).
+    hovered_win: Option<u8>,
     on_back: Box<dyn Fn(&mut Window, &mut Context<Self>) + 'static>,
     on_forward: Box<dyn Fn(&mut Window, &mut Context<Self>) + 'static>,
     on_search: Box<dyn Fn(&str, &mut Window, &mut Context<Self>) + 'static>,
@@ -184,6 +188,8 @@ impl TitleBar {
             search_seq: 0,
             profile_menu_open: false,
             app_menu_open: false,
+            hovered_btn: None,
+            hovered_win: None,
             on_back: Box::new(on_back),
             on_forward: Box::new(on_forward),
             on_search: Box::new(on_search),
@@ -654,6 +660,10 @@ impl TitleBar {
         };
         let hover_fg = theme.text_primary;
         let icon: SharedString = icon.into();
+        let hover_id = SharedString::from(id);
+        let hovered = self.hovered_btn.as_ref() == Some(&hover_id);
+        let hover_id_for_listener = hover_id.clone();
+        let icon_color = if hovered { hover_fg } else { fg };
 
         let mut btn = div()
             .id(id)
@@ -667,13 +677,21 @@ impl TitleBar {
             .text_color(fg)
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             // .bar-btn icons are 15px (WaveDensity.iconSecondary).
-            .child(icon_box_px(icon, 15.0, fg));
+            .child(icon_box_px(icon, 15.0, icon_color));
 
         if !disabled {
             btn = btn
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
                 .active(move |s| s.bg(pressed_bg).opacity(0.85))
+                .on_hover(cx.listener(move |this, is_hovered, _, cx| {
+                    if *is_hovered {
+                        this.hovered_btn = Some(hover_id_for_listener.clone());
+                    } else if this.hovered_btn.as_ref() == Some(&hover_id_for_listener) {
+                        this.hovered_btn = None;
+                    }
+                    cx.notify();
+                }))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, window, cx| {
@@ -686,7 +704,7 @@ impl TitleBar {
         btn.into_any_element()
     }
 
-    fn render_window_controls(&self, window: &Window) -> AnyElement {
+    fn render_window_controls(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = &self.theme;
         let hover_bg = theme.surface_hover;
         let hover_fg = theme.text_primary;
@@ -730,10 +748,21 @@ impl TitleBar {
             .tooltip(|window, cx| {
                 Tooltip::new(crate::l10n::t("titlebar.minimize", "Minimize")).build(window, cx)
             })
+            .on_hover(cx.listener(move |this, hovered, _, cx| {
+                let next = if *hovered { Some(0u8) } else { None };
+                if this.hovered_win != next {
+                    this.hovered_win = next;
+                    cx.notify();
+                }
+            }))
             .child(icon_box(
                 theme.icon(WaveIcon::ChromeMinimize),
                 IconSize::Xs,
-                theme.text_secondary,
+                if self.hovered_win == Some(0) {
+                    hover_fg
+                } else {
+                    theme.text_secondary
+                },
             ));
 
         let max_btn = div()
@@ -768,7 +797,22 @@ impl TitleBar {
                 };
                 Tooltip::new(label).build(window, cx)
             })
-            .child(icon_box(max_icon, IconSize::Xs, theme.text_secondary));
+            .on_hover(cx.listener(move |this, hovered, _, cx| {
+                let next = if *hovered { Some(1u8) } else { None };
+                if this.hovered_win != next {
+                    this.hovered_win = next;
+                    cx.notify();
+                }
+            }))
+            .child(icon_box(
+                max_icon,
+                IconSize::Xs,
+                if self.hovered_win == Some(1) {
+                    hover_fg
+                } else {
+                    theme.text_secondary
+                },
+            ));
 
         let app_state = Arc::clone(&self.app_state);
         let app_handle = self.app_handle.clone();
@@ -795,10 +839,21 @@ impl TitleBar {
             .tooltip(|window, cx| {
                 Tooltip::new(crate::l10n::t("titlebar.close", "Close")).build(window, cx)
             })
+            .on_hover(cx.listener(move |this, hovered, _, cx| {
+                let next = if *hovered { Some(2u8) } else { None };
+                if this.hovered_win != next {
+                    this.hovered_win = next;
+                    cx.notify();
+                }
+            }))
             .child(icon_box(
                 theme.icon(WaveIcon::Close),
                 IconSize::Xs,
-                theme.text_secondary,
+                if self.hovered_win == Some(2) {
+                    close_hover_fg
+                } else {
+                    theme.text_secondary
+                },
             ));
 
         if controls_right {
@@ -1730,7 +1785,7 @@ impl Render for TitleBar {
             .border_color(theme.divider);
 
         if frameless && !controls_right {
-            bar = bar.child(self.render_window_controls(window));
+            bar = bar.child(self.render_window_controls(window, cx));
         }
 
         bar = bar
@@ -1765,7 +1820,7 @@ impl Render for TitleBar {
             .child(right_actions);
 
         if frameless && controls_right {
-            bar = bar.child(self.render_window_controls(window));
+            bar = bar.child(self.render_window_controls(window, cx));
         }
 
         bar.into_any_element()
