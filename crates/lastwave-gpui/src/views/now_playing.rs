@@ -557,6 +557,17 @@ impl NowPlayingView {
         self.sync_spectrum(false, cx);
     }
 
+    /// Fullscreen state changed: invalidate the pending idle timer and bring
+    /// the controls back, so leaving immersive never leaves them hidden.
+    pub fn on_fullscreen_changed(&mut self, cx: &mut Context<Self>) {
+        self.idle_seq = self.idle_seq.wrapping_add(1);
+        self.last_ping_at = None;
+        if self.controls_idle {
+            self.controls_idle = false;
+            cx.notify();
+        }
+    }
+
     /// Pointer/keyboard activity: show the immersive controls and restart the
     /// idle timer (reference `immersiveState.ping`).
     fn ping_controls(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -1374,8 +1385,9 @@ impl NowPlayingView {
                         if fullscreen { "Exit fullscreen (F11)" } else { "Fullscreen (F11)" },
                         fullscreen,
                         false,
-                        Box::new(|_, window, cx| {
+                        Box::new(|this, window, cx| {
                             window.toggle_fullscreen();
+                            this.on_fullscreen_changed(cx);
                             cx.notify();
                         }),
                     ))

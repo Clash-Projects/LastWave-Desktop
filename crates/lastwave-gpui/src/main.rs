@@ -1039,6 +1039,9 @@ impl LastWaveApp {
             if window.is_fullscreen() {
                 cx.stop_propagation();
                 window.toggle_fullscreen();
+                let _ = self
+                    .now_playing_view
+                    .update(cx, |v, cx| v.on_fullscreen_changed(cx));
                 return;
             }
             if self.route == Route::NowPlaying {
@@ -1062,6 +1065,9 @@ impl LastWaveApp {
             } else {
                 window.toggle_fullscreen();
             }
+            let _ = self
+                .now_playing_view
+                .update(cx, |v, cx| v.on_fullscreen_changed(cx));
             return;
         }
 
