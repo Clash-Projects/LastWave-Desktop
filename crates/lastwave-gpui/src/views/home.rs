@@ -1404,6 +1404,7 @@ impl HomeView {
         let fg = theme.text_secondary;
 
         let left_handle = crate::components::persistent_scroll(rail_id.to_string());
+        let left_rail = rail_id.to_string();
         let left = div()
             .id(SharedString::from(format!("{rail_id}-arrow-left")))
             .w(px(28.0))
@@ -1419,10 +1420,15 @@ impl HomeView {
             .hover(move |s| s.bg(hover_bg))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |_, _, _, cx| {
+                cx.listener(move |_, _, window, cx| {
                     cx.stop_propagation();
-                    crate::components::scroll::scroll_horizontal(&left_handle, 320.0);
-                    cx.notify();
+                    crate::components::scroll::scroll_horizontal(
+                        &left_rail,
+                        &left_handle,
+                        320.0,
+                        window,
+                        cx,
+                    );
                 }),
             )
             .child(icon_box_px(
@@ -1432,6 +1438,7 @@ impl HomeView {
             ));
 
         let right_handle = crate::components::persistent_scroll(rail_id.to_string());
+        let right_rail = rail_id.to_string();
         let right = div()
             .id(SharedString::from(format!("{rail_id}-arrow-right")))
             .w(px(28.0))
@@ -1447,10 +1454,15 @@ impl HomeView {
             .hover(move |s| s.bg(hover_bg))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |_, _, _, cx| {
+                cx.listener(move |_, _, window, cx| {
                     cx.stop_propagation();
-                    crate::components::scroll::scroll_horizontal(&right_handle, -320.0);
-                    cx.notify();
+                    crate::components::scroll::scroll_horizontal(
+                        &right_rail,
+                        &right_handle,
+                        -320.0,
+                        window,
+                        cx,
+                    );
                 }),
             )
             .child(icon_box_px(
