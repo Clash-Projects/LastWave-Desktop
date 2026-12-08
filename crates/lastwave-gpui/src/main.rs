@@ -129,6 +129,10 @@ impl LastWaveApp {
 
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle);
+        // Re-render the shell when the window is resized, maximized or enters
+        // full screen: immersive Now Playing hides the title bar and rail.
+        cx.observe_window_bounds(window, |_, _, cx| cx.notify())
+            .detach();
 
         // Persist the last window state (maximized/fullscreen/windowed and the
         // restore bounds) so the next launch reopens exactly where the user left
@@ -1375,6 +1379,9 @@ impl Render for LastWaveApp {
             });
 
         let layout = &self.theme.schema.layout;
+        // Immersive Now Playing: fullscreen on the player hides the shell
+        // chrome (title bar and rail), like the reference immersive mode.
+        let immersive = self.route == Route::NowPlaying && window.is_fullscreen();
         let rail_w = if layout.nav_collapsed { 60.0 } else { layout.nav_width.max(60.0) };
         let side_rail = || {
             gpui::AnyView::from(self.nav_rail.clone())
@@ -1386,7 +1393,7 @@ impl Render for LastWaveApp {
                 .min_h_0()
                 .flex()
                 .overflow_hidden()
-                .child(side_rail())
+                .when(!immersive, |el| el.child(side_rail()))
                 .child(center_pane),
             NavPosition::Right => div()
                 .flex_1()
@@ -1394,14 +1401,14 @@ impl Render for LastWaveApp {
                 .flex()
                 .overflow_hidden()
                 .child(center_pane)
-                .child(side_rail()),
+                .when(!immersive, |el| el.child(side_rail())),
             NavPosition::Top => div()
                 .flex_1()
                 .min_h_0()
                 .flex()
                 .flex_col()
                 .overflow_hidden()
-                .child(self.nav_rail.clone())
+                .when(!immersive, |el| el.child(self.nav_rail.clone()))
                 .child(center_pane),
             NavPosition::Hidden => div()
                 .flex_1()
@@ -1451,11 +1458,13 @@ impl Render for LastWaveApp {
             .when(video_hole.is_none(), |el| {
                 el.when_some(self.ambient_layer(), |el, ambient| el.child(ambient))
             })
-            .child(
-                gpui::AnyView::from(self.title_bar.clone()).cached(
-                    gpui::StyleRefinement::default().w_full().h(px(44.0)).flex_shrink_0(),
-                ),
-            );
+            .when(!immersive, |el| {
+                el.child(
+                    gpui::AnyView::from(self.title_bar.clone()).cached(
+                        gpui::StyleRefinement::default().w_full().h(px(44.0)).flex_shrink_0(),
+                    ),
+                )
+            });
 
         // Floating adds margins around the bar, so only the edge docks are cached.
         let dock: gpui::AnyElement = if layout.dock_position == DockPosition::Floating {
