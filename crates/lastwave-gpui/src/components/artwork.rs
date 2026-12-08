@@ -252,7 +252,11 @@ fn decode_downscaled(bytes: &[u8], max_edge: u32) -> Option<Arc<RenderImage>> {
     };
     let mut rgba = scaled.to_rgba8();
     if max_edge == BACKDROP_EDGE {
-        rgba = image::imageops::blur(&rgba, 2.5);
+        rgba = image::imageops::blur(&rgba, 4.0);
+        // Upscale 8x with a smooth filter here: a 40px texture stretched over the
+        // whole window by the GPU's bilinear sampler shows faceted, blocky bands.
+        let (w, h) = rgba.dimensions();
+        rgba = image::imageops::resize(&rgba, w * 8, h * 8, image::imageops::FilterType::CatmullRom);
     }
     // GPUI's renderer expects BGRA; swap R and B in place (same as gpui's
     // own image decoder does before wrapping the buffer in a Frame).

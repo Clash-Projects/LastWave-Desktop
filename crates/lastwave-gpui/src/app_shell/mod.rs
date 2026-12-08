@@ -686,7 +686,10 @@ impl TitleBar {
         let theme = &self.theme;
         let hover_bg = theme.surface_hover;
         let hover_fg = theme.text_primary;
-        let max_icon = theme.icon(if window.is_maximized() {
+        // Full screen (F11) drops the native min/max hit-testing, so those two
+        // buttons handle clicks themselves there: minimize, and leave full screen.
+        let fullscreen = window.is_fullscreen();
+        let max_icon = theme.icon(if fullscreen || window.is_maximized() {
             WaveIcon::ChromeRestore
         } else {
             WaveIcon::ChromeMaximize
@@ -704,7 +707,8 @@ impl TitleBar {
         // would fight the native hit-testing.
         let min_btn = div()
             .id("win-min")
-            .window_control_area(WindowControlArea::Min)
+            .when(!fullscreen, |el| el.window_control_area(WindowControlArea::Min))
+            .when(fullscreen, |el| el.on_click(|_, window, _| window.minimize_window()))
             .w(px(44.0))
             .h(px(44.0))
             .flex()
@@ -723,7 +727,8 @@ impl TitleBar {
 
         let max_btn = div()
             .id("win-max")
-            .window_control_area(WindowControlArea::Max)
+            .when(!fullscreen, |el| el.window_control_area(WindowControlArea::Max))
+            .when(fullscreen, |el| el.on_click(|_, window, _| window.toggle_fullscreen()))
             .w(px(44.0))
             .h(px(44.0))
             .flex()
@@ -734,7 +739,9 @@ impl TitleBar {
             .text_color(theme.text_secondary)
             .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
             .tooltip(move |window, cx| {
-                let label = if window.is_maximized() {
+                let label = if window.is_fullscreen() {
+                    "Exit full screen"
+                } else if window.is_maximized() {
                     "Restore"
                 } else {
                     "Maximize"

@@ -1,3 +1,6 @@
+// GUI app: without this Windows opens a console window next to it.
+#![windows_subsystem = "windows"]
+
 mod app_shell;
 mod assets;
 mod bridge;
@@ -1195,6 +1198,11 @@ impl LastWaveApp {
     /// Ambient wash element for the current Appearance prefs, or `None`
     /// when it is off / in Performance Mode.
     fn ambient_layer(&self) -> Option<gpui::AnyElement> {
+        // The glass stage replaces the wash (as in the reference); stacking both
+        // left two corners untinted and a second dark band over the bottom.
+        if self.theme.glass_backdrop {
+            return None;
+        }
         let intensity = AppTheme::ambient_intensity(&self.app_state.prefs);
         (intensity > 0.0).then(|| ambient_backdrop(&self.theme, self.theme.accent, intensity))
     }
@@ -1530,7 +1538,9 @@ fn initial_window_bounds(app_state: &AppState, cx: &App) -> WindowBounds {
     let restore = saved_restore_bounds(app_state, cx);
     match app_state.prefs.get_string(WINDOW_STATE_KEY).as_deref() {
         Some("windowed") => WindowBounds::Windowed(restore),
-        Some("fullscreen") => WindowBounds::Fullscreen(restore),
+        // Never relaunch into full screen (F11 state): it hides the taskbar and
+        // leaves the window buttons nothing to restore to.
+        Some("fullscreen") => WindowBounds::Maximized(restore),
         // Fresh launch opens maximized, matching `"maximized": true` in the
         // reference tauri.conf.json instead of the cramped Windows default.
         _ => WindowBounds::Maximized(restore),
