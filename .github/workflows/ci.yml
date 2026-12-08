@@ -62,7 +62,7 @@ jobs:
 
   check-linux:
     name: Check & Test Linux (x64)
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -74,7 +74,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev \
+            libwebkitgtk-6.0-dev \
             librsvg2-dev \
             patchelf \
             libmpv1 \
@@ -108,7 +108,7 @@ jobs:
       matrix:
         include:
           - { name: windows-x64-portable, os: windows-latest }
-          - { name: linux-x64, os: ubuntu-22.04 }
+          - { name: linux-x64, os: ubuntu-24.04 }
           - { name: macos-arm64, os: macos-latest }
     runs-on: ${{ matrix.os }}
     steps:
@@ -123,7 +123,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev librsvg2-dev libdbus-1-dev \
+            libwebkitgtk-6.0-dev librsvg2-dev libdbus-1-dev \
             libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev \
             libfontconfig1-dev libfreetype6-dev libasound2-dev
       - name: Build
@@ -345,7 +345,7 @@ jobs:
   build-linux:
     name: Build Linux (x64)
     if: github.ref != 'refs/heads/gpui'
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     env:
       ADDON_CLIENT_SECRET: ${{ secrets.ADDON_CLIENT_SECRET }}
     steps:
@@ -378,8 +378,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev \
-            libappindicator3-dev \
+            libwebkitgtk-6.0-dev \
             librsvg2-dev \
             patchelf \
             libmpv-dev \
@@ -545,7 +544,7 @@ jobs:
     name: Publish PKGBUILD (tags only)
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [build-linux]
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Generate and upload PKGBUILD
@@ -561,7 +560,7 @@ jobs:
           pkgdesc="Simple Desktop YouTube Music client with Bit-Perfect playback, Automix, Lossless addons & advanced audiophile features"
           arch=('x86_64')
           url="https://github.com/Clash-Projects/LastWave-Desktop"
-          depends=('webkit2gtk-4.1' 'mpv' 'libappindicator-gtk3')
+          depends=('webkitgtk-6.0' 'mpv')
           source_x86_64=("https://github.com/Clash-Projects/LastWave-Desktop/releases/download/v\${pkgver}/lastwave_\${pkgver}_amd64.deb")
           sha256sums_x86_64=('SKIP')
 
@@ -575,7 +574,7 @@ jobs:
     name: Publish update manifest
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [build-windows, build-windows-arm64, build-linux, build-macos]
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Generate and upload manifest

@@ -1893,12 +1893,9 @@ impl Render for ModalHost {
             ModalKind::YtLogin => {
                 if self.yt_login.is_none() && self.yt_login_error.is_none() && !self.yt_login_busy {
                     match YtLoginWebview::open(window, &self.app_state.app_support_dir) {
-                        Some(webview) => self.yt_login = Some(webview),
-                        None => {
-                            self.yt_login_error = Some(
-                                "The sign-in webview isn't available on this platform. Use cookie import instead."
-                                    .to_string(),
-                            );
+                        Ok(webview) => self.yt_login = Some(webview),
+                        Err(err) => {
+                            self.yt_login_error = Some(format!("Could not open sign-in: {err}. You can also use cookie import."));
                         }
                     }
                 }
@@ -1907,7 +1904,7 @@ impl Render for ModalHost {
                 } else if let Some(err) = self.yt_login_error.clone() {
                     err
                 } else if self.yt_login.is_some() {
-                    "Complete the sign-in in the window above. Press Escape or Cancel to stop."
+                    "Complete the sign-in in the sign-in window. Press Escape or Cancel to stop."
                         .to_string()
                 } else {
                     "Preparing the sign-in window…".to_string()

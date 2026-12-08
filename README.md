@@ -147,7 +147,7 @@ LastWave Desktop is built for **infinite customization** through its plugin and 
 ### Prerequisites
 - **Rust:** Stable toolchain via [rustup](https://rustup.rs/)
 - **Bun:** Latest version via [bun.sh](https://bun.sh/)
-- **System Dependencies:** Visual Studio C++ Build Tools (Windows), `libwebkit2gtk-4.1-dev` & `libmpv-dev` (Linux), or Xcode Command Line Tools (macOS)
+- **System Dependencies:** Visual Studio C++ Build Tools (Windows), `libwebkitgtk-6.0-dev` & `libmpv-dev` (Linux; GTK 4.10+, Ubuntu 24.04 or newer), or Xcode Command Line Tools (macOS)
 
 ### Build Instructions
 
