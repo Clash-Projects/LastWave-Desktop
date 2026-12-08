@@ -382,6 +382,25 @@ impl ModalHost {
     fn start_yt_login_poll(&mut self, cx: &mut Context<Self>) {
         self.yt_login_busy = false;
         self.yt_login_error = None;
+        // WebKitGTK still needs its event loop, but only while sign-in is open.
+        #[cfg(target_os = "linux")]
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(16))
+                .await;
+            let active = this
+                .update(cx, |host, _| host.yt_login.is_some())
+                .unwrap_or(false);
+            if !active {
+                break;
+            }
+            let context = gtk::glib::MainContext::default();
+            while context.pending() {
+                context.iteration(false);
+            }
+        })
+        .detach();
+
         cx.spawn(async move |this, cx| loop {
             tokio::time::sleep(Duration::from_millis(250)).await;
             let keep = this

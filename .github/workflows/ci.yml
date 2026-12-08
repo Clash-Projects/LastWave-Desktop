@@ -75,7 +75,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev \
-            libappindicator3-dev \
             librsvg2-dev \
             patchelf \
             libmpv1 \
@@ -124,7 +123,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libdbus-1-dev \
+            libwebkit2gtk-4.1-dev librsvg2-dev libdbus-1-dev \
             libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev \
             libfontconfig1-dev libfreetype6-dev libasound2-dev
       - name: Build

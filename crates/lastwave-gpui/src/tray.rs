@@ -1,12 +1,10 @@
 //! System tray icon (Show / Quit) for close-to-tray.
 //!
-//! GPUI has no tray API, but `tray-icon` (already in the workspace lock via
-//! the Tauri app) only needs a thread with a Win32 message loop - which the
-//! GPUI main thread already runs. The icon is created on the UI thread and
-//! kept alive by `LastWaveApp`; menu events arrive on a global channel and are
-//! forwarded to the app through a tokio channel.
+//! Linux uses tray-icon's KSNI D-Bus backend and its worker thread, without
+//! GTK or AppIndicator. Windows and macOS use the native UI event loop.
+//! `LastWaveApp` keeps the icon alive; menu events reach GPUI through a channel.
 
-use gpui::Context;
+use gpui::{Context, Window};
 use tray_icon::{
     menu::{Menu, MenuEvent, MenuItem},
     Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
@@ -14,23 +12,17 @@ use tray_icon::{
 
 use crate::LastWaveApp;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 enum TrayCommand {
-    Show,
+    Show(Option<String>),
     Quit,
 }
 
 /// Installs the tray icon. Returns `None` (harmlessly) when the platform has
 /// no tray or the icon cannot be created.
-pub fn install(main_hwnd: Option<isize>, cx: &mut Context<LastWaveApp>) -> Option<TrayIcon> {
-    // GPUI uses its own Linux event loop and does not initialize GTK.
-    // AppIndicator's menu must be initialized and serviced on this UI thread.
-    #[cfg(target_os = "linux")]
-    if let Err(err) = gtk::init() {
-        eprintln!("system tray unavailable: failed to initialize GTK: {err}");
-        return None;
-    }
-
+pub fn install(window: &Window, cx: &mut Context<LastWaveApp>) -> Option<TrayIcon> {
+    let main_hwnd = crate::components::video_surface::window_hwnd(window);
+    let window_handle = window.window_handle();
     let menu = Menu::new();
     let show = MenuItem::with_id("lastwave-show", "Show LastWave", true, None);
     let quit = MenuItem::with_id("lastwave-quit", "Quit LastWave", true, None);
@@ -45,30 +37,12 @@ pub fn install(main_hwnd: Option<isize>, cx: &mut Context<LastWaveApp>) -> Optio
         .build()
         .ok()?;
 
-    #[cfg(target_os = "linux")]
-    cx.spawn(async move |this, cx| {
-        let context = gtk::glib::MainContext::default();
-        loop {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(16))
-                .await;
-            if this.upgrade().is_none() {
-                break;
-            }
-            // Never block GPUI while waiting for GTK events.
-            while context.pending() {
-                context.iteration(false);
-            }
-        }
-    })
-    .detach();
-
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<TrayCommand>();
     let menu_tx = tx.clone();
     let menu_handler: std::sync::Arc<dyn Fn(MenuEvent) + Send + Sync> =
         std::sync::Arc::new(move |event: MenuEvent| {
             let command = match event.id.0.as_str() {
-                "lastwave-show" => TrayCommand::Show,
+                "lastwave-show" => TrayCommand::Show(activation_token()),
                 "lastwave-quit" => TrayCommand::Quit,
                 _ => return,
             };
@@ -82,17 +56,31 @@ pub fn install(main_hwnd: Option<isize>, cx: &mut Context<LastWaveApp>) -> Optio
             ..
         } = event
         {
-            let _ = tx.send(TrayCommand::Show);
+            let _ = tx.send(TrayCommand::Show(activation_token()));
         }
     }));
 
     cx.spawn(async move |this, cx| {
         while let Some(command) = rx.recv().await {
             match command {
-                TrayCommand::Show => {
+                TrayCommand::Show(token) => {
                     if let Some(hwnd) = main_hwnd {
                         lastwave_core::audio::video_window::set_window_visible(hwnd, true);
                         lastwave_core::audio::video_window::restore_and_focus(hwnd);
+                    } else {
+                        let _ = window_handle.update(cx, |_, window, _| {
+                            #[cfg(target_os = "linux")]
+                            if let Some(token) = token.as_deref() {
+                                if let Err(err) = wayland_activation::activate(window, token) {
+                                    eprintln!("tray window activation failed: {err}");
+                                } else {
+                                    return;
+                                }
+                            }
+                            #[cfg(not(target_os = "linux"))]
+                            let _ = token;
+                            window.activate_window();
+                        });
                     }
                 }
                 TrayCommand::Quit => {
@@ -106,6 +94,22 @@ pub fn install(main_hwnd: Option<isize>, cx: &mut Context<LastWaveApp>) -> Optio
 
     Some(icon)
 }
+
+/// Capture the desktop's user-action token on the KSNI event thread, before
+/// forwarding to GPUI. KDE may deliver it just after the activation event.
+fn activation_token() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    for _ in 0..20 {
+        if let Some(token) = ksni::current_xdg_activation_token() {
+            return Some(token);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    None
+}
+
+#[cfg(target_os = "linux")]
+mod wayland_activation;
 
 /// Tray icon scaled from the bundled app icon, with the drawn glyph as fallback.
 fn app_tray_icon() -> Option<Icon> {

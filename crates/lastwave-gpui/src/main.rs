@@ -137,30 +137,10 @@ impl LastWaveApp {
         // Persist the last window state (maximized/fullscreen/windowed and the
         // restore bounds) so the next launch reopens exactly where the user left
         // off. Registered before any early-return path can skip it.
-        let prefs_for_close = Arc::clone(&app_state.prefs);
+        let state_for_close = Arc::clone(&app_state);
         let app_for_close = cx.entity().downgrade();
         window.on_window_should_close(cx, move |window, cx| {
-            persist_window_state(&prefs_for_close, window);
-            // Native children (video deck, sign-in webview) must not keep
-            // running behind a hidden window.
-            if let Some(app) = app_for_close.upgrade() {
-                let (modal_host, now_playing) = {
-                    let app = app.read(cx);
-                    (app.modal_host.clone(), app.now_playing_view.clone())
-                };
-                let _ = modal_host.update(cx, |mh, cx| mh.close(cx));
-                let _ = now_playing.update(cx, |v, cx| v.on_hidden(cx));
-            }
-            if prefs_for_close.close_to_tray() {
-                // Keep the process (and playback) alive behind the tray icon.
-                if let Some(hwnd) = crate::components::video_surface::window_hwnd(window) {
-                    lastwave_core::audio::video_window::set_window_visible(hwnd, false);
-                } else {
-                    window.minimize_window();
-                }
-                return false;
-            }
-            true
+            prepare_window_close(&state_for_close, Some(&app_for_close), window, cx)
         });
 
         let initial_snap = app_state.playback.snapshot();
@@ -481,7 +461,7 @@ impl LastWaveApp {
         });
 
         // Tray icon (Show / Quit). Harmless `None` on platforms without one.
-        let tray = tray::install(components::video_surface::window_hwnd(window), cx);
+        let tray = tray::install(window, cx);
 
         Self {
             focus_handle,
@@ -1564,6 +1544,34 @@ fn initial_window_bounds(app_state: &AppState, cx: &App) -> WindowBounds {
     }
 }
 
+/// Shared by native close requests and the custom title bar's close button.
+fn prepare_window_close(
+    state: &AppState,
+    app: Option<&gpui::WeakEntity<LastWaveApp>>,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    persist_window_state(&state.prefs, window);
+    // Stop native children before hiding or closing their parent window.
+    if let Some(app) = app.and_then(gpui::WeakEntity::upgrade) {
+        let (modal_host, now_playing) = {
+            let app = app.read(cx);
+            (app.modal_host.clone(), app.now_playing_view.clone())
+        };
+        let _ = modal_host.update(cx, |mh, cx| mh.close(cx));
+        let _ = now_playing.update(cx, |v, cx| v.on_hidden(cx));
+    }
+    if state.prefs.close_to_tray() {
+        if let Some(hwnd) = components::video_surface::window_hwnd(window) {
+            lastwave_core::audio::video_window::set_window_visible(hwnd, false);
+        } else {
+            window.minimize_window();
+        }
+        return false;
+    }
+    true
+}
+
 fn persist_window_state(prefs: &lastwave_core::storage::prefs::Prefs, window: &Window) {
     let (state, bounds) = match window.window_bounds() {
         WindowBounds::Windowed(bounds) => ("windowed", bounds),
@@ -1626,7 +1634,7 @@ fn main() {
 }
 
 fn run_app() {
-    // GTK otherwise adopts the environment's locale during tray initialization.
+    // GTK otherwise adopts the environment's locale during WebView initialization.
     // libmpv requires LC_NUMERIC="C". Keep the process's default C locale,
     // configuring GTK before either initialization or worker threads start.
     #[cfg(target_os = "linux")]
@@ -1674,6 +1682,7 @@ fn run_app() {
 
         if let Err(err) = cx.open_window(
             WindowOptions {
+                app_id: Some("com.lastwave.lastwave-desktop".into()),
                 window_bounds: Some(window_bounds),
                 // Same minimum as the reference Tauri window (600x330).
                 window_min_size: Some(size(px(MIN_WINDOW_W), px(MIN_WINDOW_H))),

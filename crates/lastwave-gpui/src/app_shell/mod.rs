@@ -701,15 +701,19 @@ impl TitleBar {
         // .win-btn.danger:hover { color: #fff }
         let close_hover_fg: gpui::Rgba = gpui::rgb(0xffffff).into();
 
-        // `WindowControlArea` maps these to HTMINBUTTON / HTMAXBUTTON / HTCLOSE
-        // on Windows, which GPUI's platform layer turns into native
-        // minimize / maximize-restore / close (including Snap Layouts on the
-        // maximize button). Do NOT attach on_mouse_down handlers here: they
-        // would fight the native hit-testing.
+        // Windows uses native hit testing (including Snap Layouts). Other
+        // platforms need explicit handlers for our custom title bar.
         let min_btn = div()
             .id("win-min")
-            .when(!fullscreen, |el| el.window_control_area(WindowControlArea::Min))
-            .when(fullscreen, |el| el.on_click(|_, window, _| window.minimize_window()))
+            .when(cfg!(windows) && !fullscreen, |el| {
+                el.window_control_area(WindowControlArea::Min)
+            })
+            .when(!cfg!(windows) || fullscreen, |el| {
+                el.on_click(|_, window, cx| {
+                    cx.stop_propagation();
+                    window.minimize_window();
+                })
+            })
             .w(px(44.0))
             .h(px(44.0))
             .flex()
@@ -728,8 +732,19 @@ impl TitleBar {
 
         let max_btn = div()
             .id("win-max")
-            .when(!fullscreen, |el| el.window_control_area(WindowControlArea::Max))
-            .when(fullscreen, |el| el.on_click(|_, window, _| window.toggle_fullscreen()))
+            .when(cfg!(windows) && !fullscreen, |el| {
+                el.window_control_area(WindowControlArea::Max)
+            })
+            .when(!cfg!(windows) || fullscreen, |el| {
+                el.on_click(|_, window, cx| {
+                    cx.stop_propagation();
+                    if window.is_fullscreen() {
+                        window.toggle_fullscreen();
+                    } else {
+                        window.zoom_window();
+                    }
+                })
+            })
             .w(px(44.0))
             .h(px(44.0))
             .flex()
@@ -751,9 +766,21 @@ impl TitleBar {
             })
             .child(icon_box(max_icon, IconSize::Xs, theme.text_secondary));
 
+        let app_state = Arc::clone(&self.app_state);
+        let app_handle = self.app_handle.clone();
         let close_btn = div()
             .id("win-close")
-            .window_control_area(WindowControlArea::Close)
+            .when(cfg!(windows), |el| {
+                el.window_control_area(WindowControlArea::Close)
+            })
+            .when(!cfg!(windows), |el| {
+                el.on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    if crate::prepare_window_close(&app_state, app_handle.0.as_ref(), window, cx) {
+                        window.remove_window();
+                    }
+                })
+            })
             .w(px(44.0))
             .h(px(44.0))
             .flex()

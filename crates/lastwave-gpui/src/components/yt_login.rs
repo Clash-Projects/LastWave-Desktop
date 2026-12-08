@@ -31,6 +31,10 @@ impl YtLoginWebview {
     /// Opens the sign-in webview below the app's top bar. `None` when the
     /// platform cannot host a webview inside the GPUI window.
     pub fn open(window: &mut Window, app_support_dir: &std::path::Path) -> Option<Self> {
+        // The tray no longer initializes GTK; only Linux sign-in needs it.
+        #[cfg(target_os = "linux")]
+        gtk::init().ok()?;
+
         let profile_dir = lastwave_core::extractor::webview_profile::webview_user_data_folder_in(
             app_support_dir,
             "auth",

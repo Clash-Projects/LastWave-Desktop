@@ -23,8 +23,11 @@ tray-icon = { version = "0.27", default-features = false }
 # Sign-in webview (WebView2 / WKWebView) hosted inside the GPUI window.
 wry = { version = "0.58", default-features = false }
 
-# Linux needs the GTK backends (WebKitGTK, libappindicator) that default-features=false drops.
+# Linux sign-in still needs GTK3/WebKitGTK; the tray uses D-Bus independently.
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
 wry = "0.58"
-tray-icon = "0.27"
+tray-icon = { version = "0.27", default-features = false, features = ["ksni"] }
+ksni = { version = "0.3", default-features = false }
+wayland-client = { version = "0.31", features = ["system"] }
+wayland-protocols = { version = "0.31", features = ["client", "staging"] }
