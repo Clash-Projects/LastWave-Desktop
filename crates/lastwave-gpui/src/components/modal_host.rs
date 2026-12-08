@@ -9,9 +9,7 @@ use gpui::{
     canvas, div, prelude::*, px, AnyElement, Context, Entity, FontWeight, MouseButton, Window,
 };
 use gpui_component::{
-    button::{Button, ButtonVariants as _},
     input::{InputEvent, InputState, TextInput},
-    Disableable as _,
 };
 use lastwave_core::{
     integrations::{
@@ -28,6 +26,7 @@ use lastwave_core::{
 use crate::{
     components::{
         artwork::{artwork_tile, ArtworkCache},
+        controls::LwButton,
         slider::{WaveSlider, WaveSliderState},
         video_surface::{resolve_motion, window_hwnd, VideoSurface},
         yt_login::YtLoginWebview,
@@ -1042,13 +1041,13 @@ impl Render for ModalHost {
                     .justify_end()
                     .gap_2()
                     .child(
-                        Button::new("modal-cancel")
+                        LwButton::new("modal-cancel", theme)
                             .ghost()
                             .label("Cancel")
                             .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                     )
                     .child(
-                        Button::new("modal-confirm")
+                        LwButton::new("modal-confirm", theme)
                             .primary()
                             .label("Create")
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -1080,13 +1079,13 @@ impl Render for ModalHost {
                     .justify_end()
                     .gap_2()
                     .child(
-                        Button::new("modal-cancel")
+                        LwButton::new("modal-cancel", theme)
                             .ghost()
                             .label("Cancel")
                             .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                     )
                     .child(
-                        Button::new("modal-confirm")
+                        LwButton::new("modal-confirm", theme)
                             .primary()
                             .label("Rename")
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -1118,13 +1117,13 @@ impl Render for ModalHost {
                     .justify_end()
                     .gap_2()
                     .child(
-                        Button::new("modal-cancel")
+                        LwButton::new("modal-cancel", theme)
                             .ghost()
                             .label("Cancel")
                             .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                     )
                     .child(
-                        Button::new("modal-confirm")
+                        LwButton::new("modal-confirm", theme)
                             .primary()
                             .label(if busy { "Importing..." } else { "Import" })
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -1272,13 +1271,13 @@ impl Render for ModalHost {
                     .justify_end()
                     .gap_2()
                     .child(
-                        Button::new("modal-cancel")
+                        LwButton::new("modal-cancel", theme)
                             .ghost()
                             .label("Cancel")
                             .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                     )
                     .child(
-                        Button::new("modal-confirm")
+                        LwButton::new("modal-confirm", theme)
                             .primary()
                             .label("Create")
                             .disabled(count == 0)
@@ -1309,14 +1308,14 @@ impl Render for ModalHost {
                     .flex()
                     .justify_end()
                     .gap_2()
-                    .child(Button::new("sleep-off").ghost().label("Turn Off").on_click(
+                    .child(LwButton::new("sleep-off", theme).ghost().label("Turn Off").on_click(
                         cx.listener(|this, _, _, cx| {
                             this.app_state.playback.set_sleep_timer(None);
                             this.close(cx);
                         }),
                     ))
                     .child(
-                        Button::new("modal-confirm")
+                        LwButton::new("modal-confirm", theme)
                             .primary()
                             .label("Set Timer")
                             .on_click(cx.listener(|this, _, _, cx| this.submit_sleep_timer(cx))),
@@ -1451,7 +1450,7 @@ impl Render for ModalHost {
                     .flex()
                     .justify_end()
                     .child(
-                        Button::new("modal-ok")
+                        LwButton::new("modal-ok", theme)
                             .primary()
                             .label("Close")
                             .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
@@ -1477,13 +1476,13 @@ impl Render for ModalHost {
                     .justify_end()
                     .gap_2()
                     .child(
-                        Button::new("modal-cancel")
+                        LwButton::new("modal-cancel", theme)
                             .ghost()
                             .label("Cancel")
                             .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                     )
                     .child(
-                        Button::new("modal-confirm")
+                        LwButton::new("modal-confirm", theme)
                             .primary()
                             .label("Save")
                             .on_click(cx.listener(|this, _, _, cx| this.submit_display_name(cx))),
@@ -1542,7 +1541,7 @@ impl Render for ModalHost {
                     .flex()
                     .justify_between()
                     .child(
-                        Button::new("avatar-clear")
+                        LwButton::new("avatar-clear", theme)
                             .ghost()
                             .label("Remove")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -1556,13 +1555,13 @@ impl Render for ModalHost {
                             .flex()
                             .gap_2()
                             .child(
-                                Button::new("modal-cancel")
+                                LwButton::new("modal-cancel", theme)
                                     .ghost()
                                     .label("Cancel")
                                     .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                             )
                             .child(
-                                Button::new("modal-confirm")
+                                LwButton::new("modal-confirm", theme)
                                     .primary()
                                     .label("Use Avatar")
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1698,13 +1697,13 @@ impl Render for ModalHost {
                     .justify_end()
                     .gap_2()
                     .child(
-                        Button::new("modal-cancel")
+                        LwButton::new("modal-cancel", theme)
                             .ghost()
                             .label("Cancel")
                             .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                     )
                     .child(
-                        Button::new("modal-confirm")
+                        LwButton::new("modal-confirm", theme)
                             .primary()
                             .label("Apply Color")
                             .on_click(cx.listener(|this, _, _, cx| this.submit_color_picker(cx))),
@@ -1874,14 +1873,14 @@ impl Render for ModalHost {
                     .justify_end()
                     .gap_2()
                     .child(
-                        Button::new("modal-cancel")
+                        LwButton::new("modal-cancel", theme)
                             .ghost()
                             .label("Close")
                             .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                     )
                     .when(retry, |el| {
                         el.child(
-                            Button::new("motion-retry")
+                            LwButton::new("motion-retry", theme)
                                 .primary()
                                 .label("Retry")
                                 .on_click(cx.listener(|this, _, _, cx| this.start_motion_lookup(cx))),
@@ -1919,7 +1918,7 @@ impl Render for ModalHost {
                     .justify_end()
                     .gap_2()
                     .child(
-                        Button::new("yt-login-fallback")
+                        LwButton::new("yt-login-fallback", theme)
                             .ghost()
                             .label("Use Cookie Import")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -1928,7 +1927,7 @@ impl Render for ModalHost {
                             })),
                     )
                     .child(
-                        Button::new("yt-login-cancel")
+                        LwButton::new("yt-login-cancel", theme)
                             .primary()
                             .label("Cancel")
                             .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
@@ -1957,13 +1956,13 @@ impl Render for ModalHost {
                     .justify_end()
                     .gap_2()
                     .child(
-                        Button::new("modal-cancel")
+                        LwButton::new("modal-cancel", theme)
                             .ghost()
                             .label("Cancel")
                             .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                     )
                     .child(
-                        Button::new("modal-confirm")
+                        LwButton::new("modal-confirm", theme)
                             .primary()
                             .label("Verify & Save")
                             .on_click(cx.listener(|this, _, _, cx| this.submit_lastfm_keys(cx))),
@@ -1989,13 +1988,13 @@ impl Render for ModalHost {
                     .justify_end()
                     .gap_2()
                     .child(
-                        Button::new("modal-cancel")
+                        LwButton::new("modal-cancel", theme)
                             .ghost()
                             .label("Cancel")
                             .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                     )
                     .child(
-                        Button::new("modal-confirm")
+                        LwButton::new("modal-confirm", theme)
                             .primary()
                             .label("Verify & Add")
                             .on_click(cx.listener(|this, _, _, cx| this.submit_addon_url(cx))),
@@ -2015,7 +2014,7 @@ impl Render for ModalHost {
                     .flex()
                     .justify_end()
                     .child(
-                        Button::new("modal-ok")
+                        LwButton::new("modal-ok", theme)
                             .primary()
                             .label("Close")
                             .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
@@ -2034,13 +2033,13 @@ impl Render for ModalHost {
                     .justify_end()
                     .gap_2()
                     .child(
-                        Button::new("modal-cancel")
+                        LwButton::new("modal-cancel", theme)
                             .ghost()
                             .label("Cancel")
                             .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                     )
                     .child(
-                        Button::new("modal-go-updates")
+                        LwButton::new("modal-go-updates", theme)
                             .primary()
                             .label("Go to Updates")
                             .on_click(cx.listener(|this, _, _, cx| {
