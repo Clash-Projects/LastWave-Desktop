@@ -1526,7 +1526,7 @@ impl JamView {
                     .track_scroll(&self.chat_scroll)
                     .flex_1()
                     .min_h_0()
-                    .min_h_0().overflow_y_scroll()
+                    .min_h_0().scroll_y("scroll:views/jam.rs:1529")
                     // Keep the wheel from also scrolling the Jam page behind the chat.
                     .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
                     .p_4()
