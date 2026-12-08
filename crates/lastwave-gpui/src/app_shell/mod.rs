@@ -22,7 +22,7 @@ use lastwave_core::{
 use crate::{
     components::artwork::{artwork_tile, ArtworkCache},
     state::{AppHandle, ModalKind, RightPanelKind, ToastSeverity, TrackSummary},
-    theme::{icon_box, icon_box_px, with_alpha, AppTheme, GlassElevation, IconSize, WaveIcon},
+    theme::{icon_box, icon_box_px, with_alpha, AppTheme, IconSize, WaveIcon},
     views::navigation::Route,
 };
 
@@ -2320,7 +2320,6 @@ impl Render for CommandPalette {
         let theme = &self.theme;
         let hover_bg = theme.surface_hover;
         let accent = theme.accent;
-        let glass = theme.glass(GlassElevation::Popover);
 
         let mut list = div()
             .id("command-palette-list")
@@ -2352,7 +2351,7 @@ impl Render for CommandPalette {
                             .px_2p5()
                             .pt_2()
                             .pb_1()
-                            .text_size(px(10.0))
+                            .text_size(px(9.5))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_tertiary)
                             .child(entry.group.to_uppercase()),
@@ -2394,9 +2393,9 @@ impl Render for CommandPalette {
                     div()
                         .id(SharedString::from(format!("cmd-entry-{i}-{}", entry.id)))
                         .w_full()
-                        .px_2()
+                        .px_2p5()
                         .py_1p5()
-                        .rounded(px((theme.radius).max(6.0)))
+                        .rounded(px(8.0))
                         .cursor_pointer()
                         .when(active, |el| el.bg(hover_bg))
                         .hover(move |s| s.bg(hover_bg))
@@ -2418,7 +2417,7 @@ impl Render for CommandPalette {
                         )
                         .child(
                             div()
-                                .w(px(3.0))
+                                .w(px(2.5))
                                 .h(px(14.0))
                                 .rounded_full()
                                 .when(active, |el| el.bg(accent)),
@@ -2433,17 +2432,9 @@ impl Render for CommandPalette {
                                 .child(
                                     div()
                                         .truncate()
-                                        .text_xs()
-                                        .font_weight(if active {
-                                            FontWeight::SEMIBOLD
-                                        } else {
-                                            FontWeight::MEDIUM
-                                        })
-                                        .text_color(if active {
-                                            theme.text_primary
-                                        } else {
-                                            theme.text_secondary
-                                        })
+                                        .text_size(px(13.0))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(theme.text_primary)
                                         .child(entry.label),
                                 )
                                 .when_some(entry.subtitle, |col, sub| {
@@ -2464,12 +2455,11 @@ impl Render for CommandPalette {
             .id("command-palette-backdrop")
             .absolute()
             .inset_0()
-            .bg(with_alpha(theme.bg_base, 0.7))
+            .bg(with_alpha(gpui::rgb(0x000000).into(), 0.56))
             .flex()
-            .items_start()
+            .items_center()
             .justify_center()
             .px_4()
-            .pt(px(80.0))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.close(cx)),
@@ -2478,11 +2468,11 @@ impl Render for CommandPalette {
                 div()
                     .id("command-palette-dialog")
                     .w_full()
-                    .max_w(px(500.0))
-                    .rounded(px(glass.radius.max((theme.radius + 4.0).max(10.0))))
-                    .bg(glass.fill)
+                    .max_w(px(460.0))
+                    .rounded(px(theme.radius_menu))
+                    .bg(theme.surface_raised)
                     .border_1()
-                    .border_color(glass.border)
+                    .border_color(theme.border)
                     .shadow_xl()
                     .overflow_hidden()
                     .flex()
@@ -2491,16 +2481,16 @@ impl Render for CommandPalette {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
                         div()
-                            .px_3p5()
-                            .py_2p5()
+                            .px_4()
+                            .py_3()
                             .border_b_1()
-                            .border_color(theme.border)
+                            .border_color(theme.border_soft)
                             .flex()
                             .items_center()
-                            .gap_2()
-                            .child(icon_box(
+                            .gap_2p5()
+                            .child(icon_box_px(
                                 theme.icon(WaveIcon::Search),
-                                IconSize::Sm,
+                                15.0,
                                 theme.text_tertiary,
                             ))
                             .child(
@@ -2535,7 +2525,7 @@ impl Render for CommandPalette {
                 // Off: a zero-length animation lands on its final frame at once.
                 gpui::Animation::new(crate::components::motion::dur(140).unwrap_or_default())
                     .with_easing(gpui::ease_out_quint()),
-                |el, t| el.opacity(t).pt(px(80.0 - 8.0 * (1.0 - t))),
+                |el, t| el.opacity(t),
             )
             .into_any_element()
     }
