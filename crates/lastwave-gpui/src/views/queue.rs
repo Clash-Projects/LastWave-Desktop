@@ -17,8 +17,11 @@ use lastwave_core::{
 
 use crate::{
     components::artwork::{artwork_tile, ArtworkCache},
-    state::{AppHandle, ContextMenuOrigin, ModalKind, PlaylistSource, ToastSeverity, TrackSummary},
-    theme::{icon_box, with_alpha, AppTheme, IconSize, WaveIcon},
+    state::{
+        AppHandle, ContextMenuOrigin, ModalKind, PlaylistSource, RightPanelKind, ToastSeverity,
+        TrackSummary,
+    },
+    theme::{icon_box, icon_box_px, with_alpha, AppTheme, IconSize, WaveIcon},
     views::navigation::Route,
 };
 
@@ -733,7 +736,6 @@ impl Render for QueueView {
             .pb(px(4.0))
             .flex()
             .items_center()
-            .justify_between()
             .gap_2()
             .child(
                 div()
@@ -745,6 +747,7 @@ impl Render for QueueView {
             .child(
                 div()
                     .id("queue-save-btn")
+                    .ml_auto()
                     .flex_shrink_0()
                     .px(px(8.0))
                     .py(px(4.0))
@@ -771,12 +774,40 @@ impl Render for QueueView {
                                 }),
                             )
                     })
-                    .child(icon_box(
+                    .child(icon_box_px(
                         theme.icon(WaveIcon::Plus),
-                        IconSize::Xs,
+                        11.0,
                         save_fg,
                     ))
                     .child("Add to playlist"),
+            )
+            .child(
+                // Close queue: 28px, radius 6, 12px glyph.
+                div()
+                    .id("queue-close-btn")
+                    .w(px(28.0))
+                    .h(px(28.0))
+                    .flex_shrink_0()
+                    .rounded(px(6.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover_bg))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.app_handle
+                                .toggle_right_panel(RightPanelKind::Queue, cx);
+                            cx.notify();
+                        }),
+                    )
+                    .child(icon_box_px(
+                        theme.icon(WaveIcon::Close),
+                        12.0,
+                        theme.text_secondary,
+                    )),
             );
 
         // Persistent "saved" banner after saving the queue (reference QueuePanel).
