@@ -59,7 +59,7 @@ use crate::{
         slider::{WaveSlider, WaveSliderEvent, WaveSliderState},
     },
     state::{AppHandle, ModalKind, RightPanelKind, ToastSeverity},
-    theme::{icon_box, parse_hex, with_alpha, AppTheme, IconSize, WaveIcon},
+    theme::{icon_box, icon_box_px, parse_hex, with_alpha, AppTheme, IconSize, WaveIcon},
     views::navigation::Route,
 };
 
@@ -2101,44 +2101,59 @@ impl SettingsView {
     ) -> AnyElement {
         let theme = &self.theme;
         let highlighted = self.spotlight_id == Some(id);
+        // .lw-settings-group: two stacked Fluent cards (header over body), 20px
+        // corners, edged with the dark card stroke rather than a light hairline.
         div()
             .id(id)
             .w_full()
-            .rounded(px((theme.radius + 4.0).max(10.0)))
-            .bg(theme.bg_elevated)
-            .border_1()
-            .border_color(if highlighted {
-                theme.accent
-            } else {
-                theme.border
-            })
-            .p_4()
+            .rounded(px(20.0))
+            .overflow_hidden()
             .flex()
             .flex_col()
-            .gap_3()
+            .when(highlighted, |el| el.border_1().border_color(theme.accent))
             .child(
+                // .lw-settings-group-head: 12/16/10/16, card fill, 20px top corners.
                 div()
+                    .px(px(16.0))
+                    .pt(px(12.0))
+                    .pb(px(10.0))
+                    .bg(theme.card_fill)
+                    .border_1()
+                    .border_color(theme.card_stroke)
                     .flex()
                     .flex_col()
-                    .gap_0p5()
-                    .pb_2()
-                    .border_b_1()
-                    .border_color(with_alpha(theme.border, 0.7))
                     .child(
                         div()
-                            .text_sm()
+                            .text_size(px(15.0))
+                            .line_height(gpui::DefiniteLength::Fraction(1.375))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_primary)
                             .child(title.to_string()),
                     )
                     .child(
                         div()
-                            .text_xs()
+                            .mt(px(2.0))
+                            .text_size(px(12.0))
+                            .line_height(gpui::DefiniteLength::Fraction(1.375))
                             .text_color(theme.text_secondary)
                             .child(subtitle.to_string()),
                     ),
             )
-            .children(children)
+            .child(
+                // .lw-settings-group-body: 16px padding, secondary card fill,
+                // 20px bottom corners, space-y-3 between rows.
+                div()
+                    .p_4()
+                    .bg(theme.card_fill_secondary)
+                    .border_l_1()
+                    .border_r_1()
+                    .border_b_1()
+                    .border_color(theme.card_stroke)
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .children(children),
+            )
             .into_any_element()
     }
 
@@ -2157,7 +2172,7 @@ impl SettingsView {
             .flex()
             .items_center()
             .justify_between()
-            .gap_4()
+            .gap_3()
             .py_1()
             .child(
                 div()
@@ -2168,7 +2183,7 @@ impl SettingsView {
                     .gap_0p5()
                     .child(
                         div()
-                            .text_sm()
+                            .text_size(px(13.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
                             .child(title.to_string()),
@@ -5865,14 +5880,10 @@ impl Render for SettingsView {
                                     cx.notify();
                                 }),
                             )
-                            .child(icon_box(
+                            .child(icon_box_px(
                                 theme.icon(sec.icon()),
-                                IconSize::Sm,
-                                if active {
-                                    theme.accent
-                                } else {
-                                    theme.text_secondary
-                                },
+                                15.0,
+                                theme.text_primary,
                             ))
                             .child(div().min_w_0().truncate().child(sec.label()))
                     }),
@@ -5916,13 +5927,13 @@ impl Render for SettingsView {
                     )
                     .child(
                         div()
-                            .text_xl()
+                            .text_size(px(22.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_primary)
                             .child("Settings"),
                     )
                     .child(div().mt_2p5().child(nav_chips))
-                    .child(div().mt_4().max_w(px(720.0)).pb_10().child(body)),
+                    .child(div().mt_4().max_w(px(640.0)).pb_10().child(body)),
             );
         } else {
             root = root.child(

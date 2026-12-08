@@ -13,6 +13,11 @@ pub struct AppTheme {
     pub surface_overlay: Rgba,
     pub surface_hover: Rgba,
     pub surface_pressed: Rgba,
+    /// Settings group header fill (`--lw-card-fill`) and body fill
+    /// (`--lw-card-fill-secondary`), edged with `card_stroke`.
+    pub card_fill: Rgba,
+    pub card_fill_secondary: Rgba,
+    pub card_stroke: Rgba,
     pub dock_translucent: Rgba,
     /// Right-hand drawer (queue / equalizer / output) fill: `--lw-panel-translucent`.
     pub panel_translucent: Rgba,
@@ -206,6 +211,9 @@ impl AppTheme {
             surface_overlay,
             surface_hover,
             surface_pressed,
+            card_fill: Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.05 },
+            card_fill_secondary: Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.03 },
+            card_stroke: Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.10 },
             dock_translucent,
             panel_translucent: with_alpha(parse_hex("#161616", 0x161616), 0.88),
             rail_translucent,
@@ -305,6 +313,17 @@ impl AppTheme {
         );
 
         self.page_bg = self.bg_base;
+        // --lw-card-fill / -secondary / -stroke (Fluent card resources). The
+        // light theme swaps them for near-white fills and a 6% black edge.
+        if self.is_light() {
+            self.card_fill = Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.70 };
+            self.card_fill_secondary = Rgba { r: 246.0 / 255.0, g: 246.0 / 255.0, b: 246.0 / 255.0, a: 0.50 };
+            self.card_stroke = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.06 };
+        } else {
+            self.card_fill = Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.05 };
+            self.card_fill_secondary = Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.03 };
+            self.card_stroke = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.10 };
+        }
         self.panel_translucent = if solid {
             self.surface_raised
         } else if self.is_light() {
