@@ -2001,10 +2001,12 @@ impl HomeView {
             let a_title = album.title.clone();
             let a_artist = album.artist.clone();
             let a_art = album.artwork_url.clone();
+            let card_group = SharedString::from(format!("fb-album-group-{idx}"));
 
             rail = rail.child(
                 div()
                     .id(SharedString::from(format!("fb-album-{idx}")))
+                    .group(card_group.clone())
                     .w(px(160.0))
                     .flex_shrink_0()
                     .p_1()
@@ -2026,7 +2028,44 @@ impl HomeView {
                             );
                         }),
                     )
-                    .child(art)
+                    .child(
+                        // Hover scrim + 44px accent disc, like the reference shelf cards.
+                        div()
+                            .relative()
+                            .overflow_hidden()
+                            .rounded(px(12.0))
+                            .child(art)
+                            .child(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .bg(gpui::linear_gradient(
+                                        180.0,
+                                        gpui::linear_color_stop(gpui::rgba(0x00000000), 0.0),
+                                        gpui::linear_color_stop(gpui::rgba(0x0000008c), 1.0),
+                                    ))
+                                    .opacity(0.0)
+                                    .group_hover(card_group, |s| s.opacity(1.0))
+                                    .child(
+                                        div()
+                                            .size(px(44.0))
+                                            .rounded_full()
+                                            .bg(theme.accent)
+                                            .shadow_md()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(icon_box(
+                                                theme.icon(WaveIcon::ArrowRight),
+                                                IconSize::Lg,
+                                                theme.on_accent,
+                                            )),
+                                    ),
+                            ),
+                    )
                     .child(
                         div()
                             .mt_2()
