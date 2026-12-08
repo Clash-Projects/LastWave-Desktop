@@ -1,4 +1,4 @@
-use crate::components::controls::LwButton;
+use crate::components::controls::{LwButton, LwSwitch};
 use crate::components::ScrollSurface as _;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -11,7 +11,6 @@ use gpui::{
 };
 use gpui_component::{
     input::{InputEvent, InputState, TextInput},
-    switch::Switch,
 };
 use lastwave_core::{
     plugins::ui_schema::{DockPosition, NavPosition, UiThemeLayout},
@@ -1589,9 +1588,9 @@ impl Render for StoreView {
                                         .child("Auto-update"),
                                 )
                                 .child(
-                                    Switch::new("store-auto-update")
+                                    LwSwitch::new("store-auto-update", theme)
                                         .checked(self.auto_update)
-                                        .on_click(cx.listener(|this, next: &bool, _, cx| {
+                                        .on_toggle(cx.listener(|this, next: &bool, _, cx| {
                                             this.set_auto_update(*next, cx);
                                         })),
                                 ),
@@ -1609,9 +1608,9 @@ impl Render for StoreView {
                                         .child("Disable All"),
                                 )
                                 .child(
-                                    Switch::new("store-disable-all")
+                                    LwSwitch::new("store-disable-all", theme)
                                         .checked(self.disabled_all)
-                                        .on_click(cx.listener(|this, next: &bool, _, cx| {
+                                        .on_toggle(cx.listener(|this, next: &bool, _, cx| {
                                             this.set_disabled_all(*next, cx);
                                         })),
                                 ),

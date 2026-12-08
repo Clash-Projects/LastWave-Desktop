@@ -1,5 +1,6 @@
 //! 15-band Equalizer, AutoEQ and Ear Calibration panel.
 use super::*;
+use crate::components::controls::LwSwitch;
 use crate::components::ScrollSurface as _;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1729,9 +1730,9 @@ impl EqualizerPanel {
                     ),
             )
             .child(
-                Switch::new("eq-clarity-switch")
+                LwSwitch::new("eq-clarity-switch", theme)
                     .checked(self.clarity)
-                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                    .on_toggle(cx.listener(|this, checked: &bool, _, cx| {
                         this.app_state.equalizer.set_clarity(*checked);
                         this.sync_from_core();
                         cx.notify();
@@ -1931,9 +1932,9 @@ impl EqualizerPanel {
                                         ),
                                 )
                                 .child(
-                                    Switch::new("cal-per-ear-switch")
+                                    LwSwitch::new("cal-per-ear-switch", theme)
                                         .checked(self.cal_per_ear)
-                                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                        .on_toggle(cx.listener(|this, checked: &bool, _, cx| {
                                             this.cal_per_ear = *checked;
                                             cx.notify();
                                         })),
@@ -2639,9 +2640,9 @@ impl Render for EqualizerPanel {
                     ),
             )
             .child(
-                Switch::new("eq-master-switch")
+                LwSwitch::new("eq-master-switch", theme)
                     .checked(self.enabled)
-                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                    .on_toggle(cx.listener(|this, checked: &bool, _, cx| {
                         this.app_state.equalizer.set_enabled(*checked);
                         this.sync_from_core();
                         cx.notify();

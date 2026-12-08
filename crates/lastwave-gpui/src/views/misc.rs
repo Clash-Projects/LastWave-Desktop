@@ -1,4 +1,4 @@
-use crate::components::controls::LwButton;
+use crate::components::controls::{LwButton, LwSwitch};
 use crate::components::ScrollSurface as _;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -6,9 +6,6 @@ use std::sync::Arc;
 use gpui::{
     div, prelude::*, px, AnyElement, ClipboardItem, Context, Entity, FontWeight, SharedString,
     Window,
-};
-use gpui_component::{
-    switch::Switch,
 };
 use lastwave_core::{
     audio::play_diag::PlayDiag,
@@ -512,9 +509,9 @@ impl Render for MiscView {
                                 ),
                         )
                         .child(
-                            Switch::new("misc-verbose-logs")
+                            LwSwitch::new("misc-verbose-logs", theme)
                                 .checked(self.verbose_logs)
-                                .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                .on_toggle(cx.listener(|this, checked: &bool, _, cx| {
                                     let on = *checked;
                                     this.verbose_logs = on;
                                     this.app_state.prefs.set_verbose_logs(on);

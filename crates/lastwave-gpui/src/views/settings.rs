@@ -10,8 +10,6 @@ use gpui::{
 };
 use gpui_component::{
     input::{InputEvent, InputState, TextInput},
-    switch::Switch,
-    Disableable as _,
 };
 use lastwave_core::{
     audio::{
@@ -55,7 +53,7 @@ use lastwave_core::{
 use crate::{
     components::{
         artwork::{artwork_tile, ArtworkCache},
-        controls::LwButton,
+        controls::{LwButton, LwSwitch},
         slider::{WaveSlider, WaveSliderEvent, WaveSliderState},
     },
     state::{AppHandle, ModalKind, RightPanelKind, ToastSeverity},
@@ -4695,9 +4693,9 @@ impl SettingsView {
                                         })),
                                 )
                                 .child(
-                                    Switch::new(("shelf-vis", i))
+                                    LwSwitch::new(format!("shelf-vis-{i}"), theme)
                                         .checked(shelf.visible)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                        .on_toggle(cx.listener(move |this, _, _, cx| {
                                             this.toggle_shelf(i, cx);
                                         })),
                                 ),
@@ -5398,10 +5396,10 @@ impl SettingsView {
                             ),
                     )
                     .child(
-                        Switch::new(("addon-en", i))
+                        LwSwitch::new(format!("addon-en-{i}"), theme)
                             .checked(enabled)
                             .disabled(!addons_enabled)
-                            .on_click(cx.listener(move |this, next: &bool, _, cx| {
+                            .on_toggle(cx.listener(move |this, next: &bool, _, cx| {
                                 this.app_state.prefs.set_addon_enabled(&url_toggle, *next);
                                 this.app_state.addons.clear_stream_cache();
                                 cx.notify();

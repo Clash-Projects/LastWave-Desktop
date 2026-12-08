@@ -1,5 +1,6 @@
 //! Signal path & audio output sheet.
 use super::*;
+use crate::components::controls::LwSwitch;
 use crate::components::ScrollSurface as _;
 
 // OutputPathSheet (1:1 port of `src/features/audio_output/OutputPathSheet.svelte`)
@@ -1115,9 +1116,9 @@ impl Render for OutputPathSheet {
                     ),
             )
             .child(
-                Switch::new("out-exclusive-switch")
+                LwSwitch::new("out-exclusive-switch", theme)
                     .checked(out_state.exclusive_requested)
-                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                    .on_toggle(cx.listener(|this, checked: &bool, _, cx| {
                         let audio = Arc::clone(&this.app_state.audio_output);
                         let enable = *checked;
                         cx.spawn(async move |this, cx| {

@@ -1,4 +1,4 @@
-use crate::components::controls::LwButton;
+use crate::components::controls::{LwButton, LwSwitch};
 use crate::components::ScrollSurface as _;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -10,7 +10,6 @@ use gpui::{
 };
 use gpui_component::{
     input::{InputEvent, InputState, TextInput},
-    switch::Switch,
 };
 use lastwave_core::{
     integrations::jam::jam_client::{
@@ -643,9 +642,9 @@ impl JamView {
                                 }),
                         )
                         .child(
-                            Switch::new("jam-collab-switch")
+                            LwSwitch::new("jam-collab-switch", theme)
                                 .checked(self.collaborative)
-                                .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                .on_toggle(cx.listener(|this, checked: &bool, _, cx| {
                                     this.collaborative = *checked;
                                     cx.notify();
                                 })),
@@ -664,9 +663,9 @@ impl JamView {
                                 .child("Allow browser guests"),
                         )
                         .child(
-                            Switch::new("jam-guests-switch")
+                            LwSwitch::new("jam-guests-switch", theme)
                                 .checked(self.allow_browser)
-                                .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                .on_toggle(cx.listener(|this, checked: &bool, _, cx| {
                                     this.allow_browser = *checked;
                                     cx.notify();
                                 })),
@@ -943,9 +942,9 @@ impl JamView {
                                 "Browser guests · {web_guest_count} listening"
                             )))
                             .child(
-                                Switch::new("jam-active-web-guests")
+                                LwSwitch::new("jam-active-web-guests", theme)
                                     .checked(snap.web_guests)
-                                    .on_click(cx.listener(move |this, checked: &bool, _, _| {
+                                    .on_toggle(cx.listener(move |this, checked: &bool, _, _| {
                                         let on = *checked;
                                         let jam = Arc::clone(&this.app_state.jam);
                                         tokio::spawn(async move {
