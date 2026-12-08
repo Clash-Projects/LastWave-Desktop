@@ -1146,6 +1146,29 @@ impl LastWaveApp {
         }
     }
 
+    /// The page view for the current route.
+    pub(crate) fn active_page(&self) -> gpui::AnyView {
+        match self.route {
+            Route::Home => self.home_view.clone().into(),
+            Route::Search => self.search_view.clone().into(),
+            Route::Library => self.library_view.clone().into(),
+            Route::Collections => self.collections_view.clone().into(),
+            Route::Genres => self.genres_view.clone().into(),
+            Route::Moods => self.moods_view.clone().into(),
+            Route::Podcasts => self.podcasts_view.clone().into(),
+            Route::NowPlaying => self.now_playing_view.clone().into(),
+            Route::Karaoke => self.karaoke_view.clone().into(),
+            Route::Queue => self.queue_view.clone().into(),
+            Route::Jam => self.jam_view.clone().into(),
+            Route::Stats => self.stats_view.clone().into(),
+            Route::Store => self.store_view.clone().into(),
+            Route::Auth => self.auth_view.clone().into(),
+            Route::Updates => self.updates_view.clone().into(),
+            Route::Misc => self.misc_view.clone().into(),
+            Route::Settings => self.settings_view.clone().into(),
+        }
+    }
+
     /// Baked frosted backdrop: the current cover decoded at 40px and blurred
     /// once per track, upscaled behind the translucent chrome.
     fn glass_backdrop_layer(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
@@ -1257,25 +1280,10 @@ impl Render for LastWaveApp {
                 .into_any_element();
         }
 
-        let active_view = match self.route {
-            Route::Home => self.home_view.clone().into_any_element(),
-            Route::Search => self.search_view.clone().into_any_element(),
-            Route::Library => self.library_view.clone().into_any_element(),
-            Route::Collections => self.collections_view.clone().into_any_element(),
-            Route::Genres => self.genres_view.clone().into_any_element(),
-            Route::Moods => self.moods_view.clone().into_any_element(),
-            Route::Podcasts => self.podcasts_view.clone().into_any_element(),
-            Route::NowPlaying => self.now_playing_view.clone().into_any_element(),
-            Route::Karaoke => self.karaoke_view.clone().into_any_element(),
-            Route::Queue => self.queue_view.clone().into_any_element(),
-            Route::Jam => self.jam_view.clone().into_any_element(),
-            Route::Stats => self.stats_view.clone().into_any_element(),
-            Route::Store => self.store_view.clone().into_any_element(),
-            Route::Auth => self.auth_view.clone().into_any_element(),
-            Route::Updates => self.updates_view.clone().into_any_element(),
-            Route::Misc => self.misc_view.clone().into_any_element(),
-            Route::Settings => self.settings_view.clone().into_any_element(),
-        };
+        // Cached views: a notify from one view (dock seek tick, lyric frame,
+        // hover fade) re-renders only that view, not every view in the window.
+        let page_style = || gpui::StyleRefinement::default().size_full();
+        let active_view = self.active_page().cached(page_style()).into_any_element();
 
         // Reference panel widths: Equalizer 390, Queue/Output 360.
         let drawer_w = if self.right_panel == RightPanelKind::Equalizer {
@@ -1285,13 +1293,13 @@ impl Render for LastWaveApp {
         };
         let right_drawer = match self.right_panel {
             RightPanelKind::None => None,
-            RightPanelKind::Queue => Some(("Queue", self.queue_view.clone().into_any_element())),
+            RightPanelKind::Queue => Some(("Queue", gpui::AnyView::from(self.queue_view.clone()).cached(page_style()).into_any_element())),
             RightPanelKind::Equalizer => {
-                Some(("Equalizer", self.equalizer_panel.clone().into_any_element()))
+                Some(("Equalizer", gpui::AnyView::from(self.equalizer_panel.clone()).cached(page_style()).into_any_element()))
             }
             RightPanelKind::OutputPath => Some((
                 "Audio Output Path",
-                self.output_path_panel.clone().into_any_element(),
+                gpui::AnyView::from(self.output_path_panel.clone()).cached(page_style()).into_any_element(),
             )),
         };
 
@@ -1389,13 +1397,18 @@ impl Render for LastWaveApp {
             });
 
         let layout = &self.theme.schema.layout;
+        let rail_w = if layout.nav_collapsed { 60.0 } else { layout.nav_width.max(60.0) };
+        let side_rail = || {
+            gpui::AnyView::from(self.nav_rail.clone())
+                .cached(gpui::StyleRefinement::default().w(px(rail_w)).h_full().flex_shrink_0())
+        };
         let body = match layout.nav_position {
             NavPosition::Left => div()
                 .flex_1()
                 .min_h_0()
                 .flex()
                 .overflow_hidden()
-                .child(self.nav_rail.clone())
+                .child(side_rail())
                 .child(center_pane),
             NavPosition::Right => div()
                 .flex_1()
@@ -1403,7 +1416,7 @@ impl Render for LastWaveApp {
                 .flex()
                 .overflow_hidden()
                 .child(center_pane)
-                .child(self.nav_rail.clone()),
+                .child(side_rail()),
             NavPosition::Top => div()
                 .flex_1()
                 .min_h_0()
@@ -1460,14 +1473,31 @@ impl Render for LastWaveApp {
             .when(video_hole.is_none(), |el| {
                 el.when_some(self.ambient_layer(), |el, ambient| el.child(ambient))
             })
-            .child(self.title_bar.clone());
+            .child(
+                gpui::AnyView::from(self.title_bar.clone()).cached(
+                    gpui::StyleRefinement::default().w_full().h(px(44.0)).flex_shrink_0(),
+                ),
+            );
 
+        // Floating adds margins around the bar, so only the edge docks are cached.
+        let dock: gpui::AnyElement = if layout.dock_position == DockPosition::Floating {
+            self.player_dock.clone().into_any_element()
+        } else {
+            gpui::AnyView::from(self.player_dock.clone())
+                .cached(
+                    gpui::StyleRefinement::default()
+                        .w_full()
+                        .h(px(layout.dock_height))
+                        .flex_shrink_0(),
+                )
+                .into_any_element()
+        };
         match layout.dock_position {
             DockPosition::Top => {
-                root = root.child(self.player_dock.clone()).child(body);
+                root = root.child(dock).child(body);
             }
             DockPosition::Bottom | DockPosition::Floating => {
-                root = root.child(body).child(self.player_dock.clone());
+                root = root.child(body).child(dock);
             }
         }
 

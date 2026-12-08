@@ -725,6 +725,11 @@ pub fn spawn_event_bridge(event_bus: EventBus, cx: &mut Context<LastWaveApp>) {
                             v.player.apply_snapshot(&snap, false);
                             cx.notify();
                         });
+                        // Pages are cached views and read play state straight from
+                        // the playback service: redraw the visible one (playing row,
+                        // play/pause glyphs) on these rare changes.
+                        let page = app.active_page().entity_id();
+                        gpui::App::notify(cx, page);
                         cx.notify();
                     }
                 }

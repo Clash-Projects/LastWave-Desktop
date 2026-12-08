@@ -16,14 +16,15 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    point, px, ScrollDelta, ScrollHandle, StatefulInteractiveElement, Styled,
+    canvas, point, px, App, EntityId, ParentElement, ScrollDelta, ScrollHandle, StatefulInteractiveElement, Styled,
     Window,
 };
 
 thread_local! {
     static SCROLL_HANDLES: RefCell<HashMap<String, ScrollHandle>> = RefCell::new(HashMap::new());
-    /// Eased wheel target per surface id; `Some` while an ease is running.
-    static EASE_TARGETS: RefCell<HashMap<String, Rc<Cell<Option<f32>>>>> = RefCell::new(HashMap::new());
+    /// Per surface id: eased wheel target (`Some` while easing) and the view
+    /// that paints the surface (recorded at paint, notified per ease frame).
+    static EASE_STATE: RefCell<HashMap<String, Rc<EaseState>>> = RefCell::new(HashMap::new());
 }
 
 /// Returns the process-lifetime handle for `id`, creating it on first use.
@@ -58,7 +59,13 @@ pub fn scroll_horizontal(handle: &ScrollHandle, delta: f32) {
 /// - Windows reports wheel notches as whole lines, so each notch jumps ~3 lines.
 ///
 /// Notches are eased toward their target; fractional (touchpad) deltas stay 1:1.
-pub trait ScrollSurface: StatefulInteractiveElement + Styled + Sized {
+#[derive(Default)]
+struct EaseState {
+    target: Cell<Option<f32>>,
+    view: Cell<Option<EntityId>>,
+}
+
+pub trait ScrollSurface: StatefulInteractiveElement + Styled + ParentElement + Sized {
     /// Vertical surface backed by `persistent_scroll(id)`.
     fn scroll_y(self, id: impl Into<String>) -> Self {
         scroll_axis(self, id.into(), true)
@@ -69,16 +76,22 @@ pub trait ScrollSurface: StatefulInteractiveElement + Styled + Sized {
     }
 }
 
-impl<T: StatefulInteractiveElement + Styled + Sized> ScrollSurface for T {}
+impl<T: StatefulInteractiveElement + Styled + ParentElement + Sized> ScrollSurface for T {}
 
-fn scroll_axis<E: StatefulInteractiveElement + Styled>(
+fn scroll_axis<E: StatefulInteractiveElement + Styled + ParentElement>(
     el: E,
     id: String,
     vertical: bool,
 ) -> E {
     let handle = persistent_scroll(id.clone());
-    let target = EASE_TARGETS.with(|t| t.borrow_mut().entry(id).or_default().clone());
-    let el = el.track_scroll(&handle);
+    let state = EASE_STATE.with(|t| t.borrow_mut().entry(id).or_default().clone());
+    let paint_state = state.clone();
+    // Zero-size probe: `current_view` is only readable while painting.
+    let el = el.track_scroll(&handle).child(
+        canvas(move |_, window, _| paint_state.view.set(Some(window.current_view())), |_, _, _, _| {})
+            .absolute()
+            .size_0(),
+    );
     let mut el = if vertical { el.overflow_y_scroll() } else { el.overflow_x_scroll() };
     el.style().restrict_scroll_to_axis = Some(true);
     el.on_scroll_wheel(move |ev, window, cx| {
@@ -94,35 +107,46 @@ fn scroll_axis<E: StatefulInteractiveElement + Styled>(
             ScrollDelta::Pixels(_) => false,
         };
         if !notch {
-            target.set(None);
+            state.target.set(None);
             return;
         }
         // GPUI's own listener already jumped by `along`; undo it and ease there instead.
         let max = handle.max_offset();
         let max = f32::from(if vertical { max.height } else { max.width });
         let base = axis_get(&handle, vertical) - along;
-        let running = target.get().is_some();
-        let next = (target.get().unwrap_or(base) + along).clamp(-max, 0.0);
+        let running = state.target.get().is_some();
+        let next = (state.target.get().unwrap_or(base) + along).clamp(-max, 0.0);
         axis_set(&handle, vertical, base);
-        target.set(Some(next));
+        state.target.set(Some(next));
         if !running {
-            ease_step(handle.clone(), target.clone(), vertical, window);
+            ease_step(handle.clone(), state.clone(), vertical, window, cx);
         }
     })
 }
 
-fn ease_step(handle: ScrollHandle, target: Rc<Cell<Option<f32>>>, vertical: bool, window: &mut Window) {
-    let Some(t) = target.get() else { return };
+fn ease_step(
+    handle: ScrollHandle,
+    state: Rc<EaseState>,
+    vertical: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(t) = state.target.get() else { return };
     let cur = axis_get(&handle, vertical);
     let next = cur + (t - cur) * 0.3;
     if (t - next).abs() < 0.5 {
         axis_set(&handle, vertical, t);
-        target.set(None);
+        state.target.set(None);
     } else {
         axis_set(&handle, vertical, next);
-        window.on_next_frame(move |w, _| ease_step(handle, target, vertical, w));
+        let st = state.clone();
+        window.on_next_frame(move |w, cx| ease_step(handle, st, vertical, w, cx));
     }
-    window.refresh();
+    // Redraw only the owning view; `window.refresh()` would bypass every view cache.
+    match state.view.get() {
+        Some(view) => cx.notify(view),
+        None => window.refresh(),
+    }
 }
 
 fn axis_get(handle: &ScrollHandle, vertical: bool) -> f32 {

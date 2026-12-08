@@ -2324,7 +2324,7 @@ impl KaraokeView {
         let break_active = self.timeline.active_break(active_idx, pos_ms).is_some();
 
         if wants_frame {
-            cx.on_next_frame(window, |_, _, cx| cx.notify());
+            request_capped_frame(now, window, cx);
         } else if self.clock.advancing() {
             if break_active {
                 // Breathing dots only need a slow tick, not 60fps.
@@ -4482,4 +4482,16 @@ mod tests {
         assert_eq!(tl.active_line_index(1500, -1), 0);
         assert_eq!(tl.active_line_index(2500, -1), 2);
     }
+}
+
+/// Next frame, capped near 60 Hz like the reference Ticker: on 120/144 Hz panels
+/// early vsyncs only re-arm (no render), so the wipe costs the same as at 60 Hz.
+fn request_capped_frame(frame_start: Instant, window: &mut Window, cx: &mut Context<KaraokeView>) {
+    cx.on_next_frame(window, move |_, window, cx| {
+        if frame_start.elapsed() < Duration::from_millis(15) {
+            request_capped_frame(frame_start, window, cx);
+        } else {
+            cx.notify();
+        }
+    });
 }
