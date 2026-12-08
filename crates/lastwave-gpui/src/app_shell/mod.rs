@@ -871,13 +871,13 @@ impl TitleBar {
                     .w(px(18.0))
                     .flex_shrink_0()
                     .text_color(theme.text_secondary)
-                    .child(icon_box(icon, IconSize::Xs, theme.text_secondary)),
+                    .child(icon_box_px(icon, 15.0, theme.text_secondary)),
             )
             .child(div().flex_1().min_w_0().truncate().child(label.to_string()))
             .when_some(hint.map(str::to_string), |el, h| {
                 el.child(
                     div()
-                        .text_size(px(10.0))
+                        .text_size(px(12.0))
                         .text_color(theme.text_tertiary)
                         .child(h),
                 )
