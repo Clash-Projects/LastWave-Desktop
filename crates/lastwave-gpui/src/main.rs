@@ -7,6 +7,7 @@ mod bridge;
 mod components;
 mod dock;
 mod features;
+mod l10n;
 mod state;
 mod theme;
 mod tray;
@@ -1366,7 +1367,7 @@ impl Render for LastWaveApp {
                         .flex_shrink_0()
                         .bg(self.theme.panel_translucent)
                         .border_l_1()
-                        .border_color(self.theme.border_soft)
+                        .border_color(self.theme.divider)
                         .shadow_lg()
                         .flex()
                         .flex_col()
@@ -1688,6 +1689,7 @@ fn run_app() {
         // Restore the previous window state; fresh installs open maximized.
         let window_bounds = initial_window_bounds(&app_state, cx);
         let state = Arc::clone(&app_state);
+        l10n::sync_from_prefs(&app_state.prefs);
         // `frameless` is the top-bar mode switch: modern custom title bar when
         // true, legacy native title bar when false.
         let frameless = initial_theme.schema.layout.frameless

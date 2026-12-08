@@ -57,6 +57,16 @@ jobs:
           tar -xf libmpv.7z -C crates/lastwave-core/resources/libmpv libmpv-2.dll
       - name: Cargo check (workspace)
         run: cargo check --workspace
+      - name: GPUI zero-warning gate
+        shell: pwsh
+        run: |
+          $out = cargo check -p lastwave-gpui --message-format=short 2>&1
+          $code = $LASTEXITCODE
+          $out | ForEach-Object { Write-Host $_ }
+          if ($code -ne 0) { exit $code }
+          $warnings = $out | Select-String 'crates\\lastwave-gpui\\'
+          if ($warnings) { Write-Error "lastwave-gpui emitted warnings"; exit 1 }
+          Write-Host 'lastwave-gpui: no warnings'
       - name: Cargo test (workspace lib)
         run: cargo test --workspace --lib
 
