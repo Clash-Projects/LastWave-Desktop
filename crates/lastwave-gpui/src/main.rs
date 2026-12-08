@@ -791,9 +791,12 @@ impl LastWaveApp {
         self.mini_player_mode = !self.mini_player_mode;
         let _ = self.now_playing_view.update(cx, |v, cx| v.on_hidden(cx));
         if self.mini_player_mode {
-            // Match the reference mini-player window (480x148 logical).
+            // Match the reference mini-player window for the active style.
+            let (w, h) = crate::views::mini_player::mini_player_bounds(
+                self.app_state.prefs.mini_player_style().as_str(),
+            );
             self.restore_bounds = Some(window.bounds());
-            window.resize(size(px(480.0), px(148.0)));
+            window.resize(size(px(w), px(h)));
         } else {
             let restore = self
                 .restore_bounds
@@ -1702,8 +1705,10 @@ fn run_app() {
             WindowOptions {
                 app_id: Some("com.lastwave.lastwave-desktop".into()),
                 window_bounds: Some(window_bounds),
-                // Same minimum as the reference Tauri window (600x330).
-                window_min_size: Some(size(px(MIN_WINDOW_W), px(MIN_WINDOW_H))),
+                // The mini player shrinks the window per style (down to
+                // 320x56), so the OS minimum must stay small; full-window
+                // bounds are still clamped to MIN_WINDOW_W/H when restored.
+                window_min_size: Some(size(px(240.0), px(48.0))),
                 // The custom title bar supplies the controls in frameless mode.
                 titlebar: (!frameless).then_some(gpui::TitlebarOptions {
                     title: Some("LastWave".into()),

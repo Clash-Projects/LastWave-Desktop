@@ -16,7 +16,7 @@ use crate::{
         slider::{WaveSlider, WaveSliderState},
     },
     state::{format_ms, AppHandle, PlayerUiState, ToastSeverity, TrackSummary},
-    theme::{icon_box, AppTheme, IconSize, WaveIcon},
+    theme::{icon_box, with_alpha, AppTheme, IconSize, WaveIcon},
 };
 
 /// Compact mini player view (1:1 port of `src/ui/mini_player`), supporting all 5 `MiniPlayerStyle` modes.
@@ -36,6 +36,8 @@ pub struct MiniPlayerView {
     last_tick_at: Option<Instant>,
     interpolation_active: bool,
     seek_grace_until: Option<Instant>,
+    /// Style the window bounds were last synced to.
+    last_style: Option<String>,
 }
 
 impl MiniPlayerView {
@@ -103,6 +105,7 @@ impl MiniPlayerView {
             last_tick_at: Some(Instant::now()),
             interpolation_active: false,
             seek_grace_until: None,
+            last_style: None,
         };
         if view.player.is_playing
             && !view.player.is_buffering
@@ -298,102 +301,139 @@ impl MiniPlayerView {
         cx.notify();
     }
 
-    fn render_window_controls(&self, _on_dark: bool, cx: &mut Context<Self>) -> AnyElement {
-        let theme = &self.theme;
-        let fg = theme.text_secondary;
-        let hover_bg = theme.surface_hover;
-
-        div()
+    fn render_window_controls(
+        &self,
+        id_prefix: &str,
+        include_minimize: bool,
+        on_dark: bool,
+        base_opacity: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut row = div()
             .flex()
             .items_center()
             .gap_0p5()
-            .child(
-                div()
-                    .id("mini-win-min")
-                    .size(px(26.0))
-                    .rounded(px(6.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .text_xs()
-                    .text_color(fg)
-                    .hover(move |s| s.bg(hover_bg))
-                    .tooltip(|w, cx| Tooltip::new("Minimize").build(w, cx))
-                    .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                        cx.stop_propagation();
-                        window.minimize_window();
-                    })
-                    .child(icon_box(theme.icon(WaveIcon::ChromeMinimize), IconSize::Xs, fg)),
+            .opacity(base_opacity)
+            .group_hover("mini-player", |s| s.opacity(1.0))
+            .hover(|s| s.opacity(1.0));
+
+        if include_minimize {
+            row = row.child(self.render_control_glyph(
+                format!("{id_prefix}-min"),
+                WaveIcon::ChromeMinimize,
+                "Minimize",
+                on_dark,
+                false,
+                cx,
+                |_, window, _| window.minimize_window(),
+            ));
+        }
+        row = row
+            .child(self.render_control_glyph(
+                format!("{id_prefix}-expand"),
+                WaveIcon::Expand,
+                "Expand to window",
+                on_dark,
+                false,
+                cx,
+                |this, window, cx| this.app_handle.toggle_mini_player(window, cx),
+            ))
+            .child(self.render_control_glyph(
+                format!("{id_prefix}-close"),
+                WaveIcon::Close,
+                "Close mini player",
+                on_dark,
+                true,
+                cx,
+                |this, window, cx| this.app_handle.toggle_mini_player(window, cx),
+            ));
+        row.into_any_element()
+    }
+
+    /// 24px window-control glyph (reference `.mini-glyph`).
+    fn render_control_glyph(
+        &self,
+        id: String,
+        icon: WaveIcon,
+        tooltip: &'static str,
+        on_dark: bool,
+        danger: bool,
+        cx: &mut Context<Self>,
+        on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> AnyElement {
+        let theme = &self.theme;
+        let white = gpui::rgb(0xffffff);
+        let fg = if on_dark {
+            with_alpha(white, 0.85)
+        } else {
+            theme.text_secondary
+        };
+        let hover_bg = if danger {
+            theme.danger
+        } else if on_dark {
+            with_alpha(white, 0.14)
+        } else {
+            theme.surface_hover
+        };
+        let hover_fg = if danger {
+            theme.on_accent
+        } else if on_dark {
+            white
+        } else {
+            theme.text_primary
+        };
+        div()
+            .id(SharedString::from(id))
+            .size(px(24.0))
+            .flex_shrink_0()
+            .rounded(px(6.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .text_color(fg)
+            .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+            .tooltip(move |w, cx| Tooltip::new(tooltip).build(w, cx))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    on_click(this, window, cx);
+                }),
             )
-            .child(
-                div()
-                    .id("mini-win-expand")
-                    .size(px(26.0))
-                    .rounded(px(6.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .text_xs()
-                    .text_color(fg)
-                    .hover(move |s| s.bg(hover_bg))
-                    .tooltip(|w, cx| Tooltip::new("Expand to full window").build(w, cx))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.app_handle.toggle_mini_player(window, cx);
-                        }),
-                    )
-                    .child(icon_box(theme.icon(WaveIcon::Expand), IconSize::Xs, fg)),
-            )
-            .child(
-                div()
-                    .id("mini-win-close")
-                    .size(px(26.0))
-                    .rounded(px(6.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .text_xs()
-                    .text_color(fg)
-                    .hover(move |s| s.bg(theme.danger).text_color(theme.on_accent))
-                    .tooltip(|w, cx| Tooltip::new("Close mini player").build(w, cx))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.app_handle.toggle_mini_player(window, cx);
-                        }),
-                    )
-                    .child(icon_box(theme.icon(WaveIcon::Close), IconSize::Xs, fg)),
-            )
+            .child(icon_box(theme.icon(icon), IconSize::Xs, fg))
             .into_any_element()
     }
 
+    /// 24px transport glyph (reference `.mini-glyph`).
     fn render_glyph(
         &self,
         id: impl Into<SharedString>,
         icon: String,
         tooltip: &'static str,
         active: bool,
-        _on_dark: bool,
+        on_dark: bool,
         on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = &self.theme;
+        let white = gpui::rgb(0xffffff);
         let fg = if active {
             theme.accent
+        } else if on_dark {
+            with_alpha(white, 0.85)
         } else {
             theme.text_secondary
         };
-        let hover_bg = theme.surface_hover;
+        let hover_bg = if on_dark {
+            with_alpha(white, 0.14)
+        } else {
+            theme.surface_hover
+        };
 
         div()
             .id(id.into())
-            .size(px(28.0))
+            .size(px(24.0))
             .flex_shrink_0()
             .rounded(px(6.0))
             .flex()
@@ -419,12 +459,22 @@ impl MiniPlayerView {
     fn render_play_button(
         &self,
         size_px: f32,
-        _on_dark: bool,
+        on_dark: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = &self.theme;
-        let bg = theme.accent;
-        let fg = theme.on_accent;
+        let white = gpui::rgb(0xffffff);
+        let bg = if on_dark { white } else { theme.accent };
+        let fg = if on_dark {
+            gpui::rgb(0x000000)
+        } else {
+            theme.on_accent
+        };
+        let hover_bg = if on_dark {
+            with_alpha(white, 0.9)
+        } else {
+            AppTheme::lerp_rgba(theme.accent, theme.text_primary, 0.12)
+        };
         let icon = if self.player.is_buffering {
             "◌".to_string()
         } else if self.player.is_playing {
@@ -446,6 +496,7 @@ impl MiniPlayerView {
             .text_xs()
             .font_weight(FontWeight::BOLD)
             .text_color(fg)
+            .hover(move |s| s.bg(hover_bg))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
@@ -571,38 +622,46 @@ impl MiniPlayerView {
             .into_any_element()
     }
 
-    fn render_seekbar(&self, _on_dark: bool) -> AnyElement {
+    fn render_seekbar(&self, on_dark: bool) -> AnyElement {
         let theme = &self.theme;
         let effective_pos = self.seek_preview_ms.unwrap_or(self.display_position_ms);
         let dur_ms = self.player.duration_ms;
-        let text_col = theme.text_secondary;
+        let white = gpui::rgb(0xffffff);
+        let text_col = if on_dark {
+            with_alpha(white, 0.75)
+        } else {
+            theme.text_secondary
+        };
+        let active_col = if on_dark {
+            white
+        } else {
+            theme.text_primary
+        };
 
         let slider = WaveSlider::horizontal(&self.seek_slider, theme.clone())
             .track_thickness(3.0)
             .thumb_size(10.0)
             .show_thumb_always(true)
-            .active_color(theme.text_primary)
+            .active_color(active_col)
             .tooltip(|secs| format_ms((secs.max(0.0) * 1000.0).round() as u64));
 
         div()
             .w_full()
+            .min_w_0()
             .flex()
             .items_center()
-            .gap_2()
+            .gap_1p5()
+            .text_size(px(10.0))
             .child(
                 div()
-                    .w(px(34.0))
-                    .text_right()
-                    .text_size(px(10.5))
+                    .flex_shrink_0()
                     .text_color(text_col)
                     .child(format_ms(effective_pos)),
             )
             .child(div().flex_1().min_w_0().child(slider))
             .child(
                 div()
-                    .w(px(34.0))
-                    .text_left()
-                    .text_size(px(10.5))
+                    .flex_shrink_0()
                     .text_color(text_col)
                     .child(if dur_ms > 0 {
                         format_ms(dur_ms)
@@ -623,418 +682,424 @@ impl MiniPlayerView {
         div()
             .w_full()
             .h(px(height_px))
-            .bg(self.theme.border)
+            .bg(self.theme.surface_hover)
             .child(div().h_full().w(gpui::relative(pct)).bg(self.theme.accent))
+            .into_any_element()
+    }
+
+    /// Track artwork that expands the window when clicked (reference behavior).
+    fn render_art(
+        &self,
+        track: &TrackSummary,
+        size: f32,
+        radius: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .flex_shrink_0()
+            .cursor_pointer()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.app_handle.toggle_mini_player(window, cx);
+                }),
+            )
+            .child(artwork_tile(
+                &self.artwork,
+                track.artwork_url.as_deref(),
+                &track.title,
+                size,
+                radius,
+                &self.theme,
+                cx,
+            ))
+            .into_any_element()
+    }
+
+    /// Title/artist block that expands the window when clicked.
+    fn render_track_text(
+        &self,
+        track: &TrackSummary,
+        title_px: f32,
+        artist_px: f32,
+        on_dark: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = &self.theme;
+        let white = gpui::rgb(0xffffff);
+        let title_col = if on_dark {
+            white
+        } else {
+            theme.text_primary
+        };
+        let artist_col = if on_dark {
+            with_alpha(white, 0.75)
+        } else {
+            theme.text_secondary
+        };
+        div()
+            .min_w_0()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .gap_0p5()
+            .cursor_pointer()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.app_handle.toggle_mini_player(window, cx);
+                }),
+            )
+            .child(
+                div()
+                    .truncate()
+                    .text_size(px(title_px))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(title_col)
+                    .child(track.title.clone()),
+            )
+            .child(
+                div()
+                    .truncate()
+                    .text_size(px(artist_px))
+                    .text_color(artist_col)
+                    .child(track.artist.clone()),
+            )
+            .into_any_element()
+    }
+
+    /// Pre-blurred cover backdrop plus the reference shade layers.
+    fn render_cover_backdrop(&self, track: &TrackSummary, cx: &mut Context<Self>) -> AnyElement {
+        let fill = || div().absolute().top_0().left_0().right_0().bottom_0();
+        let image = track
+            .artwork_url
+            .as_deref()
+            .filter(|u| !u.trim().is_empty())
+            .and_then(|url| {
+                self.artwork.update(cx, |cache, cx| {
+                    cache.get_or_load(url, crate::components::artwork::BACKDROP_EDGE, cx)
+                })
+            });
+        let mut stage = fill().overflow_hidden().bg(gpui::rgb(0x101010));
+        if let Some(image) = image {
+            stage = stage
+                .child(gpui::img(image).size_full().object_fit(gpui::ObjectFit::Cover))
+                .child(fill().bg(gpui::linear_gradient(
+                    110.0,
+                    gpui::linear_color_stop(gpui::rgba(0x0000007a), 0.0),
+                    gpui::linear_color_stop(gpui::rgba(0x00000042), 1.0),
+                )))
+                .child(fill().bg(gpui::linear_gradient(
+                    180.0,
+                    gpui::linear_color_stop(gpui::rgba(0x00000000), 0.25),
+                    gpui::linear_color_stop(gpui::rgba(0x0000004d), 1.0),
+                )));
+        }
+        stage.into_any_element()
+    }
+
+    /// Single active lyric line pill (reference `MiniPlayerLyrics.svelte`).
+    fn render_lyric_pill(&self, track: &TrackSummary) -> AnyElement {
+        let effective_pos = self.seek_preview_ms.unwrap_or(self.display_position_ms);
+        let (cur, _) = self.resolve_active_and_next_lyric(&track.id, effective_pos);
+        div()
+            .w_full()
+            .min_w_0()
+            .overflow_hidden()
+            .rounded(px(6.0))
+            .bg(with_alpha(gpui::rgb(0xffffff), 0.10))
+            .px_2()
+            .py_1()
+            .text_size(px(11.5))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(with_alpha(gpui::rgb(0xffffff), 0.95))
+            .child(div().truncate().child(cur))
             .into_any_element()
     }
 }
 
+/// Reference `miniPlayerBounds` from `src/app/window.svelte.ts`.
+pub fn mini_player_bounds(style: &str) -> (f32, f32) {
+    match style {
+        "compact" => (320.0, 56.0),
+        "card" => (280.0, 280.0),
+        "ambient" => (440.0, 120.0),
+        "lyrics" => (480.0, 148.0),
+        _ => (380.0, 78.0),
+    }
+}
+
 impl Render for MiniPlayerView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_from_player_state(cx);
 
         let style = self.app_state.prefs.mini_player_style();
-        let theme = &self.theme;
-        // Window controls float over the content and fade in with the window
-        // hover, matching the reference mini player chrome (no title strip).
-        let controls_overlay = div()
-            .absolute()
-            .top(px(6.0))
-            .right(px(6.0))
-            .opacity(0.0)
-            .group_hover("mini-player", |s| s.opacity(1.0))
-            .hover(|s| s.opacity(1.0))
-            .child(self.render_window_controls(false, cx));
+        // The reference mini window resizes per style.
+        if self.last_style.as_deref() != Some(style.as_str()) {
+            self.last_style = Some(style.clone());
+            let (w, h) = mini_player_bounds(&style);
+            window.defer(cx, move |window, _cx| {
+                window.resize(gpui::size(px(w), px(h)));
+            });
+        }
 
-        let Some(track) = self.player.current_track.clone() else {
-            return div()
-                .size_full()
-                .relative()
-                .group("mini-player")
+        let theme = &self.theme;
+        let white = gpui::rgb(0xffffff);
+        let on_dark = matches!(style.as_str(), "card" | "ambient" | "lyrics");
+        let track = self.player.current_track.clone();
+
+        let content: AnyElement = match track {
+            None => div()
+                .flex_1()
                 .flex()
-                .flex_col()
-                .bg(theme.bg_base)
+                .items_center()
+                .gap_2()
+                .px_2p5()
+                .child(icon_box(
+                    theme.icon(WaveIcon::Music),
+                    IconSize::Xs,
+                    theme.text_secondary,
+                ))
                 .child(
                     div()
+                        .min_w_0()
                         .flex_1()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .justify_center()
-                        .gap_3()
+                        .truncate()
+                        .cursor_pointer()
+                        .text_size(px(12.0))
+                        .text_color(theme.text_secondary)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.app_handle.toggle_mini_player(window, cx);
+                            }),
+                        )
+                        .child("No track playing"),
+                )
+                .child(self.render_window_controls("empty", true, false, 1.0, cx))
+                .into_any_element(),
+            Some(track) => match style.as_str() {
+                "compact" => div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .items_center()
+                            .gap_2p5()
+                            .px_2()
+                            .child(self.render_art(&track, 36.0, 8.0, cx))
+                            .child(self.render_track_text(&track, 12.0, 11.0, false, cx))
+                            .child(self.render_play_button(28.0, false, cx))
+                            .child(self.render_glyph(
+                                "mini-next",
+                                theme.icon(WaveIcon::Next),
+                                "Next",
+                                false,
+                                false,
+                                |this, _, _| {
+                                    let pb = Arc::clone(&this.app_state.playback);
+                                    tokio::spawn(async move {
+                                        pb.next().await;
+                                    });
+                                },
+                                cx,
+                            ))
+                            .child(self.render_window_controls("compact", false, false, 0.55, cx)),
+                    )
+                    .child(self.render_slim_progress(2.0))
+                    .into_any_element(),
+                "card" => {
+                    let fill = || div().absolute().top_0().left_0().right_0().bottom_0();
+                    let image = track
+                        .artwork_url
+                        .as_deref()
+                        .filter(|u| !u.trim().is_empty())
+                        .and_then(|url| {
+                            self.artwork.update(cx, |cache, cx| cache.get_or_load(url, 560, cx))
+                        });
+                    let mut surface = div()
+                        .relative()
+                        .size_full()
+                        .overflow_hidden()
+                        .bg(gpui::rgb(0x101010))
+                        .on_mouse_down(MouseButton::Left, |_, window, _| {
+                            window.start_window_move()
+                        });
+                    if let Some(image) = image {
+                        surface = surface.child(
+                            gpui::img(image)
+                                .size_full()
+                                .object_fit(gpui::ObjectFit::Cover),
+                        );
+                    }
+                    surface = surface
+                        .child(fill().bg(gpui::linear_gradient(
+                            180.0,
+                            gpui::linear_color_stop(gpui::rgba(0x00000000), 0.42),
+                            gpui::linear_color_stop(gpui::rgba(0x000000e0), 1.0),
+                        )))
                         .child(
-                            div()
-                                .size(px(56.0))
-                                .rounded(px(14.0))
-                                .bg(theme.surface_overlay)
-                                .border_1()
-                                .border_color(theme.border)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_xl()
-                                .text_color(theme.text_secondary)
-                                .child(icon_box(
-                                    theme.icon(WaveIcon::Music),
-                                    IconSize::Xl,
-                                    theme.text_secondary,
+                            fill()
+                                .opacity(0.0)
+                                .group_hover("mini-player", |s| s.opacity(1.0))
+                                .bg(gpui::linear_gradient(
+                                    180.0,
+                                    gpui::linear_color_stop(gpui::rgba(0x0000008c), 0.0),
+                                    gpui::linear_color_stop(gpui::rgba(0x00000000), 0.3),
                                 )),
                         )
                         .child(
                             div()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.text_primary)
-                                .child("No track playing"),
+                                .absolute()
+                                .top(px(6.0))
+                                .right(px(6.0))
+                                .child(self.render_window_controls("card", true, true, 0.0, cx)),
                         )
                         .child(
                             div()
-                                .id("mini-expand-empty")
-                                .px_3()
-                                .py_1p5()
-                                .rounded(px(8.0))
-                                .bg(theme.accent)
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.on_accent)
-                                .cursor_pointer()
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, window, cx| {
-                                        this.app_handle.toggle_mini_player(window, cx);
-                                    }),
-                                )
-                                .child("Return to Full Player"),
-                        ),
-                )
-                .child(controls_overlay)
-                .into_any_element();
-        };
-
-        let body: AnyElement = match style.as_str() {
-            "compact" => {
-                let art = artwork_tile(
-                    &self.artwork,
-                    track.artwork_url.as_deref(),
-                    &track.title,
-                    48.0,
-                    8.0,
-                    theme,
-                    cx,
-                );
-                div()
-                    .w(px(380.0))
-                    .rounded(px(12.0))
-                    .overflow_hidden()
-                    .bg(theme.bg_elevated)
-                    .border_1()
-                    .border_color(theme.border)
-                    .shadow_xl()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .px_3()
-                            .py_2p5()
-                            .flex()
-                            .items_center()
-                            .gap_2p5()
-                            .child(art)
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .flex_1()
-                                    .flex()
-                                    .flex_col()
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .text_xs()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(theme.text_primary)
-                                            .child(track.title.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .text_size(px(11.0))
-                                            .text_color(theme.text_secondary)
-                                            .child(track.artist.clone()),
-                                    ),
-                            )
-                            .child(self.render_transport_cluster(&track, 30.0, false, false, cx)),
-                    )
-                    .child(self.render_slim_progress(2.5))
-                    .into_any_element()
-            }
-            "classic" => {
-                let art = artwork_tile(
-                    &self.artwork,
-                    track.artwork_url.as_deref(),
-                    &track.title,
-                    56.0,
-                    10.0,
-                    theme,
-                    cx,
-                );
-                div()
-                    .w(px(460.0))
-                    .rounded(px(12.0))
-                    .overflow_hidden()
-                    .bg(theme.bg_elevated)
-                    .border_1()
-                    .border_color(theme.border)
-                    .shadow_xl()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .px_3p5()
-                            .py_3()
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .child(art)
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .flex_1()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_0p5()
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .text_sm()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(theme.text_primary)
-                                            .child(track.title.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .text_xs()
-                                            .text_color(theme.text_secondary)
-                                            .child(track.artist.clone()),
-                                    ),
-                            )
-                            .child(self.render_transport_cluster(&track, 34.0, false, true, cx)),
-                    )
-                    .child(self.render_slim_progress(3.0))
-                    .into_any_element()
-            }
-            "card" => {
-                let art = artwork_tile(
-                    &self.artwork,
-                    track.artwork_url.as_deref(),
-                    &track.title,
-                    260.0,
-                    14.0,
-                    theme,
-                    cx,
-                );
-                div()
-                    .w(px(300.0))
-                    .p_4()
-                    .rounded(px(16.0))
-                    .bg(theme.bg_elevated)
-                    .border_1()
-                    .border_color(theme.border)
-                    .shadow_xl()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap_3()
-                    .child(art)
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .flex_col()
-                            .gap_0p5()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_sm()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(theme.text_primary)
-                                    .child(track.title.clone()),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_xs()
-                                    .text_color(theme.text_secondary)
-                                    .child(track.artist.clone()),
-                            ),
-                    )
-                    .child(self.render_seekbar(true))
-                    .child(self.render_transport_cluster(&track, 36.0, true, true, cx))
-                    .into_any_element()
-            }
-            "ambient" => {
-                let art = artwork_tile(
-                    &self.artwork,
-                    track.artwork_url.as_deref(),
-                    &track.title,
-                    108.0,
-                    12.0,
-                    theme,
-                    cx,
-                );
-                div()
-                    .w(px(480.0))
-                    .p_4()
-                    .rounded(px(16.0))
-                    .bg(AppTheme::lerp_rgba(theme.bg_elevated, theme.accent, 0.18))
-                    .border_1()
-                    .border_color(theme.border)
-                    .shadow_xl()
-                    .flex()
-                    .items_center()
-                    .gap_4()
-                    .child(art)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_0p5()
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .text_base()
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(theme.text_primary)
-                                            .child(track.title.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .text_xs()
-                                            .text_color(theme.text_secondary)
-                                            .child(track.artist.clone()),
-                                    ),
-                            )
-                            .child(self.render_seekbar(true))
-                            .child(self.render_transport_cluster(&track, 34.0, true, true, cx)),
-                    )
-                    .into_any_element()
-            }
-            _ => {
-                // "lyrics" mode (default)
-                let effective_pos = self.seek_preview_ms.unwrap_or(self.display_position_ms);
-                let (cur_lyric, next_lyric) =
-                    self.resolve_active_and_next_lyric(&track.id, effective_pos);
-                let art = artwork_tile(
-                    &self.artwork,
-                    track.artwork_url.as_deref(),
-                    &track.title,
-                    112.0,
-                    12.0,
-                    theme,
-                    cx,
-                );
-
-                div()
-                    .w(px(520.0))
-                    .p_4()
-                    .rounded(px(16.0))
-                    .bg(AppTheme::lerp_rgba(theme.bg_elevated, theme.accent, 0.22))
-                    .border_1()
-                    .border_color(theme.border)
-                    .shadow_xl()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .child(
-                        div().flex().items_center().gap_4().child(art).child(
-                            div()
-                                .min_w_0()
-                                .flex_1()
+                                .absolute()
+                                .left(px(12.0))
+                                .right(px(12.0))
+                                .bottom(px(10.0))
                                 .flex()
                                 .flex_col()
-                                .gap_2()
+                                .gap_1p5()
+                                .child(self.render_track_text(&track, 14.0, 11.5, true, cx))
+                                .child(self.render_seekbar(true))
                                 .child(
                                     div()
                                         .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .gap_2()
+                                        .child(self.render_transport_cluster(
+                                            &track, 36.0, true, false, cx,
+                                        )),
+                                ),
+                        );
+                    surface.into_any_element()
+                }
+                "ambient" | "lyrics" => {
+                    let is_lyrics = style.as_str() == "lyrics";
+                    let art_size = if is_lyrics { 96.0 } else { 86.0 };
+                    div()
+                        .relative()
+                        .size_full()
+                        .overflow_hidden()
+                        .on_mouse_down(MouseButton::Left, |_, window, _| {
+                            window.start_window_move()
+                        })
+                        .child(self.render_cover_backdrop(&track, cx))
+                        .child(
+                            div()
+                                .relative()
+                                .size_full()
+                                .flex()
+                                .items_center()
+                                .gap_3()
+                                .px_3()
+                                .py_2p5()
+                                .child(self.render_art(&track, art_size, 10.0, cx))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .flex_1()
+                                        .h_full()
+                                        .flex()
                                         .flex_col()
-                                        .gap_0p5()
+                                        .justify_between()
                                         .child(
                                             div()
-                                                .truncate()
-                                                .text_base()
-                                                .font_weight(FontWeight::BOLD)
-                                                .text_color(theme.text_primary)
-                                                .child(track.title.clone()),
+                                                .flex()
+                                                .items_start()
+                                                .justify_between()
+                                                .gap_2()
+                                                .child(self.render_track_text(
+                                                    &track, 13.5, 11.5, true, cx,
+                                                ))
+                                                .child(self.render_window_controls(
+                                                    "ambient", true, true, 0.65, cx,
+                                                )),
                                         )
                                         .child(
                                             div()
-                                                .truncate()
-                                                .text_xs()
-                                                .text_color(theme.text_secondary)
-                                                .child(track.artist.clone()),
-                                        ),
-                                )
-                                .child(self.render_seekbar(true))
-                                .child(self.render_transport_cluster(&track, 34.0, true, true, cx)),
-                        ),
-                    )
+                                                .flex()
+                                                .items_center()
+                                                .gap_2()
+                                                .child(self.render_transport_cluster(
+                                                    &track, 32.0, true, false, cx,
+                                                ))
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .child(self.render_seekbar(true)),
+                                                ),
+                                        )
+                                        .when(is_lyrics, |el| {
+                                            el.child(self.render_lyric_pill(&track))
+                                        }),
+                                ),
+                        )
+                        .into_any_element()
+                }
+                _ => div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
                     .child(
                         div()
-                            .w_full()
-                            .px_3()
-                            .py_2()
-                            .rounded(px(10.0))
-                            .bg(theme.surface_overlay)
+                            .flex_1()
                             .flex()
-                            .flex_col()
-                            .gap_0p5()
+                            .items_center()
+                            .gap_2()
+                            .px_2()
                             .child(
                                 div()
-                                    .truncate()
-                                    .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme.text_primary)
-                                    .child(cur_lyric),
+                                    .flex_shrink_0()
+                                    .opacity(0.55)
+                                    .text_color(theme.text_tertiary)
+                                    .child("⋮"),
                             )
-                            .when_some(next_lyric, |el, next| {
-                                el.child(
-                                    div()
-                                        .truncate()
-                                        .text_xs()
-                                        .text_color(theme.text_secondary)
-                                        .child(next),
-                                )
-                            }),
+                            .child(self.render_art(&track, 46.0, 8.0, cx))
+                            .child(self.render_track_text(&track, 12.0, 11.0, false, cx))
+                            .child(self.render_transport_cluster(
+                                &track, 32.0, false, false, cx,
+                            ))
+                            .child(div().mx_0p5().h(px(16.0)).w(px(1.0)).bg(theme.divider))
+                            .child(self.render_window_controls("classic", true, false, 0.65, cx)),
                     )
-                    .into_any_element()
-            }
+                    .child(self.render_slim_progress(3.0))
+                    .into_any_element(),
+            },
         };
 
-        div()
+        let mut root = div()
             .size_full()
             .relative()
             .group("mini-player")
             .flex()
             .flex_col()
-            .bg(theme.bg_base)
-            .child(
-                div()
-                    .flex_1()
-                    .p_6()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(body),
-            )
-            .child(controls_overlay)
-            .into_any_element()
+            .overflow_hidden()
+            .border_1()
+            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                window.start_window_move()
+            });
+        root = if on_dark {
+            root.bg(gpui::rgb(0x000000))
+                .border_color(with_alpha(white, 0.10))
+                .text_color(white)
+        } else {
+            root.bg(theme.bg_elevated)
+                .border_color(theme.divider)
+                .text_color(theme.text_primary)
+        };
+        root.child(content).into_any_element()
     }
 }
