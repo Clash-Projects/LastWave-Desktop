@@ -15,6 +15,26 @@ use crate::theme::AppTheme;
 
 use gpui::Rgba;
 
+thread_local! {
+    /// Stable focus handles per control id. `LwButton` is a stateless
+    /// `RenderOnce` element, so a handle kept in the element would be recreated
+    /// (and lose focus) on every frame; keying by the element id keeps tab
+    /// order and focus stable across renders.
+    static CONTROL_FOCUS: std::cell::RefCell<
+        std::collections::HashMap<SharedString, gpui::FocusHandle>,
+    > = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+fn control_focus_handle(id: &SharedString, cx: &mut App) -> gpui::FocusHandle {
+    CONTROL_FOCUS.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        cache
+            .entry(id.clone())
+            .or_insert_with(|| cx.focus_handle())
+            .clone()
+    })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 // The full Fluent surface is kept even while screens adopt it incrementally.
 #[allow(dead_code)]
@@ -159,10 +179,11 @@ impl ParentElement for LwButton {
 }
 
 impl RenderOnce for LwButton {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = &self.theme;
         let ink = theme.text_primary;
         let wash = theme.surface_hover;
+        let focus_id = self.id.clone();
 
         let (h, pad_x, font) = match self.size {
             LwButtonSize::Xs => (24.0, 10.0, 11.5),
@@ -273,7 +294,13 @@ impl RenderOnce for LwButton {
             .whitespace_nowrap()
             .when(self.disabled, |el| el.opacity(0.45))
             .when(!self.disabled, |el| {
+                let focus = control_focus_handle(&focus_id, cx);
+                let focus_ring = crate::theme::with_alpha(theme.accent, 0.8);
+                let key_handler = self.on_click.clone();
                 let mut el = el
+                    .track_focus(&focus)
+                    .tab_index(0)
+                    .focus(move |s| s.border_color(focus_ring))
                     .cursor_pointer()
                     .hover(move |s| {
                         let s = s.bg(hover_bg).text_color(hover_fg);
@@ -283,7 +310,15 @@ impl RenderOnce for LwButton {
                             s
                         }
                     })
-                    .active(|s| s.opacity(0.85));
+                    .active(|s| s.opacity(0.85))
+                    .on_key_down(move |event, window, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                            cx.stop_propagation();
+                            if let Some(handler) = &key_handler {
+                                handler(&ClickEvent::default(), window, cx);
+                            }
+                        }
+                    });
                 if let Some(handler) = self.on_click {
                     el = el.on_click(move |event, window, cx| {
                         cx.stop_propagation();
@@ -348,7 +383,7 @@ impl LwSwitch {
 }
 
 impl RenderOnce for LwSwitch {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = &self.theme;
         let checked = self.checked;
         let track = if checked {
@@ -366,7 +401,9 @@ impl RenderOnce for LwSwitch {
         } else {
             theme.text_secondary
         };
+        let focus_id = self.id.clone();
         let handler = self.on_toggle;
+        let key_handler = handler.clone();
         let disabled = self.disabled;
 
         div()
@@ -384,7 +421,12 @@ impl RenderOnce for LwSwitch {
             .when(checked, |el| el.justify_end())
             .when(disabled, |el| el.opacity(0.42))
             .when(!disabled, |el| {
+                let focus = control_focus_handle(&focus_id, cx);
+                let ring = crate::theme::with_alpha(theme.accent, 0.8);
                 el.cursor_pointer()
+                    .track_focus(&focus)
+                    .tab_index(0)
+                    .focus(move |s| s.border_color(ring))
                     .hover(move |s| {
                         s.border_color(if checked {
                             theme.accent
@@ -396,6 +438,14 @@ impl RenderOnce for LwSwitch {
                         } else {
                             theme.surface_hover
                         })
+                    })
+                    .on_key_down(move |event, window, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                            cx.stop_propagation();
+                            if let Some(handler) = &key_handler {
+                                handler(&!checked, window, cx);
+                            }
+                        }
                     })
                     .when_some(handler, |el, handler| {
                         el.on_click(move |_, window, cx| {
