@@ -1,4 +1,5 @@
 use crate::components::ScrollSurface as _;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -66,6 +67,8 @@ pub struct PlayerDock {
     volume_flyout_open: bool,
     /// Glyph under the pointer: icons scale 1.2x on hover like `.dock-glyph:hover`.
     hovered_glyph: Option<SharedString>,
+    /// Stable focus handles per glyph so Tab reaches the transport controls.
+    focus_handles: std::cell::RefCell<std::collections::HashMap<SharedString, gpui::FocusHandle>>,
 }
 
 /// Splits a leading `svg:` icon marker off a label (for example
@@ -198,6 +201,7 @@ impl PlayerDock {
             overflow_submenu: None,
             volume_flyout_open: false,
             hovered_glyph: None,
+            focus_handles: std::cell::RefCell::new(std::collections::HashMap::new()),
         };
         dock.sync_fields_from_player(cx);
         if dock.player.is_playing
@@ -470,6 +474,18 @@ impl PlayerDock {
         // other glyph dismisses open ones.
         let dismiss_flyouts =
             !matches!(id.as_str(), "dock-overflow-btn" | "dock-volume-flyout-btn");
+        let ring: gpui::Hsla = with_alpha(theme.accent, 0.6).into();
+        let focus = {
+            let mut handles = self.focus_handles.borrow_mut();
+            handles
+                .entry(id.clone())
+                .or_insert_with(|| cx.focus_handle())
+                .clone()
+        };
+        let on_click: Rc<dyn Fn(&mut Self, &gpui::MouseDownEvent, &mut Window, &mut Context<Self>)> =
+            Rc::new(on_click);
+        let click_mouse = on_click.clone();
+        let click_key = on_click;
 
         let mut btn = div()
             .id(id)
@@ -489,6 +505,42 @@ impl PlayerDock {
         if !disabled {
             btn = btn
                 .cursor_pointer()
+                .track_focus(&focus)
+                .tab_index(0)
+                .focus(move |s| {
+                    s.shadow(vec![gpui::BoxShadow {
+                        color: ring,
+                        offset: gpui::Point {
+                            x: px(0.0),
+                            y: px(0.0),
+                        },
+                        blur_radius: px(0.0),
+                        spread_radius: px(2.0),
+                    }])
+                })
+                .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                    if !matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    if dismiss_flyouts {
+                        this.quality_popover_open = false;
+                        this.overflow_open = false;
+                        this.overflow_submenu = None;
+                        this.volume_flyout_open = false;
+                    }
+                    let event = gpui::MouseDownEvent {
+                        button: MouseButton::Left,
+                        position: gpui::Point {
+                            x: px(0.0),
+                            y: px(0.0),
+                        },
+                        modifiers: Default::default(),
+                        click_count: 1,
+                        first_mouse: false,
+                    };
+                    click_key(this, &event, window, cx);
+                }))
                 .hover(move |s| s.text_color(hover_fg))
                 .on_hover(cx.listener(move |this, is_hovered, _, cx| {
                     if *is_hovered {
@@ -508,7 +560,7 @@ impl PlayerDock {
                             this.overflow_submenu = None;
                             this.volume_flyout_open = false;
                         }
-                        on_click(this, ev, window, cx);
+                        click_mouse(this, ev, window, cx);
                     }),
                 );
         }
