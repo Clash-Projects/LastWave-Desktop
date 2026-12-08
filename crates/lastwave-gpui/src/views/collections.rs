@@ -1,6 +1,7 @@
 use crate::components::ScrollSurface as _;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
@@ -1291,7 +1292,9 @@ impl CollectionsView {
         let current_id = snap.current.as_ref().map(|t| t.media_id());
         let is_playing = snap.is_playing;
         let liked_keys = self.app_state.playlists.liked_key_set();
-        let queue: Vec<_> = tracks.iter().map(TrackSummary::to_playable).collect();
+        // Shared, not cloned per row: this list re-renders on every scroll
+        // frame, and a per-row Vec clone is O(rows^2) allocation churn.
+        let queue: Rc<Vec<_>> = Rc::new(tracks.iter().map(TrackSummary::to_playable).collect());
         let state_like = Arc::clone(&self.app_state);
         let handle_like = self.app_handle.clone();
         let label_owned = source_label.to_string();
@@ -1300,7 +1303,7 @@ impl CollectionsView {
         for (idx, track) in tracks.iter().enumerate() {
             let is_cur = current_id.as_deref() == Some(track.id.as_str());
             let is_liked = liked_keys.contains(&track.queue_key());
-            let q = queue.clone();
+            let q = Rc::clone(&queue);
             let pb = Arc::clone(&self.app_state.playback);
             let lbl = label_owned.clone();
             let st_l = Arc::clone(&state_like);
@@ -1320,7 +1323,9 @@ impl CollectionsView {
                 .is_playing(is_cur && is_playing)
                 .is_liked(is_liked)
                 .on_play(move |_, _, _| {
-                    let q_c = q.clone();
+                    // Clone the queue only when the row is actually played;
+                    // the async task must own a Send value, not the Rc.
+                    let q_c = (*q).clone();
                     let pb = Arc::clone(&pb);
                     let l_c = lbl.clone();
                     tokio::spawn(async move {
@@ -4044,7 +4049,9 @@ impl CollectionsView {
         } else {
             None
         };
-        let queue_all: Vec<_> = tracks.iter().map(TrackSummary::to_playable).collect();
+        // Shared, not cloned per row: the detail page re-renders on every
+        // scroll frame, so per-row Vec clones would be O(rows^2) churn.
+        let queue_all: Rc<Vec<_>> = Rc::new(tracks.iter().map(TrackSummary::to_playable).collect());
         let hover_bg = theme.surface_hover;
 
         let mut list = div().flex().flex_col().gap_0p5();
@@ -4060,7 +4067,7 @@ impl CollectionsView {
                 theme,
                 cx,
             );
-            let q = queue_all.clone();
+            let q = Rc::clone(&queue_all);
             let tr_ctx = tr.clone();
             let tr_more = tr.clone();
             let tr_like = tr.clone();
@@ -4093,7 +4100,9 @@ impl CollectionsView {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, _| {
-                        let q_c = q.clone();
+                        // Clone the queue only on click: the task needs a
+                        // Send value, and per-row storage stays an Rc.
+                        let q_c = (*q).clone();
                         let pb = Arc::clone(&this.app_state.playback);
                         let l_c = lbl.clone();
                         tokio::spawn(async move {
