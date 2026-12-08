@@ -1739,11 +1739,27 @@ impl Render for TitleBar {
             .child(search_box)
             .child(div().ml(px(4.0)).child(cmd_palette_btn))
             .child(
-                // HTCAPTION via WindowControlArea::Drag: Windows itself moves
-                // the window on drag and maximizes/restores on double-click.
+                // Windows handles caption dragging natively. Other platforms
+                // need an explicit move request on mouse-down (including the
+                // input serial required by Wayland compositors).
                 div()
                     .id("titlebar-drag-spacer")
-                    .window_control_area(WindowControlArea::Drag)
+                    .when(cfg!(windows), |el| {
+                        el.window_control_area(WindowControlArea::Drag)
+                    })
+                    .when(!cfg!(windows), |el| {
+                        el.on_mouse_down(MouseButton::Left, |event, window, cx| {
+                            cx.stop_propagation();
+                            if window.is_fullscreen() {
+                                return;
+                            }
+                            if event.click_count == 2 {
+                                window.zoom_window();
+                            } else {
+                                window.start_window_move();
+                            }
+                        })
+                    })
                     .flex_1()
                     .h_full(),
             )

@@ -5,7 +5,7 @@ members = [
     "crates/lastwave-core",
     "crates/lastwave-gpui",
 ]
-exclude = ["vendor/xattr"]
+exclude = ["vendor/xattr", "vendor/gpui-component"]
 
 [profile.release]
 lto = "thin"
@@ -17,6 +17,8 @@ opt-level = "z"
 # current libc no longer defines; the vendored copy maps it to ENODATA.
 [patch.crates-io]
 xattr = { path = "vendor/xattr" }
+# Keep client-side resize hit testing in drawable coordinates and off tiled edges.
+gpui-component = { path = "vendor/gpui-component" }
 
 [profile.dev]
 debug = false
