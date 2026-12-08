@@ -324,7 +324,9 @@ impl Default for KaraokeStyle {
             opacity_far: 0.28,
             edge_fade_px: 48.0,
             focal_ratio: 0.40,
-            spring_stiffness: 170.0,
+            // 200 stiffness at ratio 1.0 is a damping coefficient of ~28:
+            // tracks the active line in ~150ms with no overshoot.
+            spring_stiffness: 200.0,
             spring_damping_ratio: 1.0,
             sweep_feather_px: 8.0,
             sweep_ease_power: 3.0,

@@ -47,6 +47,9 @@ const BACKWARD_HYSTERESIS_MS: f64 = 350.0;
 const SWEEP_FEATHER_STEPS: u32 = 4;
 const SPRING_SNAP_PX: f32 = 0.1;
 const SPRING_SNAP_VELOCITY: f32 = 1.0;
+/// Longest frame step fed to the follow spring; a stalled frame must not
+/// overshoot or teleport the lyrics.
+const MAX_FRAME_DT: f32 = 0.05;
 /// Width changes below this are not worth a full re-shape pass.
 const LAYOUT_WIDTH_HYSTERESIS_PX: f32 = 6.0;
 /// Only gaps at least this long get the breathing-dot interlude.
@@ -1082,7 +1085,7 @@ impl SpringScroll {
             self.snap(target);
             return false;
         }
-        let dt = dt.clamp(0.0, 0.033);
+        let dt = dt.clamp(0.0, MAX_FRAME_DT);
         if dt <= 0.0 {
             return (target - self.y).abs() > SPRING_SNAP_PX;
         }
@@ -1100,10 +1103,18 @@ impl SpringScroll {
             self.y = target + x;
             self.velocity = v;
         } else {
+            // Semi-implicit Euler is only conditionally stable at high
+            // stiffness, so integrate in small fixed substeps: the trajectory
+            // is then identical at 60Hz, 120Hz and 144Hz.
             let damping = 2.0 * omega * ratio;
-            let accel = -stiffness * (self.y - target) - damping * self.velocity;
-            self.velocity += accel * dt;
-            self.y += self.velocity * dt;
+            let mut remaining = dt;
+            while remaining > 0.0 {
+                let h = remaining.min(1.0 / 240.0);
+                let accel = -stiffness * (self.y - target) - damping * self.velocity;
+                self.velocity += accel * h;
+                self.y += self.velocity * h;
+                remaining -= h;
+            }
         }
         if (target - self.y).abs() < SPRING_SNAP_PX
             && self.velocity.abs() < SPRING_SNAP_VELOCITY
@@ -2247,7 +2258,7 @@ impl KaraokeView {
         let now = Instant::now();
         let dt = self
             .last_frame_at
-            .map(|t| now.duration_since(t).as_secs_f32().min(0.033))
+            .map(|t| now.duration_since(t).as_secs_f32().min(MAX_FRAME_DT))
             .unwrap_or(0.0);
         self.last_frame_at = Some(now);
 
@@ -4009,27 +4020,32 @@ impl Render for KaraokeView {
             .flex()
             .flex_col()
             .on_scroll_wheel(cx.listener(|this, _ev, _w, cx| {
-                if this.following && this.timeline.is_synced && !this.timeline.untimed {
-                    let yield_ms = this.theme.schema.karaoke.manual_scroll_yield_ms.max(100);
-                    this.following = false;
-                    this.scroll_yield_until =
-                        Some(Instant::now() + Duration::from_millis(yield_ms));
-                    this.sync_spring_from_scroll();
-                    // One-shot expiry: re-follow even if playback is paused
-                    // and no boundary timer would ever fire again.
-                    this.invalidate_wake();
-                    let generation = this.wake_generation;
-                    cx.spawn(async move |this, cx| {
-                        tokio::time::sleep(Duration::from_millis(yield_ms + 20)).await;
-                        let _ = this.update(cx, |view, cx| {
-                            if view.wake_generation == generation && !view.following {
-                                cx.notify();
-                            }
-                        });
-                    })
-                    .detach();
-                    cx.notify();
+                // Any manual scroll (wheel or trackpad) hands control to the
+                // user immediately: the spring stops driving the offset and
+                // mirrors the real scroll position instead. Every event pushes
+                // the deadline out, so a long continuous scroll never has the
+                // follow spring yank the lyrics back mid-gesture.
+                if !this.timeline.is_synced || this.timeline.untimed {
+                    return;
                 }
+                let yield_ms = this.theme.schema.karaoke.manual_scroll_yield_ms.max(100);
+                this.following = false;
+                this.scroll_yield_until = Some(Instant::now() + Duration::from_millis(yield_ms));
+                this.sync_spring_from_scroll();
+                // One-shot expiry: re-follow even if playback is paused and no
+                // boundary timer would ever fire again.
+                this.invalidate_wake();
+                let generation = this.wake_generation;
+                cx.spawn(async move |this, cx| {
+                    tokio::time::sleep(Duration::from_millis(yield_ms + 20)).await;
+                    let _ = this.update(cx, |view, cx| {
+                        if view.wake_generation == generation && !view.following {
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+                cx.notify();
             }));
 
         if !self.layout.lines.is_empty() && viewport_h > 0.0 {
@@ -4422,6 +4438,27 @@ mod tests {
         assert!((spring.y - 240.0).abs() < 0.2);
         assert!(max_y <= 240.001, "critically damped spring overshot: {max_y}");
         assert!(frames > 1);
+    }
+
+    #[test]
+    fn spring_is_frame_rate_independent() {
+        // 15 frames at 60Hz and 36 at 144Hz cover the same 250ms.
+        let mut at_60 = SpringScroll::default();
+        at_60.snap(0.0);
+        let mut at_144 = SpringScroll::default();
+        at_144.snap(0.0);
+        for _ in 0..15 {
+            at_60.step(240.0, 1.0 / 60.0, 200.0, 1.0);
+        }
+        for _ in 0..36 {
+            at_144.step(240.0, 1.0 / 144.0, 200.0, 1.0);
+        }
+        assert!(
+            (at_60.y - at_144.y).abs() < 0.1,
+            "{} vs {}",
+            at_60.y,
+            at_144.y
+        );
     }
 
     #[test]
