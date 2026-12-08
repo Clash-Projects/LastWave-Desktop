@@ -1690,13 +1690,16 @@ fn run_app() {
                 window_bounds: Some(window_bounds),
                 // Same minimum as the reference Tauri window (600x330).
                 window_min_size: Some(size(px(MIN_WINDOW_W), px(MIN_WINDOW_H))),
-                // Honor the JSON layout's `frameless` flag: when true the
-                // native title bar is hidden and `TitleBar` draws the window
-                // controls; when false the OS title bar is shown instead.
-                titlebar: Some(gpui::TitlebarOptions {
+                // The custom title bar supplies the controls in frameless mode.
+                titlebar: (!frameless).then_some(gpui::TitlebarOptions {
                     title: Some("LastWave".into()),
-                    appears_transparent: frameless,
+                    appears_transparent: false,
                     traffic_light_position: None,
+                }),
+                window_decorations: Some(if frameless {
+                    gpui::WindowDecorations::Client
+                } else {
+                    gpui::WindowDecorations::Server
                 }),
                 ..Default::default()
             },
