@@ -25,5 +25,6 @@ wry = { version = "0.58", default-features = false }
 
 # Linux needs the GTK backends (WebKitGTK, libappindicator) that default-features=false drops.
 [target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
 wry = "0.58"
 tray-icon = "0.27"

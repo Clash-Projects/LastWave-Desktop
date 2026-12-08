@@ -17,3 +17,10 @@ opt-level = "z"
 # current libc no longer defines; the vendored copy maps it to ENODATA.
 [patch.crates-io]
 xattr = { path = "vendor/xattr" }
+
+[profile.dev]
+debug = false
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 0

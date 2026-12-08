@@ -1,4 +1,4 @@
-//! Windows system tray icon (Show / Quit) for close-to-tray.
+//! System tray icon (Show / Quit) for close-to-tray.
 //!
 //! GPUI has no tray API, but `tray-icon` (already in the workspace lock via
 //! the Tauri app) only needs a thread with a Win32 message loop - which the
@@ -22,10 +22,15 @@ enum TrayCommand {
 
 /// Installs the tray icon. Returns `None` (harmlessly) when the platform has
 /// no tray or the icon cannot be created.
-pub fn install(
-    main_hwnd: Option<isize>,
-    cx: &mut Context<LastWaveApp>,
-) -> Option<TrayIcon> {
+pub fn install(main_hwnd: Option<isize>, cx: &mut Context<LastWaveApp>) -> Option<TrayIcon> {
+    // GPUI uses its own Linux event loop and does not initialize GTK.
+    // AppIndicator's menu must be initialized and serviced on this UI thread.
+    #[cfg(target_os = "linux")]
+    if let Err(err) = gtk::init() {
+        eprintln!("system tray unavailable: failed to initialize GTK: {err}");
+        return None;
+    }
+
     let menu = Menu::new();
     let show = MenuItem::with_id("lastwave-show", "Show LastWave", true, None);
     let quit = MenuItem::with_id("lastwave-quit", "Quit LastWave", true, None);
@@ -39,6 +44,24 @@ pub fn install(
         .with_menu_on_left_click(false)
         .build()
         .ok()?;
+
+    #[cfg(target_os = "linux")]
+    cx.spawn(async move |this, cx| {
+        let context = gtk::glib::MainContext::default();
+        loop {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(16))
+                .await;
+            if this.upgrade().is_none() {
+                break;
+            }
+            // Never block GPUI while waiting for GTK events.
+            while context.pending() {
+                context.iteration(false);
+            }
+        }
+    })
+    .detach();
 
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<TrayCommand>();
     let menu_tx = tx.clone();
@@ -109,8 +132,7 @@ fn tray_icon_rgba() -> Vec<u8> {
             let inside = (dx * dx + dy * dy).sqrt() <= 15.5;
             let pixel = if !inside {
                 [0u8, 0, 0, 0]
-            } else if bar(fx, fy, 10.5, 5.0) || bar(fx, fy, 15.5, 8.0) || bar(fx, fy, 20.5, 4.0)
-            {
+            } else if bar(fx, fy, 10.5, 5.0) || bar(fx, fy, 15.5, 8.0) || bar(fx, fy, 20.5, 4.0) {
                 [255, 255, 255, 255]
             } else {
                 [124, 58, 237, 255]
