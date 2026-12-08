@@ -59,7 +59,7 @@ use crate::{
         slider::{WaveSlider, WaveSliderEvent, WaveSliderState},
     },
     state::{AppHandle, ModalKind, RightPanelKind, ToastSeverity},
-    theme::{icon_box, icon_box_px, parse_hex, with_alpha, AppTheme, IconSize, WaveIcon},
+    theme::{icon_box, icon_box_px, parse_hex, with_alpha, AppTheme, GlassElevation, IconSize, WaveIcon},
     views::navigation::Route,
 };
 
@@ -5695,15 +5695,14 @@ impl Render for SettingsView {
                 .top(px(40.0))
                 .left_0()
                 .right_0()
-                .rounded(px(8.0))
-                .bg(theme.bg_elevated)
+                .rounded(px(theme.radius_menu))
+                .bg(theme.glass(GlassElevation::Popover).fill)
                 .border_1()
-                .border_color(theme.border)
+                .border_color(theme.glass(GlassElevation::Popover).border)
                 .shadow_lg()
-                .p_1p5()
+                .p(px(4.0))
                 .flex()
-                .flex_col()
-                .gap_1();
+                .flex_col();
             if hits.is_empty() {
                 dropdown = dropdown.child(
                     div()
@@ -5722,9 +5721,11 @@ impl Render for SettingsView {
                     dropdown = dropdown.child(
                         div()
                             .id(("settings-hit", idx))
-                            .px_2p5()
-                            .py_1p5()
-                            .rounded(px(6.0))
+                            .min_h(px(32.0))
+                            .px(px(10.0))
+                            .py(px(6.0))
+                            .pl(px(12.0))
+                            .rounded(px(10.0))
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover_bg))
                             .on_mouse_down(
@@ -5734,7 +5735,7 @@ impl Render for SettingsView {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_xs()
+                                    .text_size(px(14.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.text_primary)
                                     .child(hit.title),
@@ -5742,7 +5743,7 @@ impl Render for SettingsView {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_xs()
+                                    .text_size(px(11.5))
                                     .text_color(theme.text_secondary)
                                     .child(format!("{} · {}", hit.section.label(), hit.subtitle)),
                             ),
