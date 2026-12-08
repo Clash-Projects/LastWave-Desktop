@@ -1199,6 +1199,10 @@ impl LastWaveApp {
             // reference tint: 0.22 dark (midnight flavor), 0.74 light.
             Some(image) => stage
                 .child(gpui::img(image).size_full().object_fit(gpui::ObjectFit::Cover))
+                // GlassStage dims the cover with brightness(glassDim * flavor):
+                // ~0.57 for the default palette. GPUI can't filter an image, so
+                // the same darkening is a flat black layer.
+                .when(!light, |el| el.child(fill().bg(gpui::rgba(0x0000006e))))
                 .child(fill().bg(theme::with_alpha(veil, if light { 0.74 } else { 0.22 }))),
             // No cover yet: accent glow fading into the veil.
             None => stage.child(fill().bg(gpui::linear_gradient(
@@ -1215,6 +1219,15 @@ impl LastWaveApp {
                 gpui::linear_color_stop(gpui::rgba(0x00000066), 1.0),
             )));
         }
+        // GlassStage's sheen: a white diagonal highlight, 3% on dark and 35%
+        // on light, gone 60% along the diagonal.
+        let sheen = if light { 0.35 } else { 0.03 };
+        let sheen_color = theme::with_alpha(gpui::rgb(0xffffff).into(), sheen);
+        stage = stage.child(fill().bg(gpui::linear_gradient(
+            135.0,
+            gpui::linear_color_stop(sheen_color, 0.0),
+            gpui::linear_color_stop(theme::with_alpha(sheen_color, 0.0), 0.6),
+        )));
         Some(stage.into_any_element())
     }
 
