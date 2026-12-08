@@ -142,18 +142,15 @@ impl NavRail {
     /// Resolves label + glyph for a route through the unified icon resolver,
     /// honoring `ui_theme_layout.json` overrides (`icons.<route-key>` first,
     /// then the canonical icon name and its aliases).
-    fn route_meta(&self, route: Route, active: bool) -> Option<(String, String)> {
+    fn route_meta(&self, route: Route, _active: bool) -> Option<(String, String)> {
         let icon = route.icon();
         if !self.theme.icon_visible(route.key()) || !self.theme.icon_visible(icon.name()) {
             return None;
         }
         let label = self.theme.icon_label(route.key(), route.default_label());
-        // Active tabs use the solid weight, idle tabs the regular outline.
-        let glyph = if active {
-            self.theme.icon_for_key_active(route.key(), icon)
-        } else {
-            self.theme.icon_for_key(route.key(), icon)
-        };
+        // The reference rail keeps the same outline glyph when active; only
+        // the ink and the label weight change.
+        let glyph = self.theme.icon_for_key(route.key(), icon);
         Some((label, glyph))
     }
 
