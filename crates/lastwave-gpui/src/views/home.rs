@@ -27,7 +27,7 @@ use lastwave_core::{
 use crate::{
     components::artwork::{artwork_tile, ArtworkCache},
     state::{non_empty_opt, AppHandle, PlaylistSource, ToastSeverity, TrackSummary},
-    theme::{icon_box, with_alpha, AppTheme, IconSize, WaveIcon},
+    theme::{icon_box, icon_box_px, with_alpha, AppTheme, IconSize, WaveIcon},
     views::navigation::Route,
 };
 
@@ -701,12 +701,18 @@ impl HomeView {
         featured: Option<&TrackSummary>,
         hero_pool: &[TrackSummary],
         kicker: &str,
+        viewport_w: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = &self.theme;
         // HomeSpotlight section: rounded-[12px], surface fill, 20px padding, no border.
         let radius = 12.0;
         let hover_bg = theme.surface_hover;
+        // sm: breakpoint (640px) grows the cover 148 -> 168 and the title 22 -> 24;
+        // lg: (1024px) shows the companion column.
+        let wide_cover = viewport_w >= 640.0;
+        let show_companions = viewport_w >= 1024.0;
+        let art_size = if wide_cover { 168.0 } else { 148.0 };
 
         if let Some(track) = featured {
             let companions: Vec<TrackSummary> = hero_pool
@@ -720,7 +726,7 @@ impl HomeView {
                 &self.artwork,
                 track.artwork_url.as_deref(),
                 &track.title,
-                168.0,
+                art_size,
                 12.0,
                 theme,
                 cx,
@@ -772,7 +778,7 @@ impl HomeView {
                         .child(
                             div()
                                 .truncate()
-                                .text_size(px(24.0))
+                                .text_size(px(if wide_cover { 24.0 } else { 22.0 }))
                                 .line_height(gpui::DefiniteLength::Fraction(1.18))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(theme.text_primary)
@@ -819,9 +825,9 @@ impl HomeView {
                                                 cx.notify();
                                             }),
                                         )
-                                        .child(icon_box(
+                                        .child(icon_box_px(
                                             theme.icon(WaveIcon::Play),
-                                            IconSize::Xs,
+                                            15.0,
                                             theme.on_accent,
                                         ))
                                         .child("Play"),
@@ -850,9 +856,9 @@ impl HomeView {
                                                 this.play_track_radio(t_radio.clone(), cx);
                                             }),
                                         )
-                                        .child(icon_box(
+                                        .child(icon_box_px(
                                             theme.icon(WaveIcon::Radio),
-                                            IconSize::Xs,
+                                            15.0,
                                             theme.text_primary,
                                         ))
                                         .child("Radio"),
@@ -872,7 +878,7 @@ impl HomeView {
                 .gap_5()
                 .child(left_col);
 
-            if !companions.is_empty() {
+            if show_companions && !companions.is_empty() {
                 let mut right_col = div().min_w_0().flex().flex_col().gap(px(2.0));
                 right_col.style().flex_grow = Some(42.0);
                 right_col.style().flex_basis =
@@ -1004,30 +1010,64 @@ impl HomeView {
                     .items_center()
                     .gap_2p5()
                     .child(
-                        Button::new("spotlight-find-music")
-                            .primary()
-                            .child(icon_box(
+                        // h-9 pill, accent fill, px-5, 13px bold.
+                        div()
+                            .id("spotlight-find-music")
+                            .h(px(36.0))
+                            .px(px(20.0))
+                            .rounded_full()
+                            .bg(theme.accent)
+                            .text_color(theme.on_accent)
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::BOLD)
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .cursor_pointer()
+                            .hover(|s| s.opacity(0.9))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.app_handle.navigate(Route::Search, cx);
+                                }),
+                            )
+                            .child(icon_box_px(
                                 theme.icon(WaveIcon::Search),
-                                IconSize::Sm,
+                                14.0,
                                 theme.on_accent,
                             ))
-                            .child("Find music")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.app_handle.navigate(Route::Search, cx);
-                            })),
+                            .child("Find music"),
                     )
                     .child(
-                        Button::new("spotlight-add-folder")
-                            .ghost()
-                            .child(icon_box(
+                        // h-9 pill, outline, surface-overlay fill, px-4.
+                        div()
+                            .id("spotlight-add-folder")
+                            .h(px(36.0))
+                            .px(px(16.0))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(theme.border)
+                            .bg(theme.surface_overlay)
+                            .text_color(theme.text_primary)
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover_bg))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.app_handle.navigate(Route::Library, cx);
+                                }),
+                            )
+                            .child(icon_box_px(
                                 theme.icon(WaveIcon::Folder),
-                                IconSize::Sm,
+                                14.0,
                                 theme.text_primary,
                             ))
-                            .child("Add folder")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.app_handle.navigate(Route::Library, cx);
-                            })),
+                            .child("Add folder"),
                     ),
             )
             .into_any_element()
@@ -1035,27 +1075,25 @@ impl HomeView {
 
     fn render_discover_banner(&self, yt_connected: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = &self.theme;
-        let radius = (theme.radius + 4.0).max(12.0);
+        // <section rounded-[14px] border outline-soft bg surface p-5>
+        let radius = 14.0;
         let msg = self.home_error.clone().unwrap_or_else(|| {
             if yt_connected {
                 "Could not load recommendations right now. Try refreshing.".to_string()
             } else {
-                "Connect YouTube Music to see personalized recommendations, mixes, and your library."
+                "Connect YouTube Music to see personalized recommendations from your account."
                     .to_string()
             }
         });
+        let hover_bg = theme.surface_hover;
 
         div()
             .w_full()
-            .p_4()
+            .p_5()
             .rounded(px(radius))
             .bg(theme.bg_elevated)
             .border_1()
-            .border_color(if !yt_connected {
-                with_alpha(theme.accent, 0.35)
-            } else {
-                theme.border
-            })
+            .border_color(theme.border_soft)
             .flex()
             .flex_wrap()
             .items_center()
@@ -1067,15 +1105,20 @@ impl HomeView {
                     .flex_1()
                     .flex()
                     .flex_col()
-                    .gap_0p5()
                     .child(
                         div()
-                            .text_base()
+                            .text_size(px(16.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_primary)
                             .child("Discover"),
                     )
-                    .child(div().text_xs().text_color(theme.text_secondary).child(msg)),
+                    .child(
+                        div()
+                            .mt(px(4.0))
+                            .text_size(px(13.0))
+                            .text_color(theme.text_secondary)
+                            .child(msg),
+                    ),
             )
             .child(
                 div()
@@ -1083,25 +1126,69 @@ impl HomeView {
                     .items_center()
                     .gap_2()
                     .child(
-                        Button::new("discover-refresh")
-                            .ghost()
-                            .label(if self.loading {
+                        // h-8 rounded-8 outline button, surface-raised fill.
+                        div()
+                            .id("discover-refresh")
+                            .h(px(32.0))
+                            .px(px(12.0))
+                            .rounded(px(8.0))
+                            .border_1()
+                            .border_color(theme.border)
+                            .bg(theme.surface_raised)
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text_primary)
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover_bg))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.refresh(cx);
+                                }),
+                            )
+                            .child(icon_box_px(
+                                theme.icon(WaveIcon::Refresh),
+                                13.0,
+                                theme.text_primary,
+                            ))
+                            .child(if self.loading {
                                 "Refreshing..."
                             } else {
                                 "Refresh"
-                            })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.refresh(cx);
-                            })),
+                            }),
                     )
                     .when(!yt_connected, |el| {
                         el.child(
-                            Button::new("discover-connect-account")
-                                .primary()
-                                .label("Connect Music Account")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.app_handle.navigate(Route::Auth, cx);
-                                })),
+                            // h-8 rounded-8 accent button.
+                            div()
+                                .id("discover-connect-account")
+                                .h(px(32.0))
+                                .px(px(12.0))
+                                .rounded(px(8.0))
+                                .bg(theme.accent)
+                                .text_size(px(12.0))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(theme.on_accent)
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .cursor_pointer()
+                                .hover(|s| s.opacity(0.9))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.app_handle.navigate(Route::Auth, cx);
+                                    }),
+                                )
+                                .child(icon_box_px(
+                                    theme.icon(WaveIcon::Globe),
+                                    13.0,
+                                    theme.on_accent,
+                                ))
+                                .child("Music accounts"),
                         )
                     }),
             )
@@ -1114,6 +1201,7 @@ impl HomeView {
         title: &str,
         eyebrow: Option<&str>,
         tracks: &[TrackSummary],
+        viewport_w: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = &self.theme;
@@ -1131,7 +1219,19 @@ impl HomeView {
         let hover_bg = theme.surface_hover;
 
         // .quick-picks-grid { grid-template-columns: repeat(3, minmax(0,1fr)); gap: 4px 10px }
-        let mut grid = div().grid().grid_cols(3).gap_x(px(10.0)).gap_y(px(4.0));
+        // @container breakpoints: 2 columns under 820px, 1 under 480px.
+        let cols = if viewport_w <= 480.0 {
+            1
+        } else if viewport_w <= 820.0 {
+            2
+        } else {
+            3
+        };
+        let mut grid = div()
+            .grid()
+            .grid_cols(cols)
+            .gap_x(px(10.0))
+            .gap_y(px(4.0));
         for (idx, track) in visible_tracks.iter().enumerate() {
             let is_playing_here = current_id.as_deref() == Some(track.id.as_str());
             let art = artwork_tile(
@@ -1163,13 +1263,13 @@ impl HomeView {
                         .text_color(theme.text_primary)
                         .opacity(if is_playing_here { 1.0 } else { 0.0 })
                         .group_hover(hover_group.clone(), |s| s.opacity(1.0))
-                        .child(icon_box(
+                        .child(icon_box_px(
                             theme.icon(if is_playing_here && active_playing {
                                 WaveIcon::Pause
                             } else {
                                 WaveIcon::Play
                             }),
-                            IconSize::Xs,
+                            15.0,
                             theme.text_primary,
                         )),
                 );
@@ -1281,9 +1381,12 @@ impl HomeView {
         let left_handle = crate::components::persistent_scroll(rail_id.to_string());
         let left = div()
             .id(SharedString::from(format!("{rail_id}-arrow-left")))
-            .w(px(24.0))
-            .h(px(24.0))
+            .w(px(28.0))
+            .h(px(28.0))
             .rounded(px(6.0))
+            .border_1()
+            .border_color(theme.border_soft)
+            .bg(theme.bg_elevated)
             .flex()
             .items_center()
             .justify_center()
@@ -1297,18 +1400,21 @@ impl HomeView {
                     cx.notify();
                 }),
             )
-            .child(icon_box(
+            .child(icon_box_px(
                 theme.icon(WaveIcon::ChevronLeft),
-                IconSize::Xs,
+                14.0,
                 fg,
             ));
 
         let right_handle = crate::components::persistent_scroll(rail_id.to_string());
         let right = div()
             .id(SharedString::from(format!("{rail_id}-arrow-right")))
-            .w(px(24.0))
-            .h(px(24.0))
+            .w(px(28.0))
+            .h(px(28.0))
             .rounded(px(6.0))
+            .border_1()
+            .border_color(theme.border_soft)
+            .bg(theme.bg_elevated)
             .flex()
             .items_center()
             .justify_center()
@@ -1322,9 +1428,9 @@ impl HomeView {
                     cx.notify();
                 }),
             )
-            .child(icon_box(
+            .child(icon_box_px(
                 theme.icon(WaveIcon::ChevronRight),
-                IconSize::Xs,
+                14.0,
                 fg,
             ));
 
@@ -1374,7 +1480,7 @@ impl HomeView {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(15.5))
+                            .text_size(px(15.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
                             .child(title.to_string()),
@@ -1384,7 +1490,7 @@ impl HomeView {
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap_1()
                     .when_some(play_all, |el, (label, list)| {
                         let first = list.first().cloned();
                         let label_str = label.to_string();
@@ -1443,6 +1549,7 @@ impl HomeView {
         &self,
         idx: usize,
         shelf: &YtHomeShelf,
+        viewport_w: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let prefix = format!("yt-shelf-{idx}");
@@ -1468,6 +1575,7 @@ impl HomeView {
                 &shelf.title,
                 Some(shelf.subtitle.as_str()),
                 &track_summaries,
+                viewport_w,
                 cx,
             ));
         } else {
@@ -2119,6 +2227,7 @@ impl HomeView {
         featured: Option<&TrackSummary>,
         hero_pool: &[TrackSummary],
         kicker: &str,
+        viewport_w: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = &self.theme;
@@ -2164,7 +2273,7 @@ impl HomeView {
 
         let mut container = div().flex().flex_col().gap_6();
         if featured.is_some() {
-            container = container.child(self.render_spotlight(featured, hero_pool, kicker, cx));
+            container = container.child(self.render_spotlight(featured, hero_pool, kicker, viewport_w, cx));
         }
 
         for (s_idx, section) in sections.iter().enumerate() {
@@ -2364,7 +2473,7 @@ impl Render for HomeView {
 
         if spotify_mode {
             content =
-                content.child(self.render_spotify_home(featured.as_ref(), &hero_pool, kicker, cx));
+                content.child(self.render_spotify_home(featured.as_ref(), &hero_pool, kicker, viewport_w, cx));
             return content;
         }
 
@@ -2373,25 +2482,26 @@ impl Render for HomeView {
             return content;
         }
 
-        if !yt_connected {
-            content = content.child(self.render_discover_banner(false, cx));
-        }
+        content = content.child(self.render_spotlight(
+            featured.as_ref(),
+            &hero_pool,
+            kicker,
+            viewport_w,
+            cx,
+        ));
 
-        content = content.child(self.render_spotlight(featured.as_ref(), &hero_pool, kicker, cx));
-
-        if yt_connected
-            && featured.is_none()
+        if featured.is_none()
             && self.yt_shelves.is_empty()
             && self.new_albums.is_empty()
             && self.fallback_artists.is_empty()
         {
-            content = content.child(self.render_discover_banner(true, cx));
+            content = content.child(self.render_discover_banner(yt_connected, cx));
         }
 
         for (idx, entry) in ordered_entries.iter().enumerate() {
             match entry {
                 HomeRenderEntry::Yt(shelf) => {
-                    content = content.child(self.render_yt_shelf(idx, shelf, cx));
+                    content = content.child(self.render_yt_shelf(idx, shelf, viewport_w, cx));
                 }
                 HomeRenderEntry::Fallback(FallbackShelfId::QuickPicks) => {
                     if !self.quick_picks.is_empty() {
@@ -2400,6 +2510,7 @@ impl Render for HomeView {
                             "Quick Picks",
                             None,
                             &self.quick_picks,
+                            viewport_w,
                             cx,
                         ));
                     }
