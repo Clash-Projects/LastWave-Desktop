@@ -279,19 +279,27 @@ impl GenresView {
         cx.defer(move |cx| handle.refresh_playlist_views(cx));
     }
 
-    fn render_grid(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_grid(&self, viewport_w: f32, cx: &mut Context<Self>) -> AnyElement {
         let theme = &self.theme;
         let radius = (theme.radius + 4.0).max(12.0);
         let white: gpui::Rgba = gpui::rgb(0xffffff).into();
         let dark_base: gpui::Rgba = gpui::rgb(0x111111).into();
+        let side_pad = if viewport_w >= 768.0 { 32.0 } else { 24.0 };
+        let cols = if viewport_w >= 1024.0 {
+            3
+        } else if viewport_w >= 640.0 {
+            2
+        } else {
+            1
+        };
 
         div()
             .id("genres-scroll")
             .size_full()
             .min_h_0().scroll_y("scroll:views/genres.rs:290")
-            .px_7()
-            .py_5()
-            .pb_12()
+            .px(px(side_pad))
+            .pt(px(16.0))
+            .pb(px(40.0))
             .flex()
             .flex_col()
             .gap_5()
@@ -332,10 +340,14 @@ impl GenresView {
                             })),
                     ),
             )
-            .child(div().flex().flex_wrap().gap_4().children(
+            .child(div().grid().grid_cols(cols).gap_4().children(
                 CURATED_GENRES.iter().enumerate().map(|(idx, genre)| {
                     let base_tint: gpui::Rgba = gpui::rgb(genre.color_hex).into();
-                    let card_bg = lerp_rgba(base_tint, dark_base, 0.28);
+                    let card_bg = gpui::linear_gradient(
+                        135.0,
+                        gpui::linear_color_stop(base_tint, 0.0),
+                        gpui::linear_color_stop(dark_base, 1.0),
+                    );
                     let cached_count = self
                         .tracks_by_genre
                         .get(genre.id)
@@ -354,7 +366,6 @@ impl GenresView {
                         .id(SharedString::from(format!("genre-card-{idx}")))
                         .relative()
                         .overflow_hidden()
-                        .w(px(268.0))
                         .h(px(128.0))
                         .p_5()
                         .rounded(px(radius))
@@ -688,10 +699,10 @@ impl GenresView {
 }
 
 impl Render for GenresView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         match self.route_target.clone() {
             RouteTarget::GenreDetail { id, title } => self.render_detail(&id, &title, cx),
-            _ => self.render_grid(cx),
+            _ => self.render_grid(f32::from(window.viewport_size().width), cx),
         }
     }
 }
