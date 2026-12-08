@@ -151,6 +151,7 @@ impl RenderOnce for TrackRow {    fn render(self, window: &mut Window, cx: &mut 
         // frozen when paused, instead of a number).
         let index_el = div()
             .w(px(30.0))
+            .h_full()
             .flex_shrink_0()
             .flex()
             .items_center()
@@ -160,10 +161,46 @@ impl RenderOnce for TrackRow {    fn render(self, window: &mut Window, cx: &mut 
                 // frozen at its resting shape while paused.
                 super::eq_bars(theme.accent, self.is_playing)
             } else {
+                // Number swaps to a play glyph on row hover (reference
+                // `group-hover:hidden` / `group-hover:inline-flex`).
+                let num_group = group_id.clone();
+                let num_group_play = group_id.clone();
                 div()
-                    .text_size(px(12.0))
-                    .text_color(theme.text_tertiary)
-                    .child(format!("{:02}", self.index + 1))
+                    .relative()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .group_hover(num_group, |s| s.opacity(0.0))
+                            .child(
+                                div()
+                                    .text_size(px(12.0))
+                                    .text_color(theme.text_tertiary)
+                                    .child(format!("{:02}", self.index + 1)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .opacity(0.0)
+                            .group_hover(num_group_play, |s| s.opacity(1.0))
+                            .child(icon_box(
+                                theme.icon(WaveIcon::Play),
+                                IconSize::Sm,
+                                theme.text_primary,
+                            )),
+                    )
                     .into_any_element()
             });
 
@@ -253,6 +290,33 @@ impl RenderOnce for TrackRow {    fn render(self, window: &mut Window, cx: &mut 
                     Some(gpui::Length::Definite(gpui::DefiniteLength::Fraction(0.0)));
                 if self.track.album.is_empty() {
                     el.child(col.text_color(theme.text_tertiary).child("—"))
+                } else if let Some(album_id) = self.track.album_id.clone() {
+                    // Reference opens the album from the album column.
+                    let handle = self.app_handle.clone();
+                    let album = self.track.album.clone();
+                    let artist = self.track.artist.clone();
+                    let art = self.track.artwork_url.clone();
+                    let row = self.index;
+                    el.child(
+                        col.id(("track-album", row))
+                            .text_color(theme.text_secondary)
+                            .cursor_pointer()
+                            .hover(move |s| s.text_color(theme.text_primary).underline())
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    handle.open_album(
+                                        album_id.clone(),
+                                        album.clone(),
+                                        artist.clone(),
+                                        art.clone(),
+                                        cx,
+                                    );
+                                },
+                            )
+                            .child(self.track.album.clone()),
+                    )
                 } else {
                     el.child(col.text_color(theme.text_secondary).child(self.track.album.clone()))
                 }
