@@ -1865,7 +1865,17 @@ impl Render for PlayerDock {
             );
 
         dock = match layout.dock_position {
-            DockPosition::Bottom => dock.border_t_1(),
+            DockPosition::Bottom => {
+                if self.theme.glass_backdrop {
+                    // Glass dock: a soft top highlight instead of the drawn divider.
+                    dock.border_t_1().border_color(with_alpha(
+                        self.theme.text_primary,
+                        if self.theme.is_light() { 0.06 } else { 0.07 },
+                    ))
+                } else {
+                    dock.border_t_1()
+                }
+            }
             DockPosition::Top => dock.border_b_1(),
             DockPosition::Floating => dock
                 .mx_4()
@@ -1874,6 +1884,29 @@ impl Render for PlayerDock {
                 .border_1()
                 .shadow_lg(),
         };
+
+        if self.theme.glass_backdrop {
+            // .glass-sheen backdrop: linear-gradient(180deg, white 8%, transparent 70%)
+            dock = dock.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(gpui::linear_gradient(
+                        180.0,
+                        gpui::linear_color_stop(
+                            with_alpha(
+                                gpui::rgb(0xffffff).into(),
+                                if self.theme.is_light() { 0.30 } else { 0.08 },
+                            ),
+                            0.0,
+                        ),
+                        gpui::linear_color_stop(
+                            with_alpha(gpui::rgb(0xffffff).into(), 0.0),
+                            0.70,
+                        ),
+                    )),
+            );
+        }
 
         dock.child(
             div()
