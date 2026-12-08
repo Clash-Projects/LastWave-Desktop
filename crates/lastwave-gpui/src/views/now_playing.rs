@@ -1821,14 +1821,54 @@ impl Render for NowPlayingView {
                 crate::components::palette::accent_from_palette(&palette)
                     .unwrap_or(palette.vibrant)
             };
-            Some(ambient_backdrop(
-                theme,
-                accent,
-                palette.light,
-                palette.dark_muted,
-                1.0,
-                self.ambient_phase,
-            ))
+            // The cover itself, blurred at decode time, is the base of the
+            // stage; the painted colour pools then drift over it.
+            let cover = track
+                .artwork_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|u| !u.is_empty())
+                .and_then(|url| {
+                    self.artwork.update(cx, |cache, cx| {
+                        cache.get_or_load(url, crate::components::artwork::BACKDROP_EDGE, cx)
+                    })
+                });
+            let noise = self.artwork.update(cx, |cache, _| cache.noise_texture());
+            let mut stage = div().absolute().inset_0().overflow_hidden();
+            if let Some(image) = cover {
+                stage = stage
+                    .child(
+                        img(image)
+                            .absolute()
+                            .inset_0()
+                            .size_full()
+                            .object_fit(ObjectFit::Cover),
+                    )
+                    .child(div().absolute().inset_0().bg(if theme.is_light() {
+                        with_alpha(theme.bg_base, 0.55)
+                    } else {
+                        with_alpha(gpui::rgb(0x000000).into(), 0.30)
+                    }));
+            }
+            stage = stage
+                .child(ambient_backdrop(
+                    theme,
+                    accent,
+                    palette.light,
+                    palette.dark_muted,
+                    1.0,
+                    self.ambient_phase,
+                ))
+                // Glass-style diagonal sheen, so the stage reads lit rather
+                // than as a flat fill.
+                .child(div().absolute().inset_0().bg(gpui::linear_gradient(
+                    135.0,
+                    gpui::linear_color_stop(with_alpha(gpui::rgb(0xffffff).into(), 0.04), 0.0),
+                    gpui::linear_color_stop(with_alpha(gpui::rgb(0xffffff).into(), 0.0), 0.55),
+                )))
+                // Fine grain against banding in the slow gradients.
+                .child(crate::components::painter::tiled_image(noise, 128.0).opacity(0.03));
+            Some(stage.into_any_element())
         } else {
             None
         };
