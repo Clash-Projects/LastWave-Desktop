@@ -36,7 +36,7 @@ use state::{
     AppHandle, ContextMenuOrigin, ContextMenuState, ModalKind, PlayerUiState, RightPanelKind,
     RouteTarget, ToastSeverity, TrackSummary,
 };
-use theme::{icon_box, AppTheme, IconSize, WaveIcon};
+use theme::AppTheme;
 use views::{
     auth::AuthView,
     collections::CollectionsView,
@@ -1306,14 +1306,13 @@ impl Render for LastWaveApp {
         };
         let right_drawer = match self.right_panel {
             RightPanelKind::None => None,
-            RightPanelKind::Queue => Some(("Queue", gpui::AnyView::from(self.queue_view.clone()).cached(page_style()).into_any_element())),
+            RightPanelKind::Queue => Some(gpui::AnyView::from(self.queue_view.clone()).cached(page_style()).into_any_element()),
             RightPanelKind::Equalizer => {
-                Some(("Equalizer", gpui::AnyView::from(self.equalizer_panel.clone()).cached(page_style()).into_any_element()))
+                Some(gpui::AnyView::from(self.equalizer_panel.clone()).cached(page_style()).into_any_element())
             }
-            RightPanelKind::OutputPath => Some((
-                "Audio Output Path",
+            RightPanelKind::OutputPath => Some(
                 gpui::AnyView::from(self.output_path_panel.clone()).cached(page_style()).into_any_element(),
-            )),
+            ),
         };
 
         let center_pane = div()
@@ -1352,10 +1351,12 @@ impl Render for LastWaveApp {
                 };
                 div().flex_1().min_w_0().overflow_hidden().child(page)
             })
-            .when_some(right_drawer, |el, (panel_title, panel_view)| {
+            .when_some(right_drawer, |el, panel_view| {
                 el.child(
                     // Overlay drawer, matching the reference shell-panel:
                     // min(360px, 100vw), left divider, panel fill, panel shadow.
+                    // Each panel draws its own header (title + close), exactly
+                    // like the reference components.
                     div()
                         .absolute()
                         .right_0()
@@ -1363,48 +1364,12 @@ impl Render for LastWaveApp {
                         .bottom_0()
                         .w(px(drawer_w))
                         .flex_shrink_0()
-                        .bg(self.theme.bg_glass)
+                        .bg(self.theme.panel_translucent)
                         .border_l_1()
                         .border_color(self.theme.border_soft)
                         .shadow_lg()
                         .flex()
                         .flex_col()
-                        .child(
-                            div()
-                                .px_4()
-                                .py_2p5()
-                                .border_b_1()
-                                .border_color(self.theme.border)
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(self.theme.text_primary)
-                                        .child(panel_title),
-                                )
-                                .child(
-                                    div()
-                                        .id("right-panel-close")
-                                        .cursor_pointer()
-                                        .text_xs()
-                                        .text_color(self.theme.text_secondary)
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(|this, _, _, cx| {
-                                                this.right_panel = RightPanelKind::None;
-                                                cx.notify();
-                                            }),
-                                        )
-                                        .child(icon_box(
-                                            self.theme.icon(WaveIcon::Close),
-                                            IconSize::Xs,
-                                            self.theme.text_secondary,
-                                        )),
-                                ),
-                        )
                         .child(div().flex_1().min_h_0().overflow_hidden().child(panel_view)),
                 )
             });

@@ -36,8 +36,8 @@ use crate::{
         artwork::ArtworkCache,
         slider::{WaveSlider, WaveSliderState},
     },
-    state::{AppHandle, PlayerUiState, ToastSeverity},
-    theme::{icon_box, with_alpha, AppTheme, IconSize, WaveIcon},
+    state::{AppHandle, PlayerUiState, RightPanelKind, ToastSeverity},
+    theme::{icon_box, icon_box_px, with_alpha, AppTheme, IconSize, WaveIcon},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2640,24 +2640,21 @@ impl Render for EqualizerPanel {
             .gap_2p5()
             .child(
                 div()
-                    .w(px(28.0))
-                    .h(px(28.0))
-                    .rounded(px(8.0))
-                    .bg(if self.enabled {
-                        theme.accent_soft
-                    } else {
-                        theme.surface_overlay
-                    })
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_sm()
+                    .flex_shrink_0()
                     .text_color(if self.enabled {
                         theme.accent
                     } else {
                         theme.text_secondary
                     })
-                    .child(theme.icon(WaveIcon::Eq)),
+                    .child(icon_box_px(
+                        theme.icon(WaveIcon::Eq),
+                        18.0,
+                        if self.enabled {
+                            theme.accent
+                        } else {
+                            theme.text_secondary
+                        },
+                    )),
             )
             .child(
                 div()
@@ -2687,6 +2684,34 @@ impl Render for EqualizerPanel {
                         this.sync_from_core();
                         cx.notify();
                     })),
+            )
+            .child(
+                // Close equalizer: 28px, radius 8, 12px glyph.
+                div()
+                    .id("eq-close-btn")
+                    .w(px(28.0))
+                    .h(px(28.0))
+                    .flex_shrink_0()
+                    .rounded(px(8.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(theme.surface_hover))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.app_handle
+                                .toggle_right_panel(RightPanelKind::Equalizer, cx);
+                            cx.notify();
+                        }),
+                    )
+                    .child(icon_box_px(
+                        theme.icon(WaveIcon::Close),
+                        12.0,
+                        theme.text_secondary,
+                    )),
             );
 
         let tabs = div()
@@ -3584,26 +3609,23 @@ impl Render for OutputPathSheet {
         };
 
         let header = div()
+            .h(px(52.0))
+            .flex_shrink_0()
             .px_4()
-            .py_3()
             .border_b_1()
             .border_color(theme.border)
             .flex()
             .items_center()
             .gap_2p5()
-            .child(
-                div()
-                    .w(px(28.0))
-                    .h(px(28.0))
-                    .rounded(px(8.0))
-                    .bg(with_alpha(badge_color, 0.14))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_sm()
-                    .text_color(badge_color)
-                    .child(theme.icon(WaveIcon::StreamPath)),
-            )
+            .child(icon_box_px(
+                theme.icon(WaveIcon::StreamPath),
+                18.0,
+                if bit_perfect_active {
+                    theme.success
+                } else {
+                    theme.text_secondary
+                },
+            ))
             .child(
                 div()
                     .min_w_0()
@@ -3611,7 +3633,7 @@ impl Render for OutputPathSheet {
                     .child(
                         div()
                             .truncate()
-                            .text_sm()
+                            .text_size(px(13.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
                             .child("Signal Path"),
@@ -3619,7 +3641,7 @@ impl Render for OutputPathSheet {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(10.5))
+                            .text_size(px(11.0))
                             .text_color(theme.text_secondary)
                             .child(if track.is_some() {
                                 format!("{status_badge} · {}", Self::format_pcm(out_hz, out_bits))
@@ -3634,7 +3656,7 @@ impl Render for OutputPathSheet {
                     .py_0p5()
                     .rounded_full()
                     .bg(with_alpha(badge_color, 0.16))
-                    .text_size(px(10.0))
+                    .text_size(px(10.5))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(badge_color)
                     .child(status_badge),
@@ -3642,9 +3664,9 @@ impl Render for OutputPathSheet {
             .child(
                 div()
                     .id("out-refresh-devices")
-                    .w(px(26.0))
-                    .h(px(26.0))
-                    .rounded(px(7.0))
+                    .w(px(28.0))
+                    .h(px(28.0))
+                    .rounded(px(8.0))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -3661,10 +3683,43 @@ impl Render for OutputPathSheet {
                         }),
                     )
                     .child(if self.refreshing_devices {
-                        "…".to_string()
+                        div()
+                            .text_size(px(14.0))
+                            .text_color(theme.text_secondary)
+                            .child("…")
+                            .into_any_element()
                     } else {
-                        theme.icon(WaveIcon::Refresh)
+                        icon_box_px(theme.icon(WaveIcon::Refresh), 14.0, theme.text_secondary)
+                            .into_any_element()
                     }),
+            )
+            .child(
+                // Close signal path: 28px, radius 8, 12px glyph.
+                div()
+                    .id("out-close-panel")
+                    .w(px(28.0))
+                    .h(px(28.0))
+                    .flex_shrink_0()
+                    .rounded(px(8.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover_bg))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.app_handle
+                                .toggle_right_panel(RightPanelKind::OutputPath, cx);
+                            cx.notify();
+                        }),
+                    )
+                    .child(icon_box_px(
+                        theme.icon(WaveIcon::Close),
+                        12.0,
+                        theme.text_secondary,
+                    )),
             );
 
         let steps_len = steps.len();

@@ -14,6 +14,8 @@ pub struct AppTheme {
     pub surface_hover: Rgba,
     pub surface_pressed: Rgba,
     pub dock_translucent: Rgba,
+    /// Right-hand drawer (queue / equalizer / output) fill: `--lw-panel-translucent`.
+    pub panel_translucent: Rgba,
     pub rail_translucent: Rgba,
     /// Glass is on (not Solid / Performance): draw the baked backdrop that
     /// the translucent chrome frosts over.
@@ -205,6 +207,7 @@ impl AppTheme {
             surface_hover,
             surface_pressed,
             dock_translucent,
+            panel_translucent: with_alpha(parse_hex("#161616", 0x161616), 0.88),
             rail_translucent,
             border,
             border_soft,
@@ -302,6 +305,20 @@ impl AppTheme {
         );
 
         self.page_bg = self.bg_base;
+        self.panel_translucent = if solid {
+            self.surface_raised
+        } else if self.is_light() {
+            if glass_on {
+                // :root[data-theme="light"][data-glass="true"] --lw-panel-translucent
+                Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.04 }
+            } else {
+                Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.90 }
+            }
+        } else if glass_on {
+            Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.22 }
+        } else {
+            with_alpha(parse_hex(&t.bg_elevated, 0x161616), 0.88)
+        };
         if glass_on {
             // `:root[data-glass="true"]` token set from the reference app.css.
             let light = self.is_light();
