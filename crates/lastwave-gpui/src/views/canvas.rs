@@ -17,7 +17,8 @@ use lastwave_core::{
 use crate::{
     components::artwork::{artwork_tile_sized, ArtworkCache},
     state::{AppHandle, ToastSeverity, TrackSummary},
-    theme::{icon_box, with_alpha, AppTheme, IconSize, WaveIcon},
+    theme::{icon_box, icon_box_px, with_alpha, AppTheme, IconSize, WaveIcon},
+    views::navigation::Route,
 };
 
 #[derive(Clone, Debug, Default)]
@@ -218,7 +219,6 @@ impl Render for CanvasView {
 
         let theme = &self.theme;
         let hover_bg = theme.surface_hover;
-        let text_primary = theme.text_primary;
         let canvas_enabled = self.app_state.prefs.canvas_enabled();
 
         let header = div()
@@ -227,54 +227,71 @@ impl Render for CanvasView {
             .items_center()
             .justify_between()
             .gap_2()
+            .pb_3()
             .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.text_primary)
-                            .child("Canvas & Motion Art"),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.text_secondary)
-                            .child("Apple Music · Tidal · Spotify · Community"),
-                    ),
+                    .text_size(px(14.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.text_primary)
+                    .child("Canvas & Motion Art"),
             )
             .child(
                 div()
-                    .id("canvas-refresh-btn")
-                    .w(px(28.0))
-                    .h(px(28.0))
-                    .rounded(px(7.0))
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.surface_overlay)
                     .flex()
                     .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .text_xs()
-                    .text_color(theme.text_secondary)
-                    .hover(move |s| s.bg(hover_bg).text_color(text_primary))
-                    .tooltip(|w, cx| Tooltip::new("Refresh canvas lookup").build(w, cx))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.sync_track_lookup(true, cx);
-                            cx.notify();
-                        }),
+                    .gap_1()
+                    .child(
+                        div()
+                            .id("canvas-refresh-btn")
+                            .w(px(28.0))
+                            .h(px(28.0))
+                            .rounded(px(6.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover_bg))
+                            .tooltip(|w, cx| Tooltip::new("Refresh canvas lookup").build(w, cx))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.sync_track_lookup(true, cx);
+                                    cx.notify();
+                                }),
+                            )
+                            .child(icon_box_px(
+                                theme.icon(WaveIcon::Refresh),
+                                15.0,
+                                theme.text_secondary,
+                            )),
                     )
-                    .child(icon_box(
-                        theme.icon(WaveIcon::Refresh),
-                        IconSize::Xs,
-                        theme.text_secondary,
-                    )),
+                    .child(
+                        // Close canvas panel: 28px, radius 6, 15px glyph.
+                        div()
+                            .id("canvas-close-btn")
+                            .w(px(28.0))
+                            .h(px(28.0))
+                            .rounded(px(6.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover_bg))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.app_handle.navigate(Route::Home, cx);
+                                    cx.notify();
+                                }),
+                            )
+                            .child(icon_box_px(
+                                theme.icon(WaveIcon::Close),
+                                15.0,
+                                theme.text_secondary,
+                            )),
+                    ),
             );
 
         let Some(track) = self.current_track.clone() else {
