@@ -1639,6 +1639,12 @@ fn main() {
 }
 
 fn run_app() {
+    // GTK otherwise adopts the environment's locale during tray initialization.
+    // libmpv requires LC_NUMERIC="C". Keep the process's default C locale,
+    // configuring GTK before either initialization or worker threads start.
+    #[cfg(target_os = "linux")]
+    gtk::disable_setlocale();
+
     let Ok(rt) = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
