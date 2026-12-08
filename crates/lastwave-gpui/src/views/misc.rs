@@ -1,3 +1,4 @@
+use crate::components::controls::LwButton;
 use crate::components::ScrollSurface as _;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -7,9 +8,7 @@ use gpui::{
     Window,
 };
 use gpui_component::{
-    button::{Button, ButtonVariants as _},
     switch::Switch,
-    Disableable as _, Sizable as _,
 };
 use lastwave_core::{
     audio::play_diag::PlayDiag,
@@ -531,7 +530,7 @@ impl Render for MiscView {
                         .items_center()
                         .gap_2()
                         .child(
-                            Button::new("misc-export-bundle")
+                            LwButton::new("misc-export-bundle", theme)
                                 .primary()
                                 .label(if self.exporting {
                                     "Exporting…"
@@ -544,7 +543,7 @@ impl Render for MiscView {
                                 })),
                         )
                         .child(
-                            Button::new("misc-open-logs")
+                            LwButton::new("misc-open-logs", theme)
                                 .outline()
                                 .label("Open Logs Folder")
                                 .on_click(cx.listener(|this, _, _, _| {
@@ -552,7 +551,7 @@ impl Render for MiscView {
                                 })),
                         )
                         .child(
-                            Button::new("misc-refresh-diag")
+                            LwButton::new("misc-refresh-diag", theme)
                                 .ghost()
                                 .child(
                                     div()
@@ -619,7 +618,7 @@ impl Render for MiscView {
                         .items_center()
                         .gap_2()
                         .child(
-                            Button::new("misc-copy-playdiag")
+                            LwButton::new("misc-copy-playdiag", theme)
                                 .outline()
                                 .small()
                                 .label("Copy Playback Log")
@@ -628,7 +627,7 @@ impl Render for MiscView {
                                 })),
                         )
                         .child(
-                            Button::new("misc-clear-playdiag")
+                            LwButton::new("misc-clear-playdiag", theme)
                                 .ghost()
                                 .small()
                                 .label("Clear")
@@ -657,7 +656,7 @@ impl Render for MiscView {
                     ]
                     .into_iter()
                     .map(|(id, label, url)| {
-                        Button::new(SharedString::from(id))
+                        LwButton::new(SharedString::from(id), theme)
                             .outline()
                             .child(
                                 div()

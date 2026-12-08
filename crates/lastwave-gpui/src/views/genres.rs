@@ -1,3 +1,4 @@
+use crate::components::controls::LwButton;
 use crate::components::ScrollSurface as _;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -5,7 +6,6 @@ use std::sync::Arc;
 use gpui::{
     div, prelude::*, px, AnyElement, Context, Entity, FontWeight, MouseButton, SharedString, Window,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
 use lastwave_core::{
     integrations::feed::genre_browse::fetch_genre_tracks, models::stream_models::PlayableTrack,
     state::AppState,
@@ -457,7 +457,7 @@ impl GenresView {
                     .items_center()
                     .justify_between()
                     .child(
-                        Button::new("genre-back")
+                        LwButton::new("genre-back", theme)
                             .ghost()
                             .child(
                                 div()
@@ -480,7 +480,7 @@ impl GenresView {
                             })),
                     )
                     .child(
-                        Button::new("genre-refresh")
+                        LwButton::new("genre-refresh", theme)
                             .ghost()
                             .label(if self.loading {
                                 "Loading..."
@@ -550,7 +550,7 @@ impl GenresView {
                                 .items_center()
                                 .gap_2p5()
                                 .child(
-                                    Button::new("genre-play-all")
+                                    LwButton::new("genre-play-all", theme)
                                         .primary()
                                         .child(
                                             div()
@@ -575,7 +575,7 @@ impl GenresView {
                                         })),
                                 )
                                 .child(
-                                    Button::new("genre-shuffle")
+                                    LwButton::new("genre-shuffle", theme)
                                         .ghost()
                                         .label("Shuffle")
                                         .on_click(cx.listener(move |this, _, _, cx| {

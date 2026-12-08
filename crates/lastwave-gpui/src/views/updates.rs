@@ -1,3 +1,4 @@
+use crate::components::controls::LwButton;
 use crate::components::ScrollSurface as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -6,8 +7,6 @@ use std::time::{Duration, Instant};
 use gpui::{
     div, prelude::*, px, AnyElement, Context, Entity, FontWeight, MouseButton, SharedString, Window,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Disableable as _, Sizable as _};
 use lastwave_core::{
     integrations::updates::update_service::{
         detect_current_install_type, AppReleaseAsset, AppUpdateInfo, UpdateError,
@@ -315,7 +314,7 @@ impl Render for UpdatesView {
                     ),
             )
             .child(
-                Button::new("check-updates")
+                LwButton::new("check-updates", theme)
                     .primary()
                     .label(if self.checking {
                         "Checking…"
@@ -583,7 +582,7 @@ impl Render for UpdatesView {
                         )
                         .child(
                             div().flex().justify_end().child(
-                                Button::new("updates-cancel-dl")
+                                LwButton::new("updates-cancel-dl", theme)
                                     .outline()
                                     .label("Cancel download")
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -616,7 +615,7 @@ impl Render for UpdatesView {
                                             .flex_wrap()
                                             .gap_2()
                                             .child(
-                                                Button::new("asset-best-match")
+                                                LwButton::new("asset-best-match", theme)
                                                     .small()
                                                     .label("Best match for this PC")
                                                     .when(self.selected_asset_name.is_none(), |b| {
@@ -634,10 +633,10 @@ impl Render for UpdatesView {
                                                 let active = self.selected_asset_name.as_deref()
                                                     == Some(asset.name.as_str());
                                                 let aname = asset.name.clone();
-                                                Button::new(SharedString::from(format!(
+                                                LwButton::new(SharedString::from(format!(
                                                     "asset-{}",
                                                     asset.name
-                                                )))
+                                                )), theme)
                                                 .small()
                                                 .label(format!(
                                                     "{} ({})",
@@ -711,7 +710,7 @@ impl Render for UpdatesView {
                                 .when(!html_url.is_empty(), |el| {
                                     let url = html_url.clone();
                                     el.child(
-                                        Button::new("updates-github")
+                                        LwButton::new("updates-github", theme)
                                             .ghost()
                                             .child(icon_box(
                                                 theme.icon(WaveIcon::External),
@@ -725,7 +724,7 @@ impl Render for UpdatesView {
                                     )
                                 })
                                 .child(
-                                    Button::new("updates-install")
+                                    LwButton::new("updates-install", theme)
                                         .primary()
                                         .child(icon_box(
                                             theme.icon(WaveIcon::Download),

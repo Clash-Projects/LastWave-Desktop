@@ -1,3 +1,4 @@
+use crate::components::controls::LwButton;
 use crate::components::ScrollSurface as _;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -8,7 +9,6 @@ use gpui::{
     Rgba, SharedString, Subscription, Window,
 };
 use gpui_component::{
-    button::{Button, ButtonVariants as _},
     input::{InputEvent, InputState, TextInput},
 };
 use lastwave_core::{
@@ -1874,7 +1874,7 @@ impl Render for SearchView {
             if !self.local_tracks.is_empty() || !self.local_albums.is_empty() {
                 empty_box = empty_box.child(
                     div().flex().justify_center().child(
-                        Button::new("search-switch-local")
+                        LwButton::new("search-switch-local", theme)
                             .ghost()
                             .label(format!(
                                 "View {} local match{}",

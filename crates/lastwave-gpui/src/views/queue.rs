@@ -1,3 +1,4 @@
+use crate::components::controls::LwButton;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
@@ -7,7 +8,6 @@ use gpui::{
     SharedString, Subscription, UniformListScrollHandle, Window,
 };
 use gpui_component::{
-    button::Button,
     input::{InputEvent, InputState, TextInput},
     tooltip::Tooltip,
 };
@@ -1150,7 +1150,7 @@ impl Render for QueueView {
                 )
                 .when(current.is_none(), |el| {
                     el.child(
-                        Button::new("queue-browse-home")
+                        LwButton::new("queue-browse-home", theme)
                             .outline()
                             .label("Browse home")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -1179,7 +1179,7 @@ impl Render for QueueView {
                         )),
                 )
                 .child(
-                    Button::new("queue-clear-filter-cta")
+                    LwButton::new("queue-clear-filter-cta", theme)
                         .outline()
                         .label("Clear filter")
                         .on_click(cx.listener(|this, _, window, cx| {

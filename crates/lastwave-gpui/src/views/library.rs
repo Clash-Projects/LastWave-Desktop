@@ -1,3 +1,4 @@
+use crate::components::controls::LwButton;
 use crate::components::ScrollSurface as _;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -8,7 +9,6 @@ use gpui::{
     SharedString, Subscription, UniformListScrollHandle, Window,
 };
 use gpui_component::{
-    button::{Button, ButtonVariants as _},
     input::{InputEvent, InputState, TextInput},
 };
 use lastwave_core::{
@@ -585,7 +585,7 @@ impl LibraryView {
                     .items_center()
                     .gap_2()
                     .child(
-                        Button::new("lib-empty-search")
+                        LwButton::new("lib-empty-search", theme)
                             .primary()
                             .label("Find music")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -593,7 +593,7 @@ impl LibraryView {
                             })),
                     )
                     .child(
-                        Button::new("lib-empty-folders")
+                        LwButton::new("lib-empty-folders", theme)
                             .outline()
                             .label("Add a folder")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -642,7 +642,7 @@ impl LibraryView {
                             .items_center()
                             .gap_2()
                             .child(
-                                Button::new("lib-play-all")
+                                LwButton::new("lib-play-all", theme)
                                     .primary()
                                     .label("Play all")
                                     .on_click(cx.listener(move |this, _, _, _| {
@@ -654,7 +654,7 @@ impl LibraryView {
                                     })),
                             )
                             .child(
-                                Button::new("lib-shuffle-all")
+                                LwButton::new("lib-shuffle-all", theme)
                                     .outline()
                                     .label("Shuffle")
                                     .on_click(cx.listener(move |this, _, _, _| {
@@ -973,7 +973,7 @@ impl LibraryView {
                             .child("Local & custom playlists on this device"),
                     )
                     .child(
-                        Button::new("lib-create-playlist")
+                        LwButton::new("lib-create-playlist", theme)
                             .primary()
                             .child(icon_box(
                                 theme.icon(WaveIcon::Plus),
@@ -1030,7 +1030,7 @@ impl LibraryView {
             )
             .when(has_active, |el| {
                 el.child(
-                    Button::new("lib-dl-cancel-all")
+                    LwButton::new("lib-dl-cancel-all", theme)
                         .outline()
                         .label("Cancel all")
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -1225,7 +1225,7 @@ impl LibraryView {
 
             if dl.status == DownloadStatus::Done {
                 row = row.child(
-                    Button::new(SharedString::from(format!("lib-dl-play-{idx}")))
+                    LwButton::new(SharedString::from(format!("lib-dl-play-{idx}")), theme)
                         .primary()
                         .label("Play")
                         .on_click(cx.listener(move |this, _, _, _| {
@@ -1253,7 +1253,7 @@ impl LibraryView {
 
             if dl.status == DownloadStatus::Error {
                 row = row.child(
-                    Button::new(SharedString::from(format!("lib-dl-retry-{idx}")))
+                    LwButton::new(SharedString::from(format!("lib-dl-retry-{idx}")), theme)
                         .outline()
                         .label("Retry")
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -1280,7 +1280,7 @@ impl LibraryView {
 
             if active {
                 row = row.child(
-                    Button::new(SharedString::from(format!("lib-dl-cancel-{idx}")))
+                    LwButton::new(SharedString::from(format!("lib-dl-cancel-{idx}")), theme)
                         .ghost()
                         .label("Cancel")
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -1291,7 +1291,7 @@ impl LibraryView {
                 );
             } else {
                 row = row.child(
-                    Button::new(SharedString::from(format!("lib-dl-del-{idx}")))
+                    LwButton::new(SharedString::from(format!("lib-dl-del-{idx}")), theme)
                         .ghost()
                         .label("Delete")
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -1330,7 +1330,7 @@ impl LibraryView {
             .gap_2()
             .child(div().w(px(320.0)).child(TextInput::new(&self.folder_input)))
             .child(
-                Button::new("lib-add-path")
+                LwButton::new("lib-add-path", theme)
                     .primary()
                     .label("Add Path")
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -1338,7 +1338,7 @@ impl LibraryView {
                     })),
             )
             .child(
-                Button::new("lib-browse-folder")
+                LwButton::new("lib-browse-folder", theme)
                     .outline()
                     .child(icon_box(
                         theme.icon(WaveIcon::FolderOpen),
@@ -1352,7 +1352,7 @@ impl LibraryView {
             )
             .when(!self.folders.is_empty(), |el| {
                 el.child(
-                    Button::new("lib-rescan-folders")
+                    LwButton::new("lib-rescan-folders", theme)
                         .outline()
                         .when(scanning, |b| b.label("Scanning…"))
                         .when(!scanning, |b| {
@@ -1446,7 +1446,7 @@ impl LibraryView {
                                 ),
                         )
                         .child(
-                            Button::new(SharedString::from(format!("lib-forget-{idx}")))
+                            LwButton::new(SharedString::from(format!("lib-forget-{idx}")), theme)
                                 .outline()
                                 .label("Forget")
                                 .on_click(cx.listener(move |this, _, _, cx| {

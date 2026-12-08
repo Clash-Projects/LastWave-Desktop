@@ -1,3 +1,4 @@
+use crate::components::controls::LwButton;
 use crate::components::ScrollSurface as _;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -8,7 +9,6 @@ use gpui::{
     div, img, list, prelude::*, px, AnyElement, Context, Entity, FontWeight, ListAlignment,
     ListState, MouseButton, MouseDownEvent, SharedString, Window,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
 use lastwave_core::{
     extractor::{
         innertube_api::{YouTubeEntityKind, YouTubeMusicEntity, YtHomeShelf},
@@ -2522,7 +2522,7 @@ impl HomeView {
                 ))
                 .child(
                     div().pt_1().child(
-                        Button::new("spotify-home-retry")
+                        LwButton::new("spotify-home-retry", theme)
                             .primary()
                             .label("Retry")
                             .on_click(cx.listener(|this, _, _, cx| {

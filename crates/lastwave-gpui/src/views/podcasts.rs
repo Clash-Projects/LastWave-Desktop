@@ -1,3 +1,4 @@
+use crate::components::controls::LwButton;
 use crate::components::ScrollSurface as _;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -8,7 +9,6 @@ use gpui::{
     Subscription, Window,
 };
 use gpui_component::{
-    button::{Button, ButtonVariants as _},
     input::{InputEvent, InputState, TextInput},
 };
 use lastwave_core::{
@@ -680,7 +680,7 @@ impl PodcastsView {
                     ),
             )
             .child(
-                Button::new(SharedString::from(format!("{id_prefix}-play-{idx}")))
+                LwButton::new(SharedString::from(format!("{id_prefix}-play-{idx}")), theme)
                     .primary()
                     .child(icon_box(
                         theme.icon(WaveIcon::Play),
@@ -830,7 +830,7 @@ impl PodcastsView {
             if continuation.as_deref().is_some_and(|c| !c.is_empty()) {
                 root = root.child(
                     div().pt_2().flex().justify_center().child(
-                        Button::new("podcast-load-more")
+                        LwButton::new("podcast-load-more", theme)
                             .ghost()
                             .label(if self.loading_more {
                                 "Loading more..."
@@ -891,7 +891,7 @@ impl PodcastsView {
                     }),
                 ))
                 .child(
-                    Button::new("podcast-retry-home")
+                    LwButton::new("podcast-retry-home", theme)
                         .ghost()
                         .label("Retry")
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -1183,7 +1183,7 @@ impl Render for PodcastsView {
                     }),
             )
             .child(
-                Button::new("podcasts-search-btn")
+                LwButton::new("podcasts-search-btn", theme)
                     .ghost()
                     .label(if self.searching { "..." } else { "Search" })
                     .on_click(cx.listener(|this, _, _, cx| {

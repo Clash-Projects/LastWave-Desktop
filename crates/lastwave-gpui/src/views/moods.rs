@@ -1,3 +1,4 @@
+use crate::components::controls::LwButton;
 use crate::components::ScrollSurface as _;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -6,7 +7,6 @@ use gpui::{
     div, prelude::*, px, AnyElement, Context, Entity, FontWeight, MouseButton, MouseDownEvent,
     SharedString, Window,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
 use lastwave_core::{
     extractor::innertube_api::{YouTubeEntityKind, YouTubeMusicEntity, YtHomeShelf, YtMoodChip},
     models::stream_models::PlayableTrack,
@@ -327,7 +327,7 @@ impl MoodsView {
                             .items_center()
                             .gap_2()
                             .child(
-                                Button::new("moods-open-genres")
+                                LwButton::new("moods-open-genres", theme)
                                     .ghost()
                                     .label(format!(
                                         "Genres {}",
@@ -338,7 +338,7 @@ impl MoodsView {
                                     })),
                             )
                             .child(
-                                Button::new("moods-refresh")
+                                LwButton::new("moods-refresh", theme)
                                     .ghost()
                                     .label(if self.chips_loading { "Loading..." } else { "Refresh" })
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -510,7 +510,7 @@ impl MoodsView {
                     .items_center()
                     .justify_between()
                     .child(
-                        Button::new("mood-back")
+                        LwButton::new("mood-back", theme)
                             .ghost()
                             .child(
                                 div()
@@ -533,7 +533,7 @@ impl MoodsView {
                             })),
                     )
                     .child(
-                        Button::new("mood-detail-refresh")
+                        LwButton::new("mood-detail-refresh", theme)
                             .ghost()
                             .label(if self.detail_loading {
                                 "Loading..."
@@ -596,7 +596,7 @@ impl MoodsView {
                     .when(!all_songs.is_empty(), |el| {
                         el.child(
                             div().relative().pt_2().flex().items_center().gap_2().child(
-                                Button::new("mood-play-all")
+                                LwButton::new("mood-play-all", theme)
                                     .primary()
                                     .child(
                                         div()

@@ -1,3 +1,4 @@
+use crate::components::controls::LwButton;
 use crate::components::ScrollSurface as _;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -9,10 +10,8 @@ use gpui::{
     SharedString, Subscription, Window,
 };
 use gpui_component::{
-    button::{Button, ButtonVariants as _},
     input::{InputEvent, InputState, TextInput},
     switch::Switch,
-    Disableable as _,
 };
 use lastwave_core::{
     plugins::ui_schema::{DockPosition, NavPosition, UiThemeLayout},
@@ -1245,7 +1244,7 @@ impl StoreView {
                                     .gap_1p5()
                                     .when(can_apply_theme, |el| {
                                         el.child(
-                                            Button::new(("card-apply", idx))
+                                            LwButton::new(format!("card-apply-{idx}"), theme)
                                                 .ghost()
                                                 .label("Apply")
                                                 .disabled(locked)
@@ -1258,7 +1257,7 @@ impl StoreView {
                                     })
                                     .when(is_installed_tab && installed.is_some(), |el| {
                                         el.child(
-                                            Button::new(("card-uninst", idx))
+                                            LwButton::new(format!("card-uninst-{idx}"), theme)
                                                 .ghost()
                                                 .label("Uninstall")
                                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -1268,7 +1267,7 @@ impl StoreView {
                                     }),
                             )
                             .child(
-                                Button::new(("card-action", idx))
+                                LwButton::new(format!("card-action-{idx}"), theme)
                                     .primary()
                                     .label(if is_busy {
                                         "Working..."
@@ -1379,7 +1378,7 @@ impl StoreView {
                             .flex()
                             .gap_2()
                             .child(
-                                Button::new("tj-load-file")
+                                LwButton::new("tj-load-file", theme)
                                     .ghost()
                                     .label("Load JSON File...")
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1387,7 +1386,7 @@ impl StoreView {
                                     })),
                             )
                             .child(
-                                Button::new("tj-export-file")
+                                LwButton::new("tj-export-file", theme)
                                     .primary()
                                     .label("Export to ui_theme_layout.json")
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1447,7 +1446,7 @@ impl StoreView {
                                             .child(desc),
                                     )
                                     .child(
-                                        Button::new(("tj-apply", i))
+                                        LwButton::new(format!("tj-apply-{i}"), theme)
                                             .primary()
                                             .label(if active { "Active" } else { "Apply Preset" })
                                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -1530,7 +1529,7 @@ impl Render for StoreView {
                             .child("All plugins are disabled. Enable/Install actions are locked until turned back on."),
                     )
                     .child(
-                        Button::new("store-reenable-all")
+                        LwButton::new("store-reenable-all", theme)
                             .primary()
                             .label("Turn Plugins Back On")
                             .on_click(cx.listener(|this, _, _, cx| this.set_disabled_all(false, cx))),
@@ -1680,7 +1679,7 @@ impl Render for StoreView {
                             .flex_wrap()
                             .gap_2()
                             .child(
-                                Button::new("store-refresh")
+                                LwButton::new("store-refresh", theme)
                                     .ghost()
                                     .label(if self.loading_registry {
                                         "Refreshing..."
@@ -1695,7 +1694,7 @@ impl Render for StoreView {
                                     })),
                             )
                             .child(
-                                Button::new("store-install-local")
+                                LwButton::new("store-install-local", theme)
                                     .ghost()
                                     .label("Install Local...")
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1703,7 +1702,7 @@ impl Render for StoreView {
                                     })),
                             )
                             .child(
-                                Button::new("store-install-gh")
+                                LwButton::new("store-install-gh", theme)
                                     .ghost()
                                     .label("Install from GitHub")
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1722,7 +1721,7 @@ impl Render for StoreView {
                     .gap_2()
                     .child(div().flex_1().child(TextInput::new(&self.github_url_input)))
                     .child(
-                        Button::new("gh-do-install")
+                        LwButton::new("gh-do-install", theme)
                             .primary()
                             .label(if self.installing_github {
                                 "Installing..."
@@ -1849,7 +1848,7 @@ impl Render for StoreView {
                                         )),
                                 )
                                 .child(
-                                    Button::new("close-detail").ghost().label("Close").on_click(
+                                    LwButton::new("close-detail", theme).ghost().label("Close").on_click(
                                         cx.listener(|this, _, _, cx| {
                                             this.detail_plugin = None;
                                             cx.notify();
