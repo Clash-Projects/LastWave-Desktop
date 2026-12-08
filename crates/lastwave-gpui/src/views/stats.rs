@@ -24,7 +24,7 @@ use lastwave_core::{
 use crate::{
     components::artwork::{artwork_tile, ArtworkCache},
     state::{AppHandle, ToastSeverity, TrackSummary},
-    theme::{icon_box, with_alpha, AppTheme, IconSize, WaveIcon},
+    theme::{icon_box, icon_box_px, with_alpha, AppTheme, IconSize, WaveIcon},
 };
 
 const FALLBACK_SEC: i64 = 210;
@@ -4909,7 +4909,7 @@ impl Render for StatsView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap_0p5()
+                    .gap_1()
                     .child(
                         div()
                             .text_size(px(22.0))
@@ -4928,6 +4928,7 @@ impl Render for StatsView {
                     .items_center()
                     .gap_2()
                     .child(
+                        // rounded-full bordered period switcher, p-1.
                         div()
                             .flex()
                             .flex_wrap()
@@ -4940,72 +4941,126 @@ impl Render for StatsView {
                             .p_1()
                             .children(PeriodId::ALL.into_iter().map(|p| {
                                 let active = self.period == p;
-                                Button::new(SharedString::from(format!("stats-period-{}", p.id())))
-                                    .xsmall()
-                                    .label(p.label())
-                                    .when(active, |b| b.primary())
-                                    .when(!active, |b| b.ghost())
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.period = p;
-                                        this.selection = None;
-                                        this.limit = PAGE_SIZE;
-                                        cx.notify();
-                                    }))
+                                div()
+                                    .id(SharedString::from(format!("stats-period-{}", p.id())))
+                                    .px(px(12.0))
+                                    .py(px(4.0))
+                                    .rounded_full()
+                                    .text_size(px(12.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .when(active, |el| {
+                                        el.bg(theme.accent).text_color(theme.on_accent)
+                                    })
+                                    .when(!active, |el| {
+                                        el.text_color(theme.text_secondary)
+                                            .cursor_pointer()
+                                            .hover(move |s| s.text_color(theme.text_primary))
+                                    })
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.period = p;
+                                            this.selection = None;
+                                            this.limit = PAGE_SIZE;
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .child(p.label())
                             })),
                     )
                     .child(
-                        Button::new("stats-refresh")
-                            .ghost()
-                            .small()
-                            .when(self.loading, |b| b.label("…"))
-                            .when(!self.loading, |b| {
-                                b.child(icon_box(
-                                    theme.icon(WaveIcon::Refresh),
-                                    IconSize::Xs,
-                                    theme.text_primary,
-                                ))
+                        // Ghost sm refresh: 34px hit area, 14px glyph.
+                        div()
+                            .id("stats-refresh")
+                            .w(px(34.0))
+                            .h(px(34.0))
+                            .rounded(px(10.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(theme.surface_hover))
+                            .tooltip(|window, cx| {
+                                gpui_component::tooltip::Tooltip::new("Reload statistics")
+                                    .build(window, cx)
                             })
-                            .tooltip("Reload statistics")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.refresh(cx);
-                            })),
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.refresh(cx);
+                                }),
+                            )
+                            .child(if self.loading {
+                                div()
+                                    .text_size(px(14.0))
+                                    .text_color(theme.text_primary)
+                                    .child("…")
+                                    .into_any_element()
+                            } else {
+                                icon_box_px(
+                                    theme.icon(WaveIcon::Refresh),
+                                    14.0,
+                                    theme.text_primary,
+                                )
+                                .into_any_element()
+                            }),
                     ),
             );
 
         let tabs = div()
             .flex()
             .items_center()
-            .gap_2()
+            .gap_1()
             .border_b_1()
-            .border_color(theme.border)
-            .pb_1()
+            .border_color(theme.border_soft)
             .children(StatsTab::ALL.into_iter().map(|t| {
                 let active = self.tab == t;
-                Button::new(SharedString::from(format!("stats-tab-{}", t.id())))
-                    .small()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(icon_box(
-                                theme.icon(t.icon()),
-                                IconSize::Xs,
-                                if active {
-                                    theme.on_accent
-                                } else {
-                                    theme.text_primary
-                                },
-                            ))
-                            .child(t.label().to_string()),
+                div()
+                    .id(SharedString::from(format!("stats-tab-{}", t.id())))
+                    .mr_3()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .border_b_2()
+                    .border_color(if active {
+                        theme.accent
+                    } else {
+                        with_alpha(theme.accent, 0.0)
+                    })
+                    .px_0p5()
+                    .py_2()
+                    .text_size(px(13.5))
+                    .font_weight(if active {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .text_color(if active {
+                        theme.text_primary
+                    } else {
+                        theme.text_secondary
+                    })
+                    .cursor_pointer()
+                    .when(!active, |el| el.hover(move |s| s.text_color(theme.text_primary)))
+                    .child(icon_box_px(
+                        theme.icon(t.icon()),
+                        14.0,
+                        if active {
+                            theme.text_primary
+                        } else {
+                            theme.text_secondary
+                        },
+                    ))
+                    .child(t.label().to_string())
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.tab = t;
+                            this.limit = PAGE_SIZE;
+                            cx.notify();
+                        }),
                     )
-                    .when(active, |b| b.primary())
-                    .when(!active, |b| b.ghost())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.tab = t;
-                        this.limit = PAGE_SIZE;
-                        cx.notify();
-                    }))
             }));
 
         let body: AnyElement = if let Some(ref err) = self.load_error {
@@ -5098,11 +5153,11 @@ impl Render for StatsView {
             .size_full()
             .min_h_0().scroll_y("scroll:views/stats.rs:5086")
             .px_6()
-            .pt_5()
+            .pt(px(22.0))
             .pb_12()
             .flex()
             .flex_col()
-            .gap_4()
+            .gap_5()
             .child(header)
             .child(tabs)
             .child(body)
