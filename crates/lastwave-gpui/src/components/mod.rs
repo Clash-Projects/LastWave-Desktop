@@ -2,6 +2,7 @@ pub mod ambient;
 pub mod artwork;
 pub mod context_menu;
 pub mod controls;
+pub mod empty_state;
 pub mod media_card;
 pub mod modal_host;
 pub mod motion;

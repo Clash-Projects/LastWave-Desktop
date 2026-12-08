@@ -2214,41 +2214,12 @@ impl SettingsView {
         on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let theme = &self.theme;
-        let bg = if active {
-            theme.accent_soft
-        } else {
-            theme.surface_overlay
-        };
-        let border = if active { theme.accent } else { theme.border };
-        let fg = if active {
-            theme.text_primary
-        } else {
-            theme.text_secondary
-        };
-        let hover_bg = theme.surface_hover;
-        div()
-            .id(id.into())
-            .px_2p5()
-            .py_1()
-            .rounded(px((theme.radius - 1.0).max(6.0)))
-            .bg(bg)
-            .border_1()
-            .border_color(border)
-            .text_xs()
-            .font_weight(if active {
-                FontWeight::SEMIBOLD
-            } else {
-                FontWeight::MEDIUM
-            })
-            .text_color(fg)
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover_bg))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _, window, cx| on_click(this, window, cx)),
-            )
-            .child(label.into())
+        crate::components::controls::LwButton::new(id, &self.theme)
+            .chip()
+            .small()
+            .active(active)
+            .label(label)
+            .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
             .into_any_element()
     }
 
@@ -2258,47 +2229,23 @@ impl SettingsView {
         sec: SettingsSection,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let theme = &self.theme;
-        let active = self.active_section == sec;
-        let hover_bg = theme.surface_hover;
-        div()
-            .id(("settings-chip", i))
-            .px_2p5()
-            .py_1()
-            .rounded(px((theme.radius - 1.0).max(6.0)))
-            .border_1()
-            .border_color(if active { theme.accent } else { theme.border })
-            .bg(if active {
-                theme.accent_soft
-            } else {
-                theme.surface_overlay
-            })
-            .text_xs()
-            .font_weight(if active {
-                FontWeight::SEMIBOLD
-            } else {
-                FontWeight::MEDIUM
-            })
-            .text_color(if active {
-                theme.text_primary
-            } else {
-                theme.text_secondary
-            })
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover_bg))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _, _, cx| {
-                    this.active_section = sec;
-                    this.spotlight_id = None;
-                    if sec == SettingsSection::Sources {
-                        this.refresh_addon_statuses(cx);
-                    }
-                    cx.notify();
-                }),
-            )
-            .child(sec.label())
-            .into_any_element()
+        crate::components::controls::LwButton::new(
+            format!("settings-chip-{i}"),
+            &self.theme,
+        )
+        .chip()
+        .small()
+        .active(self.active_section == sec)
+        .label(sec.label())
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.active_section = sec;
+            this.spotlight_id = None;
+            if sec == SettingsSection::Sources {
+                this.refresh_addon_statuses(cx);
+            }
+            cx.notify();
+        }))
+        .into_any_element()
     }
 
     // Section renderers

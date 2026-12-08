@@ -1976,18 +1976,24 @@ impl CollectionsView {
 
         if tracks.is_empty() {
             col = col.child(
-                div()
-                    .py_12()
-                    .text_center()
-                    .text_xs()
-                    .text_color(theme.text_secondary)
-                    .child(if is_yt && self.yt_liked_loading {
-                        "Syncing YouTube Music liked songs..."
+                crate::components::empty_state::EmptyState::new(
+                    theme,
+                    WaveIcon::Heart,
+                    if is_yt && self.yt_liked_loading {
+                        "Syncing YouTube Music likes…"
                     } else if is_yt {
-                        "No YouTube Music liked songs found."
+                        "No YouTube Music liked songs"
                     } else {
-                        "Tap the heart icon on any song to save it to Liked Songs."
-                    }),
+                        "No local liked songs yet"
+                    },
+                )
+                .description(if is_yt && self.yt_liked_loading {
+                    "Fetching your liked songs from YouTube Music."
+                } else if is_yt {
+                    "Songs you like on YouTube Music or in LastWave while connected will appear here."
+                } else {
+                    "Tap the heart icon on any track to save it here."
+                }),
             );
         } else {
             col = col.child(self.render_track_list("liked-row", &tracks, true, "Liked Songs", cx));

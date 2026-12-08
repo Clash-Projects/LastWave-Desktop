@@ -565,74 +565,44 @@ impl LibraryView {
         let theme = &self.theme;
         let tracks = Arc::clone(&self.songs_rows);
         if tracks.is_empty() {
-            return div()
-                .flex_1()
-                .py_16()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_3()
-                .child(
-                    div()
-                        .size(px(48.0))
-                        .rounded(px(14.0))
-                        .bg(theme.surface_overlay)
-                        .border_1()
-                        .border_color(theme.border)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_xl()
-                        .text_color(theme.accent)
-                        .child(icon_box(
-                            theme.icon(WaveIcon::Music),
-                            IconSize::Lg,
-                            theme.accent,
-                        )),
-                )
-                .child(
-                    div()
-                        .text_base()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.text_primary)
-                        .child(if self.filter_query.trim().is_empty() {
-                            "No songs yet"
-                        } else {
-                            "No matching songs"
-                        }),
-                )
-                .child(div().text_xs().text_color(theme.text_secondary).child(
-                    if self.filter_query.trim().is_empty() {
-                        "Find music online or add a folder from your computer."
-                    } else {
-                        "Try clearing your filter query."
-                    },
-                ))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            Button::new("lib-empty-search")
-                                .primary()
-                                .label("Find music")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.app_handle.navigate(Route::Search, cx);
-                                })),
-                        )
-                        .child(
-                            Button::new("lib-empty-folders")
-                                .outline()
-                                .label("Add a folder")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.tab = LibraryTab::Folders;
-                                    cx.notify();
-                                })),
-                        ),
-                )
-                .into_any_element();
+            return crate::components::empty_state::EmptyState::new(
+                &self.theme,
+                WaveIcon::Music,
+                if self.filter_query.trim().is_empty() {
+                    "No songs yet"
+                } else {
+                    "No matching songs"
+                },
+            )
+            .description(if self.filter_query.trim().is_empty() {
+                "Find music online or add a folder from your computer."
+            } else {
+                "Try clearing your filter query."
+            })
+            .action(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Button::new("lib-empty-search")
+                            .primary()
+                            .label("Find music")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.app_handle.navigate(Route::Search, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("lib-empty-folders")
+                            .outline()
+                            .label("Add a folder")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.tab = LibraryTab::Folders;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .into_any_element();
         }
 
         let rows = tracks.len();
