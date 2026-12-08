@@ -217,7 +217,10 @@ impl RenderOnce for LwButton {
             .whitespace_nowrap()
             .when(self.disabled, |el| el.opacity(0.45))
             .when(!self.disabled, |el| {
-                let mut el = el.cursor_pointer().hover(move |s| s.bg(hover_bg).text_color(hover_fg));
+                let mut el = el
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+                    .active(|s| s.opacity(0.85));
                 if let Some(handler) = self.on_click {
                     el = el.on_click(move |event, window, cx| {
                         cx.stop_propagation();
