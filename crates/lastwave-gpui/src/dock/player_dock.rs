@@ -27,7 +27,7 @@ use crate::{
     state::{
         format_ms, AppHandle, ModalKind, PlayerUiState, RightPanelKind, ToastSeverity, TrackSummary,
     },
-    theme::{icon_box, icon_box_px, with_alpha, AppTheme, IconSize, WaveIcon, SVG_ICON_PREFIX},
+    theme::{icon_box, icon_box_px, with_alpha, AppTheme, GlassElevation, IconSize, WaveIcon, SVG_ICON_PREFIX},
     views::navigation::Route,
 };
 
@@ -946,9 +946,9 @@ impl PlayerDock {
                 .w(px(224.0))
                 .p_3()
                 .rounded(px((theme.radius + 2.0).max(8.0)))
-                .bg(theme.bg_elevated)
+                .bg(theme.glass(GlassElevation::Popover).fill)
                 .border_1()
-                .border_color(theme.border)
+                .border_color(theme.glass(GlassElevation::Popover).border)
                 .shadow_xl()
                 .flex()
                 .flex_col()
@@ -1109,9 +1109,9 @@ impl PlayerDock {
             .w(px(268.0))
             .p_2()
             .rounded(px((theme.radius + 2.0).max(8.0)))
-            .bg(theme.bg_elevated)
+            .bg(theme.glass(GlassElevation::Popover).fill)
             .border_1()
-            .border_color(theme.border)
+            .border_color(theme.glass(GlassElevation::Popover).border)
             .shadow_xl()
             .flex()
             .flex_col()
@@ -1358,9 +1358,9 @@ impl PlayerDock {
             .w(px(276.0))
             .p_1p5()
             .rounded(px((theme.radius + 2.0).max(8.0)))
-            .bg(theme.bg_elevated)
+            .bg(theme.glass(GlassElevation::Popover).fill)
             .border_1()
-            .border_color(theme.border)
+            .border_color(theme.glass(GlassElevation::Popover).border)
             .shadow_xl()
             .flex()
             .flex_col()

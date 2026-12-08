@@ -22,7 +22,7 @@ use lastwave_core::{
 use crate::{
     components::artwork::{artwork_tile, ArtworkCache},
     state::{AppHandle, ModalKind, RightPanelKind, ToastSeverity, TrackSummary},
-    theme::{icon_box, icon_box_px, with_alpha, AppTheme, IconSize, WaveIcon},
+    theme::{icon_box, icon_box_px, with_alpha, AppTheme, GlassElevation, IconSize, WaveIcon},
     views::navigation::Route,
 };
 
@@ -1087,12 +1087,9 @@ impl Render for TitleBar {
                         // .lw-flyout-surface: 4px padding, 14px radius.
                         .p(px(4.0))
                         .rounded(px(theme.radius_menu))
-                        .bg(theme.surface_raised)
+                        .bg(theme.glass(GlassElevation::Popover).fill)
                         .border_1()
-                        .border_color(with_alpha(
-                            theme.text_primary,
-                            if theme.is_light() { 0.10 } else { 0.14 },
-                        ))
+                        .border_color(theme.glass(GlassElevation::Popover).border)
                         .shadow_md()
                         .flex()
                         .flex_col()
@@ -1407,12 +1404,9 @@ impl Render for TitleBar {
                             .w(px(248.0))
                             .p(px(4.0))
                             .rounded(px(theme.radius_menu))
-                            .bg(theme.surface_raised)
+                            .bg(theme.glass(GlassElevation::Popover).fill)
                             .border_1()
-                            .border_color(with_alpha(
-                                theme.text_primary,
-                                if theme.is_light() { 0.10 } else { 0.14 },
-                            ))
+                            .border_color(theme.glass(GlassElevation::Popover).border)
                             .shadow_md()
                             .flex()
                             .flex_col()
@@ -1522,12 +1516,9 @@ impl Render for TitleBar {
                             .w(px(216.0))
                             .p(px(4.0))
                             .rounded(px(theme.radius_menu))
-                            .bg(theme.surface_raised)
+                            .bg(theme.glass(GlassElevation::Popover).fill)
                             .border_1()
-                            .border_color(with_alpha(
-                                theme.text_primary,
-                                if theme.is_light() { 0.10 } else { 0.14 },
-                            ))
+                            .border_color(theme.glass(GlassElevation::Popover).border)
                             .shadow_md()
                             .flex()
                             .flex_col()
@@ -1708,7 +1699,7 @@ impl Render for TitleBar {
             .gap_1()
             .child(self.render_bar_button(
                 "titlebar-telegram",
-                SharedString::new_static("TG"),
+                theme.icon(WaveIcon::Share),
                 "Telegram community".to_string(),
                 false,
                 |_, _, cx| cx.open_url(TELEGRAM_URL),
@@ -1716,7 +1707,7 @@ impl Render for TitleBar {
             ))
             .child(self.render_bar_button(
                 "titlebar-discord",
-                SharedString::new_static("DC"),
+                theme.icon(WaveIcon::Globe),
                 "Discord server".to_string(),
                 false,
                 |_, _, cx| cx.open_url(DISCORD_URL),
