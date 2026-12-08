@@ -701,18 +701,19 @@ impl TitleBar {
         // .win-btn.danger:hover { color: #fff }
         let close_hover_fg: gpui::Rgba = gpui::rgb(0xffffff).into();
 
-        // Windows uses native hit testing (including Snap Layouts). Other
-        // platforms need explicit handlers for our custom title bar.
+        // Windows uses native hit testing (including Snap Layouts) when it can.
+        // The GPUI handlers below are attached on every platform as well, so a
+        // stale hit test (or full screen, where the native areas are dropped)
+        // can never leave the buttons dead: if the NC path runs it consumes the
+        // event, otherwise the click lands here.
         let min_btn = div()
             .id("win-min")
             .when(cfg!(windows) && !fullscreen, |el| {
                 el.window_control_area(WindowControlArea::Min)
             })
-            .when(!cfg!(windows) || fullscreen, |el| {
-                el.on_click(|_, window, cx| {
-                    cx.stop_propagation();
-                    window.minimize_window();
-                })
+            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                cx.stop_propagation();
+                window.minimize_window();
             })
             .w(px(44.0))
             .h(px(44.0))
@@ -735,15 +736,13 @@ impl TitleBar {
             .when(cfg!(windows) && !fullscreen, |el| {
                 el.window_control_area(WindowControlArea::Max)
             })
-            .when(!cfg!(windows) || fullscreen, |el| {
-                el.on_click(|_, window, cx| {
-                    cx.stop_propagation();
-                    if window.is_fullscreen() {
-                        window.toggle_fullscreen();
-                    } else {
-                        window.zoom_window();
-                    }
-                })
+            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                cx.stop_propagation();
+                if window.is_fullscreen() {
+                    window.toggle_fullscreen();
+                } else {
+                    window.zoom_window();
+                }
             })
             .w(px(44.0))
             .h(px(44.0))
@@ -773,13 +772,11 @@ impl TitleBar {
             .when(cfg!(windows), |el| {
                 el.window_control_area(WindowControlArea::Close)
             })
-            .when(!cfg!(windows), |el| {
-                el.on_click(move |_, window, cx| {
-                    cx.stop_propagation();
-                    if crate::prepare_window_close(&app_state, app_handle.0.as_ref(), window, cx) {
-                        window.remove_window();
-                    }
-                })
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                cx.stop_propagation();
+                if crate::prepare_window_close(&app_state, app_handle.0.as_ref(), window, cx) {
+                    window.remove_window();
+                }
             })
             .w(px(44.0))
             .h(px(44.0))
