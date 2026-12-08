@@ -393,35 +393,21 @@ impl Render for MiscView {
                 .flex_col()
                 .gap_2()
                 .children(shortcuts.into_iter().map(|(keys, desc)| {
+                    // Reference list item: <strong>keys</strong> — description.
                     div()
                         .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_4()
-                        .py_1()
-                        .border_b_1()
-                        .border_color(with_alpha(theme.border, 0.5))
+                        .items_baseline()
+                        .gap_1()
+                        .text_size(px(13.0))
+                        .text_color(theme.text_secondary)
                         .child(
                             div()
-                                .px_2()
-                                .py_0p5()
-                                .rounded(px(6.0))
-                                .bg(theme.surface_overlay)
-                                .border_1()
-                                .border_color(theme.border)
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_weight(FontWeight::BOLD)
                                 .text_color(theme.text_primary)
                                 .child(keys),
                         )
-                        .child(
-                            div()
-                                .flex_1()
-                                .text_right()
-                                .text_xs()
-                                .text_color(theme.text_secondary)
-                                .child(desc),
-                        )
+                        .child("—")
+                        .child(desc)
                 }))
                 .into_any_element(),
         );
@@ -698,7 +684,7 @@ impl Render for MiscView {
             .size_full()
             .min_h_0().scroll_y("scroll:views/misc.rs:698")
             .px_6()
-            .pt_5()
+            .pt_4()
             .pb_12()
             .flex()
             .flex_col()
@@ -713,10 +699,10 @@ impl Render for MiscView {
                             .text_size(px(22.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_primary)
-                            .child("Help, Shortcuts & Diagnostics"),
+                            .child("Help & Support"),
                     )
                     .child(div().text_xs().text_color(theme.text_secondary).child(
-                        "Keyboard shortcuts, diagnostic log bundle exporter, and community links",
+                        "Keyboard shortcuts and community links",
                     )),
             )
             .child(shortcuts_card)
