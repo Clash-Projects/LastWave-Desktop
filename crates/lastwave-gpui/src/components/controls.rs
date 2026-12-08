@@ -25,11 +25,14 @@ pub enum LwButtonVariant {
     Danger,
     Chip,
     Toggle,
+    /// Inline accent-ink text action (reference "See all" links).
+    Link,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[allow(dead_code)]
 pub enum LwButtonSize {
+    Xs,
     Sm,
     Md,
     Icon,
@@ -47,6 +50,7 @@ pub struct LwButton {
     label: Option<SharedString>,
     children: Vec<AnyElement>,
     active: bool,
+    pill: bool,
     disabled: bool,
     tooltip: Option<SharedString>,
     on_click: Option<ClickHandler>,
@@ -63,6 +67,7 @@ impl LwButton {
             label: None,
             children: Vec::new(),
             active: false,
+            pill: false,
             disabled: false,
             tooltip: None,
             on_click: None,
@@ -98,8 +103,24 @@ impl LwButton {
         self.variant = LwButtonVariant::Toggle;
         self
     }
+    /// Inline accent-ink text action, like the reference "See all" links.
+    pub fn link(mut self) -> Self {
+        self.variant = LwButtonVariant::Link;
+        self.size = LwButtonSize::Xs;
+        self
+    }
     pub fn small(mut self) -> Self {
         self.size = LwButtonSize::Sm;
+        self
+    }
+    /// Dense 24px control for pill rows and inline icon actions.
+    pub fn dense(mut self) -> Self {
+        self.size = LwButtonSize::Xs;
+        self
+    }
+    /// Fully rounded pill, as used by the stats metric/sort toggles.
+    pub fn pill(mut self) -> Self {
+        self.pill = true;
         self
     }
     pub fn icon(mut self) -> Self {
@@ -144,6 +165,7 @@ impl RenderOnce for LwButton {
         let wash = theme.surface_hover;
 
         let (h, pad_x, font) = match self.size {
+            LwButtonSize::Xs => (24.0, 10.0, 11.5),
             LwButtonSize::Sm => (34.0, 14.0, 13.0),
             LwButtonSize::Md => (36.0, 16.0, 14.0),
             LwButtonSize::Icon => (36.0, 0.0, 14.0),
@@ -155,6 +177,7 @@ impl RenderOnce for LwButton {
             LwButtonVariant::Ghost => Rgba::default(),
             LwButtonVariant::Danger => crate::theme::with_alpha(theme.danger, 0.14),
             LwButtonVariant::Chip => theme.bg_elevated,
+            LwButtonVariant::Link => Rgba::default(),
         };
         let mut fg = match self.variant {
             LwButtonVariant::Primary => theme.on_accent,
@@ -162,6 +185,7 @@ impl RenderOnce for LwButton {
             LwButtonVariant::Ghost => theme.text_secondary,
             LwButtonVariant::Danger => theme.danger,
             LwButtonVariant::Chip => theme.text_secondary,
+            LwButtonVariant::Link => theme.accent_ink,
         };
         let mut border = match self.variant {
             LwButtonVariant::Secondary | LwButtonVariant::Toggle => theme.control_stroke,
@@ -170,23 +194,40 @@ impl RenderOnce for LwButton {
             _ => crate::theme::with_alpha(theme.accent, 0.0),
         };
         if self.active {
-            // Buttons.svelte `active`: accent fill, on-accent ink, no border.
-            bg = theme.accent;
-            fg = theme.on_accent;
-            border = crate::theme::with_alpha(theme.accent, 0.0);
+            if self.pill {
+                // StatsPage.svelte pill toggle: accent-subtle fill, accent ink.
+                bg = theme.accent_soft;
+                fg = theme.accent_ink;
+                border = crate::theme::with_alpha(theme.accent, 0.0);
+            } else {
+                // Buttons.svelte `active`: accent fill, on-accent ink, no border.
+                bg = theme.accent;
+                fg = theme.on_accent;
+                border = crate::theme::with_alpha(theme.accent, 0.0);
+            }
+        } else if self.pill {
+            fg = theme.text_tertiary;
         }
         if self.disabled {
             fg = crate::theme::with_alpha(fg, 0.45);
         }
 
-        let hover_bg = match self.variant {
-            LwButtonVariant::Primary if !self.active => theme.accent,
-            LwButtonVariant::Secondary | LwButtonVariant::Toggle => theme.control_fill_hover,
-            LwButtonVariant::Ghost => wash,
-            LwButtonVariant::Danger => crate::theme::with_alpha(theme.danger, 0.22),
-            LwButtonVariant::Chip if self.active => theme.accent,
-            LwButtonVariant::Chip => wash,
-            _ => bg,
+        let hover_bg = if self.pill {
+            if self.active {
+                theme.accent_soft
+            } else {
+                wash
+            }
+        } else {
+            match self.variant {
+                LwButtonVariant::Primary if !self.active => theme.accent,
+                LwButtonVariant::Secondary | LwButtonVariant::Toggle => theme.control_fill_hover,
+                LwButtonVariant::Ghost => wash,
+                LwButtonVariant::Danger => crate::theme::with_alpha(theme.danger, 0.22),
+                LwButtonVariant::Chip if self.active => theme.accent,
+                LwButtonVariant::Chip => wash,
+                _ => bg,
+            }
         };
         let hover_fg = if matches!(self.variant, LwButtonVariant::Ghost | LwButtonVariant::Chip)
             && !self.active
@@ -197,10 +238,14 @@ impl RenderOnce for LwButton {
         };
 
         let is_chip = self.variant == LwButtonVariant::Chip;
-        let weight = if matches!(
+        let is_link = self.variant == LwButtonVariant::Link;
+        let weight = if is_link {
+            FontWeight::MEDIUM
+        } else if matches!(
             self.variant,
             LwButtonVariant::Primary | LwButtonVariant::Chip
         ) || self.active
+            || self.pill
         {
             FontWeight::SEMIBOLD
         } else {
@@ -212,7 +257,7 @@ impl RenderOnce for LwButton {
             .h(px(h))
             .when(self.size != LwButtonSize::Icon, |el| el.px(px(pad_x)))
             .when(self.size == LwButtonSize::Icon, |el| el.w(px(h)))
-            .rounded(px(if is_chip { h / 2.0 } else { 10.0 }))
+            .rounded(px(if is_chip || self.pill { h / 2.0 } else { 10.0 }))
             .bg(bg)
             .border_1()
             .border_color(border)
@@ -230,7 +275,14 @@ impl RenderOnce for LwButton {
             .when(!self.disabled, |el| {
                 let mut el = el
                     .cursor_pointer()
-                    .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+                    .hover(move |s| {
+                        let s = s.bg(hover_bg).text_color(hover_fg);
+                        if is_link {
+                            s.underline()
+                        } else {
+                            s
+                        }
+                    })
                     .active(|s| s.opacity(0.85));
                 if let Some(handler) = self.on_click {
                     el = el.on_click(move |event, window, cx| {

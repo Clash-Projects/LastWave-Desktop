@@ -1,3 +1,4 @@
+use crate::components::controls::LwButton;
 use crate::components::ScrollSurface as _;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,9 +10,7 @@ use gpui::{
     Subscription, Window,
 };
 use gpui_component::{
-    button::{Button, ButtonVariants as _},
     input::{InputEvent, InputState, TextInput},
-    Sizable as _,
 };
 use lastwave_core::{
     integrations::stats::stats_providers::{compute_listening_stats, StatsPeriod},
@@ -2956,26 +2955,24 @@ impl StatsView {
             .border_color(theme.border)
             .p_0p5()
             .child(
-                Button::new("tl-metric-time")
-                    .xsmall()
+                LwButton::new("tl-metric-time", theme)
+                    .ghost()
+                    .dense()
+                    .pill()
                     .label("Time")
-                    .when(self.timeline_metric == TimelineMetric::Time, |b| {
-                        b.primary()
-                    })
-                    .when(self.timeline_metric != TimelineMetric::Time, |b| b.ghost())
+                    .active(self.timeline_metric == TimelineMetric::Time)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.timeline_metric = TimelineMetric::Time;
                         cx.notify();
                     })),
             )
             .child(
-                Button::new("tl-metric-plays")
-                    .xsmall()
+                LwButton::new("tl-metric-plays", theme)
+                    .ghost()
+                    .dense()
+                    .pill()
                     .label("Plays")
-                    .when(self.timeline_metric == TimelineMetric::Plays, |b| {
-                        b.primary()
-                    })
-                    .when(self.timeline_metric != TimelineMetric::Plays, |b| b.ghost())
+                    .active(self.timeline_metric == TimelineMetric::Plays)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.timeline_metric = TimelineMetric::Plays;
                         cx.notify();
@@ -3075,9 +3072,9 @@ impl StatsView {
                         )
                         .child(
                             div().ml_auto().child(
-                                Button::new("stats-inspector-close")
+                                LwButton::new("stats-inspector-close", theme)
                                     .ghost()
-                                    .xsmall()
+                                    .dense()
                                     .child(icon_box(
                                         theme.icon(WaveIcon::Close),
                                         IconSize::Xs,
@@ -3857,9 +3854,8 @@ impl StatsView {
                 )
             }))
             .into_any_element();
-        let see_tracks = Button::new("ov-see-tracks")
-            .ghost()
-            .xsmall()
+        let see_tracks = LwButton::new("ov-see-tracks", theme)
+            .link()
             .label(format!(
                 "See all {}",
                 format_num(stats.top_tracks.len() as i64)
@@ -3889,9 +3885,8 @@ impl StatsView {
                 )
             }))
             .into_any_element();
-        let see_artists = Button::new("ov-see-artists")
-            .ghost()
-            .xsmall()
+        let see_artists = LwButton::new("ov-see-artists", theme)
+            .link()
             .label(format!(
                 "See all {}",
                 format_num(stats.top_artists.len() as i64)
@@ -3937,9 +3932,8 @@ impl StatsView {
                         .child(self.render_genre_row(g, stats, true, max_gp, "ov-g", cx))
                 }))
                 .into_any_element();
-            let see_genres = Button::new("ov-see-genres")
-                .ghost()
-                .xsmall()
+            let see_genres = LwButton::new("ov-see-genres", theme)
+                .link()
                 .label(format!("See all {}", format_num(gd.items.len() as i64)))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.tab = StatsTab::Genres;
@@ -4027,9 +4021,8 @@ impl StatsView {
                         )
                 }))
                 .into_any_element();
-            let see_albums = Button::new("ov-see-albums")
-                .ghost()
-                .xsmall()
+            let see_albums = LwButton::new("ov-see-albums", theme)
+                .link()
                 .label(format!(
                     "See all {}",
                     format_num(stats.top_albums.len() as i64)
@@ -4057,9 +4050,8 @@ impl StatsView {
                     }),
                 )
                 .into_any_element();
-        let see_history = Button::new("ov-see-history")
-            .ghost()
-            .xsmall()
+        let see_history = LwButton::new("ov-see-history", theme)
+            .link()
             .label("Full history")
             .on_click(cx.listener(|this, _, _, cx| {
                 this.tab = StatsTab::History;
@@ -4257,11 +4249,12 @@ impl StatsView {
                     .p_0p5()
                     .children(SortKey::ALL.into_iter().map(|sk| {
                         let active = self.sort_key == sk;
-                        Button::new(SharedString::from(format!("stats-sort-{}", sk.id())))
-                            .xsmall()
+                        LwButton::new(SharedString::from(format!("stats-sort-{}", sk.id())), theme)
+                            .ghost()
+                            .dense()
+                            .pill()
                             .label(sk.label())
-                            .when(active, |b| b.primary())
-                            .when(!active, |b| b.ghost())
+                            .active(active)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.sort_key = sk;
                                 cx.notify();
@@ -4356,7 +4349,7 @@ impl StatsView {
             .when(remaining > 0, |el| {
                 el.child(
                     div().flex().justify_center().child(
-                        Button::new("stats-ranked-more")
+                        LwButton::new("stats-ranked-more", theme)
                             .outline()
                             .label(format!(
                                 "Show more ({} remaining)",
@@ -4569,7 +4562,7 @@ impl StatsView {
                         })
                         .child(
                             div().mt_2().child(
-                                Button::new("play-top-genre")
+                                LwButton::new("play-top-genre", theme)
                                     .primary()
                                     .child(
                                         div()
@@ -4849,7 +4842,7 @@ impl StatsView {
             .when(total > shown, |el| {
                 el.child(
                     div().flex().justify_center().child(
-                        Button::new("stats-history-more")
+                        LwButton::new("stats-history-more", theme)
                             .outline()
                             .label(format!(
                                 "Show more ({} remaining)",
@@ -5078,7 +5071,7 @@ impl Render for StatsView {
                 .text_color(theme.text_secondary)
                 .child(err.clone())
                 .child(
-                    Button::new("stats-retry")
+                    LwButton::new("stats-retry", theme)
                         .ghost()
                         .small()
                         .label("Try again")
