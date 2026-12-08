@@ -9,7 +9,6 @@ use gpui::{
     PathPromptOptions, SharedString, Subscription, Window,
 };
 use gpui_component::{
-    button::{Button, ButtonVariants as _},
     input::{InputEvent, InputState, TextInput},
     switch::Switch,
     Disableable as _,
@@ -56,6 +55,7 @@ use lastwave_core::{
 use crate::{
     components::{
         artwork::{artwork_tile, ArtworkCache},
+        controls::LwButton,
         slider::{WaveSlider, WaveSliderEvent, WaveSliderState},
     },
     state::{AppHandle, ModalKind, RightPanelKind, ToastSeverity},
@@ -2274,7 +2274,7 @@ impl SettingsView {
                             .child(TextInput::new(&self.display_name_input)),
                     )
                     .child(
-                        Button::new("save-display-name")
+                        LwButton::new("save-display-name", theme)
                             .primary()
                             .label("Save Name")
                             .on_click(cx.listener(|this, _, _, cx| this.save_display_name(cx))),
@@ -2361,7 +2361,7 @@ impl SettingsView {
                 },
                 cx,
             ),
-            Button::new("toggle-perf-details")
+            LwButton::new("toggle-perf-details", theme)
                 .ghost()
                 .label(if self.perf_details_open {
                     "Hide optimization details"
@@ -2501,7 +2501,7 @@ impl SettingsView {
                             ),
                     )
                     .child(
-                        Button::new("yt-open-auth")
+                        LwButton::new("yt-open-auth", theme)
                             .ghost()
                             .label("Manage")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -2509,7 +2509,7 @@ impl SettingsView {
                             })),
                     )
                     .child(
-                        Button::new("yt-signout-all")
+                        LwButton::new("yt-signout-all", theme)
                             .ghost()
                             .label("Sign Out")
                             .disabled(self.yt_busy)
@@ -2571,7 +2571,7 @@ impl SettingsView {
                             .child("Not connected — paste browser cookies or open Auth page"),
                     )
                     .child(
-                        Button::new("yt-go-auth")
+                        LwButton::new("yt-go-auth", theme)
                             .ghost()
                             .label("Open Auth")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -2629,7 +2629,7 @@ impl SettingsView {
                 .items_center()
                 .gap_2()
                 .child(
-                    Button::new("yt-web-signin")
+                    LwButton::new("yt-web-signin", theme)
                         .primary()
                         .label("Sign in with Google")
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -2657,7 +2657,7 @@ impl SettingsView {
                         .child(TextInput::new(&self.yt_cookie_input)),
                 )
                 .child(
-                    Button::new("yt-connect-cookies")
+                    LwButton::new("yt-connect-cookies", theme)
                         .primary()
                         .label(if self.yt_busy {
                             "Connecting..."
@@ -2708,7 +2708,7 @@ impl SettingsView {
             )
             .when(self.spotify_connected, |el| {
                 el.child(
-                    Button::new("sp-disconnect")
+                    LwButton::new("sp-disconnect", theme)
                         .ghost()
                         .label("Disconnect")
                         .disabled(self.spotify_busy)
@@ -2730,7 +2730,7 @@ impl SettingsView {
                             .child(TextInput::new(&self.spotify_spdc_input)),
                     )
                     .child(
-                        Button::new("sp-verify")
+                        LwButton::new("sp-verify", theme)
                             .primary()
                             .label(if self.spotify_busy {
                                 "Verifying..."
@@ -3186,7 +3186,7 @@ impl SettingsView {
                                 cx,
                             ))
                             .child(
-                                Button::new("sleep-custom-modal")
+                                LwButton::new("sleep-custom-modal", theme)
                                     .ghost()
                                     .label("Custom...")
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -3252,7 +3252,7 @@ impl SettingsView {
                             .child("Output Device"),
                     )
                     .child(
-                        Button::new("refresh-audio-devs")
+                        LwButton::new("refresh-audio-devs", theme)
                             .ghost()
                             .label(if self.audio_busy {
                                 "Refreshing..."
@@ -3358,7 +3358,7 @@ impl SettingsView {
                             .gap_2()
                             .pt_1()
                             .child(
-                                Button::new("open-eq-panel")
+                                LwButton::new("open-eq-panel", theme)
                                     .primary()
                                     .label("Open 15-Band Equalizer")
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -3367,7 +3367,7 @@ impl SettingsView {
                                     })),
                             )
                             .child(
-                                Button::new("open-output-path-panel")
+                                LwButton::new("open-output-path-panel", theme)
                                     .ghost()
                                     .label("Inspect Output Path")
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -3479,7 +3479,7 @@ impl SettingsView {
                                 .min_w_0()
                                 .child(TextInput::new(&self.download_dir_input)),
                         )
-                        .child(Button::new("dl-save-dir").ghost().label("Save").on_click(
+                        .child(LwButton::new("dl-save-dir", theme).ghost().label("Save").on_click(
                             cx.listener(|this, _, _, cx| {
                                 let val =
                                     this.download_dir_input.read(cx).value().trim().to_string();
@@ -3498,14 +3498,14 @@ impl SettingsView {
                             }),
                         ))
                         .child(
-                            Button::new("dl-pick-dir")
+                            LwButton::new("dl-pick-dir", theme)
                                 .primary()
                                 .label("Browse...")
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.pick_download_dir(window, cx);
                                 })),
                         )
-                        .child(Button::new("dl-reset-dir").ghost().label("Reset").on_click(
+                        .child(LwButton::new("dl-reset-dir", theme).ghost().label("Reset").on_click(
                             cx.listener(|this, _, window, cx| {
                                 this.app_state.prefs.reset_download_dir();
                                 this.download_dir_input.update(cx, |inp, cx| {
@@ -3610,7 +3610,7 @@ impl SettingsView {
                 .gap_3()
                 .pt_1()
                 .child(
-                    Button::new("dl-reorganize")
+                    LwButton::new("dl-reorganize", theme)
                         .ghost()
                         .label(if self.reorganizing {
                             "Reorganizing..."
@@ -3657,7 +3657,7 @@ impl SettingsView {
                     .child(TextInput::new(&self.local_folder_input)),
             )
             .child(
-                Button::new("lib-add-path")
+                LwButton::new("lib-add-path", theme)
                     .ghost()
                     .label("Add Path")
                     .disabled(self.scanning_local)
@@ -3672,14 +3672,14 @@ impl SettingsView {
                     })),
             )
             .child(
-                Button::new("lib-browse-folder")
+                LwButton::new("lib-browse-folder", theme)
                     .primary()
                     .label("Add Folder...")
                     .disabled(self.scanning_local)
                     .on_click(cx.listener(|this, _, _, cx| this.pick_local_folder(cx))),
             )
             .child(
-                Button::new("lib-rescan")
+                LwButton::new("lib-rescan", theme)
                     .ghost()
                     .label(if self.scanning_local {
                         "Scanning..."
@@ -3719,7 +3719,7 @@ impl SettingsView {
                                 .child(folder.clone()),
                         )
                         .child(
-                            Button::new(("forget-folder", i))
+                            LwButton::new(format!("forget-folder-{i}"), theme)
                                 .ghost()
                                 .label("Forget")
                                 .disabled(self.scanning_local)
@@ -3772,7 +3772,7 @@ impl SettingsView {
                 .items_center()
                 .gap_2()
                 .child(
-                    Button::new("lib-kick-sync")
+                    LwButton::new("lib-kick-sync", theme)
                         .ghost()
                         .label(if self.syncing_yt {
                             "Syncing..."
@@ -3833,7 +3833,7 @@ impl SettingsView {
                                 .child(TextInput::new(&self.excl_artist_input)),
                         )
                         .child(
-                            Button::new("excl-add")
+                            LwButton::new("excl-add", theme)
                                 .ghost()
                                 .label("Hide Track")
                                 .on_click(cx.listener(|this, _, window, cx| {
@@ -3882,7 +3882,7 @@ impl SettingsView {
                             },
                         ))
                         .child(
-                            Button::new(("excl-rm", i))
+                            LwButton::new(format!("excl-rm-{i}"), theme)
                                 .ghost()
                                 .label("Restore")
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -3911,7 +3911,7 @@ impl SettingsView {
             .flex_wrap()
             .gap_2()
             .child(
-                Button::new("backup-export")
+                LwButton::new("backup-export", theme)
                     .primary()
                     .label(if self.backup_busy {
                         "Working..."
@@ -3922,7 +3922,7 @@ impl SettingsView {
                     .on_click(cx.listener(|this, _, _, cx| this.export_backup(cx))),
             )
             .child(
-                Button::new("backup-import")
+                LwButton::new("backup-import", theme)
                     .ghost()
                     .label("Import / Restore Backup...")
                     .disabled(self.backup_busy)
@@ -3956,7 +3956,7 @@ impl SettingsView {
                             .flex()
                             .gap_2()
                             .child(
-                                Button::new("restore-keep")
+                                LwButton::new("restore-keep", theme)
                                     .ghost()
                                     .label("Keep Newer")
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -3964,7 +3964,7 @@ impl SettingsView {
                                     })),
                             )
                             .child(
-                                Button::new("restore-overwrite")
+                                LwButton::new("restore-overwrite", theme)
                                     .primary()
                                     .label("Overwrite All")
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -4007,7 +4007,7 @@ impl SettingsView {
                                 )),
                         )
                         .child(
-                            Button::new("clear-snap-cache")
+                            LwButton::new("clear-snap-cache", theme)
                                 .ghost()
                                 .label("Clear Snapshot Cache")
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -4031,7 +4031,7 @@ impl SettingsView {
                                 )),
                         )
                         .child(
-                            Button::new("clear-art-cache")
+                            LwButton::new("clear-art-cache", theme)
                                 .ghost()
                                 .label("Clear Artwork Cache")
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -4058,7 +4058,7 @@ impl SettingsView {
                                 .flex()
                                 .gap_1p5()
                                 .child(
-                                    Button::new("stats-cancel-clear")
+                                    LwButton::new("stats-cancel-clear", theme)
                                         .ghost()
                                         .label("Cancel")
                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -4067,7 +4067,7 @@ impl SettingsView {
                                         })),
                                 )
                                 .child(
-                                    Button::new("stats-confirm-clear")
+                                    LwButton::new("stats-confirm-clear", theme)
                                         .primary()
                                         .label("Confirm Delete")
                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -4076,7 +4076,7 @@ impl SettingsView {
                                 )
                                 .into_any_element()
                         } else {
-                            Button::new("stats-clear-btn")
+                            LwButton::new("stats-clear-btn", theme)
                                 .ghost()
                                 .label("Clear Local Stats")
                                 .disabled(self.local_plays_count <= 0)
@@ -4393,7 +4393,7 @@ impl SettingsView {
                                 )
                         }))
                         .child(
-                            Button::new("open-color-picker")
+                            LwButton::new("open-color-picker", theme)
                                 .ghost()
                                 .label("Custom Hex...")
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -4669,7 +4669,7 @@ impl SettingsView {
                                 .items_center()
                                 .gap_1p5()
                                 .child(
-                                    Button::new(("shelf-up", i))
+                                    LwButton::new(format!("shelf-up-{i}"), theme)
                                         .ghost()
                                         .child(icon_box(
                                             theme.icon(WaveIcon::SortUp),
@@ -4682,7 +4682,7 @@ impl SettingsView {
                                         })),
                                 )
                                 .child(
-                                    Button::new(("shelf-down", i))
+                                    LwButton::new(format!("shelf-down-{i}"), theme)
                                         .ghost()
                                         .child(icon_box(
                                             theme.icon(WaveIcon::SortDown),
@@ -4713,7 +4713,7 @@ impl SettingsView {
                 .flex_wrap()
                 .gap_2()
                 .child(
-                    Button::new("preset-dark")
+                    LwButton::new("preset-dark", theme)
                         .primary()
                         .label("Default Dark")
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -4726,7 +4726,7 @@ impl SettingsView {
                         })),
                 )
                 .child(
-                    Button::new("preset-oled")
+                    LwButton::new("preset-oled", theme)
                         .ghost()
                         .label("OLED Black")
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -4739,7 +4739,7 @@ impl SettingsView {
                         })),
                 )
                 .child(
-                    Button::new("preset-top-floating")
+                    LwButton::new("preset-top-floating", theme)
                         .ghost()
                         .label("Top Nav + Floating Dock")
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -4765,13 +4765,13 @@ impl SettingsView {
                 .flex_wrap()
                 .gap_2()
                 .child(
-                    Button::new("json-apply")
+                    LwButton::new("json-apply", theme)
                         .primary()
                         .label("Apply & Validate JSON")
                         .on_click(cx.listener(|this, _, _, cx| this.apply_json_from_editor(cx))),
                 )
                 .child(
-                    Button::new("json-sync")
+                    LwButton::new("json-sync", theme)
                         .ghost()
                         .label("Sync from Active")
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -4779,7 +4779,7 @@ impl SettingsView {
                         })),
                 )
                 .child(
-                    Button::new("json-reload-disk")
+                    LwButton::new("json-reload-disk", theme)
                         .ghost()
                         .label("Reload from Disk")
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -4787,7 +4787,7 @@ impl SettingsView {
                         })),
                 )
                 .child(
-                    Button::new("json-export-disk")
+                    LwButton::new("json-export-disk", theme)
                         .ghost()
                         .label("Export to ui_theme_layout.json")
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -4945,7 +4945,7 @@ impl SettingsView {
                             .child(format!("Connected as @{}", self.lfm_username)),
                     )
                     .child(
-                        Button::new("lfm-signout")
+                        LwButton::new("lfm-signout", theme)
                             .ghost()
                             .label("Disconnect")
                             .disabled(self.scrobbler_busy)
@@ -4986,14 +4986,14 @@ impl SettingsView {
                                 .child(TextInput::new(&self.lfm_secret_input)),
                         )
                         .child(
-                            Button::new("lfm-save-keys")
+                            LwButton::new("lfm-save-keys", theme)
                                 .primary()
                                 .label("Save Keys")
                                 .disabled(self.scrobbler_busy)
                                 .on_click(cx.listener(|this, _, _, cx| this.save_lastfm_keys(cx))),
                         )
                         .child(
-                            Button::new("lfm-key-guide")
+                            LwButton::new("lfm-key-guide", theme)
                                 .ghost()
                                 .label("Key Guide")
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -5020,7 +5020,7 @@ impl SettingsView {
                             }),
                     )
                     .child(
-                        Button::new("lfm-edit-keys")
+                        LwButton::new("lfm-edit-keys", theme)
                             .ghost()
                             .label("Edit Keys")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -5029,7 +5029,7 @@ impl SettingsView {
                             })),
                     )
                     .child(
-                        Button::new("lfm-clear-keys")
+                        LwButton::new("lfm-clear-keys", theme)
                             .ghost()
                             .label("Clear Keys")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -5046,7 +5046,7 @@ impl SettingsView {
                     );
                 if self.lfm_handshake.is_some() {
                     row = row.child(
-                        Button::new("lfm-finish-auth")
+                        LwButton::new("lfm-finish-auth", theme)
                             .primary()
                             .label("Finish Auth")
                             .disabled(self.scrobbler_busy)
@@ -5056,7 +5056,7 @@ impl SettingsView {
                     );
                 } else {
                     row = row.child(
-                        Button::new("lfm-begin-auth")
+                        LwButton::new("lfm-begin-auth", theme)
                             .primary()
                             .label("Connect Last.fm")
                             .disabled(self.scrobbler_busy)
@@ -5067,7 +5067,7 @@ impl SettingsView {
             }
             if self.lfm_status != AuthStatus::Guest {
                 acc_children.push(
-                    Button::new("lfm-guest")
+                    LwButton::new("lfm-guest", theme)
                         .ghost()
                         .label("Use Guest Mode (No Last.fm)")
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -5121,7 +5121,7 @@ impl SettingsView {
                             .child(format!("Connected as @{}", prefs.listen_brainz_user())),
                     )
                     .child(
-                        Button::new("lb-disconnect")
+                        LwButton::new("lb-disconnect", theme)
                             .ghost()
                             .label("Disconnect")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -5150,7 +5150,7 @@ impl SettingsView {
                             .child(TextInput::new(&self.lb_server_input)),
                     )
                     .child(
-                        Button::new("lb-connect")
+                        LwButton::new("lb-connect", theme)
                             .primary()
                             .label("Connect")
                             .disabled(self.scrobbler_busy)
@@ -5194,7 +5194,7 @@ impl SettingsView {
                             .child(format!("Connected as @{}", prefs.libre_fm_user())),
                     )
                     .child(
-                        Button::new("libre-disconnect")
+                        LwButton::new("libre-disconnect", theme)
                             .ghost()
                             .label("Disconnect")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -5229,7 +5229,7 @@ impl SettingsView {
                             .child(TextInput::new(&self.libre_server_input)),
                     )
                     .child(
-                        Button::new("libre-connect")
+                        LwButton::new("libre-connect", theme)
                             .primary()
                             .label("Connect")
                             .disabled(self.scrobbler_busy)
@@ -5298,7 +5298,7 @@ impl SettingsView {
                         .child(TextInput::new(&self.addon_url_input)),
                 )
                 .child(
-                    Button::new("addon-add")
+                    LwButton::new("addon-add", theme)
                         .primary()
                         .label(if self.addon_checking {
                             "Checking..."
@@ -5309,7 +5309,7 @@ impl SettingsView {
                         .on_click(cx.listener(|this, _, _, cx| this.add_addon_from_input(cx))),
                 )
                 .child(
-                    Button::new("addon-modal")
+                    LwButton::new("addon-modal", theme)
                         .ghost()
                         .label("Modal...")
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -5317,7 +5317,7 @@ impl SettingsView {
                         })),
                 )
                 .child(
-                    Button::new("addon-refresh")
+                    LwButton::new("addon-refresh", theme)
                         .ghost()
                         .label("Refresh Status")
                         .on_click(cx.listener(|this, _, _, cx| this.refresh_addon_statuses(cx))),
@@ -5408,7 +5408,7 @@ impl SettingsView {
                             })),
                     )
                     .child(
-                        Button::new(("addon-rm", i))
+                        LwButton::new(format!("addon-rm-{i}"), theme)
                             .ghost()
                             .label("Remove")
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -5457,7 +5457,7 @@ impl SettingsView {
                                 )),
                         )
                         .child(
-                            Button::new("clear-audio-cache")
+                            LwButton::new("clear-audio-cache", theme)
                                 .ghost()
                                 .label("Clear Audio Cache")
                                 .on_click(cx.listener(|this, _, _, cx| this.clear_audio_cache(cx))),
@@ -5547,7 +5547,7 @@ impl SettingsView {
                         .flex()
                         .gap_2()
                         .child(
-                            Button::new("about-check-updates")
+                            LwButton::new("about-check-updates", theme)
                                 .primary()
                                 .label(if self.checking_update {
                                     "Checking..."
@@ -5558,7 +5558,7 @@ impl SettingsView {
                                 .on_click(cx.listener(|this, _, _, cx| this.check_updates(cx))),
                         )
                         .child(
-                            Button::new("about-open-updates")
+                            LwButton::new("about-open-updates", theme)
                                 .ghost()
                                 .label("Updates Page")
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -5585,7 +5585,7 @@ impl SettingsView {
                 .flex_wrap()
                 .gap_2()
                 .child(
-                    Button::new("about-export-logs")
+                    LwButton::new("about-export-logs", theme)
                         .primary()
                         .label(if self.exporting_logs {
                             "Exporting..."
@@ -5596,13 +5596,13 @@ impl SettingsView {
                         .on_click(cx.listener(|this, _, _, cx| this.export_diagnostics_logs(cx))),
                 )
                 .child(
-                    Button::new("about-open-logs")
+                    LwButton::new("about-open-logs", theme)
                         .ghost()
                         .label("Open Logs Folder")
                         .on_click(cx.listener(|this, _, _, _| this.open_logs_folder())),
                 )
                 .child(
-                    Button::new("about-shortcuts")
+                    LwButton::new("about-shortcuts", theme)
                         .ghost()
                         .label("Help & Keyboard Shortcuts")
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -5618,7 +5618,7 @@ impl SettingsView {
                 .border_t_1()
                 .border_color(theme.border)
                 .child(
-                    Button::new("link-github")
+                    LwButton::new("link-github", theme)
                         .ghost()
                         .label("GitHub")
                         .on_click(cx.listener(|_, _, _, cx| {
@@ -5626,7 +5626,7 @@ impl SettingsView {
                         })),
                 )
                 .child(
-                    Button::new("link-telegram")
+                    LwButton::new("link-telegram", theme)
                         .ghost()
                         .label("Telegram")
                         .on_click(cx.listener(|_, _, _, cx| {
@@ -5634,7 +5634,7 @@ impl SettingsView {
                         })),
                 )
                 .child(
-                    Button::new("link-discord")
+                    LwButton::new("link-discord", theme)
                         .ghost()
                         .label("Discord")
                         .on_click(cx.listener(|_, _, _, cx| {

@@ -48,6 +48,7 @@ pub struct LwButton {
     children: Vec<AnyElement>,
     active: bool,
     disabled: bool,
+    tooltip: Option<SharedString>,
     on_click: Option<ClickHandler>,
 }
 
@@ -63,6 +64,7 @@ impl LwButton {
             children: Vec::new(),
             active: false,
             disabled: false,
+            tooltip: None,
             on_click: None,
         }
     }
@@ -72,6 +74,11 @@ impl LwButton {
         self
     }
     pub fn secondary(mut self) -> Self {
+        self.variant = LwButtonVariant::Secondary;
+        self
+    }
+    /// Alias for the Fluent "secondary" style, matching gpui-component's name.
+    pub fn outline(mut self) -> Self {
         self.variant = LwButtonVariant::Secondary;
         self
     }
@@ -109,6 +116,10 @@ impl LwButton {
     }
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+    pub fn tooltip(mut self, tooltip: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(tooltip.into());
         self
     }
     pub fn on_click(
@@ -235,6 +246,11 @@ impl RenderOnce for LwButton {
             // Fluent controls have a stronger bottom edge than top.
             el.border_color(border)
         });
+        if let Some(tip) = self.tooltip {
+            el = el.tooltip(move |window, cx| {
+                gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+            });
+        }
         el
     }
 }
