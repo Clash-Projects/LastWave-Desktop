@@ -100,6 +100,55 @@ jobs:
       - name: Cargo test (workspace lib)
         run: cargo test --workspace --lib
 
+  # Test builds of the native GPUI app, uploaded as workflow artifacts.
+  build-gpui:
+    name: GPUI test build (${{ matrix.name }})
+    if: github.ref == 'refs/heads/gpui' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows-x64-portable, os: windows-latest }
+          - { name: linux-x64, os: ubuntu-22.04 }
+          - { name: macos-arm64, os: macos-latest }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: gpui-build-${{ matrix.name }}
+          cache-on-failure: true
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libdbus-1-dev \
+            libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev \
+            libfontconfig1-dev libfreetype6-dev libasound2-dev
+      - name: Build
+        run: cargo build --release -p lastwave-gpui
+      - name: Package (Windows portable)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $url = "https://github.com/media-kit/libmpv-win32-audio-build/releases/download/2023-09-24/mpv-dev-x86_64-20230924-git-652a1dd.7z"
+          $sha = "583af5a291fc99ae2641794ede1955c368eb4c19dc05f4f0a9c7f9456edeb6a8"
+          curl.exe -fL --retry 5 --retry-all-errors $url -o libmpv.7z
+          if ((Get-FileHash libmpv.7z -Algorithm SHA256).Hash.ToLower() -ne $sha) { throw "libmpv checksum mismatch" }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          tar -xf libmpv.7z -C dist libmpv-2.dll
+          Copy-Item target/release/lastwave-gpui.exe dist/LastWave.exe
+      - name: Package (Linux / macOS)
+        if: runner.os != 'Windows'
+        # tar keeps the executable bit that artifact zips drop.
+        run: mkdir dist && tar -C target/release -czf dist/LastWave-${{ matrix.name }}.tar.gz lastwave-gpui
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LastWave-GPUI-${{ matrix.name }}
+          path: dist/
+
   build-windows:
     name: Build Windows (x64)
     # The gpui branch has no legacy frontend/shell to build.

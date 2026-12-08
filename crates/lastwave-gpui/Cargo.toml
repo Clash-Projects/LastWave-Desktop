@@ -22,3 +22,7 @@ raw-window-handle = "0.6"
 tray-icon = { version = "0.27", default-features = false }
 # Sign-in webview (WebView2 / WKWebView) hosted inside the GPUI window.
 wry = { version = "0.58", default-features = false }
+
+# Linux needs wry's GTK/WebKitGTK backend, which default-features=false drops.
+[target.'cfg(target_os = "linux")'.dependencies]
+wry = "0.58"

@@ -83,34 +83,4 @@ pub fn trim_linux_heap_default() {
     }
 }
 
-/// Installs tighter WebKitGTK network-process memory pressure thresholds before
-/// any `WebKitWebsiteDataManager` is created on Linux (no-op elsewhere).
-pub fn install_webkit_memory_pressure() {
-    #[cfg(target_os = "linux")]
-    {
-        if gtk::init().is_err() {
-            return;
-        }
-        unsafe {
-            let settings = webkit2gtk::ffi::webkit_memory_pressure_settings_new();
-            if !settings.is_null() {
-                webkit2gtk::ffi::webkit_memory_pressure_settings_set_memory_limit(settings, 220);
-                webkit2gtk::ffi::webkit_memory_pressure_settings_set_poll_interval(settings, 5.0);
-                webkit2gtk::ffi::webkit_memory_pressure_settings_set_conservative_threshold(
-                    settings, 0.55,
-                );
-                webkit2gtk::ffi::webkit_memory_pressure_settings_set_strict_threshold(
-                    settings, 0.80,
-                );
-                // Never auto-kill the UI or auth WebProcess under transient spikes.
-                webkit2gtk::ffi::webkit_memory_pressure_settings_set_kill_threshold(settings, 0.0);
-                webkit2gtk::ffi::webkit_website_data_manager_set_memory_pressure_settings(
-                    settings,
-                );
-                webkit2gtk::ffi::webkit_memory_pressure_settings_free(settings);
-            }
-        }
-    }
-}
-
 // WebView-only helpers removed in GPUI migration.
