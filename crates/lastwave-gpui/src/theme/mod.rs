@@ -508,6 +508,38 @@ impl AppTheme {
         with_alpha(c, alpha)
     }
 
+    /// `--lw-shadow-artwork`: a deep drop under hero covers.
+    pub fn shadow_artwork(&self) -> Vec<gpui::BoxShadow> {
+        let alpha = if self.is_light() { 0.16 } else { 0.45 };
+        vec![gpui::BoxShadow {
+            color: Hsla::from(Rgba {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: alpha,
+            }),
+            offset: gpui::point(px(0.0), px(10.0)),
+            blur_radius: px(24.0),
+            spread_radius: px(0.0),
+        }]
+    }
+
+    /// `--lw-shadow-lift`: the smaller card shadow.
+    pub fn shadow_lift(&self) -> Vec<gpui::BoxShadow> {
+        let alpha = if self.is_light() { 0.18 } else { 0.45 };
+        vec![gpui::BoxShadow {
+            color: Hsla::from(Rgba {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: alpha,
+            }),
+            offset: gpui::point(px(0.0), px(6.0)),
+            blur_radius: px(16.0),
+            spread_radius: px(0.0),
+        }]
+    }
+
     pub fn lerp_rgba(a: Rgba, b: Rgba, t: f32) -> Rgba {
         lerp_rgba(a, b, t)
     }

@@ -1992,7 +1992,12 @@ impl Render for NowPlayingView {
                         .mx_auto()
                         .flex()
                         .flex_col()
-                        .child(art)
+                        .child(
+                            div()
+                                .rounded(px(18.0))
+                                .shadow(theme.shadow_artwork())
+                                .child(art),
+                        )
                         .child(
                             div()
                                 .mt(px(if vh <= 650.0 { 9.0 } else { 13.0 }))

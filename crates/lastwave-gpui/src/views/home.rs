@@ -862,7 +862,12 @@ impl HomeView {
                 .flex()
                 .items_center()
                 .gap_5()
-                .child(art)
+                .child(
+                    div()
+                        .rounded(px(12.0))
+                        .shadow(theme.shadow_artwork())
+                        .child(art),
+                )
                 .child(
                     div()
                         .flex_1()
