@@ -926,8 +926,11 @@ impl HomeView {
                                 );
                                 let item_play = item.clone();
                                 let item_ctx = item.clone();
+                                let comp_group =
+                                    SharedString::from(format!("spotlight-comp-group-{idx}"));
                                 div()
                                     .id(SharedString::from(format!("spotlight-comp-{idx}")))
+                                    .group(comp_group.clone())
                                     .w_full()
                                     .px(px(8.0))
                                     .py(px(6.0))
@@ -955,7 +958,31 @@ impl HomeView {
                                             );
                                         }),
                                     )
-                                    .child(art_small)
+                                    .child(
+                                        div()
+                                            .relative()
+                                            .flex_shrink_0()
+                                            .child(art_small)
+                                            .child(
+                                                // Hover scrim + 14px play glyph,
+                                                // like the reference companion rows.
+                                                div()
+                                                    .absolute()
+                                                    .inset_0()
+                                                    .rounded(px(8.0))
+                                                    .bg(with_alpha(gpui::rgb(0x000000).into(), 0.55))
+                                                    .opacity(0.0)
+                                                    .group_hover(comp_group, |s| s.opacity(1.0))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .child(icon_box_px(
+                                                        theme.icon(WaveIcon::Play),
+                                                        14.0,
+                                                        gpui::rgb(0xffffff).into(),
+                                                    )),
+                                            ),
+                                    )
                                     .child(
                                         div()
                                             .flex_1()
