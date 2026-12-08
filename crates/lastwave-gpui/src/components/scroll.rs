@@ -133,6 +133,8 @@ struct EaseState {
     running: Cell<bool>,
     last_frame: Cell<Option<Instant>>,
     view: Cell<Option<EntityId>>,
+    /// Card stride for snapping rails: a finished glide settles on a card edge.
+    snap: Cell<Option<f32>>,
 }
 
 /// A running scroll animation. `Copy` so it can live in a `Cell`.
@@ -162,11 +164,16 @@ fn ease_state(id: &str) -> Rc<EaseState> {
 pub trait ScrollSurface: StatefulInteractiveElement + Styled + ParentElement + Sized {
     /// Vertical surface backed by `persistent_scroll(id)`.
     fn scroll_y(self, id: impl Into<String>) -> Self {
-        scroll_axis(self, id.into(), true)
+        scroll_axis(self, id.into(), true, None)
     }
     /// Horizontal surface backed by `persistent_scroll(id)`.
     fn scroll_x(self, id: impl Into<String>) -> Self {
-        scroll_axis(self, id.into(), false)
+        scroll_axis(self, id.into(), false, None)
+    }
+    /// Horizontal card rail: after a wheel gesture the rail settles on a
+    /// `stride`-pixel card boundary instead of an arbitrary offset.
+    fn scroll_x_snapped(self, id: impl Into<String>, stride: f32) -> Self {
+        scroll_axis(self, id.into(), false, Some(stride))
     }
 }
 
@@ -176,9 +183,13 @@ fn scroll_axis<E: StatefulInteractiveElement + Styled + ParentElement>(
     el: E,
     id: String,
     vertical: bool,
+    snap: Option<f32>,
 ) -> E {
     let handle = persistent_scroll(id.clone());
     let state = ease_state(&id);
+    if snap.is_some() {
+        state.snap.set(snap);
+    }
     let paint_state = state.clone();
     // Zero-size probe: `current_view` is only readable while painting.
     let el = el.track_scroll(&handle).child(
@@ -329,6 +340,26 @@ fn ease_step(
 
     axis_set(&handle, vertical, next);
     if done {
+        // A snapping rail settles on a card boundary instead of wherever the
+        // wheel decay happened to stop.
+        if let (ScrollAnim::Glide { .. }, Some(stride)) = (anim, state.snap.get()) {
+            let snapped = snap_offset(next, stride, max);
+            if (snapped - next).abs() > 0.5 {
+                state.anim.set(Some(ScrollAnim::Tween {
+                    from: next,
+                    to: snapped,
+                    started: now,
+                    duration: motion::dur(160).unwrap_or_default(),
+                }));
+                let st = state.clone();
+                window.on_next_frame(move |w, cx| ease_step(handle, st, vertical, w, cx));
+                match state.view.get() {
+                    Some(view) => cx.notify(view),
+                    None => window.refresh(),
+                }
+                return;
+            }
+        }
         state.anim.set(None);
         state.running.set(false);
     } else {
@@ -353,6 +384,14 @@ fn tween_step(from: f32, to: f32, t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     let eased = 1.0 - (1.0 - t).powi(3);
     from + (to - from) * eased
+}
+
+/// Nearest `stride` boundary inside a scroll range `[-max, 0]`.
+fn snap_offset(target: f32, stride: f32, max: f32) -> f32 {
+    if stride <= 1.0 {
+        return target.clamp(-max, 0.0);
+    }
+    ((target / stride).round() * stride).clamp(-max, 0.0)
 }
 
 fn axis_max(handle: &ScrollHandle, vertical: bool) -> f32 {
@@ -417,6 +456,15 @@ mod tests {
         let hitched = glide_step(0.0, -60.0, 2.0);
         let clamped = glide_step(0.0, -60.0, MAX_FRAME_DT);
         assert_eq!(hitched, clamped);
+    }
+
+    #[test]
+    fn snap_lands_on_card_boundaries_and_stays_in_range() {
+        assert_eq!(snap_offset(-150.0, 172.0, 1000.0), -172.0);
+        assert_eq!(snap_offset(-200.0, 172.0, 1000.0), -172.0);
+        // Never past the end of the rail.
+        assert_eq!(snap_offset(-980.0, 172.0, 1000.0), -1000.0);
+        assert_eq!(snap_offset(-4.0, 172.0, 1000.0), 0.0);
     }
 
     #[test]
