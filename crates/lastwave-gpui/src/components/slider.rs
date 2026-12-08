@@ -20,6 +20,7 @@ impl Render for DragWaveThumb {
 }
 
 #[derive(Clone, Copy, Debug)]
+#[allow(dead_code)]
 pub enum WaveSliderEvent {
     Preview(f32),
     Commit(f32),

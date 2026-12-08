@@ -1658,7 +1658,7 @@ impl Render for JamView {
                     .gap_3()
                     .child(
                         div()
-                            .text_size(px(28.0))
+                            .text_size(px(crate::components::typography::HERO))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_primary)
                             .child("Jam"),

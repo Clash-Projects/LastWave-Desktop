@@ -1,6 +1,7 @@
 pub mod ambient;
 pub mod artwork;
 pub mod context_menu;
+pub mod controls;
 pub mod media_card;
 pub mod modal_host;
 pub mod motion;
@@ -10,6 +11,7 @@ pub mod scroll;
 pub mod slider;
 pub mod toast_host;
 pub mod track_row;
+pub mod typography;
 pub mod video_surface;
 pub mod yt_login;
 

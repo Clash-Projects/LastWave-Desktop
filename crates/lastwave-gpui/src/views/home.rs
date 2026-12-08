@@ -25,7 +25,7 @@ use lastwave_core::{
 };
 
 use crate::{
-    components::{artwork::{artwork_tile, ArtworkCache}, painter::{font_with, tracked_text}},
+    components::{artwork::{artwork_tile, ArtworkCache}, motion::pulse, painter::{font_with, tracked_text}},
     state::{non_empty_opt, AppHandle, PlaylistSource, ToastSeverity, TrackSummary},
     theme::{icon_box, icon_box_px, with_alpha, AppTheme, IconSize, WaveIcon},
     views::navigation::Route,
@@ -579,21 +579,6 @@ impl HomeView {
         );
     }
 
-    fn enqueue_track(&self, track: TrackSummary, cx: &mut Context<Self>) {
-        let pb = Arc::clone(&self.app_state.playback);
-        let title = track.title.clone();
-        let playable = track.to_playable();
-        tokio::spawn(async move {
-            pb.add_to_queue(playable).await;
-        });
-        self.app_handle.show_toast(
-            ToastSeverity::Info,
-            "Added to queue".to_string(),
-            Some(title),
-            cx,
-        );
-    }
-
     fn open_yt_entity(&self, entity: &YouTubeMusicEntity, cx: &mut gpui::App) {
         match entity.kind {
             YouTubeEntityKind::Artist => {
@@ -674,8 +659,14 @@ impl HomeView {
             .flex()
             .flex_col()
             .gap_6()
-            .child(div().h(px(220.0)).w_full().rounded(px(14.0)).bg(skel_bg))
-            .child(div().h(px(14.0)).w(px(180.0)).rounded(px(4.0)).bg(skel_bg))
+            .child(pulse(
+                ("home-skel", 0usize),
+                div().h(px(220.0)).w_full().rounded(px(14.0)).bg(skel_bg),
+            ))
+            .child(pulse(
+                ("home-skel", 1usize),
+                div().h(px(14.0)).w(px(180.0)).rounded(px(4.0)).bg(skel_bg),
+            ))
             .child(div().flex().flex_col().gap_2().children((0..6).map(|_| {
                 div()
                     .flex()
@@ -692,7 +683,10 @@ impl HomeView {
                             .child(div().h(px(10.0)).w(px(140.0)).rounded(px(4.0)).bg(skel_bg)),
                     )
             })))
-            .child(div().h(px(150.0)).w_full().rounded(px(10.0)).bg(skel_bg))
+            .child(pulse(
+                ("home-skel", 2usize),
+                div().h(px(150.0)).w_full().rounded(px(10.0)).bg(skel_bg),
+            ))
             .into_any_element()
     }
 
@@ -979,7 +973,7 @@ impl HomeView {
                                             .child(
                                                 div()
                                                     .truncate()
-                                                    .text_size(px(11.5))
+                                                    .text_size(px(crate::components::typography::MICRO))
                                                     .text_color(theme.text_secondary)
                                                     .child(item.artist),
                                             ),
@@ -2427,9 +2421,9 @@ impl Render for HomeView {
             format!("{greeting}, {username}")
         };
         let subheading = if username.is_empty() {
-            format!("{date_label} · picked for you")
+            format!("{date_label} Â· picked for you")
         } else {
-            format!("For {username} · {date_label} · picked from your taste")
+            format!("For {username} Â· {date_label} Â· picked from your taste")
         };
 
         let spotify_mode =
@@ -2458,9 +2452,9 @@ impl Render for HomeView {
         };
         let featured = hero_pool.first().cloned();
         let kicker = if yt_connected {
-            "FOR YOU · YOUTUBE MUSIC MIX"
+            "FOR YOU Â· YOUTUBE MUSIC MIX"
         } else {
-            "FOR YOU · FEATURED MIX"
+            "FOR YOU Â· FEATURED MIX"
         };
 
         let viewport_w = f32::from(window.viewport_size().width);

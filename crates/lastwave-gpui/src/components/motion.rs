@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Div, ElementId, InteractiveElement, Rgba, Stateful, StatefulInteractiveElement, Styled,
-    Window,
+    Animation, AnimationExt as _, App, Div, ElementId, InteractiveElement, IntoElement, Rgba,
+    Stateful, StatefulInteractiveElement, Styled, Window,
 };
 
 /// Duration multiplier as f32 bits; 0.0 means animations are off.
@@ -103,4 +103,19 @@ pub fn hover_fade(
             }
         });
     })
+}
+
+/// One-shot skeleton pulse (the reference `.lw-skeleton` breathes): a single
+/// 1.4s swell when the placeholder mounts, then it holds still. Unlike the web
+/// loop this never keeps requesting frames at idle, matching the GPUI
+/// performance rule.
+pub fn pulse(id: impl Into<ElementId>, el: Div) -> impl IntoElement {
+    el.with_animation(
+        id,
+        Animation::new(Duration::from_millis(1400)).with_easing(gpui::ease_out_quint()),
+        |el, t| {
+            let swell = (t * std::f32::consts::PI).sin();
+            el.opacity(0.72 + 0.28 * swell)
+        },
+    )
 }

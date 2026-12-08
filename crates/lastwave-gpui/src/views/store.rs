@@ -1491,30 +1491,10 @@ impl Render for StoreView {
             .flex_col()
             .gap_5()
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_0p5()
-                    .child(
-                        div()
-                            .text_size(px(10.0))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme.text_tertiary)
-                            .child("PLUGIN STOREFRONT"),
-                    )
-                    .child(
-                        div()
-                            .text_2xl()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme.text_primary)
-                            .child("Plugins & Themes"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.5))
-                            .text_color(theme.text_secondary)
-                            .child("Discover Palettes, Themes, Snippets, and Sandboxed Widgets from Clash-Projects/lastwave-plugins or install from local disk."),
-                    ),
+                crate::components::typography::PageHeader::new(theme, "Plugins & Themes")
+                    .overline("Plugin Storefront")
+                    .title_size(24.0)
+                    .subtitle("Discover Palettes, Themes, Snippets, and Sandboxed Widgets from Clash-Projects/lastwave-plugins or install from local disk."),
             );
 
         if self.safe_mode {

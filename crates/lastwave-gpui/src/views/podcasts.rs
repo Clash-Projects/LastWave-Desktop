@@ -1106,34 +1106,12 @@ impl Render for PodcastsView {
             24.0
         };
 
-        let header = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_4()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_0p5()
-                    .child(
-                        div()
-                            .text_size(px(22.0))
-                            .line_height(gpui::DefiniteLength::Fraction(1.15))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme.text_primary)
-                            .child("Podcasts"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.5))
-                            .text_color(theme.text_secondary)
-                            .child("YouTube Music shows & episodes"),
-                    ),
-            )
-            .child(
-                Button::new("podcasts-refresh")
-                    .ghost()
+        let header = crate::components::typography::PageHeader::new(theme, "Podcasts")
+            .subtitle("YouTube Music shows & episodes")
+            .actions(
+                crate::components::controls::LwButton::new("podcasts-refresh", theme)
+                    .secondary()
+                    .small()
                     .label(if self.loading_home {
                         "Loading..."
                     } else {

@@ -2124,7 +2124,7 @@ impl SettingsView {
                     .flex_col()
                     .child(
                         div()
-                            .text_size(px(15.0))
+                            .text_size(px(crate::components::typography::SUBTITLE))
                             .line_height(gpui::DefiniteLength::Fraction(1.375))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_primary)
@@ -2196,10 +2196,10 @@ impl SettingsView {
                     ),
             )
             .child(
-                Switch::new(id)
+                crate::components::controls::LwSwitch::new(id, theme)
                     .checked(checked)
                     .disabled(disabled)
-                    .on_click(cx.listener(move |this, next: &bool, window, cx| {
+                    .on_toggle(cx.listener(move |this, next: &bool, window, cx| {
                         on_toggle(this, *next, window, cx);
                     })),
             )

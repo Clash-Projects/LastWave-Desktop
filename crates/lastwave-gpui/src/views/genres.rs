@@ -304,36 +304,17 @@ impl GenresView {
             .flex_col()
             .gap_5()
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_4()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_0p5()
-                            .child(
-                                div()
-                                    .text_size(px(22.0))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(theme.text_primary)
-                                    .child("Moods & Genres"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(13.0))
-                                    .text_color(theme.text_secondary)
-                                    .child("Browse curated radio stations and soundscapes"),
-                            ),
-                    )
-                    .child(
-                        Button::new("genres-open-moods")
+                crate::components::typography::PageHeader::new(theme, "Moods & Genres")
+                    .subtitle("Browse curated radio stations and soundscapes")
+                    .actions(
+                        crate::components::controls::LwButton::new("genres-open-moods", theme)
                             .ghost()
-                            .label(format!(
-                                "Moods & Activities {}",
-                                theme.icon(WaveIcon::ArrowRight)
+                            .small()
+                            .label("Moods & Activities")
+                            .child(icon_box(
+                                theme.icon(WaveIcon::ArrowRight),
+                                IconSize::Sm,
+                                theme.text_secondary,
                             ))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.app_handle.navigate(Route::Moods, cx);

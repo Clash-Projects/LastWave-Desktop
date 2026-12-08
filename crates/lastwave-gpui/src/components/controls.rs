@@ -1,0 +1,338 @@
+//! LastWave control primitives.
+//!
+//! The reference app never uses raw framework widgets: every button is a
+//! Fluent control (h-34/h-36, 10px radius, faint fill + hairline stroke) and
+//! every switch is the 40x20 Fluent toggle. These render-once wrappers give
+//! the GPUI app the same defaults, so screens stop re-inventing them.
+
+use std::rc::Rc;
+
+use gpui::{
+    div, prelude::*, px, AnyElement, App, ClickEvent, FontWeight, SharedString, Window,
+};
+
+use crate::theme::AppTheme;
+
+use gpui::Rgba;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+// The full Fluent surface is kept even while screens adopt it incrementally.
+#[allow(dead_code)]
+pub enum LwButtonVariant {
+    Primary,
+    Secondary,
+    Ghost,
+    Danger,
+    Chip,
+    Toggle,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
+pub enum LwButtonSize {
+    Sm,
+    Md,
+    Icon,
+}
+
+type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// Fluent button matching the reference `Buttons.svelte`.
+#[derive(IntoElement)]
+pub struct LwButton {
+    id: SharedString,
+    theme: AppTheme,
+    variant: LwButtonVariant,
+    size: LwButtonSize,
+    label: Option<SharedString>,
+    children: Vec<AnyElement>,
+    active: bool,
+    disabled: bool,
+    on_click: Option<ClickHandler>,
+}
+
+#[allow(dead_code)]
+impl LwButton {
+    pub fn new(id: impl Into<SharedString>, theme: &AppTheme) -> Self {
+        Self {
+            id: id.into(),
+            theme: theme.clone(),
+            variant: LwButtonVariant::Secondary,
+            size: LwButtonSize::Md,
+            label: None,
+            children: Vec::new(),
+            active: false,
+            disabled: false,
+            on_click: None,
+        }
+    }
+
+    pub fn primary(mut self) -> Self {
+        self.variant = LwButtonVariant::Primary;
+        self
+    }
+    pub fn secondary(mut self) -> Self {
+        self.variant = LwButtonVariant::Secondary;
+        self
+    }
+    pub fn ghost(mut self) -> Self {
+        self.variant = LwButtonVariant::Ghost;
+        self
+    }
+    pub fn danger(mut self) -> Self {
+        self.variant = LwButtonVariant::Danger;
+        self
+    }
+    pub fn chip(mut self) -> Self {
+        self.variant = LwButtonVariant::Chip;
+        self
+    }
+    pub fn toggle(mut self) -> Self {
+        self.variant = LwButtonVariant::Toggle;
+        self
+    }
+    pub fn small(mut self) -> Self {
+        self.size = LwButtonSize::Sm;
+        self
+    }
+    pub fn icon(mut self) -> Self {
+        self.size = LwButtonSize::Icon;
+        self
+    }
+    pub fn active(mut self, active: bool) -> Self {
+        self.active = active;
+        self
+    }
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+    pub fn label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl ParentElement for LwButton {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl RenderOnce for LwButton {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let theme = &self.theme;
+        let ink = theme.text_primary;
+        let wash = theme.surface_hover;
+
+        let (h, pad_x, font) = match self.size {
+            LwButtonSize::Sm => (34.0, 14.0, 13.0),
+            LwButtonSize::Md => (36.0, 16.0, 14.0),
+            LwButtonSize::Icon => (36.0, 0.0, 14.0),
+        };
+
+        let mut bg = match self.variant {
+            LwButtonVariant::Primary => theme.accent,
+            LwButtonVariant::Secondary | LwButtonVariant::Toggle => theme.control_fill,
+            LwButtonVariant::Ghost => Rgba::default(),
+            LwButtonVariant::Danger => crate::theme::with_alpha(theme.danger, 0.14),
+            LwButtonVariant::Chip => theme.bg_elevated,
+        };
+        let mut fg = match self.variant {
+            LwButtonVariant::Primary => theme.on_accent,
+            LwButtonVariant::Secondary | LwButtonVariant::Toggle => theme.text_primary,
+            LwButtonVariant::Ghost => theme.text_secondary,
+            LwButtonVariant::Danger => theme.danger,
+            LwButtonVariant::Chip => theme.text_secondary,
+        };
+        let mut border = match self.variant {
+            LwButtonVariant::Secondary | LwButtonVariant::Toggle => theme.control_stroke,
+            LwButtonVariant::Danger => crate::theme::with_alpha(theme.danger, 0.28),
+            LwButtonVariant::Chip => theme.outline_soft,
+            _ => crate::theme::with_alpha(theme.accent, 0.0),
+        };
+        if self.active {
+            // Buttons.svelte `active`: accent fill, on-accent ink, no border.
+            bg = theme.accent;
+            fg = theme.on_accent;
+            border = crate::theme::with_alpha(theme.accent, 0.0);
+        }
+        if self.disabled {
+            fg = crate::theme::with_alpha(fg, 0.45);
+        }
+
+        let hover_bg = match self.variant {
+            LwButtonVariant::Primary if !self.active => theme.accent,
+            LwButtonVariant::Secondary | LwButtonVariant::Toggle => theme.control_fill_hover,
+            LwButtonVariant::Ghost => wash,
+            LwButtonVariant::Danger => crate::theme::with_alpha(theme.danger, 0.22),
+            LwButtonVariant::Chip if self.active => theme.accent,
+            LwButtonVariant::Chip => wash,
+            _ => bg,
+        };
+        let hover_fg = if matches!(self.variant, LwButtonVariant::Ghost | LwButtonVariant::Chip)
+            && !self.active
+        {
+            ink
+        } else {
+            fg
+        };
+
+        let is_chip = self.variant == LwButtonVariant::Chip;
+        let weight = if matches!(
+            self.variant,
+            LwButtonVariant::Primary | LwButtonVariant::Chip
+        ) || self.active
+        {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::NORMAL
+        };
+
+        let mut el = div()
+            .id(self.id)
+            .h(px(h))
+            .when(self.size != LwButtonSize::Icon, |el| el.px(px(pad_x)))
+            .when(self.size == LwButtonSize::Icon, |el| el.w(px(h)))
+            .rounded(px(if is_chip { h / 2.0 } else { 10.0 }))
+            .bg(bg)
+            .border_1()
+            .border_color(border)
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(8.0))
+            .text_size(px(font))
+            .line_height(gpui::DefiniteLength::Fraction(1.0))
+            .font_weight(weight)
+            .text_color(fg)
+            .whitespace_nowrap()
+            .when(self.disabled, |el| el.opacity(0.45))
+            .when(!self.disabled, |el| {
+                let mut el = el.cursor_pointer().hover(move |s| s.bg(hover_bg).text_color(hover_fg));
+                if let Some(handler) = self.on_click {
+                    el = el.on_click(move |event, window, cx| {
+                        cx.stop_propagation();
+                        handler(event, window, cx);
+                    });
+                }
+                el
+            })
+            .when_some(self.label, |el, label| el.child(label))
+            .children(self.children);
+        el = el.when(self.variant == LwButtonVariant::Secondary || self.variant == LwButtonVariant::Toggle, |el| {
+            // Fluent controls have a stronger bottom edge than top.
+            el.border_color(border)
+        });
+        el
+    }
+}
+
+/// Fluent 40x20 toggle (reference `Switch.svelte`), 12px knob.
+#[derive(IntoElement)]
+pub struct LwSwitch {
+    id: SharedString,
+    theme: AppTheme,
+    checked: bool,
+    disabled: bool,
+    on_toggle: Option<Rc<dyn Fn(&bool, &mut Window, &mut App)>>,
+}
+
+impl LwSwitch {
+    pub fn new(id: impl Into<SharedString>, theme: &AppTheme) -> Self {
+        Self {
+            id: id.into(),
+            theme: theme.clone(),
+            checked: false,
+            disabled: false,
+            on_toggle: None,
+        }
+    }
+
+    pub fn checked(mut self, checked: bool) -> Self {
+        self.checked = checked;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn on_toggle(
+        mut self,
+        handler: impl Fn(&bool, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_toggle = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for LwSwitch {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let theme = &self.theme;
+        let checked = self.checked;
+        let track = if checked {
+            theme.accent
+        } else {
+            crate::theme::with_alpha(theme.text_tertiary, 0.0)
+        };
+        let border = if checked {
+            theme.accent
+        } else {
+            theme.text_tertiary
+        };
+        let knob = if checked {
+            theme.on_accent
+        } else {
+            theme.text_secondary
+        };
+        let handler = self.on_toggle;
+        let disabled = self.disabled;
+
+        div()
+            .id(self.id)
+            .w(px(40.0))
+            .h(px(20.0))
+            .flex_shrink_0()
+            .rounded_full()
+            .border_1()
+            .border_color(border)
+            .bg(track)
+            .flex()
+            .items_center()
+            .px(px(3.0))
+            .when(checked, |el| el.justify_end())
+            .when(disabled, |el| el.opacity(0.42))
+            .when(!disabled, |el| {
+                el.cursor_pointer()
+                    .hover(move |s| {
+                        s.border_color(if checked {
+                            theme.accent
+                        } else {
+                            theme.text_secondary
+                        })
+                        .bg(if checked {
+                            theme.accent
+                        } else {
+                            theme.surface_hover
+                        })
+                    })
+                    .when_some(handler, |el, handler| {
+                        el.on_click(move |_, window, cx| {
+                            cx.stop_propagation();
+                            handler(&!checked, window, cx);
+                        })
+                    })
+            })
+            .child(div().size(px(12.0)).rounded_full().bg(knob))
+    }
+}

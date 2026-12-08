@@ -169,3 +169,44 @@ pub fn accent_from_palette(p: &ArtworkPalette) -> Option<Rgba> {
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn solid(r: u8, g: u8, b: u8, count: usize) -> Vec<u8> {
+        let mut data = Vec::with_capacity(count * 4);
+        for _ in 0..count {
+            data.extend_from_slice(&[r, g, b, 255]);
+        }
+        data
+    }
+
+    #[test]
+    fn a_red_cover_yields_a_red_palette() {
+        let palette = palette_from_pixels(&solid(220, 30, 30, 64)).expect("opaque pixels");
+        assert!(palette.primary.r > palette.primary.g);
+        assert!(palette.primary.r > palette.primary.b);
+        assert!(accent_from_palette(&palette).is_some());
+    }
+
+    #[test]
+    fn fully_transparent_pixels_yield_none() {
+        let data = vec![0u8; 4 * 16];
+        assert!(palette_from_pixels(&data).is_none());
+    }
+
+    #[test]
+    fn lerp_hits_both_endpoints() {
+        let a = ArtworkPalette {
+            primary: Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 },
+            ..ArtworkPalette::default()
+        };
+        let b = ArtworkPalette {
+            primary: Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 },
+            ..ArtworkPalette::default()
+        };
+        assert_eq!(ArtworkPalette::lerp(a, b, 0.0).primary, a.primary);
+        assert_eq!(ArtworkPalette::lerp(a, b, 1.0).primary, b.primary);
+    }
+}

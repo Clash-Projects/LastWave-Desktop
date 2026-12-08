@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     canvas, deferred, div, font as gpui_font, point, prelude::*, px, quad, size, transparent_black,
-    AnyElement, App, Bounds, ClipboardItem, ContentMask, Context, Edges, Entity, Font, FontStyle,
+    App, Bounds, ClipboardItem, ContentMask, Context, Edges, Entity, Font, FontStyle,
     FontWeight, Hsla, MouseButton, Pixels, Point, Rgba, ScrollHandle, ShapedLine, SharedString,
     TextAlign, TextRun, Window, WrappedLine,
 };
@@ -89,6 +89,8 @@ pub struct InstrumentalBreak {
 
 #[derive(Clone, Debug)]
 pub struct TimelineLine {
+    /// Kept beside `raw_text` for callers that render the original string.
+    #[allow(dead_code)]
     pub text: SharedString,
     pub raw_text: String,
     pub start_ms: i64,
@@ -98,6 +100,8 @@ pub struct TimelineLine {
     pub stanza_start: bool,
     pub instrumental_break: Option<InstrumentalBreak>,
     pub is_rtl: bool,
+    /// Retained for shaping decisions that may move into the layout phase.
+    #[allow(dead_code)]
     pub is_joined_script: bool,
     pub is_background: bool,
     pub vocal_role: VocalRole,
@@ -140,6 +144,7 @@ impl Default for LyricsTimeline {
 }
 
 /// True when `text` contains RTL (Arabic/Hebrew/Syriac) or joined Indic/SE-Asian scripts.
+#[allow(dead_code)]
 pub fn is_rtl_or_joined(text: &str) -> bool {
     is_rtl_text(text) || is_joined_script(text)
 }
@@ -1155,6 +1160,7 @@ struct CachedRow {
 
 /// Everything pre-shaped for one lyric line: rows, sublines and exact height.
 #[derive(Clone, Default)]
+#[allow(dead_code)]
 struct CachedLine {
     rows: Vec<CachedRow>,
     row_line_height: f32,

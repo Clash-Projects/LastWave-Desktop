@@ -49,11 +49,7 @@ pub fn radial_wash(color: Rgba, center: (f32, f32), radius_frac: f32) -> impl In
                     // Target alpha at this ring (linear falloff to 0 at the edge).
                     let target_next = max_alpha * (1.0 - t_next);
                     let target = max_alpha * (1.0 - t);
-                    let ring_alpha = if target_next >= 1.0 {
-                        0.0
-                    } else {
-                        ((target - target_next) / (1.0 - target_next)).clamp(0.0, 1.0)
-                    };
+                    let ring_alpha = ring_alpha(target, target_next);
                     if ring_alpha <= 0.0 {
                         continue;
                     }
@@ -81,6 +77,17 @@ pub fn font_with(family: impl Into<SharedString>, weight: gpui::FontWeight) -> F
     let mut font = gpui::font(family);
     font.weight = weight;
     font
+}
+
+/// Alpha for one ring of a radial falloff: painting it over an accumulated
+/// `target_next` yields exactly `target`
+/// (`a = (T - T_next) / (1 - T_next)`).
+fn ring_alpha(target: f32, target_next: f32) -> f32 {
+    if target_next >= 1.0 {
+        0.0
+    } else {
+        ((target - target_next) / (1.0 - target_next)).clamp(0.0, 1.0)
+    }
 }
 
 /// Text with explicit letter spacing, shaped and painted one glyph at a time
@@ -179,4 +186,33 @@ pub fn tiled_image(image: Arc<RenderImage>, tile_size: f32) -> gpui::Div {
         .absolute()
         .inset_0(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rings_compose_back_to_the_target_falloff() {
+        let max_alpha = 0.26f32;
+        let rings = RADIAL_RINGS;
+        let mut accumulated = 0.0f32;
+        for i in (0..rings).rev() {
+            let t_next = (i + 1) as f32 / rings as f32;
+            let t = i as f32 / rings as f32;
+            let a = ring_alpha(max_alpha * (1.0 - t), max_alpha * (1.0 - t_next));
+            accumulated = a + accumulated * (1.0 - a);
+        }
+        assert!(
+            (accumulated - max_alpha).abs() < 1e-4,
+            "centre alpha {accumulated} should equal {max_alpha}"
+        );
+    }
+
+    #[test]
+    fn ring_alpha_is_zero_at_the_edge() {
+        assert_eq!(ring_alpha(0.0, 0.0), 0.0);
+        // Fully opaque inner target: the ring must not divide by zero.
+        assert_eq!(ring_alpha(1.0, 1.0), 0.0);
+    }
 }
