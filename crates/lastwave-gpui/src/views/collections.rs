@@ -1819,8 +1819,8 @@ impl CollectionsView {
             &self.artwork,
             cover.as_deref(),
             &liked_cover_label,
-            148.0,
-            (theme.radius + 4.0).max(12.0),
+            168.0,
+            12.0,
             theme,
             cx,
         );
@@ -1829,11 +1829,8 @@ impl CollectionsView {
         let shuffle_q = play_q.clone();
 
         let hero = div()
-            .p_5()
-            .rounded(px((theme.radius + 4.0).max(12.0)))
-            .bg(theme.bg_elevated)
-            .border_1()
-            .border_color(theme.border)
+            // HeroHeader: a bare header (no card chrome), pb-5, 20px gap.
+            .pb_5()
             .flex()
             .flex_wrap()
             .items_end()
@@ -1848,7 +1845,7 @@ impl CollectionsView {
                     .gap_2()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(10.5))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.accent)
                             .child(if is_yt {
@@ -1859,14 +1856,15 @@ impl CollectionsView {
                     )
                     .child(
                         div()
-                            .text_2xl()
+                            .text_size(px(22.0))
+                            .line_height(gpui::DefiniteLength::Fraction(1.15))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_primary)
                             .child("Liked Songs"),
                     )
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(13.0))
                             .text_color(theme.text_secondary)
                             .child(format!(
                                 "{} · {} track{}",
@@ -2048,7 +2046,7 @@ impl CollectionsView {
                 art_url.as_deref(),
                 &title,
                 144.0,
-                (theme.radius + 2.0).max(8.0),
+                10.0,
                 theme,
                 cx,
             );
@@ -2058,16 +2056,13 @@ impl CollectionsView {
                 div()
                     .id(SharedString::from(format!("col-alb-{idx}")))
                     .w(px(164.0))
-                    .p_2p5()
-                    .rounded(px((theme.radius + 4.0).max(10.0)))
-                    .bg(theme.bg_elevated)
-                    .border_1()
-                    .border_color(theme.border)
+                    .p_2()
+                    .rounded(px(12.0))
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover_bg))
                     .flex()
                     .flex_col()
-                    .gap_2()
+                    .gap_2p5()
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
@@ -2099,7 +2094,7 @@ impl CollectionsView {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_sm()
+                                    .text_size(px(13.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.text_primary)
                                     .child(alb.title.clone()),
@@ -2107,7 +2102,7 @@ impl CollectionsView {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_xs()
+                                    .text_size(px(12.0))
                                     .text_color(theme.text_secondary)
                                     .child(format!("{} · {} tracks", alb.artist, alb.track_count)),
                             ),
@@ -2959,11 +2954,8 @@ impl CollectionsView {
         let follow_busy = st.follow_busy;
 
         let hero = div()
-            .p_5()
-            .rounded(px((theme.radius + 4.0).max(12.0)))
-            .bg(theme.bg_elevated)
-            .border_1()
-            .border_color(theme.border)
+            // HeroHeader: a bare header (no card chrome), pb-5, 20px gap.
+            .pb_5()
             .flex()
             .flex_wrap()
             .items_end()
@@ -3639,11 +3631,8 @@ impl CollectionsView {
         let title_del = title.clone();
 
         let hero = div()
-            .p_5()
-            .rounded(px((theme.radius + 4.0).max(12.0)))
-            .bg(theme.bg_elevated)
-            .border_1()
-            .border_color(theme.border)
+            // HeroHeader: a bare header (no card chrome), pb-5, 20px gap.
+            .pb_5()
             .flex()
             .flex_wrap()
             .items_end()
@@ -4534,7 +4523,7 @@ impl Render for CollectionsView {
             .flex_col()
             .child(
                 div()
-                    .px_6()
+                    .px_8()
                     .pt_6()
                     .pb_2()
                     .border_b_1()
@@ -4608,8 +4597,8 @@ impl Render for CollectionsView {
                     .flex_1()
                     .min_h_0()
                     .min_h_0().scroll_y("scroll:views/collections.rs:4597")
-                    .px_6()
-                    .py_5()
+                    .px_8()
+                    .pt_8()
                     .pb_10()
                     .child(content),
             )
