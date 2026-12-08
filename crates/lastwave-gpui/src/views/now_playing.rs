@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use gpui::{
     canvas, deferred, div, fill, img, linear_color_stop, linear_gradient, prelude::*, px,
     relative, size, AnyElement, Bounds, Context, Entity, FontWeight, MouseButton, ObjectFit,
-    Div, Pixels, Point, Rgba, SharedString, Stateful, Window,
+    Div, Pixels, Point, SharedString, Stateful, Subscription, Window,
 };
 use gpui_component::tooltip::Tooltip;
 use lastwave_core::{
@@ -23,6 +23,7 @@ use crate::{
     components::{
         ambient::ambient_backdrop,
         artwork::{artwork_tile, ArtworkCache},
+        palette::ArtworkPalette,
         slider::WaveSliderState,
         video_surface::{resolve_motion, window_hwnd, VideoSurface},
     },
@@ -83,9 +84,15 @@ pub struct NowPlayingView {
     lyrics_visible: bool,
     focus_mode: bool,
     ambient_enabled: bool,
-    ambient_from: Rgba,
-    ambient_to: Rgba,
+    ambient_from: ArtworkPalette,
+    ambient_to: ArtworkPalette,
     ambient_t: f32,
+    /// Slow drift of the ambient colour pools, in radians.
+    ambient_phase: f32,
+    ambient_motion_active: bool,
+    /// Artwork URL whose palette is already applied.
+    palette_key: Option<String>,
+    artwork_observer: Option<Subscription>,
     visualizer_enabled: bool,
     overflow_open: bool,
 
@@ -211,7 +218,7 @@ impl NowPlayingView {
                 })
         });
 
-        let ambient_seed = theme.accent;
+        let ambient_seed = ArtworkPalette::seeded(&theme);
         let mut view = Self {
             theme,
             app_state,
@@ -238,6 +245,10 @@ impl NowPlayingView {
             ambient_from: ambient_seed,
             ambient_to: ambient_seed,
             ambient_t: 1.0,
+            ambient_phase: 0.0,
+            ambient_motion_active: false,
+            palette_key: None,
+            artwork_observer: None,
             visualizer_enabled,
             overflow_open: false,
             spectrum_bins: vec![0.0; SPECTRUM_BANDS],
@@ -261,6 +272,12 @@ impl NowPlayingView {
         {
             view.ensure_interpolation_loop(cx);
         }
+        // Cover palettes arrive asynchronously: re-read the ambient colours
+        // whenever the artwork cache changes.
+        view.artwork_observer = Some(cx.observe(&view.artwork, |this, _, cx| {
+            this.sync_ambient_palette(true, cx);
+        }));
+        view.sync_ambient_palette(false, cx);
         view
     }
 
@@ -273,28 +290,10 @@ impl NowPlayingView {
         if track_changed {
             self.last_synced_track_id = cur_tid;
             self.seek_preview_ms = None;
-            // Crossfade the ambient backdrop toward a palette derived from
-            // the new track, so track changes feel continuous.
-            let seed = self
-                .player
-                .current_track
-                .as_ref()
-                .map(|t| t.id.bytes().fold(0u32, |acc, b| acc.wrapping_add(b as u32)))
-                .unwrap_or(0);
-            let target = match seed % 3 {
-                0 => self.theme.accent,
-                1 => self.theme.karaoke_active_word,
-                _ => lerp_rgba(self.theme.accent, self.theme.karaoke_active_word, 0.5),
-            };
-            if self.player.is_playing {
-                self.ambient_from = self.ambient_tint();
-                self.ambient_to = target;
-                self.ambient_t = 0.0;
-            } else {
-                self.ambient_from = target;
-                self.ambient_to = target;
-                self.ambient_t = 1.0;
-            }
+            // Crossfade the ambient backdrop toward the new cover's palette,
+            // so track changes feel continuous.
+            self.palette_key = None;
+            self.sync_ambient_palette(true, cx);
         }
         if self.player.is_playing
             && !self.player.is_buffering
@@ -370,11 +369,73 @@ impl NowPlayingView {
         });
     }
 
-    /// Eased ambient tint between the previous and current track palettes.
-    fn ambient_tint(&self) -> Rgba {
+    /// Eased ambient palette between the previous and current track palettes.
+    fn ambient_tint(&self) -> ArtworkPalette {
         let t = self.ambient_t.clamp(0.0, 1.0);
         let eased = 1.0 - (1.0 - t) * (1.0 - t);
-        lerp_rgba(self.ambient_from, self.ambient_to, eased)
+        ArtworkPalette::lerp(self.ambient_from, self.ambient_to, eased)
+    }
+
+    /// Pulls the cover palette once the artwork is decoded and cross-fades the
+    /// ambient stage to it. The artwork cache notifies when a cover lands, so
+    /// this re-runs until the current track's palette is available.
+    fn sync_ambient_palette(&mut self, animate: bool, cx: &mut Context<Self>) {
+        let Some(url) = self
+            .player
+            .current_track
+            .as_ref()
+            .and_then(|t| t.artwork_url.clone())
+            .filter(|u| !u.trim().is_empty())
+        else {
+            return;
+        };
+        if self.palette_key.as_deref() == Some(url.as_str()) {
+            return;
+        }
+        let Some(target) = self
+            .artwork
+            .update(cx, |cache, _| cache.palette_for(&url))
+        else {
+            return;
+        };
+        self.palette_key = Some(url);
+        if animate && self.player.is_playing {
+            self.ambient_from = self.ambient_tint();
+            self.ambient_to = target;
+            self.ambient_t = 0.0;
+            self.ensure_interpolation_loop(cx);
+        } else {
+            self.ambient_from = target;
+            self.ambient_to = target;
+            self.ambient_t = 1.0;
+        }
+    }
+
+    /// Slow drift of the ambient pools while music plays. Runs at ~6 fps,
+    /// stops on pause/hide, and restarts from `render` when playback resumes.
+    fn ensure_ambient_motion(&mut self, cx: &mut Context<Self>) {
+        if self.ambient_motion_active {
+            return;
+        }
+        self.ambient_motion_active = true;
+        cx.spawn(async move |this, cx| loop {
+            tokio::time::sleep(Duration::from_millis(160)).await;
+            let keep = this
+                .update(cx, |v, cx| {
+                    if !v.player.is_playing || !v.ambient_enabled {
+                        v.ambient_motion_active = false;
+                        return false;
+                    }
+                    v.ambient_phase = (v.ambient_phase + 0.07) % std::f32::consts::TAU;
+                    cx.notify();
+                    true
+                })
+                .unwrap_or(false);
+            if !keep {
+                break;
+            }
+        })
+        .detach();
     }
 
     /// Drives the ambient colour cross-fade after a track change, then stops.
@@ -1702,6 +1763,10 @@ impl NowPlayingView {
 impl Render for NowPlayingView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_from_external_updates(cx);
+        if self.ambient_enabled && self.player.is_playing {
+            // Slow ambient drift; it stops itself on pause.
+            self.ensure_ambient_motion(cx);
+        }
 
         // Settings can change these while the view stays mounted; keep the local mirror fresh.
         let pref_style = NowPlayingStyle::from_pref(&self.app_state.prefs.now_playing_style());
@@ -1747,7 +1812,23 @@ impl Render for NowPlayingView {
             self.style == NowPlayingStyle::Standard && show_lyrics && self.focus_mode;
 
         let ambient_layer = if self.ambient_enabled {
-            Some(ambient_backdrop(theme, self.ambient_tint(), 1.0))
+            let palette = self.ambient_tint();
+            // Dark stages use a readable vivid accent; light stages stay airy
+            // (the reference lightens the aura instead of deepening it).
+            let accent = if theme.is_light() {
+                palette.light
+            } else {
+                crate::components::palette::accent_from_palette(&palette)
+                    .unwrap_or(palette.vibrant)
+            };
+            Some(ambient_backdrop(
+                theme,
+                accent,
+                palette.light,
+                palette.dark_muted,
+                1.0,
+                self.ambient_phase,
+            ))
         } else {
             None
         };

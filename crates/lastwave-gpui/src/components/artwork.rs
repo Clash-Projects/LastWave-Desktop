@@ -11,6 +11,8 @@ use lastwave_core::storage::artwork_cache::ArtworkCache as DiskArtworkCache;
 
 use crate::theme::{icon_box_px, with_alpha, AppTheme, WaveIcon};
 
+use super::palette::{palette_from_pixels, ArtworkPalette};
+
 /// Bounded LRU of decoded, downscaled GPU-ready images.
 ///
 /// Every entry is at most `MAX_EDGE` pixels on its longest edge, so the worst
@@ -44,6 +46,8 @@ pub struct ArtworkCache {
     glows: HashMap<u64, Arc<RenderImage>>,
     /// Fine grain texture for the glass-stage dither layer.
     noise: Option<Arc<RenderImage>>,
+    /// Cover palettes, keyed by artwork URL (bounded).
+    palettes: HashMap<String, ArtworkPalette>,
 }
 
 impl ArtworkCache {
@@ -59,6 +63,7 @@ impl ArtworkCache {
             fade_ticking: false,
             glows: HashMap::new(),
             noise: None,
+            palettes: HashMap::new(),
         }
     }
 
@@ -128,6 +133,42 @@ impl ArtworkCache {
         let image = Arc::new(RenderImage::new(vec![image::Frame::new(rgba)]));
         self.noise = Some(image.clone());
         image
+    }
+
+    /// Palette of an already-decoded cover, extracted once and cached.
+    /// `None` while the artwork is still loading (callers retry on the
+    /// cache's next notification).
+    pub fn palette_for(&mut self, url: &str) -> Option<ArtworkPalette> {
+        let url = url.trim();
+        if url.is_empty() {
+            return None;
+        }
+        if let Some(hit) = self.palettes.get(url) {
+            return Some(*hit);
+        }
+        let prefix = format!("{url}@");
+        let key = self
+            .entries
+            .keys()
+            .find(|k| k.starts_with(&prefix))
+            .cloned()?;
+        let palette = {
+            let image = self.entries.get(&key)?;
+            let bytes = image.as_bytes(0)?;
+            // The cache stores BGRA; the palette sampler wants RGBA.
+            let mut rgba = bytes.to_vec();
+            for pixel in rgba.chunks_exact_mut(4) {
+                pixel.swap(0, 2);
+            }
+            palette_from_pixels(&rgba)?
+        };
+        if self.palettes.len() >= 128 {
+            if let Some(oldest) = self.palettes.keys().next().cloned() {
+                self.palettes.remove(&oldest);
+            }
+        }
+        self.palettes.insert(url.to_string(), palette);
+        Some(palette)
     }
 
     /// Drops every cached texture from the sprite atlas.

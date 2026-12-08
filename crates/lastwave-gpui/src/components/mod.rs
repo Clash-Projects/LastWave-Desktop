@@ -5,6 +5,7 @@ pub mod media_card;
 pub mod modal_host;
 pub mod motion;
 pub mod painter;
+pub mod palette;
 pub mod scroll;
 pub mod slider;
 pub mod toast_host;

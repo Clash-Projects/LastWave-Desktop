@@ -1231,7 +1231,16 @@ impl LastWaveApp {
             return None;
         }
         let intensity = AppTheme::ambient_intensity(&self.app_state.prefs);
-        (intensity > 0.0).then(|| ambient_backdrop(&self.theme, self.theme.accent, intensity))
+        (intensity > 0.0).then(|| {
+            ambient_backdrop(
+                &self.theme,
+                self.theme.accent,
+                self.theme.karaoke_active_word,
+                self.theme.surface_overlay,
+                intensity,
+                0.0,
+            )
+        })
     }
 }
 

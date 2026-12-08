@@ -7,17 +7,25 @@ use crate::{
     theme::{with_alpha, AppTheme},
 };
 
-/// Full-bleed ambient wash: soft radial blobs (painted, since GPUI has no
-/// radial gradient primitive) over a pair of directional tints, plus a bottom
-/// vignette that keeps foreground text legible. `intensity` is clamped to
-/// `0..=1`.
-pub fn ambient_backdrop(theme: &AppTheme, tint: Rgba, intensity: f32) -> AnyElement {
+/// Full-bleed ambient wash: soft radial colour pools (painted, since GPUI has
+/// no radial gradient primitive) over a pair of directional tints, plus a
+/// bottom vignette that keeps foreground text legible. `intensity` is clamped
+/// to `0..=1`; `phase` (radians) slowly drifts the pools so the stage breathes
+/// with the music.
+pub fn ambient_backdrop(
+    theme: &AppTheme,
+    primary: Rgba,
+    counter: Rgba,
+    deep: Rgba,
+    intensity: f32,
+    phase: f32,
+) -> AnyElement {
     let i = intensity.clamp(0.0, 1.0);
-    let primary = with_alpha(tint, 0.14 * i);
-    let counter = with_alpha(theme.karaoke_active_word, 0.08 * i);
-    let clear = with_alpha(tint, 0.0);
+    let clear = with_alpha(primary, 0.0);
     let vignette = with_alpha(theme.bg_base, (0.55 * i).clamp(0.0, 0.8));
     let vignette_clear = with_alpha(theme.bg_base, 0.0);
+    let drift_a = phase.sin();
+    let drift_b = phase.cos();
 
     div()
         .absolute()
@@ -28,14 +36,19 @@ pub fn ambient_backdrop(theme: &AppTheme, tint: Rgba, intensity: f32) -> AnyElem
         .overflow_hidden()
         // Mesh-like colour pools, matching AmbientStage's aura blobs.
         .child(radial_wash(
-            with_alpha(tint, 0.26 * i),
-            (0.28, 0.18),
+            with_alpha(primary, 0.30 * i),
+            (0.28 + 0.05 * drift_a, 0.18 + 0.04 * drift_b),
             0.9,
         ))
         .child(radial_wash(
-            with_alpha(theme.karaoke_active_word, 0.14 * i),
-            (0.78, 0.82),
+            with_alpha(counter, 0.18 * i),
+            (0.78 - 0.04 * drift_b, 0.82 + 0.03 * drift_a),
             0.8,
+        ))
+        .child(radial_wash(
+            with_alpha(deep, 0.22 * i),
+            (0.5 + 0.08 * drift_b, 0.55 + 0.06 * drift_a),
+            0.7,
         ))
         .child(
             div()
@@ -46,7 +59,7 @@ pub fn ambient_backdrop(theme: &AppTheme, tint: Rgba, intensity: f32) -> AnyElem
                 .bottom_0()
                 .bg(linear_gradient(
                     135.0,
-                    linear_color_stop(primary, 0.0),
+                    linear_color_stop(with_alpha(primary, 0.12 * i), 0.0),
                     linear_color_stop(clear, 0.72),
                 )),
         )
@@ -59,7 +72,7 @@ pub fn ambient_backdrop(theme: &AppTheme, tint: Rgba, intensity: f32) -> AnyElem
                 .bottom_0()
                 .bg(linear_gradient(
                     315.0,
-                    linear_color_stop(counter, 0.0),
+                    linear_color_stop(with_alpha(counter, 0.07 * i), 0.0),
                     linear_color_stop(clear, 0.65),
                 )),
         )
