@@ -461,7 +461,7 @@ impl LastWaveApp {
         });
 
         // Tray icon (Show / Quit). Harmless `None` on platforms without one.
-        let tray = tray::install(window, cx);
+        let tray = tray::install(window, Arc::clone(&app_state), cx);
 
         Self {
             focus_handle,
