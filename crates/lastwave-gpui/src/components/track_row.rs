@@ -93,8 +93,7 @@ impl TrackRow {
     }
 }
 
-impl RenderOnce for TrackRow {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+impl RenderOnce for TrackRow {    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = &self.theme;
         // data-active only recolors the index/title; the row wash is reserved for
         // the selected state.
@@ -157,12 +156,9 @@ impl RenderOnce for TrackRow {
             .items_center()
             .justify_center()
             .child(if self.is_current {
-                let (icon, color) = if self.is_playing {
-                    (WaveIcon::Visualizer, theme.accent)
-                } else {
-                    (WaveIcon::Pause, theme.text_secondary)
-                };
-                icon_box(theme.icon(icon), IconSize::Sm, color).into_any_element()
+                // Reference: the current row always shows the eq meter,
+                // frozen at its resting shape while paused.
+                super::eq_bars(theme.accent, self.is_playing)
             } else {
                 div()
                     .text_size(px(12.0))

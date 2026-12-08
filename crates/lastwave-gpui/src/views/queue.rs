@@ -626,26 +626,8 @@ impl QueueView {
                     )
                     .child(
                         div()
-                            .px_2()
-                            .py_0p5()
-                            .rounded_full()
-                            .bg(with_alpha(theme.accent, 0.18))
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .text_size(px(10.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.accent)
-                            .child(icon_box(
-                                theme.icon(if self.is_playing {
-                                    WaveIcon::Play
-                                } else {
-                                    WaveIcon::Pause
-                                }),
-                                IconSize::Xs,
-                                theme.accent,
-                            ))
-                            .child(if self.is_playing { "Playing" } else { "Paused" }),
+                            .mr_1p5()
+                            .child(crate::components::eq_bars(theme.accent, self.is_playing)),
                     )
                     .child(
                         div()
