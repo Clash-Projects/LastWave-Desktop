@@ -22,7 +22,7 @@ use lastwave_core::{
 use crate::{
     components::artwork::{artwork_tile, ArtworkCache},
     state::{AppHandle, ModalKind, RightPanelKind, ToastSeverity, TrackSummary},
-    theme::{icon_box, with_alpha, AppTheme, GlassElevation, IconSize, WaveIcon},
+    theme::{icon_box, icon_box_px, with_alpha, AppTheme, GlassElevation, IconSize, WaveIcon},
     views::navigation::Route,
 };
 
@@ -124,7 +124,7 @@ impl TitleBar {
         cx: &mut Context<Self>,
     ) -> Self {
         let search_input = cx
-            .new(|cx| InputState::new(window, cx).placeholder("Search songs, albums, artists..."));
+            .new(|cx| InputState::new(window, cx).placeholder("Search"));
         let sub = cx.subscribe_in(
             &search_input,
             window,
@@ -421,11 +421,11 @@ impl TitleBar {
             return self
                 .recent_queries
                 .iter()
-                .take(6)
+                .take(4)
                 .map(|q| SearchHit {
                     key: format!("recent:{q}"),
                     label: q.clone(),
-                    sub: "Recent search".to_string(),
+                    sub: "Recent".to_string(),
                     art: None,
                     kind: SearchHitKind::Recent { query: q.clone() },
                 })
@@ -663,7 +663,8 @@ impl TitleBar {
             .text_xs()
             .text_color(fg)
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-            .child(icon_box(icon, IconSize::Xs, fg));
+            // .bar-btn icons are 15px (WaveDensity.iconSecondary).
+            .child(icon_box_px(icon, 15.0, fg));
 
         if !disabled {
             btn = btn
@@ -971,9 +972,9 @@ impl Render for TitleBar {
                             .bottom_0()
                             .flex()
                             .items_center()
-                            .child(icon_box(
+                            .child(icon_box_px(
                                 theme.icon(WaveIcon::Search),
-                                IconSize::Sm,
+                                15.0,
                                 theme.text_tertiary,
                             )),
                     )
@@ -1021,9 +1022,9 @@ impl Render for TitleBar {
                                         cx.notify();
                                     }),
                                 )
-                                .child(icon_box(
+                                .child(icon_box_px(
                                     theme.icon(WaveIcon::Close),
-                                    IconSize::Xs,
+                                    10.0,
                                     theme.text_tertiary,
                                 )),
                         )
@@ -1072,33 +1073,29 @@ impl Render for TitleBar {
                                 SearchHitKind::Recent { .. } => div()
                                     .w(px(28.0))
                                     .h(px(28.0))
-                                    .rounded(px(6.0))
-                                    .bg(theme.surface_overlay)
                                     .flex()
                                     .items_center()
                                     .justify_center()
                                     .text_xs()
                                     .text_color(theme.text_secondary)
-                                    .child(icon_box(
+                                    .child(icon_box_px(
                                         theme.icon(WaveIcon::History),
-                                        IconSize::Xs,
+                                        15.0,
                                         theme.text_secondary,
                                     ))
                                     .into_any_element(),
                                 SearchHitKind::SeeAll { .. } => div()
                                     .w(px(28.0))
                                     .h(px(28.0))
-                                    .rounded(px(6.0))
-                                    .bg(theme.accent_soft)
                                     .flex()
                                     .items_center()
                                     .justify_center()
                                     .text_xs()
-                                    .text_color(theme.accent)
-                                    .child(icon_box(
+                                    .text_color(theme.text_secondary)
+                                    .child(icon_box_px(
                                         theme.icon(WaveIcon::Search),
-                                        IconSize::Xs,
-                                        theme.accent,
+                                        15.0,
+                                        theme.text_secondary,
                                     ))
                                     .into_any_element(),
                                 SearchHitKind::Artist { .. } => artwork_tile(
@@ -1149,30 +1146,38 @@ impl Render for TitleBar {
                                         this.execute_hit(hit_for_click.clone(), window, cx);
                                     }),
                                 )
-                                .child(icon_or_art)
                                 .child(
                                     div()
                                         .flex_1()
                                         .min_w_0()
                                         .flex()
-                                        .flex_col()
+                                        .items_center()
+                                        .gap(px(8.0))
+                                        .child(icon_or_art)
                                         .child(
                                             div()
-                                                .truncate()
-                                                .text_size(px(13.0))
-                                                .line_height(gpui::DefiniteLength::Fraction(1.25))
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(theme.text_primary)
-                                                .child(hit.label.clone()),
-                                        )
-                                        .child(
-                                            div()
-                                                .truncate()
-                                                .mt(px(2.0))
-                                                .text_size(px(11.5))
-                                                .line_height(gpui::DefiniteLength::Fraction(1.25))
-                                                .text_color(theme.text_secondary)
-                                                .child(hit.sub.clone()),
+                                                .flex_1()
+                                                .min_w_0()
+                                                .flex()
+                                                .flex_col()
+                                                .child(
+                                                    div()
+                                                        .truncate()
+                                                        .text_size(px(13.0))
+                                                        .line_height(gpui::DefiniteLength::Fraction(1.25))
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(theme.text_primary)
+                                                        .child(hit.label.clone()),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .truncate()
+                                                        .mt(px(2.0))
+                                                        .text_size(px(11.5))
+                                                        .line_height(gpui::DefiniteLength::Fraction(1.25))
+                                                        .text_color(theme.text_secondary)
+                                                        .child(hit.sub.clone()),
+                                                ),
                                         ),
                                 )
                                 .when_some(recent_q, |row, rq| {
