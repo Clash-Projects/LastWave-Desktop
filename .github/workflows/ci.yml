@@ -35,7 +35,7 @@ env:
 jobs:
   check-windows:
     name: Check & Test Windows (x64)
-    runs-on: windows-latest
+    runs-on: blacksmith-32vcpu-windows-2025
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -50,9 +50,9 @@ jobs:
 
   check-linux:
     name: Check & Test Linux (x64)
-    runs-on: ubuntu-22.04
+    runs-on: blacksmith-32vcpu-ubuntu-2604
     steps:
-      - uses: actions/checkout@v4
+      - uses: useblacksmith/checkout@v1
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -66,7 +66,7 @@ jobs:
             libappindicator3-dev \
             librsvg2-dev \
             patchelf \
-            libmpv1 \
+            libmpv-dev \
             libdbus-1-dev
       - name: Cargo check (workspace)
         run: cargo check --workspace
@@ -75,7 +75,7 @@ jobs:
 
   check-macos:
     name: Check & Test macOS (Apple Silicon)
-    runs-on: macos-latest
+    runs-on: blacksmith-12vcpu-macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -90,7 +90,7 @@ jobs:
 
   build-windows:
     name: Build Windows (x64)
-    runs-on: windows-latest
+    runs-on: blacksmith-32vcpu-windows-2025
     env:
       ADDON_CLIENT_SECRET: ${{ secrets.ADDON_CLIENT_SECRET }}
     steps:
@@ -181,7 +181,7 @@ jobs:
   build-windows-arm64:
     name: Build Windows (ARM64, tags only)
     if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: windows-latest
+    runs-on: blacksmith-32vcpu-windows-2025
     env:
       ADDON_CLIENT_SECRET: ${{ secrets.ADDON_CLIENT_SECRET }}
     steps:
@@ -282,12 +282,12 @@ jobs:
 
   build-linux:
     name: Build Linux (x64)
-    runs-on: ubuntu-22.04
+    runs-on: blacksmith-32vcpu-ubuntu-2204
     env:
       ADDON_CLIENT_SECRET: ${{ secrets.ADDON_CLIENT_SECRET }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: useblacksmith/checkout@v1
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -401,7 +401,7 @@ jobs:
 
   build-macos:
     name: Build macOS (Apple Silicon)
-    runs-on: macos-latest
+    runs-on: blacksmith-12vcpu-macos-latest
     env:
       ADDON_CLIENT_SECRET: ${{ secrets.ADDON_CLIENT_SECRET }}
     steps:
@@ -481,9 +481,9 @@ jobs:
     name: Publish PKGBUILD (tags only)
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [build-linux]
-    runs-on: ubuntu-22.04
+    runs-on: blacksmith-32vcpu-ubuntu-2604
     steps:
-      - uses: actions/checkout@v4
+      - uses: useblacksmith/checkout@v1
       - name: Generate and upload PKGBUILD
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -511,9 +511,9 @@ jobs:
     name: Publish update manifest
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [build-windows, build-windows-arm64, build-linux, build-macos]
-    runs-on: ubuntu-22.04
+    runs-on: blacksmith-32vcpu-ubuntu-2604
     steps:
-      - uses: actions/checkout@v4
+      - uses: useblacksmith/checkout@v1
       - name: Generate and upload manifest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
