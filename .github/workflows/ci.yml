@@ -282,7 +282,7 @@ jobs:
 
   build-linux:
     name: Build Linux (x64)
-    runs-on: blacksmith-32vcpu-ubuntu-2604
+    runs-on: blacksmith-32vcpu-ubuntu-2204
     env:
       ADDON_CLIENT_SECRET: ${{ secrets.ADDON_CLIENT_SECRET }}
     steps:
