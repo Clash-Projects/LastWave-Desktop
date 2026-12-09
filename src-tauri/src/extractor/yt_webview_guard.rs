@@ -123,10 +123,21 @@ impl YtWebviewGuard {
         platform::show_botguard()
     }
 
-    /// Installs the process-scoped WinEvent hook (`EVENT_OBJECT_CREATE`..`EVENT_OBJECT_SHOW`)
-    /// on Windows so newly created/shown BotGuard HWNDs are hidden before flashing on screen.
-    pub fn install_botguard_hook() -> Option<BotGuardHookGuard> {
-        platform::install_botguard_hook()
+    /// Install before building the WebView so the GUI thread can process its window events.
+    #[cfg(target_os = "windows")]
+    pub(super) async fn install_botguard_hook(app: &tauri::AppHandle) -> Option<BotGuardHookGuard> {
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        let handle = app.clone();
+        app.run_on_main_thread(move || {
+            let guard = platform::install_botguard_hook().map(|hook| BotGuardHookGuard {
+                app: handle,
+                hook: hook.0 as usize,
+            });
+            // Sending the guard also covers cancellation after native registration.
+            let _ = sender.send(guard);
+        })
+        .ok()?;
+        receiver.await.ok().flatten()
     }
 }
 
@@ -135,32 +146,29 @@ fn current_backend() -> Option<Arc<dyn WebviewGuardBackend>> {
 }
 
 /// RAII handle for an installed native BotGuard window event hook.
-pub struct BotGuardHookGuard {
-    #[cfg(target_os = "windows")]
-    hook: windows::Win32::UI::Accessibility::HWINEVENTHOOK,
+#[cfg(target_os = "windows")]
+pub(super) struct BotGuardHookGuard {
+    app: tauri::AppHandle,
+    hook: usize,
 }
-
-#[cfg(target_os = "windows")]
-unsafe impl Send for BotGuardHookGuard {}
-#[cfg(target_os = "windows")]
-unsafe impl Sync for BotGuardHookGuard {}
 
 #[cfg(target_os = "windows")]
 impl Drop for BotGuardHookGuard {
     fn drop(&mut self) {
-        if !self.hook.is_invalid() {
-            unsafe {
-                let _ = windows::Win32::UI::Accessibility::UnhookWinEvent(self.hook);
-            }
-        }
+        let hook = self.hook;
+        // UnhookWinEvent only succeeds on the thread that installed the hook.
+        let _ = self.app.run_on_main_thread(move || unsafe {
+            use windows::Win32::UI::Accessibility::{UnhookWinEvent, HWINEVENTHOOK};
+            let _ = UnhookWinEvent(HWINEVENTHOOK(hook as *mut _));
+        });
     }
 }
 
 #[cfg(target_os = "windows")]
 mod platform {
-    use super::{BotGuardHookGuard, BOTGUARD_WINDOW_CLASS, YT_SIGN_IN_WINDOW_CLASS};
+    use super::{BOTGUARD_WINDOW_CLASS, YT_SIGN_IN_WINDOW_CLASS};
     use windows::Win32::Foundation::{BOOL, HWND, LPARAM};
-    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
     use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetClassNameW, GetWindowThreadProcessId, IsWindowVisible,
@@ -369,7 +377,7 @@ mod platform {
         }
     }
 
-    pub fn install_botguard_hook() -> Option<BotGuardHookGuard> {
+    pub fn install_botguard_hook() -> Option<HWINEVENTHOOK> {
         unsafe {
             let hook = SetWinEventHook(
                 EVENT_OBJECT_CREATE,
@@ -377,14 +385,10 @@ mod platform {
                 None,
                 Some(botguard_win_event_proc),
                 GetCurrentProcessId(),
-                0,
+                GetCurrentThreadId(),
                 WINEVENT_OUTOFCONTEXT,
             );
-            if hook.is_invalid() {
-                None
-            } else {
-                Some(BotGuardHookGuard { hook })
-            }
+            (!hook.is_invalid()).then_some(hook)
         }
     }
 
@@ -443,8 +447,6 @@ mod platform {
 
 #[cfg(not(target_os = "windows"))]
 mod platform {
-    use super::BotGuardHookGuard;
-
     pub fn is_sign_in_visible() -> Option<bool> {
         None
     }
@@ -463,9 +465,5 @@ mod platform {
 
     pub fn show_botguard() -> bool {
         false
-    }
-
-    pub fn install_botguard_hook() -> Option<BotGuardHookGuard> {
-        None
     }
 }

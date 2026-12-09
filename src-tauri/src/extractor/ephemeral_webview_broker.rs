@@ -117,12 +117,14 @@ impl BotGuardWebviewHost for TauriBotGuardHost {
 /// Live Tauri [`WebviewWindow`] session using native evaluation callbacks.
 pub struct TauriBotGuardSession {
     window: WebviewWindow,
+    #[cfg(target_os = "windows")]
     _hook_guard: Option<super::yt_webview_guard::BotGuardHookGuard>,
 }
 
 impl TauriBotGuardSession {
     async fn spawn(app: &AppHandle) -> Result<Self, String> {
-        let hook_guard = YtWebviewGuard::install_botguard_hook();
+        #[cfg(target_os = "windows")]
+        let hook_guard = YtWebviewGuard::install_botguard_hook(app).await;
         let label = format!(
             "botguard_{}",
             SystemTime::now()
@@ -163,6 +165,7 @@ impl TauriBotGuardSession {
 
         Ok(Self {
             window,
+            #[cfg(target_os = "windows")]
             _hook_guard: hook_guard,
         })
     }
