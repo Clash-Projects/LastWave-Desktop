@@ -13,8 +13,9 @@
 //!
 //! Physics: wheel notches are normalized to pixels and eased with a
 //! frame-rate independent exponential decay (the same curve as
-//! `velocity *= friction.powf(dt)`); precision-touchpad deltas keep their
-//! native 1:1 motion because the OS already delivers momentum. Arrow-button
+//! `velocity *= friction.powf(dt)`); precision-touchpad deltas use a shorter
+//! decay so a swipe settles gently even without OS momentum. The accumulated
+//! distance stays 1:1, including any OS-supplied momentum. Arrow-button
 //! jumps glide with a short cubic ease-out instead of teleporting.
 
 use std::cell::{Cell, RefCell};
@@ -41,6 +42,7 @@ thread_local! {
 /// time constant. Each step uses elapsed time, at the display's frame cadence.
 const WHEEL_LINE_PX: f32 = 32.0;
 const WHEEL_TAU_SECONDS: f32 = 0.085;
+const TOUCHPAD_TAU_SECONDS: f32 = 0.055;
 const MAX_FRAME_DT: f32 = 0.05;
 const SETTLE_PX: f32 = 0.6;
 
@@ -111,7 +113,7 @@ pub fn scroll_horizontal(
 /// - the wheel event bubbles, so every surface under the cursor scrolls at once;
 /// - Windows reports wheel notches as whole lines, so each notch jumps ~3 lines.
 ///
-/// Notches are eased toward their target; fractional (touchpad) deltas stay 1:1.
+/// Both notches and precision deltas ease toward their accumulated target.
 #[derive(Default)]
 struct EaseState {
     anim: Cell<Option<ScrollAnim>>,
@@ -172,7 +174,7 @@ impl ScrollTarget {
 #[derive(Clone, Copy)]
 enum ScrollAnim {
     /// Wheel input: exponential decay toward the accumulated target.
-    Glide { target: f32 },
+    Glide { target: f32, touchpad: bool },
     /// Arrow buttons: timed cubic ease-out.
     Tween {
         from: f32,
@@ -337,7 +339,7 @@ fn wheel_scroll(
         return false;
     }
     cx.stop_propagation();
-    if !is_notched(ev.delta, along) || motion::dur(1).is_none() {
+    if motion::dur(1).is_none() {
         state.cancel();
         let next = (pre + along).clamp(-max, 0.0);
         handle.set(next);
@@ -346,9 +348,11 @@ fn wheel_scroll(
         }
         return true;
     }
+    let touchpad = matches!(ev.delta, ScrollDelta::Pixels(_));
     let start = match state.anim.get() {
-        Some(ScrollAnim::Glide { target }) => target,
-        Some(ScrollAnim::Tween { to, .. }) => to,
+        Some(ScrollAnim::Glide { target, .. }) => target,
+        // A gesture takes control immediately from an arrow/snap animation.
+        Some(ScrollAnim::Tween { .. }) => pre,
         None => {
             state.awaiting_paint.set(false);
             state.position.set(Some(pre));
@@ -356,15 +360,27 @@ fn wheel_scroll(
             pre
         }
     };
-    let target =
-        align_to_device((start + along).clamp(-max, 0.0), window.scale_factor()).clamp(-max, 0.0);
-    state.anim.set(Some(ScrollAnim::Glide { target }));
+    let target = gesture_target(pre, start, along, max);
+    // Preserve fractional input in the target; round only when writing the
+    // rendered offset, otherwise small high-frequency deltas can disappear.
+    let target = if touchpad {
+        target
+    } else {
+        align_to_device(target, window.scale_factor()).clamp(-max, 0.0)
+    };
+    state.anim.set(Some(ScrollAnim::Glide { target, touchpad }));
     start_loop(handle.clone(), state.clone(), window);
     true
 }
 
-fn is_notched(delta: ScrollDelta, along: f32) -> bool {
-    matches!(delta, ScrollDelta::Lines(_)) || (along.fract() == 0.0 && along.abs() >= 40.0)
+fn gesture_target(current: f32, pending: f32, delta: f32, max: f32) -> f32 {
+    // Drop the old tail on reversal so the next frame follows the fingers.
+    let start = if (pending - current) * delta < 0.0 {
+        current
+    } else {
+        pending
+    };
+    (start + delta).clamp(-max, 0.0)
 }
 
 fn externally_scrolled(last_written: Option<f32>, current: f32) -> bool {
@@ -434,13 +450,18 @@ fn ease_step(handle: ScrollTarget, state: Rc<EaseState>, window: &mut Window, cx
     let max = handle.max();
     let current = handle.get().clamp(-max, 0.0);
     let (next, done) = match anim {
-        ScrollAnim::Glide { target } => {
+        ScrollAnim::Glide { target, touchpad } => {
             let target = target.clamp(-max, 0.0);
             let position = state.position.get().unwrap_or(current);
             if (target - position).abs() < SETTLE_PX || motion::dur(1).is_none() {
                 (target, true)
             } else {
-                (glide_step(position, target, dt), false)
+                let tau = if touchpad {
+                    TOUCHPAD_TAU_SECONDS
+                } else {
+                    WHEEL_TAU_SECONDS
+                };
+                (glide_step(position, target, dt, tau), false)
             }
         }
         ScrollAnim::Tween {
@@ -464,7 +485,13 @@ fn ease_step(handle: ScrollTarget, state: Rc<EaseState>, window: &mut Window, cx
     state.last_written.set(Some(handle.get()));
     let mut done = done;
     if done {
-        if let (ScrollAnim::Glide { .. }, Some(stride)) = (anim, state.snap.get()) {
+        if let (
+            ScrollAnim::Glide {
+                touchpad: false, ..
+            },
+            Some(stride),
+        ) = (anim, state.snap.get())
+        {
             let snapped = snap_offset(next, stride, max);
             if (snapped - next).abs() > 0.5 {
                 state.anim.set(Some(ScrollAnim::Tween {
@@ -493,9 +520,9 @@ fn ease_step(handle: ScrollTarget, state: Rc<EaseState>, window: &mut Window, cx
 }
 
 /// One exponential-decay step. Pure so the frame-rate independence is testable.
-fn glide_step(current: f32, target: f32, dt: f32) -> f32 {
+fn glide_step(current: f32, target: f32, dt: f32, tau: f32) -> f32 {
     let dt = dt.clamp(0.0, MAX_FRAME_DT);
-    target + (current - target) * (-dt / WHEEL_TAU_SECONDS).exp()
+    target + (current - target) * (-dt / tau).exp()
 }
 
 /// Cubic ease-out, `t` already in 0..=1.
@@ -542,23 +569,23 @@ mod tests {
         let target = -120.0;
         let mut at_60 = 0.0;
         for _ in 0..30 {
-            at_60 = glide_step(at_60, target, 1.0 / 60.0);
+            at_60 = glide_step(at_60, target, 1.0 / 60.0, WHEEL_TAU_SECONDS);
         }
         let mut at_144 = 0.0;
         for _ in 0..72 {
-            at_144 = glide_step(at_144, target, 1.0 / 144.0);
+            at_144 = glide_step(at_144, target, 1.0 / 144.0, WHEEL_TAU_SECONDS);
         }
         assert!((at_60 - at_144).abs() < 0.01, "{at_60} vs {at_144}");
         let mut at_200 = 0.0;
         for _ in 0..100 {
-            at_200 = glide_step(at_200, target, 1.0 / 200.0);
+            at_200 = glide_step(at_200, target, 1.0 / 200.0, WHEEL_TAU_SECONDS);
         }
         assert!((at_60 - at_200).abs() < 0.01, "{at_60} vs {at_200}");
     }
 
     #[test]
     fn glide_attacks_on_the_first_frame() {
-        let first = glide_step(0.0, -60.0, 1.0 / 60.0);
+        let first = glide_step(0.0, -60.0, 1.0 / 60.0, WHEEL_TAU_SECONDS);
         assert!(
             (-first - 10.683).abs() < 0.01,
             "first 60Hz frame moved {}",
@@ -572,7 +599,7 @@ mod tests {
         let mut current = 0.0f32;
         let mut frames = 0;
         while (target - current).abs() > SETTLE_PX && frames < 240 {
-            current = glide_step(current, target, 1.0 / 60.0);
+            current = glide_step(current, target, 1.0 / 60.0, WHEEL_TAU_SECONDS);
             frames += 1;
         }
         assert!(frames < 60, "glide took {frames} frames");
@@ -595,7 +622,7 @@ mod tests {
             let mut position = 0.0f32;
             let mut frames = 0;
             while (target - position).abs() >= SETTLE_PX && frames < 400 {
-                position = glide_step(position, target, 1.0 / 200.0);
+                position = glide_step(position, target, 1.0 / 200.0, WHEEL_TAU_SECONDS);
                 let written = align_to_device(position, scale);
                 assert!(written >= target && written <= 0.0);
                 frames += 1;
@@ -609,16 +636,34 @@ mod tests {
     }
 
     #[test]
-    fn fine_touchpad_pixels_stay_direct_but_pixel_wheel_notches_glide() {
-        assert!(!is_notched(
-            ScrollDelta::Pixels(point(px(0.0), px(-3.5))),
-            -3.5
-        ));
-        assert!(is_notched(
-            ScrollDelta::Pixels(point(px(0.0), px(-120.0))),
-            -120.0
-        ));
-        assert!(is_notched(ScrollDelta::Lines(point(0.0, -3.0)), -96.0));
+    fn touchpad_release_decelerates_without_adding_distance() {
+        for hz in [60, 144, 200] {
+            let dt = 1.0 / hz as f32;
+            let mut position = -200.0;
+            let mut previous_step = f32::MAX;
+            // No further input: the remaining swipe distance eases to rest.
+            for _ in 0..hz / 2 {
+                let next = glide_step(position, -260.0, dt, TOUCHPAD_TAU_SECONDS);
+                let step = position - next;
+                assert!(step > 0.0 && step <= previous_step);
+                assert!(next >= -260.0);
+                previous_step = step;
+                position = next;
+            }
+            assert!((-260.0 - position).abs() < SETTLE_PX);
+        }
+    }
+
+    #[test]
+    fn touchpad_preserves_small_deltas_and_reverses_immediately() {
+        let mut target = -100.0;
+        for _ in 0..100 {
+            target = gesture_target(-100.0, target, -0.125, 1000.0);
+        }
+        assert_eq!(target, -112.5);
+        assert_eq!(gesture_target(-100.0, target, 2.5, 1000.0), -97.5);
+        assert_eq!(gesture_target(-995.0, -998.0, -10.0, 1000.0), -1000.0);
+        assert_eq!(gesture_target(-2.0, -1.0, 10.0, 1000.0), 0.0);
     }
 
     #[test]
@@ -636,8 +681,8 @@ mod tests {
     #[test]
     fn a_stalled_frame_is_clamped() {
         // A 2s hitch must not be equivalent to 2s of decay.
-        let hitched = glide_step(0.0, -60.0, 2.0);
-        let clamped = glide_step(0.0, -60.0, MAX_FRAME_DT);
+        let hitched = glide_step(0.0, -60.0, 2.0, WHEEL_TAU_SECONDS);
+        let clamped = glide_step(0.0, -60.0, MAX_FRAME_DT, WHEEL_TAU_SECONDS);
         assert_eq!(hitched, clamped);
     }
 

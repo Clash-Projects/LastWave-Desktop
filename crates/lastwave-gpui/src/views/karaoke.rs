@@ -1970,46 +1970,51 @@ impl KaraokeView {
         self.lyrics_loading = true;
 
         cx.spawn(async move |this, cx| {
-            let local_res = if !meta.playback_url.is_empty() {
-                let url = meta.playback_url.clone();
-                tokio::task::spawn_blocking(move || local_lyrics::read_local_lyrics(&url))
-                    .await
-                    .ok()
-                    .flatten()
-            } else {
-                None
-            };
-
-            let res = if let Some(local) = local_res.filter(|r| !r.is_empty()) {
-                local
-            } else {
-                let dur_secs = if meta.duration_ms > 0 {
-                    Some((meta.duration_ms / 1000) as i64)
+            // Provider payload parsing and local reads must not occupy GPUI's
+            // foreground executor, including when Karaoke is not visible.
+            let res = tokio::spawn(async move {
+                let local_res = if !meta.playback_url.is_empty() {
+                    let url = meta.playback_url.clone();
+                    tokio::task::spawn_blocking(move || local_lyrics::read_local_lyrics(&url))
+                        .await
+                        .ok()
+                        .flatten()
                 } else {
                     None
                 };
-                let vid = if meta.video_id.is_empty() {
-                    None
+                if let Some(local) = local_res.filter(|r| !r.is_empty()) {
+                    local
                 } else {
-                    Some(meta.video_id.as_str())
-                };
-                let excludes = HashSet::new();
-                state
-                    .lyrics_repo
-                    .get_lyrics_with_partials(
-                        &meta.title,
-                        &meta.artist,
-                        &meta.album,
-                        dur_secs,
-                        false,
-                        word_by_word,
-                        vid,
-                        &preferred,
-                        &excludes,
-                        |_| {},
-                    )
-                    .await
-            };
+                    let dur_secs = if meta.duration_ms > 0 {
+                        Some((meta.duration_ms / 1000) as i64)
+                    } else {
+                        None
+                    };
+                    let vid = if meta.video_id.is_empty() {
+                        None
+                    } else {
+                        Some(meta.video_id.as_str())
+                    };
+                    let excludes = HashSet::new();
+                    state
+                        .lyrics_repo
+                        .get_lyrics_with_partials(
+                            &meta.title,
+                            &meta.artist,
+                            &meta.album,
+                            dur_secs,
+                            false,
+                            word_by_word,
+                            vid,
+                            &preferred,
+                            &excludes,
+                            |_| {},
+                        )
+                        .await
+                }
+            })
+            .await
+            .unwrap_or_else(|_| LyricsResult::empty());
 
             let _ = this.update(cx, |view, cx| {
                 let still_same = view.track_id.as_deref() == Some(expected_tid.as_str());
@@ -2416,47 +2421,51 @@ impl KaraokeView {
         cx.notify();
 
         cx.spawn(async move |this, cx| {
-            let dur_secs = if meta.duration_ms > 0 {
-                Some((meta.duration_ms / 1000) as i64)
-            } else {
-                None
-            };
-            let vid = if meta.video_id.is_empty() {
-                None
-            } else {
-                Some(meta.video_id.as_str())
-            };
-            let res = if provider == LyricsProviderId::Auto {
-                let excludes = HashSet::new();
-                state
-                    .lyrics_repo
-                    .get_lyrics_with_partials(
-                        &meta.title,
-                        &meta.artist,
-                        &meta.album,
-                        dur_secs,
-                        true,
-                        word_by_word,
-                        vid,
-                        provider.id(),
-                        &excludes,
-                        |_| {},
-                    )
-                    .await
-            } else {
-                state
-                    .lyrics_repo
-                    .fetch_from_provider(
-                        provider.id(),
-                        &meta.title,
-                        &meta.artist,
-                        &meta.album,
-                        dur_secs,
-                        vid,
-                    )
-                    .await
-                    .unwrap_or_else(LyricsResult::empty)
-            };
+            let res = tokio::spawn(async move {
+                let dur_secs = if meta.duration_ms > 0 {
+                    Some((meta.duration_ms / 1000) as i64)
+                } else {
+                    None
+                };
+                let vid = if meta.video_id.is_empty() {
+                    None
+                } else {
+                    Some(meta.video_id.as_str())
+                };
+                if provider == LyricsProviderId::Auto {
+                    let excludes = HashSet::new();
+                    state
+                        .lyrics_repo
+                        .get_lyrics_with_partials(
+                            &meta.title,
+                            &meta.artist,
+                            &meta.album,
+                            dur_secs,
+                            true,
+                            word_by_word,
+                            vid,
+                            provider.id(),
+                            &excludes,
+                            |_| {},
+                        )
+                        .await
+                } else {
+                    state
+                        .lyrics_repo
+                        .fetch_from_provider(
+                            provider.id(),
+                            &meta.title,
+                            &meta.artist,
+                            &meta.album,
+                            dur_secs,
+                            vid,
+                        )
+                        .await
+                        .unwrap_or_else(LyricsResult::empty)
+                }
+            })
+            .await
+            .unwrap_or_else(|_| LyricsResult::empty());
 
             let _ = this.update(cx, |view, cx| {
                 if view.track_id.as_deref() == Some(expected_tid.as_str()) {
