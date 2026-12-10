@@ -1049,23 +1049,60 @@ pub struct HandoffPayload {
     pub repeat_mode: RepeatMode,
 }
 
+fn window_queue(
+    queue: &[PlayableTrack],
+    current_index: i32,
+    max_len: usize,
+) -> (Vec<PlayableTrack>, i32) {
+    if queue.len() <= max_len {
+        return (queue.to_vec(), current_index);
+    }
+    if max_len == 0 {
+        return (Vec::new(), -1);
+    }
+    if current_index >= 0 && (current_index as usize) < queue.len() {
+        let anchor = current_index as usize;
+        let half_before = max_len / 2;
+        let start = anchor.saturating_sub(half_before).min(queue.len() - max_len);
+        let end = start + max_len;
+        (queue[start..end].to_vec(), (anchor - start) as i32)
+    } else {
+        (queue[..max_len].to_vec(), current_index)
+    }
+}
+
 impl HandoffPayload {
-    fn from_snapshot(
+    fn from_snapshot_bounded(
         snapshot: &PlayerSnapshot,
         device_name: String,
         platform: &'static str,
-    ) -> Self {
-        Self {
-            protocol_version: HANDOFF_PROTOCOL_VERSION,
-            device_name,
-            platform: platform.to_string(),
-            current_track: snapshot.current.clone(),
-            queue: snapshot.queue.as_ref().clone(),
-            current_index: snapshot.current_index,
-            position_ms: snapshot.position_ms,
-            is_playing: snapshot.is_playing,
-            shuffle: snapshot.shuffle_enabled,
-            repeat_mode: snapshot.repeat_mode,
+    ) -> Result<Self, StatusCode> {
+        let mut limit = snapshot.queue.len().min(MAX_HANDOFF_QUEUE_LEN);
+        loop {
+            let (queue, current_index) =
+                window_queue(snapshot.queue.as_ref(), snapshot.current_index, limit);
+            let payload = Self {
+                protocol_version: HANDOFF_PROTOCOL_VERSION,
+                device_name: device_name.clone(),
+                platform: platform.to_string(),
+                current_track: snapshot.current.clone(),
+                queue,
+                current_index,
+                position_ms: snapshot.position_ms,
+                is_playing: snapshot.is_playing,
+                shuffle: snapshot.shuffle_enabled,
+                repeat_mode: snapshot.repeat_mode,
+            };
+            let encoded_len = serde_json::to_vec(&payload)
+                .map(|b| b.len())
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            if encoded_len <= HANDOFF_BODY_LIMIT {
+                return Ok(payload);
+            }
+            if limit <= 1 {
+                return Err(StatusCode::PAYLOAD_TOO_LARGE);
+            }
+            limit = (limit / 2).max(1);
         }
     }
 }
@@ -1137,14 +1174,18 @@ async fn export_handoff(
         return Err(StatusCode::UNAUTHORIZED);
     }
     let snapshot = state.playback.companion_snapshot();
-    if query.pause_source && snapshot.is_playing {
-        state.playback.pause().await;
-    }
-    Ok(Json(HandoffPayload::from_snapshot(
+    let payload = HandoffPayload::from_snapshot_bounded(
         &snapshot,
         local_device_name(),
         current_platform(),
-    )))
+    )?;
+    if !payload.queue.is_empty() || payload.current_track.is_some() {
+        validate_handoff_payload(&payload).map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+    }
+    if query.pause_source && snapshot.is_playing {
+        state.playback.pause().await;
+    }
+    Ok(Json(payload))
 }
 
 async fn import_handoff(
@@ -1326,7 +1367,8 @@ mod tests {
             ..Default::default()
         };
 
-        let payload = HandoffPayload::from_snapshot(&snapshot, "Desk".into(), "macos");
+        let payload =
+            HandoffPayload::from_snapshot_bounded(&snapshot, "Desk".into(), "macos").unwrap();
         let encoded = serde_json::to_string(&payload).unwrap();
         let decoded: HandoffPayload = serde_json::from_str(&encoded).unwrap();
 
@@ -1434,5 +1476,64 @@ mod tests {
         assert!(props
             .iter()
             .any(|(k, v)| *k == "protocolVersion" && *v == HANDOFF_PROTOCOL_VERSION.to_string()));
+    }
+
+    #[test]
+    fn handoff_export_windows_large_queues_around_current_index() {
+        let total = MAX_HANDOFF_QUEUE_LEN + 1000;
+        let queue: Vec<PlayableTrack> = (0..total)
+            .map(|i| sample_track(&format!("Track {i}"), &format!("vid-{i}"), 180_000))
+            .collect();
+        let current_idx = 4200usize;
+        let snapshot = PlayerSnapshot {
+            current: Some(queue[current_idx].clone()),
+            queue: Arc::new(queue.clone()),
+            current_index: current_idx as i32,
+            position_ms: 33_000,
+            is_playing: true,
+            ..Default::default()
+        };
+
+        let payload =
+            HandoffPayload::from_snapshot_bounded(&snapshot, "Desk".into(), "macos").unwrap();
+        assert!(payload.queue.len() <= MAX_HANDOFF_QUEUE_LEN);
+        let encoded = serde_json::to_vec(&payload).unwrap();
+        assert!(encoded.len() <= HANDOFF_BODY_LIMIT);
+        let idx = payload.current_index as usize;
+        assert_eq!(payload.queue[idx], queue[current_idx]);
+        assert_eq!(payload.current_track.as_ref(), Some(&queue[current_idx]));
+        let (_, validated_idx, validated_pos) = validate_handoff_payload(&payload).unwrap();
+        assert_eq!(validated_idx, idx);
+        assert_eq!(validated_pos, 33_000);
+    }
+
+    #[test]
+    fn handoff_export_shrinks_window_to_fit_body_limit() {
+        let big_url = "https://example.com/".to_string() + &"a".repeat(8 * 1024);
+        let queue: Vec<PlayableTrack> = (0..400)
+            .map(|i| {
+                let mut t = sample_track(&format!("Big {i}"), &format!("big-{i}"), 200_000);
+                t.artwork_url = big_url.clone();
+                t
+            })
+            .collect();
+        let current_idx = 250usize;
+        let snapshot = PlayerSnapshot {
+            current: Some(queue[current_idx].clone()),
+            queue: Arc::new(queue.clone()),
+            current_index: current_idx as i32,
+            position_ms: 10_000,
+            is_playing: false,
+            ..Default::default()
+        };
+
+        let payload =
+            HandoffPayload::from_snapshot_bounded(&snapshot, "Desk".into(), "macos").unwrap();
+        assert!(payload.queue.len() < queue.len());
+        let encoded = serde_json::to_vec(&payload).unwrap();
+        assert!(encoded.len() <= HANDOFF_BODY_LIMIT);
+        let idx = payload.current_index as usize;
+        assert_eq!(payload.queue[idx], queue[current_idx]);
+        assert!(validate_handoff_payload(&payload).is_ok());
     }
 }
