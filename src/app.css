@@ -399,10 +399,15 @@ html[data-platform="linux"][data-liquid-glass="true"][data-lw-render="frozen"] {
   background-image: var(--lw-liquid-sheen);
 }
 
-:root[data-liquid-glass="true"] [data-lw="player-dock"] {
+:root[data-liquid-glass="true"] [data-lw="player-bar"].player-dock {
   border-radius: 22px;
   border: 1px solid var(--lw-liquid-edge);
   box-shadow: var(--lw-liquid-specular), var(--lw-shadow-lift);
+}
+
+:root[data-liquid-glass="true"] [data-lw="player-bar"].player-dock > .dock-backdrop,
+:root[data-theme="light"][data-liquid-glass="true"] [data-lw="player-bar"].player-dock.glass-sheen > .dock-backdrop {
+  border-radius: inherit;
   background-image: var(--lw-liquid-sheen);
 }
 
