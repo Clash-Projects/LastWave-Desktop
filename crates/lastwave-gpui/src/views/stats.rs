@@ -6,12 +6,11 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, Entity, FontWeight, MouseButton, SharedString,
-    Subscription, Window,
+    canvas, div, fill, list, point, prelude::*, px, size, AnyElement, Bounds, Context, CursorStyle,
+    DispatchPhase, Entity, FontWeight, HitboxBehavior, ListAlignment, ListState, MouseButton,
+    MouseDownEvent, Pixels, Rgba, SharedString, Subscription, Window,
 };
-use gpui_component::{
-    input::{InputEvent, InputState, TextInput},
-};
+use gpui_component::input::{InputEvent, InputState, TextInput};
 use lastwave_core::{
     integrations::stats::stats_providers::{compute_listening_stats, StatsPeriod},
     models::artist_parser::split_artist_credits,
@@ -287,7 +286,7 @@ struct Persona {
     strength: f64,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct StatsResult {
     range_from: i64,
     range_to: i64,
@@ -339,6 +338,90 @@ struct GenreStatsData {
     covered: f64,
 }
 
+/// Derived summaries are shared across scroll/hover frames, and discarded only
+/// when their inputs change. Artwork updates do not invalidate statistics.
+#[derive(Default)]
+struct StatsCache {
+    stats: Option<(PeriodId, Arc<StatsResult>)>,
+    genres: Option<(PeriodId, Arc<GenreStatsData>)>,
+    revision: u64,
+}
+
+impl StatsCache {
+    fn invalidate(&mut self) {
+        self.stats = None;
+        self.invalidate_genres();
+    }
+
+    fn invalidate_genres(&mut self) {
+        self.genres = None;
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    fn stats(&mut self, idx: &IndexedLog, period: PeriodId) -> Arc<StatsResult> {
+        let (cached_period, stats) = self
+            .stats
+            .get_or_insert_with(|| (period, Arc::new(compute_stats(idx, period))));
+        if *cached_period != period {
+            *cached_period = period;
+            *stats = Arc::new(compute_stats(idx, period));
+        }
+        stats.clone()
+    }
+
+    fn genres(
+        &mut self,
+        idx: &IndexedLog,
+        period: PeriodId,
+        genres: &[Option<String>],
+    ) -> Option<Arc<GenreStatsData>> {
+        if genres.is_empty() {
+            return None;
+        }
+        let (cached_period, data) = self
+            .genres
+            .get_or_insert_with(|| (period, Arc::new(compute_genre_stats(idx, period, genres))));
+        if *cached_period != period {
+            *cached_period = period;
+            *data = Arc::new(compute_genre_stats(idx, period, genres));
+        }
+        Some(data.clone())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OverviewSection {
+    Tiles,
+    Personality,
+    Timeline,
+    Inspector,
+    Habits,
+    Calendar,
+    Highlights,
+    Rankings,
+    Genres,
+    Albums,
+    Discoveries,
+}
+
+impl OverviewSection {
+    const ALL: [Self; 11] = [
+        Self::Tiles,
+        Self::Personality,
+        Self::Timeline,
+        Self::Inspector,
+        Self::Habits,
+        Self::Calendar,
+        Self::Highlights,
+        Self::Rankings,
+        Self::Genres,
+        Self::Albums,
+        Self::Discoveries,
+    ];
+}
+
+type OverviewKey = (u64, PeriodId, Option<SliceSelection>, TimelineMetric);
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct SliceSelection {
     title: String,
@@ -355,6 +438,162 @@ struct CalendarCell {
     future: bool,
 }
 
+#[derive(Clone, Copy)]
+enum HeatmapAction {
+    Day(i64),
+    Hour {
+        weekday: u8,
+        hour: u8,
+        from: i64,
+        to: i64,
+        scope: &'static str,
+    },
+}
+
+impl HeatmapAction {
+    fn selection(self) -> SliceSelection {
+        match self {
+            Self::Day(day) => SliceSelection {
+                title: format_day_long(day),
+                from: day,
+                to: day,
+                hour: None,
+                weekday: None,
+            },
+            Self::Hour {
+                weekday,
+                hour,
+                from,
+                to,
+                scope,
+            } => SliceSelection {
+                title: format!(
+                    "{}s, {} · {scope}",
+                    WEEKDAY_NAMES[weekday as usize],
+                    format_hour(hour as i32)
+                ),
+                from,
+                to,
+                hour: Some(hour),
+                weekday: Some(weekday),
+            },
+        }
+    }
+}
+
+struct HeatmapCell {
+    color: Option<Rgba>,
+    selected: bool,
+    action: Option<HeatmapAction>,
+}
+
+#[derive(Clone, Copy)]
+struct HeatmapGeometry {
+    columns: usize,
+    rows: usize,
+    cell_height: f32,
+    gap: f32,
+    radius: f32,
+}
+
+impl HeatmapGeometry {
+    fn height(self) -> f32 {
+        self.rows as f32 * (self.cell_height + self.gap) - self.gap
+    }
+
+    fn cell_bounds(self, bounds: Bounds<Pixels>, index: usize) -> Bounds<Pixels> {
+        let width = ((f32::from(bounds.size.width) - (self.columns - 1) as f32 * self.gap)
+            / self.columns as f32)
+            .max(0.0);
+        Bounds::new(
+            bounds.origin
+                + point(
+                    px((index % self.columns) as f32 * (width + self.gap)),
+                    px((index / self.columns) as f32 * (self.cell_height + self.gap)),
+                ),
+            size(px(width), px(self.cell_height)),
+        )
+    }
+}
+
+/// One layout node for the grid; only clickable visible cells need hitboxes.
+/// Drawing and hit testing share geometry so gaps never select a nearby cell.
+fn heatmap_grid(
+    geometry: HeatmapGeometry,
+    cells: Vec<HeatmapCell>,
+    selection_color: Rgba,
+    cx: &Context<StatsView>,
+) -> AnyElement {
+    debug_assert_eq!(cells.len(), geometry.columns * geometry.rows);
+    let cells: Arc<[HeatmapCell]> = cells.into();
+    let prepaint_cells = cells.clone();
+    let view = cx.entity().downgrade();
+    canvas(
+        move |bounds, window, _| {
+            let mask = window.content_mask().bounds;
+            prepaint_cells
+                .iter()
+                .enumerate()
+                .filter_map(|(index, cell)| {
+                    let cell_bounds = geometry.cell_bounds(bounds, index);
+                    (cell.action.is_some() && cell_bounds.intersects(&mask)).then(|| {
+                        (
+                            index,
+                            window.insert_hitbox(cell_bounds, HitboxBehavior::Normal),
+                        )
+                    })
+                })
+                .collect::<Vec<_>>()
+        },
+        move |bounds, hitboxes, window, _| {
+            let mask = window.content_mask().bounds;
+            for (index, cell) in cells.iter().enumerate() {
+                let cell_bounds = geometry.cell_bounds(bounds, index);
+                if !cell_bounds.intersects(&mask) {
+                    continue;
+                }
+                if let Some(color) = cell.color {
+                    let mut quad = fill(cell_bounds, color).corner_radii(px(geometry.radius));
+                    if cell.selected {
+                        quad = quad.border_widths(px(1.0)).border_color(selection_color);
+                    }
+                    window.paint_quad(quad);
+                }
+            }
+            for (_, hitbox) in &hitboxes {
+                window.set_cursor_style(CursorStyle::PointingHand, hitbox);
+            }
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
+                    return;
+                }
+                let Some((index, _)) = hitboxes
+                    .iter()
+                    .find(|(_, hitbox)| hitbox.is_hovered(window))
+                else {
+                    return;
+                };
+                let Some(action) = cells[*index].action else {
+                    return;
+                };
+                let _ = view.update(cx, |view, cx| {
+                    let next = action.selection();
+                    view.selection = if view.selection.as_ref() == Some(&next) {
+                        None
+                    } else {
+                        Some(next)
+                    };
+                    cx.notify();
+                });
+            });
+        },
+    )
+    .w_full()
+    .h(px(geometry.height()))
+    .flex_shrink_0()
+    .into_any_element()
+}
+
 #[derive(Clone, Debug)]
 struct IndexedLog {
     log: PlayLog,
@@ -368,6 +607,7 @@ struct IndexedLog {
     first_album_day: HashMap<String, i64>,
     today_day: i64,
     active_date_strings: HashSet<String>,
+    calendar: Vec<Vec<CalendarCell>>,
 }
 
 // Pure Rust civil calendar helpers (Howard Hinnant algorithm)
@@ -631,7 +871,7 @@ impl IndexedLog {
         }
 
         let (today_day, _, _) = local_day_and_hour(now_unix_secs(), tz_offset_secs);
-        Self {
+        let mut indexed = Self {
             log,
             tz_offset_secs,
             day,
@@ -643,7 +883,10 @@ impl IndexedLog {
             first_album_day,
             today_day,
             active_date_strings,
-        }
+            calendar: Vec::new(),
+        };
+        indexed.calendar = build_calendar(&indexed, 53);
+        indexed
     }
 
     fn period_range(&self, period: PeriodId) -> ((i64, i64), Option<(i64, i64)>) {
@@ -785,6 +1028,8 @@ fn sort_agg_entries<'a>(map: &'a HashMap<String, Agg>) -> Vec<(&'a String, &'a A
             .cmp(&a.1.plays)
             .then_with(|| b.1.seconds.cmp(&a.1.seconds))
             .then_with(|| b.1.last_at.cmp(&a.1.last_at))
+            // Rebuilt hash maps have a new iteration order on every render.
+            .then_with(|| a.0.cmp(b.0))
     });
     items
 }
@@ -1448,7 +1693,7 @@ fn compute_genre_stats(
         .enumerate()
         .map(|(i, (genre, (plays, seconds, tracks, artists)))| {
             let mut art_vec: Vec<(String, i64)> = artists.into_iter().collect();
-            art_vec.sort_by(|a, b| b.1.cmp(&a.1));
+            art_vec.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
             let top_artists = art_vec.into_iter().take(3).map(|(n, _)| n).collect();
             GenreStat {
                 genre,
@@ -1493,6 +1738,14 @@ pub struct StatsView {
     loading: bool,
     load_error: Option<String>,
     indexed: Option<IndexedLog>,
+    summaries: StatsCache,
+    overview_list: ListState,
+    overview_key: Option<OverviewKey>,
+    overview_theme: Option<AppTheme>,
+    #[cfg(test)]
+    sections_built: std::cell::RefCell<Vec<OverviewSection>>,
+    #[cfg(test)]
+    eager_probe: bool,
     track_art: HashMap<String, String>,
     artist_art: HashMap<String, String>,
     album_art: HashMap<String, String>,
@@ -1542,6 +1795,14 @@ impl StatsView {
             loading: true,
             load_error: None,
             indexed: None,
+            summaries: StatsCache::default(),
+            overview_list: ListState::new(12, ListAlignment::Top, px(64.0)),
+            overview_key: None,
+            overview_theme: None,
+            #[cfg(test)]
+            sections_built: Default::default(),
+            #[cfg(test)]
+            eager_probe: false,
             track_art: HashMap::new(),
             artist_art: HashMap::new(),
             album_art: HashMap::new(),
@@ -1613,6 +1874,8 @@ impl StatsView {
                             return;
                         }
                         view.indexed = Some(indexed);
+                        view.genres.clear();
+                        view.summaries.invalidate();
                         view.loading = false;
                         cx.notify();
                     });
@@ -1688,6 +1951,7 @@ impl StatsView {
                             return;
                         }
                         view.genres = genres;
+                        view.summaries.invalidate_genres();
                         cx.notify();
                     });
 
@@ -1726,11 +1990,15 @@ impl StatsView {
                                 if batch.len() >= 5 {
                                     let updates = std::mem::take(&mut batch);
                                     let _ = this_weak.update(cx_async, |view, cx| {
+                                        if view.load_seq != seq {
+                                            return;
+                                        }
                                         for (idx_t, g) in updates {
                                             if let Some(slot) = view.genres.get_mut(idx_t) {
                                                 *slot = Some(g);
                                             }
                                         }
+                                        view.summaries.invalidate_genres();
                                         cx.notify();
                                     });
                                     bus.emit(CoreEvent::PluginEvent {
@@ -1742,11 +2010,15 @@ impl StatsView {
                             }
                             if !batch.is_empty() {
                                 let _ = this_weak.update(cx_async, |view, cx| {
+                                    if view.load_seq != seq {
+                                        return;
+                                    }
                                     for (idx_t, g) in batch {
                                         if let Some(slot) = view.genres.get_mut(idx_t) {
                                             *slot = Some(g);
                                         }
                                     }
+                                    view.summaries.invalidate_genres();
                                     cx.notify();
                                 });
                             }
@@ -1865,10 +2137,11 @@ impl StatsView {
         }
     }
 
-    fn play_genre(&self, g: &GenreStat, stats: &StatsResult, cx: &mut gpui::App) {
+    fn play_genre(&mut self, g: &GenreStat, cx: &mut gpui::App) {
         let Some(idx) = &self.indexed else {
             return;
         };
+        let stats = self.summaries.stats(idx, self.period);
         let mut map: HashMap<String, usize> = HashMap::new();
         for (i, [t, a, _]) in idx.log.tracks.iter().enumerate() {
             map.insert(track_key(t, a), i);
@@ -2342,7 +2615,6 @@ impl StatsView {
     fn render_genre_row(
         &self,
         g: &GenreStat,
-        stats: &StatsResult,
         compact: bool,
         max_plays: i64,
         id_prefix: &str,
@@ -2368,7 +2640,6 @@ impl StatsView {
         };
 
         let g_clone = g.clone();
-        let stats_clone = stats.clone();
 
         div()
             .id(SharedString::from(format!("{id_prefix}-genre-{}", g.genre)))
@@ -2384,7 +2655,7 @@ impl StatsView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
-                    this.play_genre(&g_clone, &stats_clone, cx);
+                    this.play_genre(&g_clone, cx);
                 }),
             )
             .child(
@@ -2508,19 +2779,302 @@ impl StatsView {
             .into_any_element()
     }
 
-    fn render_overview(
+    fn render_overview_list(
+        &mut self,
+        stats: Arc<StatsResult>,
+        genres: Option<Arc<GenreStatsData>>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let key = (
+            self.summaries.revision,
+            self.period,
+            self.selection.clone(),
+            self.timeline_metric,
+        );
+        let same_theme = self
+            .overview_theme
+            .as_ref()
+            .is_some_and(|old| std::ptr::eq(&**old, &*self.theme));
+        if self.overview_key.as_ref() != Some(&key) || !same_theme {
+            let top = self.overview_list.logical_scroll_top();
+            let same_period = self
+                .overview_key
+                .as_ref()
+                .is_some_and(|old| old.1 == self.period);
+            crate::components::scroll::cancel_scroll("stats-overview");
+            self.overview_list.reset(1 + OverviewSection::ALL.len());
+            if same_period {
+                self.overview_list.scroll_to(top);
+            }
+            self.overview_key = Some(key);
+            self.overview_theme = Some(self.theme.clone());
+        }
+        let view = cx.entity().downgrade();
+        let now_sec = now_unix_secs();
+        let rows = list(self.overview_list.clone(), move |row, _, cx| {
+            view.update(cx, |this, cx| {
+                if row == 0 {
+                    return div()
+                        .w_full()
+                        .px_6()
+                        .pt(px(22.0))
+                        .pb_5()
+                        .flex()
+                        .flex_col()
+                        .gap_5()
+                        .child(this.render_header(Some(&stats), cx))
+                        .child(this.render_tabs(cx))
+                        .into_any_element();
+                }
+                let section = OverviewSection::ALL[row - 1];
+                let body = this.render_overview_section(
+                    section,
+                    this.indexed.as_ref().unwrap(),
+                    &stats,
+                    genres.as_deref(),
+                    now_sec,
+                    cx,
+                );
+                match body {
+                    Some(body) => div().w_full().px_6().pb_4().child(body).into_any_element(),
+                    None => div().h(px(0.0)).into_any_element(),
+                }
+            })
+            .unwrap_or_else(|_| div().into_any_element())
+        })
+        .size_full()
+        .pb_8();
+        div()
+            .id("stats-overview")
+            .size_full()
+            .min_h_0()
+            .on_mouse_down(MouseButton::Left, |_, _, _| {
+                crate::components::scroll::cancel_scroll("stats-overview");
+            })
+            .child(crate::components::scroll::smooth_list(
+                rows,
+                &self.overview_list,
+                "stats-overview",
+                cx.entity_id(),
+            ))
+            .into_any_element()
+    }
+
+    fn render_header(&self, stats_opt: Option<&StatsResult>, cx: &mut Context<Self>) -> AnyElement {
+        let theme = &self.theme;
+        let total_plays_ever = self.indexed.as_ref().map(|i| i.log.at.len()).unwrap_or(0);
+        let subtitle = stats_opt
+            .as_ref()
+            .and_then(|s| s.first_day_ever)
+            .filter(|_| total_plays_ever > 0)
+            .map(|fd| {
+                format!(
+                    "{} plays since {}",
+                    format_num(total_plays_ever as i64),
+                    format_day_short(fd)
+                )
+            });
+
+        div()
+            .flex()
+            .flex_wrap()
+            .items_end()
+            .justify_between()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(px(22.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(theme.text_primary)
+                            .child("Statistics"),
+                    )
+                    .when_some(subtitle, |el, sub| {
+                        el.child(div().text_xs().text_color(theme.text_tertiary).child(sub))
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        // rounded-full bordered period switcher, p-1.
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_0p5()
+                            .rounded_full()
+                            .border_1()
+                            .border_color(theme.border)
+                            .bg(theme.bg_elevated)
+                            .p_1()
+                            .children(PeriodId::ALL.into_iter().map(|p| {
+                                let active = self.period == p;
+                                div()
+                                    .id(SharedString::from(format!("stats-period-{}", p.id())))
+                                    .px(px(12.0))
+                                    .py(px(4.0))
+                                    .rounded_full()
+                                    .text_size(px(12.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .when(active, |el| {
+                                        el.bg(theme.accent).text_color(theme.on_accent)
+                                    })
+                                    .when(!active, |el| {
+                                        el.text_color(theme.text_secondary)
+                                            .cursor_pointer()
+                                            .hover(move |s| s.text_color(theme.text_primary))
+                                    })
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.period = p;
+                                            this.selection = None;
+                                            this.limit = PAGE_SIZE;
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .child(p.label())
+                            })),
+                    )
+                    .child(
+                        // Ghost sm refresh: 34px hit area, 14px glyph.
+                        div()
+                            .id("stats-refresh")
+                            .w(px(34.0))
+                            .h(px(34.0))
+                            .rounded(px(10.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(theme.surface_hover))
+                            .tooltip(|window, cx| {
+                                gpui_component::tooltip::Tooltip::new("Reload statistics")
+                                    .build(window, cx)
+                            })
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.refresh(cx);
+                                }),
+                            )
+                            .child(if self.loading {
+                                div()
+                                    .text_size(px(14.0))
+                                    .text_color(theme.text_primary)
+                                    .child("…")
+                                    .into_any_element()
+                            } else {
+                                icon_box_px(theme.icon(WaveIcon::Refresh), 14.0, theme.text_primary)
+                                    .into_any_element()
+                            }),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_tabs(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = &self.theme;
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .border_b_1()
+            .border_color(theme.border_soft)
+            .children(StatsTab::ALL.into_iter().map(|t| {
+                let active = self.tab == t;
+                div()
+                    .id(SharedString::from(format!("stats-tab-{}", t.id())))
+                    .mr_3()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .border_b_2()
+                    .border_color(if active {
+                        theme.accent
+                    } else {
+                        with_alpha(theme.accent, 0.0)
+                    })
+                    .px_0p5()
+                    .py_2()
+                    .text_size(px(13.5))
+                    .font_weight(if active {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .text_color(if active {
+                        theme.text_primary
+                    } else {
+                        theme.text_secondary
+                    })
+                    .cursor_pointer()
+                    .when(!active, |el| {
+                        el.hover(move |s| s.text_color(theme.text_primary))
+                    })
+                    .child(icon_box_px(
+                        theme.icon(t.icon()),
+                        14.0,
+                        if active {
+                            theme.text_primary
+                        } else {
+                            theme.text_secondary
+                        },
+                    ))
+                    .child(t.label().to_string())
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.tab = t;
+                            this.limit = PAGE_SIZE;
+                            cx.notify();
+                        }),
+                    )
+            }))
+            .into_any_element()
+    }
+
+    fn render_overview_section(
         &self,
+        section: OverviewSection,
         idx: &IndexedLog,
         stats: &StatsResult,
         genre_data: Option<&GenreStatsData>,
         now_sec: i64,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let theme = &self.theme;
-        let t = &stats.totals;
-        let scope = self.period.scope();
-        let span_days = stats.range_to - stats.range_from + 1;
+    ) -> Option<AnyElement> {
+        #[cfg(test)]
+        self.sections_built.borrow_mut().push(section);
+        match section {
+            OverviewSection::Tiles => self.render_overview_tiles(stats),
+            OverviewSection::Personality => self.render_overview_personality(stats),
+            OverviewSection::Timeline => self.render_overview_timeline(idx, stats, cx),
+            OverviewSection::Inspector => self.render_overview_inspector(idx, now_sec, cx),
+            OverviewSection::Habits => self.render_overview_habits(stats, cx),
+            OverviewSection::Calendar => self.render_overview_calendar(idx, cx),
+            OverviewSection::Highlights => self.render_overview_highlights(idx, stats, cx),
+            OverviewSection::Rankings => self.render_overview_rankings(stats, now_sec, cx),
+            OverviewSection::Genres => self.render_overview_genres(genre_data, cx),
+            OverviewSection::Albums => self.render_overview_albums(stats, cx),
+            OverviewSection::Discoveries => {
+                self.render_overview_discoveries(idx, stats, now_sec, cx)
+            }
+        }
+    }
 
+    fn render_overview_tiles(&self, stats: &StatsResult) -> Option<AnyElement> {
+        let scope = self.period.scope();
+        let t = &stats.totals;
+        let span_days = stats.range_to - stats.range_from + 1;
         let delta_chip = |cur: i64, prev: Option<i64>| -> Option<(String, bool)> {
             if !stats.has_prev {
                 return None;
@@ -2690,6 +3244,12 @@ impl StatsView {
                 None,
             ));
 
+        Some(tiles.into_any_element())
+    }
+
+    fn render_overview_personality(&self, stats: &StatsResult) -> Option<AnyElement> {
+        let theme = &self.theme;
+        let scope = self.period.scope();
         // Listening personality
         let personas = listening_persona(stats);
         let persona_card = if !personas.is_empty() {
@@ -2784,6 +3344,16 @@ impl StatsView {
             None
         };
 
+        persona_card
+    }
+
+    fn render_overview_timeline(
+        &self,
+        idx: &IndexedLog,
+        stats: &StatsResult,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let theme = &self.theme;
         // Listening activity bar chart
         let bucket_val = |b: &TimelineBucket| -> i64 {
             match self.timeline_metric {
@@ -2988,6 +3558,16 @@ impl StatsView {
             Some(timeline_action),
         );
 
+        Some(timeline_card)
+    }
+
+    fn render_overview_inspector(
+        &self,
+        idx: &IndexedLog,
+        now_sec: i64,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let theme = &self.theme;
         // Slice Inspector (if user clicked a bar, heatmap slot, or calendar day)
         let inspector_card = self.selection.as_ref().map(|sel| {
             let mut plays = Vec::new();
@@ -3025,7 +3605,7 @@ impl StatsView {
                 }
             }
             let mut top_entries: Vec<(usize, i64)> = counts.into_iter().collect();
-            top_entries.sort_by(|a, b| b.1.cmp(&a.1));
+            top_entries.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
             top_entries.truncate(5);
 
             div()
@@ -3042,16 +3622,11 @@ impl StatsView {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(theme.accent)
-                                .child(icon_box(
-                                    theme.icon(WaveIcon::Search),
-                                    IconSize::Xs,
-                                    theme.accent,
-                                )),
-                        )
+                        .child(div().text_xs().text_color(theme.accent).child(icon_box(
+                            theme.icon(WaveIcon::Search),
+                            IconSize::Xs,
+                            theme.accent,
+                        )))
                         .child(
                             div()
                                 .text_sm()
@@ -3194,6 +3769,16 @@ impl StatsView {
                 )
         });
 
+        inspector_card.map(IntoElement::into_any_element)
+    }
+
+    fn render_overview_habits(
+        &self,
+        stats: &StatsResult,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let theme = &self.theme;
+        let scope = self.period.scope();
         // Listening clock (7x24 heatmap) + Time of day
         let heat_max = stats
             .weekday_hour
@@ -3202,74 +3787,68 @@ impl StatsView {
             .max()
             .unwrap_or(1)
             .max(1);
+        let cells = (0..7)
+            .flat_map(|w| (0..24).map(move |h| (w, h)))
+            .map(|(w, h)| {
+                let plays = stats.weekday_hour[w][h];
+                HeatmapCell {
+                    color: Some(if plays > 0 {
+                        with_alpha(
+                            theme.accent,
+                            0.14 + 0.86 * (plays as f32 / heat_max as f32).sqrt(),
+                        )
+                    } else {
+                        theme.surface_overlay
+                    }),
+                    selected: self.selection.as_ref().is_some_and(|sel| {
+                        sel.weekday == Some(w as u8) && sel.hour == Some(h as u8)
+                    }),
+                    action: (plays > 0).then_some(HeatmapAction::Hour {
+                        weekday: w as u8,
+                        hour: h as u8,
+                        from: stats.range_from,
+                        to: stats.range_to,
+                        scope,
+                    }),
+                }
+            })
+            .collect();
         let clock_body = div()
             .flex()
             .flex_col()
             .gap(px(3.0))
-            .children((0..7).map(|w| {
+            .child(
                 div()
                     .flex()
-                    .items_center()
                     .gap(px(3.0))
                     .child(
                         div()
                             .w(px(32.0))
-                            .text_size(px(10.0))
-                            .text_color(theme.text_tertiary)
-                            .child(WEEKDAY_SHORT[w]),
+                            .flex_shrink_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(3.0))
+                            .children(WEEKDAY_SHORT.into_iter().map(|day| {
+                                div()
+                                    .h(px(16.0))
+                                    .text_size(px(10.0))
+                                    .text_color(theme.text_tertiary)
+                                    .child(day)
+                            })),
                     )
-                    .children((0..24).map(|h| {
-                        let plays = stats.weekday_hour[w][h];
-                        let alpha = if plays > 0 {
-                            0.14 + 0.86 * (plays as f32 / heat_max as f32).sqrt()
-                        } else {
-                            0.0
-                        };
-                        let bg = if plays > 0 {
-                            with_alpha(theme.accent, alpha)
-                        } else {
-                            theme.surface_overlay
-                        };
-                        let is_sel = self.selection.as_ref().is_some_and(|sel| {
-                            sel.weekday == Some(w as u8) && sel.hour == Some(h as u8)
-                        });
-                        let r_from = stats.range_from;
-                        let r_to = stats.range_to;
-
-                        div()
-                            .id(SharedString::from(format!("heat-{w}-{h}")))
-                            .flex_1()
-                            .h(px(16.0))
-                            .rounded(px(3.0))
-                            .bg(bg)
-                            .when(is_sel, |d| d.border_1().border_color(theme.text_primary))
-                            .when(plays > 0, |d| {
-                                d.cursor_pointer().on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, _, _, cx| {
-                                        let next = SliceSelection {
-                                            title: format!(
-                                                "{}s, {} · {}",
-                                                WEEKDAY_NAMES[w],
-                                                format_hour(h as i32),
-                                                scope
-                                            ),
-                                            from: r_from,
-                                            to: r_to,
-                                            hour: Some(h as u8),
-                                            weekday: Some(w as u8),
-                                        };
-                                        if this.selection.as_ref() == Some(&next) {
-                                            this.selection = None;
-                                        } else {
-                                            this.selection = Some(next);
-                                        }
-                                        cx.notify();
-                                    }),
-                                )
-                            })
-                    }))
-            }))
+                    .child(div().flex_1().min_w_0().child(heatmap_grid(
+                        HeatmapGeometry {
+                            columns: 24,
+                            rows: 7,
+                            cell_height: 16.0,
+                            gap: 3.0,
+                            radius: 3.0,
+                        },
+                        cells,
+                        theme.text_primary,
+                        cx,
+                    ))),
+            )
             .child(
                 div()
                     .flex()
@@ -3283,7 +3862,7 @@ impl StatsView {
                             .text_size(px(9.0))
                             .text_color(theme.text_tertiary)
                             .child(if h % 3 == 0 {
-                                format_hour_short(h as i32)
+                                format_hour_short(h)
                             } else {
                                 String::new()
                             })
@@ -3416,8 +3995,17 @@ impl StatsView {
             .child(div().flex_1().min_w(px(420.0)).child(clock_card))
             .child(div().w(px(320.0)).min_w(px(260.0)).child(day_card));
 
+        Some(habits_row.into_any_element())
+    }
+
+    fn render_overview_calendar(
+        &self,
+        idx: &IndexedLog,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let theme = &self.theme;
         // Year calendar heatmap
-        let cal = build_calendar(idx, 53);
+        let cal = &idx.calendar;
         let cal_max = cal
             .iter()
             .flat_map(|col| col.iter().map(|c| c.plays))
@@ -3430,6 +4018,37 @@ impl StatsView {
             .flat_map(|c| c.iter().filter(|d| d.plays > 0))
             .count();
 
+        let cells = (0..7)
+            .flat_map(|row| cal.iter().map(move |col| &col[row]))
+            .map(|cell| {
+                let alpha = if cell.plays == 0 {
+                    0.0
+                } else {
+                    let ratio = cell.plays as f32 / cal_max as f32;
+                    if ratio > 0.75 {
+                        1.0
+                    } else if ratio > 0.45 {
+                        0.76
+                    } else if ratio > 0.20 {
+                        0.52
+                    } else {
+                        0.30
+                    }
+                };
+                HeatmapCell {
+                    color: (!cell.future).then_some(if cell.plays == 0 {
+                        theme.surface_overlay
+                    } else {
+                        with_alpha(theme.accent, alpha)
+                    }),
+                    selected: self.selection.as_ref().is_some_and(|sel| {
+                        sel.from == cell.day && sel.to == cell.day && sel.hour.is_none()
+                    }),
+                    action: (!cell.future && cell.plays > 0)
+                        .then_some(HeatmapAction::Day(cell.day)),
+                }
+            })
+            .collect();
         let cal_body = div()
             .flex()
             .flex_col()
@@ -3441,79 +4060,30 @@ impl StatsView {
                     .child(
                         div()
                             .w(px(26.0))
+                            .flex_shrink_0()
                             .flex()
                             .flex_col()
                             .gap(px(3.0))
                             .text_size(px(9.5))
                             .text_color(theme.text_tertiary)
-                            .child(div().h(px(10.0)))
-                            .child(div().h(px(10.0)).child("Mon"))
-                            .child(div().h(px(10.0)))
-                            .child(div().h(px(10.0)).child("Wed"))
-                            .child(div().h(px(10.0)))
-                            .child(div().h(px(10.0)).child("Fri"))
-                            .child(div().h(px(10.0))),
+                            .children(
+                                ["", "Mon", "", "Wed", "", "Fri", ""]
+                                    .into_iter()
+                                    .map(|label| div().h(px(10.0)).child(label)),
+                            ),
                     )
-                    .children(cal.iter().enumerate().map(|(ci, col)| {
-                        div().flex_1().flex().flex_col().gap(px(3.0)).children(
-                            col.iter().enumerate().map(|(di, cell)| {
-                                if cell.future {
-                                    return div().h(px(10.0)).into_any_element();
-                                }
-                                let alpha = if cell.plays == 0 {
-                                    0.0
-                                } else {
-                                    let r = cell.plays as f32 / cal_max as f32;
-                                    if r > 0.75 {
-                                        1.0
-                                    } else if r > 0.45 {
-                                        0.76
-                                    } else if r > 0.20 {
-                                        0.52
-                                    } else {
-                                        0.30
-                                    }
-                                };
-                                let bg = if cell.plays == 0 {
-                                    theme.surface_overlay
-                                } else {
-                                    with_alpha(theme.accent, alpha)
-                                };
-                                let c_day = cell.day;
-                                let c_plays = cell.plays;
-                                let is_sel = self.selection.as_ref().is_some_and(|sel| {
-                                    sel.from == c_day && sel.to == c_day && sel.hour.is_none()
-                                });
-                                div()
-                                    .id(SharedString::from(format!("cal-{ci}-{di}")))
-                                    .h(px(10.0))
-                                    .rounded(px(2.5))
-                                    .bg(bg)
-                                    .when(is_sel, |d| d.border_1().border_color(theme.text_primary))
-                                    .when(c_plays > 0, |d| {
-                                        d.cursor_pointer().on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(move |this, _, _, cx| {
-                                                let next = SliceSelection {
-                                                    title: format_day_long(c_day),
-                                                    from: c_day,
-                                                    to: c_day,
-                                                    hour: None,
-                                                    weekday: None,
-                                                };
-                                                if this.selection.as_ref() == Some(&next) {
-                                                    this.selection = None;
-                                                } else {
-                                                    this.selection = Some(next);
-                                                }
-                                                cx.notify();
-                                            }),
-                                        )
-                                    })
-                                    .into_any_element()
-                            }),
-                        )
-                    })),
+                    .child(div().flex_1().min_w_0().child(heatmap_grid(
+                        HeatmapGeometry {
+                            columns: 53,
+                            rows: 7,
+                            cell_height: 10.0,
+                            gap: 3.0,
+                            radius: 2.5,
+                        },
+                        cells,
+                        theme.text_primary,
+                        cx,
+                    ))),
             )
             .child(
                 div()
@@ -3524,11 +4094,11 @@ impl StatsView {
                     .text_size(px(10.0))
                     .text_color(theme.text_tertiary)
                     .child("Less")
-                    .children([0.0f32, 0.30, 0.52, 0.76, 1.0].into_iter().map(|a| {
-                        div().size(px(10.0)).rounded(px(2.0)).bg(if a == 0.0 {
+                    .children([0.0f32, 0.30, 0.52, 0.76, 1.0].into_iter().map(|alpha| {
+                        div().size(px(10.0)).rounded(px(2.0)).bg(if alpha == 0.0 {
                             theme.surface_overlay
                         } else {
-                            with_alpha(theme.accent, a)
+                            with_alpha(theme.accent, alpha)
                         })
                     }))
                     .child("More"),
@@ -3547,8 +4117,18 @@ impl StatsView {
             None,
         );
 
+        Some(cal_card)
+    }
+
+    fn render_overview_highlights(
+        &self,
+        idx: &IndexedLog,
+        stats: &StatsResult,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let theme = &self.theme;
+        let hover_bg = self.theme.surface_hover;
         // Highlights row
-        let hover_bg = theme.surface_hover;
         let mut highlights = div().flex().flex_wrap().gap_3();
         if let Some(top) = stats.top_artists.first() {
             let item_c = top.clone();
@@ -3835,6 +4415,17 @@ impl StatsView {
             );
         }
 
+        Some(highlights.into_any_element())
+    }
+
+    fn render_overview_rankings(
+        &self,
+        stats: &StatsResult,
+        now_sec: i64,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let theme = &self.theme;
+        let scope = self.period.scope();
         // Top tracks & Top artists previews
         let tracks_max = stats.top_tracks.first().map(|i| i.plays).unwrap_or(1);
         let tracks_preview = div()
@@ -3917,6 +4508,16 @@ impl StatsView {
                 Some(see_artists),
             )));
 
+        Some(top_lists_row.into_any_element())
+    }
+
+    fn render_overview_genres(
+        &self,
+        genre_data: Option<&GenreStatsData>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let theme = &self.theme;
+        let scope = self.period.scope();
         // Genres preview
         let genres_card = genre_data.filter(|gd| !gd.items.is_empty()).map(|gd| {
             let max_gp = gd.items.iter().map(|g| g.plays).max().unwrap_or(1);
@@ -3929,7 +4530,7 @@ impl StatsView {
                         .w(px(360.0))
                         .flex_1()
                         .min_w(px(280.0))
-                        .child(self.render_genre_row(g, stats, true, max_gp, "ov-g", cx))
+                        .child(self.render_genre_row(g, true, max_gp, "ov-g", cx))
                 }))
                 .into_any_element();
             let see_genres = LwButton::new("ov-see-genres", theme)
@@ -3949,6 +4550,17 @@ impl StatsView {
             )
         });
 
+        genres_card
+    }
+
+    fn render_overview_albums(
+        &self,
+        stats: &StatsResult,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let theme = &self.theme;
+        let scope = self.period.scope();
+        let hover_bg = self.theme.surface_hover;
         // Top albums preview
         let albums_card = if !stats.top_albums.is_empty() {
             let grid = div()
@@ -4038,6 +4650,19 @@ impl StatsView {
             None
         };
 
+        albums_card
+    }
+
+    fn render_overview_discoveries(
+        &self,
+        idx: &IndexedLog,
+        stats: &StatsResult,
+        now_sec: i64,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let theme = &self.theme;
+        let scope = self.period.scope();
+        let hover_bg = self.theme.surface_hover;
         // Discoveries + Recently played
         let recent_body =
             div()
@@ -4150,22 +4775,7 @@ impl StatsView {
             div().child(recent_card)
         };
 
-        div()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(tiles)
-            .when_some(persona_card, |el, c| el.child(c))
-            .child(timeline_card)
-            .when_some(inspector_card, |el, c| el.child(c))
-            .child(habits_row)
-            .child(cal_card)
-            .child(highlights)
-            .child(top_lists_row)
-            .when_some(genres_card, |el, c| el.child(c))
-            .when_some(albums_card, |el, c| el.child(c))
-            .child(bottom_row)
-            .into_any_element()
+        Some(bottom_row.into_any_element())
     }
 
     fn render_ranked_tab(
@@ -4368,7 +4978,6 @@ impl StatsView {
     fn render_genres_tab(
         &self,
         idx: &IndexedLog,
-        stats: &StatsResult,
         genre_data: Option<&GenreStatsData>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -4490,7 +5099,6 @@ impl StatsView {
 
         let hero = real.first().map(|&lead| {
             let lead_c = lead.clone();
-            let stats_c = stats.clone();
             div()
                 .rounded(px(16.0))
                 .border_1()
@@ -4577,7 +5185,7 @@ impl StatsView {
                                             .child(format!("Play {}", lead.genre)),
                                     )
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.play_genre(&lead_c, &stats_c, cx);
+                                        this.play_genre(&lead_c, cx);
                                     })),
                             ),
                         ),
@@ -4657,7 +5265,7 @@ impl StatsView {
             .children(
                 gd.items
                     .iter()
-                    .map(|g| self.render_genre_row(g, stats, false, max_gp, "tab-g", cx)),
+                    .map(|g| self.render_genre_row(g, false, max_gp, "tab-g", cx)),
             )
             .into_any_element();
 
@@ -4861,6 +5469,10 @@ impl StatsView {
 
 impl Render for StatsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        if self.eager_probe {
+            return self.render_eager_probe(cx);
+        }
         if self.needs_refresh {
             self.needs_refresh = false;
             self.refresh(cx);
@@ -4870,191 +5482,24 @@ impl Render for StatsView {
         let stats_opt = self
             .indexed
             .as_ref()
-            .map(|idx| compute_stats(idx, self.period));
-        let genre_data = self.indexed.as_ref().and_then(|idx| {
-            if self.genres.is_empty() {
-                None
-            } else {
-                Some(compute_genre_stats(idx, self.period, &self.genres))
-            }
-        });
-
-        let total_plays_ever = self.indexed.as_ref().map(|i| i.log.at.len()).unwrap_or(0);
-        let subtitle = stats_opt
+            .map(|idx| self.summaries.stats(idx, self.period));
+        let genre_data = self
+            .indexed
             .as_ref()
-            .and_then(|s| s.first_day_ever)
-            .filter(|_| total_plays_ever > 0)
-            .map(|fd| {
-                format!(
-                    "{} plays since {}",
-                    format_num(total_plays_ever as i64),
-                    format_day_short(fd)
-                )
-            });
+            .and_then(|idx| self.summaries.genres(idx, self.period, &self.genres));
 
-        let header = div()
-            .flex()
-            .flex_wrap()
-            .items_end()
-            .justify_between()
-            .gap_3()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_size(px(22.0))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme.text_primary)
-                            .child("Statistics"),
-                    )
-                    .when_some(subtitle, |el, sub| {
-                        el.child(div().text_xs().text_color(theme.text_tertiary).child(sub))
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        // rounded-full bordered period switcher, p-1.
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_0p5()
-                            .rounded_full()
-                            .border_1()
-                            .border_color(theme.border)
-                            .bg(theme.bg_elevated)
-                            .p_1()
-                            .children(PeriodId::ALL.into_iter().map(|p| {
-                                let active = self.period == p;
-                                div()
-                                    .id(SharedString::from(format!("stats-period-{}", p.id())))
-                                    .px(px(12.0))
-                                    .py(px(4.0))
-                                    .rounded_full()
-                                    .text_size(px(12.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .when(active, |el| {
-                                        el.bg(theme.accent).text_color(theme.on_accent)
-                                    })
-                                    .when(!active, |el| {
-                                        el.text_color(theme.text_secondary)
-                                            .cursor_pointer()
-                                            .hover(move |s| s.text_color(theme.text_primary))
-                                    })
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(move |this, _, _, cx| {
-                                            this.period = p;
-                                            this.selection = None;
-                                            this.limit = PAGE_SIZE;
-                                            cx.notify();
-                                        }),
-                                    )
-                                    .child(p.label())
-                            })),
-                    )
-                    .child(
-                        // Ghost sm refresh: 34px hit area, 14px glyph.
-                        div()
-                            .id("stats-refresh")
-                            .w(px(34.0))
-                            .h(px(34.0))
-                            .rounded(px(10.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(theme.surface_hover))
-                            .tooltip(|window, cx| {
-                                gpui_component::tooltip::Tooltip::new("Reload statistics")
-                                    .build(window, cx)
-                            })
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    this.refresh(cx);
-                                }),
-                            )
-                            .child(if self.loading {
-                                div()
-                                    .text_size(px(14.0))
-                                    .text_color(theme.text_primary)
-                                    .child("…")
-                                    .into_any_element()
-                            } else {
-                                icon_box_px(
-                                    theme.icon(WaveIcon::Refresh),
-                                    14.0,
-                                    theme.text_primary,
-                                )
-                                .into_any_element()
-                            }),
-                    ),
-            );
-
-        let tabs = div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .border_b_1()
-            .border_color(theme.border_soft)
-            .children(StatsTab::ALL.into_iter().map(|t| {
-                let active = self.tab == t;
-                div()
-                    .id(SharedString::from(format!("stats-tab-{}", t.id())))
-                    .mr_3()
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .gap_1p5()
-                    .border_b_2()
-                    .border_color(if active {
-                        theme.accent
-                    } else {
-                        with_alpha(theme.accent, 0.0)
-                    })
-                    .px_0p5()
-                    .py_2()
-                    .text_size(px(13.5))
-                    .font_weight(if active {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .text_color(if active {
-                        theme.text_primary
-                    } else {
-                        theme.text_secondary
-                    })
-                    .cursor_pointer()
-                    .when(!active, |el| el.hover(move |s| s.text_color(theme.text_primary)))
-                    .child(icon_box_px(
-                        theme.icon(t.icon()),
-                        14.0,
-                        if active {
-                            theme.text_primary
-                        } else {
-                            theme.text_secondary
-                        },
-                    ))
-                    .child(t.label().to_string())
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            this.tab = t;
-                            this.limit = PAGE_SIZE;
-                            cx.notify();
-                        }),
-                    )
-            }));
+        if self.tab == StatsTab::Overview
+            && self.load_error.is_none()
+            && self
+                .indexed
+                .as_ref()
+                .is_some_and(|idx| !idx.log.at.is_empty())
+        {
+            return self.render_overview_list(stats_opt.unwrap(), genre_data, cx);
+        }
+        let total_plays_ever = self.indexed.as_ref().map(|i| i.log.at.len()).unwrap_or(0);
+        let header = self.render_header(stats_opt.as_deref(), cx);
+        let tabs = self.render_tabs(cx);
 
         let body: AnyElement = if let Some(ref err) = self.load_error {
             div()
@@ -5129,12 +5574,12 @@ impl Render for StatsView {
         } else if let (Some(idx), Some(stats)) = (self.indexed.as_ref(), stats_opt.as_ref()) {
             match self.tab {
                 StatsTab::Overview => {
-                    self.render_overview(idx, stats, genre_data.as_ref(), now_sec, cx)
+                    unreachable!("loaded overview uses the section list")
                 }
                 StatsTab::Tracks => self.render_ranked_tab(stats, RankKind::Track, now_sec, cx),
                 StatsTab::Artists => self.render_ranked_tab(stats, RankKind::Artist, now_sec, cx),
                 StatsTab::Albums => self.render_ranked_tab(stats, RankKind::Album, now_sec, cx),
-                StatsTab::Genres => self.render_genres_tab(idx, stats, genre_data.as_ref(), cx),
+                StatsTab::Genres => self.render_genres_tab(idx, genre_data.as_deref(), cx),
                 StatsTab::History => self.render_history_tab(idx, stats, now_sec, cx),
             }
         } else {
@@ -5144,7 +5589,8 @@ impl Render for StatsView {
         div()
             .id("stats-view-scroll")
             .size_full()
-            .min_h_0().scroll_y("scroll:views/stats.rs:5086")
+            .min_h_0()
+            .scroll_y("scroll:views/stats.rs:5086")
             .px_6()
             .pt(px(22.0))
             .pb_12()
@@ -5154,5 +5600,412 @@ impl Render for StatsView {
             .child(header)
             .child(tabs)
             .child(body)
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod ranking_tests {
+    use super::*;
+
+    #[gpui::test]
+    fn heatmap_clicks_respect_cells_gaps_clipping_and_resize(cx: &mut gpui::TestAppContext) {
+        use gpui::Modifiers;
+        struct GridPage(Entity<StatsView>);
+        impl Render for GridPage {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                self.0.update(cx, |view, cx| {
+                    let geometry = HeatmapGeometry {
+                        columns: 3,
+                        rows: 2,
+                        cell_height: 16.0,
+                        gap: 3.0,
+                        radius: 3.0,
+                    };
+                    let actions = [
+                        Some(HeatmapAction::Day(123)),
+                        Some(HeatmapAction::Hour {
+                            weekday: 2,
+                            hour: 7,
+                            from: 100,
+                            to: 200,
+                            scope: "test",
+                        }),
+                        None,
+                        Some(HeatmapAction::Day(456)),
+                        None,
+                        None,
+                    ];
+                    let cells = actions
+                        .into_iter()
+                        .map(|action| HeatmapCell {
+                            color: Some(view.theme.accent),
+                            selected: false,
+                            action,
+                        })
+                        .collect();
+                    div()
+                        .w_full()
+                        .h(px(16.0))
+                        .overflow_hidden()
+                        .child(heatmap_grid(geometry, cells, view.theme.text_primary, cx))
+                })
+            }
+        }
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        let cx = cx.add_empty_window();
+        let (view, root) = rendering_fixture(cx);
+        let page = cx.new(|_| GridPage(view.clone()));
+        let draw = |cx: &mut gpui::VisualTestContext, width| {
+            cx.draw(
+                point(px(0.0), px(0.0)),
+                size(px(width), px(100.0)),
+                |_, _| page.clone(),
+            );
+        };
+        draw(cx, 216.0);
+        cx.simulate_click(point(px(10.0), px(8.0)), Modifiers::default());
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.selection.as_ref().unwrap().from, 123)
+        });
+        // A gap, an inactive cell and a clipped active cell must not select.
+        for (x, y) in [(71.0, 8.0), (160.0, 8.0), (10.0, 25.0)] {
+            cx.simulate_click(point(px(x), px(y)), Modifiers::default());
+            view.read_with(cx, |view, _| {
+                assert_eq!(view.selection.as_ref().unwrap().from, 123)
+            });
+        }
+        cx.simulate_click(point(px(80.0), px(8.0)), Modifiers::default());
+        view.read_with(cx, |view, _| {
+            let selection = view.selection.as_ref().unwrap();
+            assert_eq!((selection.weekday, selection.hour), (Some(2), Some(7)));
+            assert_eq!((selection.from, selection.to), (100, 200));
+        });
+        draw(cx, 108.0);
+        cx.simulate_click(point(px(40.0), px(8.0)), Modifiers::default());
+        view.read_with(cx, |view, _| assert!(view.selection.is_none()));
+        cx.simulate_click(point(px(10.0), px(8.0)), Modifiers::default());
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.selection.as_ref().unwrap().from, 123)
+        });
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Exercise each part of Overview rather than only its initial viewport.
+    #[gpui::test]
+    #[ignore]
+    fn overview_section_cpu_probe(cx: &mut gpui::TestAppContext) {
+        use gpui::{point, size, ListOffset};
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        let cx = cx.add_empty_window();
+        let (view, root) = rendering_fixture(cx);
+        for row in 0..=OverviewSection::ALL.len() {
+            let mut times = Vec::new();
+            for frame in 0..25 {
+                view.update(cx, |view, _| {
+                    view.sections_built.borrow_mut().clear();
+                    view.overview_list.scroll_to(ListOffset {
+                        item_ix: row,
+                        offset_in_item: px((frame % 5) as f32 * 4.0),
+                    });
+                });
+                let started = std::time::Instant::now();
+                cx.draw(
+                    point(px(0.0), px(0.0)),
+                    size(px(1848.0), px(1004.0)),
+                    |_, _| view.clone(),
+                );
+                if frame >= 5 {
+                    times.push(started.elapsed().as_secs_f64() * 1000.0);
+                }
+            }
+            times.sort_by(f64::total_cmp);
+            view.read_with(cx, |view, _| {
+                eprintln!(
+                    "LW_STATS_SECTION row={row} median_ms={:.3} p95_ms={:.3} sections={:?}",
+                    times[10],
+                    times[18],
+                    view.sections_built.borrow(),
+                );
+            });
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A CPU construction/layout/paint probe with GPUI's headless text system.
+    /// This deliberately recreates the former eager work; it does not measure
+    /// presentation, GPU execution or production font shaping.
+    #[gpui::test]
+    #[ignore]
+    fn overview_cpu_comparison(cx: &mut gpui::TestAppContext) {
+        use gpui::{point, size};
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        let cx = cx.add_empty_window();
+        let (view, root) = rendering_fixture(cx);
+        for eager in [true, false] {
+            let mut times = Vec::new();
+            for frame in 0..65 {
+                let started = std::time::Instant::now();
+                view.update(cx, |view, _| view.eager_probe = eager);
+                cx.draw(
+                    point(px(0.0), px(0.0)),
+                    size(px(1848.0), px(1004.0)),
+                    |_, _| view.clone(),
+                );
+                if frame >= 5 {
+                    times.push(started.elapsed().as_secs_f64() * 1000.0);
+                }
+            }
+            times.sort_by(f64::total_cmp);
+            eprintln!(
+                "LW_STATS_CPU mode={} frames={} median_ms={:.3} p95_ms={:.3} max_ms={:.3}",
+                if eager { "eager" } else { "virtual" },
+                times.len(),
+                times[30],
+                times[56],
+                times[59]
+            );
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    impl StatsView {
+        pub(super) fn render_eager_probe(&self, cx: &mut Context<Self>) -> AnyElement {
+            let idx = self.indexed.as_ref().unwrap();
+            let stats = compute_stats(idx, self.period);
+            let genres = compute_genre_stats(idx, self.period, &self.genres);
+            let sections: Vec<_> = OverviewSection::ALL
+                .into_iter()
+                .filter_map(|section| {
+                    self.render_overview_section(
+                        section,
+                        idx,
+                        &stats,
+                        Some(&genres),
+                        now_unix_secs(),
+                        cx,
+                    )
+                })
+                .collect();
+            div()
+                .id("stats-eager-probe")
+                .size_full()
+                .overflow_y_scroll()
+                .px_6()
+                .pt(px(22.0))
+                .pb_12()
+                .flex()
+                .flex_col()
+                .gap_5()
+                .child(self.render_header(Some(&stats), cx))
+                .child(self.render_tabs(cx))
+                .child(div().flex().flex_col().gap_4().children(sections))
+                .into_any_element()
+        }
+    }
+
+    fn history_fixture() -> IndexedLog {
+        let tracks = (0..2000)
+            .map(|i| {
+                [
+                    format!("Song {i}"),
+                    format!("Artist {}", i % 200),
+                    format!("Album {}", i % 100),
+                ]
+            })
+            .collect();
+        let now = now_unix_secs();
+        IndexedLog::build(
+            PlayLog {
+                tracks,
+                track: (0..20_000).map(|i| i % 2000).collect(),
+                at: (0..20_000).map(|i| now - (20_000 - i) * 210).collect(),
+                dur: vec![210; 20_000],
+                ..Default::default()
+            },
+            0,
+            HashSet::new(),
+        )
+    }
+
+    fn rendering_fixture(
+        cx: &mut gpui::VisualTestContext,
+    ) -> (Entity<StatsView>, std::path::PathBuf) {
+        let root = std::env::temp_dir().join(format!(
+            "lw_stats_render_{}_{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let state = Arc::new(AppState::new(root.clone()));
+        cx.update(|_, cx| gpui_component::init(cx));
+        let artwork = cx.new(|_| ArtworkCache::new(reqwest::Client::new(), root.clone()));
+        let view = cx.update(|window, cx| {
+            cx.new(|cx| {
+                let mut view = StatsView::new(
+                    AppTheme::midnight(),
+                    state,
+                    AppHandle::default(),
+                    artwork,
+                    window,
+                    cx,
+                );
+                view.indexed = Some(history_fixture());
+                view.genres = vec![Some("Pop".into()); 2000];
+                view.initialized = true;
+                view.loading = false;
+                view
+            })
+        });
+        (view, root)
+    }
+
+    #[test]
+    fn summaries_reuse_history_and_invalidate_on_period_log_and_genre_changes() {
+        let idx = history_fixture();
+        let mut cache = StatsCache::default();
+        let first = cache.stats(&idx, PeriodId::Days30);
+        assert!(Arc::ptr_eq(&first, &cache.stats(&idx, PeriodId::Days30)));
+        let other_period = cache.stats(&idx, PeriodId::Days7);
+        assert!(!Arc::ptr_eq(&first, &other_period));
+        assert!(other_period.totals.plays < first.totals.plays);
+        let genres = vec![Some("Pop".into()); 2000];
+        let old_genres = cache.genres(&idx, PeriodId::Days7, &genres).unwrap();
+        assert!(Arc::ptr_eq(
+            &old_genres,
+            &cache.genres(&idx, PeriodId::Days7, &genres).unwrap()
+        ));
+        cache.invalidate_genres();
+        let updated = vec![Some("Rock".into()); 2000];
+        assert_eq!(
+            cache.genres(&idx, PeriodId::Days7, &updated).unwrap().items[0].genre,
+            "Rock"
+        );
+        assert!(Arc::ptr_eq(
+            &other_period,
+            &cache.stats(&idx, PeriodId::Days7)
+        ));
+        cache.invalidate();
+        assert!(!Arc::ptr_eq(
+            &other_period,
+            &cache.stats(&idx, PeriodId::Days7)
+        ));
+        let empty = IndexedLog::build(PlayLog::default(), 0, HashSet::new());
+        cache.invalidate();
+        assert_eq!(cache.stats(&empty, PeriodId::Days7).totals.plays, 0);
+        assert!(cache.genres(&empty, PeriodId::Days7, &[]).is_none());
+    }
+
+    #[gpui::test]
+    fn overview_only_builds_visible_sections_and_handles_resize_and_selection(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::{point, size, ListOffset};
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        let cx = cx.add_empty_window();
+        let (view, root) = rendering_fixture(cx);
+        let draw = |cx: &mut gpui::VisualTestContext, width: f32| {
+            view.update(cx, |view, _| view.sections_built.borrow_mut().clear());
+            cx.draw(
+                point(px(0.0), px(0.0)),
+                size(px(width), px(500.0)),
+                |_, _| view.clone(),
+            );
+        };
+        draw(cx, 1200.0);
+        view.read_with(cx, |view, _| {
+            assert!(view
+                .sections_built
+                .borrow()
+                .contains(&OverviewSection::Tiles));
+            assert!(!view
+                .sections_built
+                .borrow()
+                .contains(&OverviewSection::Calendar));
+            assert!(!view
+                .sections_built
+                .borrow()
+                .contains(&OverviewSection::Discoveries));
+        });
+        // Jump to the bottom: artwork rows appear, and offscreen charts are omitted.
+        view.update(cx, |view, _| {
+            view.overview_list.scroll_to(ListOffset {
+                item_ix: 11,
+                offset_in_item: px(0.0),
+            })
+        });
+        draw(cx, 1200.0);
+        view.read_with(cx, |view, _| {
+            assert!(view
+                .sections_built
+                .borrow()
+                .contains(&OverviewSection::Discoveries));
+            assert!(!view
+                .sections_built
+                .borrow()
+                .contains(&OverviewSection::Tiles));
+        });
+        draw(cx, 700.0);
+        view.update(cx, |view, _| {
+            let idx = view.indexed.as_ref().unwrap();
+            view.selection = Some(SliceSelection {
+                title: "Selected day".into(),
+                from: idx.today_day,
+                to: idx.today_day,
+                hour: None,
+                weekday: None,
+            });
+        });
+        draw(cx, 700.0);
+        view.update(cx, |view, _| {
+            view.overview_list.scroll_to(ListOffset {
+                item_ix: 4,
+                offset_in_item: px(0.0),
+            })
+        });
+        draw(cx, 700.0);
+        view.read_with(cx, |view, _| {
+            assert!(view
+                .sections_built
+                .borrow()
+                .contains(&OverviewSection::Inspector))
+        });
+        // Period switches reset the viewport and replace the shared summaries.
+        view.update(cx, |view, _| view.period = PeriodId::Days7);
+        draw(cx, 1200.0);
+        view.read_with(cx, |view, _| {
+            assert!(view
+                .sections_built
+                .borrow()
+                .contains(&OverviewSection::Tiles))
+        });
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn tied_rankings_and_genre_artists_stay_stable_across_recomputations() {
+        // Collaborators share plays, duration and timestamps, as in discoveries.
+        let artists = ["Zeta", "Alpha", "Gamma", "Beta", "Delta"];
+        let log = PlayLog {
+            tracks: vec![["Song".into(), artists.join(", "), "Album".into()]],
+            artists: vec![artists.iter().map(|name| name.to_string()).collect()],
+            track: vec![0],
+            at: vec![now_unix_secs()],
+            dur: vec![210],
+        };
+        let idx = IndexedLog::build(log, 0, HashSet::new());
+        for _ in 0..32 {
+            let stats = compute_stats(&idx, PeriodId::Days30);
+            let names: Vec<_> = stats.new_artists.iter().map(|a| a.name.as_str()).collect();
+            assert_eq!(names, ["Alpha", "Beta", "Delta", "Gamma", "Zeta"]);
+            let genres = compute_genre_stats(&idx, PeriodId::Days30, &[Some("Pop".into())]);
+            assert_eq!(genres.items[0].top_artists, ["Alpha", "Beta", "Delta"]);
+        }
     }
 }
