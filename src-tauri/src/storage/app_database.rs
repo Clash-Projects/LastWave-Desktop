@@ -12,7 +12,7 @@ use crate::models::artist_parser::split_artist_credits;
 
 use super::diagnostics_log::DiagnosticsLog;
 
-pub const SCHEMA_VERSION: i64 = 12;
+pub const SCHEMA_VERSION: i64 = 13;
 pub const DEFAULT_CACHE_CAP: i64 = 100;
 // Rows are ~100 bytes: 500k plays (~50MB) keeps decades of history for all-time stats.
 pub const LOCAL_PLAYS_CAP: i64 = 500_000;
@@ -382,6 +382,15 @@ impl AppDatabase {
         if version < 12 {
             Self::create_v12(&conn);
             conn.execute_batch("PRAGMA user_version=12;")?;
+        }
+        if version < 13 {
+            conn.execute_batch(
+                "BEGIN;
+                 ALTER TABLE saved_playlists ADD COLUMN companion_id TEXT;
+                 CREATE UNIQUE INDEX idx_saved_playlists_companion_id ON saved_playlists(companion_id);
+                 PRAGMA user_version=13;
+                 COMMIT;",
+            )?;
         }
         Ok(())
     }

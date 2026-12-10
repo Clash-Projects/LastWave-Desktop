@@ -189,6 +189,7 @@
     if (!isTauriRuntime()) return;
     let active = true;
     let off: (() => void) | undefined;
+    let offCompanion: (() => void) | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     void ipcListen('stats:genres', () => {
       clearTimeout(timer);
@@ -200,9 +201,14 @@
       }
       off = u ?? undefined;
     });
+    void ipcListen('companion-library-synced', () => (refreshNonce += 1)).then((u) => {
+      if (!active) u?.();
+      else offCompanion = u ?? undefined;
+    });
     return () => {
       active = false;
       off?.();
+      offCompanion?.();
       clearTimeout(timer);
     };
   });
