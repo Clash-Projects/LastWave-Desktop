@@ -32,10 +32,31 @@ opt-level = 0
 
 # Layout and text shaping run synchronously on the UI thread. Optimize these
 # hot paths in dev, and favor throughput over size in release as well.
-[profile.dev.package.gpui]
+[profile.dev.package.lastwave-gpui]
+opt-level = 3
+
+[profile.dev.package.gpui-component]
 opt-level = 2
 
+[profile.dev.package.gpui]
+opt-level = 3
+
 [profile.dev.package.taffy]
+opt-level = 3
+
+[profile.dev.package.gpui_util]
+opt-level = 2
+
+[profile.dev.package.gpui_refineable]
+opt-level = 2
+
+[profile.dev.package.stacksafe]
+opt-level = 2
+
+[profile.dev.package.blade-graphics]
+opt-level = 2
+
+[profile.dev.package.blade-util]
 opt-level = 2
 
 [profile.dev.package.cosmic-text]
@@ -50,10 +71,31 @@ opt-level = 2
 [profile.dev.package.unicode-bidi]
 opt-level = 2
 
-[profile.release.package.gpui]
+[profile.release.package.lastwave-gpui]
+opt-level = 3
+
+[profile.release.package.gpui-component]
 opt-level = 2
 
+[profile.release.package.gpui]
+opt-level = 3
+
 [profile.release.package.taffy]
+opt-level = 3
+
+[profile.release.package.gpui_util]
+opt-level = 2
+
+[profile.release.package.gpui_refineable]
+opt-level = 2
+
+[profile.release.package.stacksafe]
+opt-level = 2
+
+[profile.release.package.blade-graphics]
+opt-level = 2
+
+[profile.release.package.blade-util]
 opt-level = 2
 
 [profile.release.package.cosmic-text]
