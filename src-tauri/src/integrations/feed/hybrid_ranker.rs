@@ -266,7 +266,7 @@ impl HybridRanker {
             track: GeneratedTrack,
             primary_artist: String,
             sources: Vec<RecommendationSource>,
-            base_score: f64,
+            source_contributions: HashMap<RecommendationSource, f64>,
             first_seen_idx: usize,
         }
 
@@ -292,22 +292,29 @@ impl HybridRanker {
 
             match fused.get_mut(&key) {
                 Some(entry) => {
-                    if !entry.sources.contains(&candidate.source) {
-                        entry.sources.push(candidate.source);
-                        entry.base_score += contribution + self.config.multi_source_bonus;
-                    } else {
-                        entry.base_score = entry.base_score.max(contribution);
+                    match entry.source_contributions.get_mut(&candidate.source) {
+                        Some(best) => {
+                            if contribution > *best {
+                                *best = contribution;
+                            }
+                        }
+                        None => {
+                            entry.sources.push(candidate.source);
+                            entry.source_contributions.insert(candidate.source, contribution);
+                        }
                     }
                     merge_track_metadata(&mut entry.track, &candidate.track);
                 }
                 None => {
+                    let mut source_contributions = HashMap::new();
+                    source_contributions.insert(candidate.source, contribution);
                     fused.insert(
                         key,
                         FusedEntry {
                             track: candidate.track.clone(),
                             primary_artist,
                             sources: vec![candidate.source],
-                            base_score: contribution,
+                            source_contributions,
                             first_seen_idx: idx,
                         },
                     );
@@ -318,11 +325,18 @@ impl HybridRanker {
         let mut scored: Vec<(usize, RankedTrack)> = fused
             .into_iter()
             .map(|(key, entry)| {
+                let sum_contributions: f64 = entry.source_contributions.values().sum();
+                let multi_source_bonus = if entry.sources.len() > 1 {
+                    (entry.sources.len() - 1) as f64 * self.config.multi_source_bonus
+                } else {
+                    0.0
+                };
+                let base_score = sum_contributions + multi_source_bonus;
                 let behavior_delta = signals
                     .get(&key)
                     .map(|sig| self.behavioral_adjustment(sig))
                     .unwrap_or(0.0);
-                let final_score = entry.base_score + behavior_delta;
+                let final_score = base_score + behavior_delta;
                 (
                     entry.first_seen_idx,
                     RankedTrack {
@@ -427,7 +441,10 @@ fn enforce_artist_diversity(
             consecutive < max_consecutive
         });
 
-        let chosen = pool.remove(pick_idx.unwrap_or(0));
+        let Some(idx) = pick_idx else {
+            break;
+        };
+        let chosen = pool.remove(idx);
         out.push(chosen);
     }
 
@@ -633,5 +650,149 @@ mod tests {
         let weights = hybrid_disconnected.effective_weights();
         assert_eq!(weights.len(), 1);
         assert!((weights[&RecommendationSource::YouTubeMusic] - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn per_source_best_score_is_independent_of_candidate_order() {
+        let ranker = HybridRanker::new(HybridRankerConfig {
+            mode: RecommendationMode::Hybrid,
+            spotify_connected: true,
+            lastfm_connected: false,
+            spotify_weight: 0.42,
+            youtube_weight: 0.38,
+            multi_source_bonus: 0.18,
+            ..Default::default()
+        });
+
+        let sp_low = CandidateTrack::new(
+            track("Same Song", "Artist A", ""),
+            RecommendationSource::Spotify,
+            5,
+        )
+        .with_score(0.10 / 0.525);
+        let yt = CandidateTrack::new(
+            track("Same Song", "Artist A", "yt1"),
+            RecommendationSource::YouTubeMusic,
+            0,
+        )
+        .with_score(1.0);
+        let sp_high = CandidateTrack::new(
+            track("Same Song", "Artist A", ""),
+            RecommendationSource::Spotify,
+            0,
+        )
+        .with_score(1.0);
+
+        let order_a = ranker.rank(&[sp_low.clone(), yt.clone(), sp_high.clone()], &HashMap::new(), 5);
+        let order_b = ranker.rank(&[sp_high, yt, sp_low], &HashMap::new(), 5);
+
+        assert_eq!(order_a.len(), 1);
+        assert_eq!(order_b.len(), 1);
+        assert!(
+            (order_a[0].score - order_b[0].score).abs() < 1e-9,
+            "score should not depend on candidate order: {} vs {}",
+            order_a[0].score,
+            order_b[0].score
+        );
+        // Normalized weights sum to 1.0 (0.525 Spotify + 0.475 YouTube), plus 0.18 multi-source bonus = 1.18.
+        assert!((order_a[0].score - 1.18).abs() < 1e-9);
+    }
+
+    #[test]
+    fn artist_diversity_cap_stops_instead_of_exceeding_max_consecutive() {
+        let ranker = HybridRanker::new(HybridRankerConfig {
+            mode: RecommendationMode::Youtube,
+            max_consecutive_per_artist: 2,
+            ..Default::default()
+        });
+
+        let candidates = vec![
+            CandidateTrack::new(track("A1", "Artist A", "a1"), RecommendationSource::YouTubeMusic, 0),
+            CandidateTrack::new(track("A2", "Artist A", "a2"), RecommendationSource::YouTubeMusic, 1),
+            CandidateTrack::new(track("A3", "Artist A", "a3"), RecommendationSource::YouTubeMusic, 2),
+            CandidateTrack::new(track("A4", "Artist A", "a4"), RecommendationSource::YouTubeMusic, 3),
+            CandidateTrack::new(track("A5", "Artist A", "a5"), RecommendationSource::YouTubeMusic, 4),
+            CandidateTrack::new(track("B1", "Artist B", "b1"), RecommendationSource::YouTubeMusic, 5),
+        ];
+
+        let ranked = ranker.rank(&candidates, &HashMap::new(), 10);
+        let artists: Vec<&str> = ranked.iter().map(|r| r.track.artist.as_str()).collect();
+        // Should emit A, A, B, A, A and stop rather than emitting a 3rd consecutive A.
+        assert_eq!(artists, vec!["Artist A", "Artist A", "Artist B", "Artist A", "Artist A"]);
+    }
+
+    #[test]
+    fn radio_and_home_mode_routing_uses_hybrid_ranker() {
+        use crate::audio::playback_service::PlaybackService;
+        use crate::commands::extractor::rerank_home_shelves_for_mode;
+        use crate::extractor::innertube_api::{YouTubeMusicTrack, YtHomeShelf};
+        use firebird_models::stream_models::PlayableTrack;
+
+        let now_ms = 5_000_000;
+        let mut signals = HashMap::new();
+        signals.insert(
+            normalized_track_key("Skipped Song", "Artist 1"),
+            TrackBehaviorSignal {
+                early_skips: 2,
+                last_early_skip_at_ms: now_ms - 10_000,
+                ..Default::default()
+            },
+        );
+        signals.insert(
+            normalized_track_key("Liked Song", "Artist 2"),
+            TrackBehaviorSignal {
+                liked: true,
+                completions: 3,
+                ..Default::default()
+            },
+        );
+
+        let radio = PlaybackService::rank_radio_candidates(
+            RecommendationMode::Hybrid,
+            vec![PlayableTrack {
+                title: "Skipped Song".to_string(),
+                artist: "Artist 1".to_string(),
+                video_id: "v1".to_string(),
+                ..Default::default()
+            }],
+            vec![PlayableTrack {
+                title: "Liked Song".to_string(),
+                artist: "Artist 2".to_string(),
+                video_id: "v2".to_string(),
+                ..Default::default()
+            }],
+            &signals,
+            now_ms,
+            10,
+        );
+        assert_eq!(radio.len(), 2);
+        assert_eq!(radio[0].title, "Liked Song");
+
+        let shelves = vec![YtHomeShelf {
+            title: "Quick picks".to_string(),
+            subtitle: String::new(),
+            tracks: vec![
+                YouTubeMusicTrack {
+                    title: "Skipped Song".to_string(),
+                    artist: "Artist 1".to_string(),
+                    video_id: "v1".to_string(),
+                    ..Default::default()
+                },
+                YouTubeMusicTrack {
+                    title: "Liked Song".to_string(),
+                    artist: "Artist 2".to_string(),
+                    video_id: "v2".to_string(),
+                    ..Default::default()
+                },
+            ],
+            track_cards: vec![],
+            entities: vec![],
+        }];
+
+        let yt_only = rerank_home_shelves_for_mode(shelves.clone(), RecommendationMode::Youtube, &signals, now_ms);
+        assert_eq!(yt_only[0].tracks[0].title, "Skipped Song");
+
+        let hybrid = rerank_home_shelves_for_mode(shelves, RecommendationMode::Hybrid, &signals, now_ms);
+        assert_eq!(hybrid[0].tracks[0].title, "Liked Song");
     }
 }

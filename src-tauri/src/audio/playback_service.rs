@@ -177,6 +177,9 @@ impl PrefsHandle {
     pub fn recommendation_source(&self) -> String {
         self.prefs.recommendation_source()
     }
+    pub fn recommendation_mode(&self) -> String {
+        self.prefs.recommendation_mode()
+    }
     pub fn raw_prefs(&self) -> &Arc<Prefs> {
         &self.prefs
     }
@@ -225,6 +228,29 @@ impl SessionStore {
     ) {
         self.db
             .update_latest_local_play_duration(title, artist, duration_ms);
+    }
+
+    pub fn record_track_completion(&self, title: &str, artist: &str, is_replay: bool, now_ms: i64) {
+        self.db
+            .record_track_completion(title, artist, is_replay, now_ms);
+    }
+
+    pub fn record_track_early_skip(
+        &self,
+        title: &str,
+        artist: &str,
+        played_ms: i64,
+        now_ms: i64,
+    ) -> bool {
+        self.db
+            .record_track_early_skip(title, artist, played_ms, now_ms)
+    }
+
+    pub fn load_track_behavior_signals(
+        &self,
+        limit: usize,
+    ) -> HashMap<String, crate::integrations::feed::hybrid_ranker::TrackBehaviorSignal> {
+        self.db.load_track_behavior_signals(limit)
     }
 }
 
@@ -1043,6 +1069,7 @@ struct PlaybackData {
     last_tick: Option<Instant>,
     now_playing_sent: bool,
     scrobble_track: Option<PlayableTrack>,
+    last_completed_track_key: Option<String>,
     scrobble_duration_sec: i64,
     local_history_dur_ms: i64,
     scrobbled_this_window: bool,
@@ -1160,6 +1187,7 @@ impl Default for PlaybackData {
             last_tick: None,
             now_playing_sent: false,
             scrobble_track: None,
+            last_completed_track_key: None,
             scrobble_duration_sec: 0,
             local_history_dur_ms: 0,
             scrobbled_this_window: false,
@@ -6747,27 +6775,37 @@ impl PlaybackService {
         let (seed, spotify_hook) = seed;
         let this = Arc::clone(self);
         tokio::spawn(async move {
-            if this.prefs.recommendation_source() == "spotify" {
-                if let Some(hook) = spotify_hook {
-                    if let Some(picks) = hook(seed.clone()).await {
-                        if !picks.is_empty() {
-                            let cur_queue = this.snapshot().queue;
-                            let to_add: Vec<PlayableTrack> = picks
-                                .into_iter()
-                                .filter(|t| {
-                                    !Self::is_disallowed_radio_title(&t.title)
-                                        && !Self::is_queued(t, &cur_queue)
-                                })
-                                .take(10)
-                                .collect();
-                            if !to_add.is_empty() {
-                                this.append_radio(to_add);
-                                return;
-                            }
-                        }
+            use crate::integrations::feed::hybrid_ranker::RecommendationMode;
+            let mode = RecommendationMode::from_pref(&this.prefs.recommendation_mode());
+
+            let spotify_picks: Vec<PlayableTrack> =
+                if matches!(mode, RecommendationMode::Spotify | RecommendationMode::Hybrid) {
+                    if let Some(hook) = spotify_hook {
+                        hook(seed.clone()).await.unwrap_or_default()
+                    } else {
+                        Vec::new()
                     }
+                } else {
+                    Vec::new()
+                };
+
+            if mode == RecommendationMode::Spotify && !spotify_picks.is_empty() {
+                let cur_queue = this.snapshot().queue;
+                let to_add: Vec<PlayableTrack> = spotify_picks
+                    .iter()
+                    .filter(|t| {
+                        !Self::is_disallowed_radio_title(&t.title)
+                            && !Self::is_queued(t, &cur_queue)
+                    })
+                    .take(10)
+                    .cloned()
+                    .collect();
+                if !to_add.is_empty() {
+                    this.append_radio(to_add);
+                    return;
                 }
             }
+
             let video_id = if !seed.video_id.is_empty() {
                 Some(seed.video_id.clone())
             } else {
@@ -6781,24 +6819,21 @@ impl PlaybackService {
                     .await
                     .map(|m| m.video_id)
             };
-            let Some(vid) = video_id else {
-                return;
-            };
-            let Ok(related) = this.tube.fetch_related_songs(&vid, 25).await else {
-                return;
+            let related = match video_id {
+                Some(vid) => this.tube.fetch_related_songs(&vid, 25).await.unwrap_or_default(),
+                None => Vec::new(),
             };
             let (cur_queue, seeds) = {
                 let d = this.data.lock().expect("playback lock poisoned");
                 (d.snapshot.queue.clone(), d.radio_seeds.clone())
             };
-            let fresh: Vec<PlayableTrack> = related
+            let yt_tracks: Vec<PlayableTrack> = related
                 .into_iter()
                 .filter(|t| {
                     !Self::is_disallowed_radio_title(&t.title)
                         && !Self::is_radio_duplicate(t, &cur_queue)
                         && !seeds.contains(&t.video_id)
                 })
-                .take(10)
                 .map(|t| PlayableTrack {
                     title: t.title,
                     artist: t.artist,
@@ -6808,8 +6843,110 @@ impl PlaybackService {
                     ..Default::default()
                 })
                 .collect();
+
+            let fresh = if matches!(mode, RecommendationMode::Hybrid | RecommendationMode::Lastfm) {
+                let filtered_spotify: Vec<PlayableTrack> = spotify_picks
+                    .into_iter()
+                    .filter(|t| {
+                        !Self::is_disallowed_radio_title(&t.title)
+                            && !Self::is_queued(t, &cur_queue)
+                            && !seeds.contains(&t.video_id)
+                    })
+                    .collect();
+                let signals = this.sessions.load_track_behavior_signals(500);
+                Self::rank_radio_candidates(
+                    mode,
+                    filtered_spotify,
+                    yt_tracks,
+                    &signals,
+                    ms_epoch_now() * 1000,
+                    10,
+                )
+            } else {
+                yt_tracks.into_iter().take(10).collect()
+            };
             this.append_radio(fresh);
         });
+    }
+
+    pub(crate) fn rank_radio_candidates(
+        mode: crate::integrations::feed::hybrid_ranker::RecommendationMode,
+        spotify_picks: Vec<PlayableTrack>,
+        yt_tracks: Vec<PlayableTrack>,
+        signals: &HashMap<String, crate::integrations::feed::hybrid_ranker::TrackBehaviorSignal>,
+        now_ms: i64,
+        limit: usize,
+    ) -> Vec<PlayableTrack> {
+        use crate::integrations::feed::feed_repository::GeneratedTrack;
+        use crate::integrations::feed::hybrid_ranker::{
+            CandidateTrack, HybridRanker, HybridRankerConfig, RecommendationSource,
+        };
+
+        let spotify_connected = !spotify_picks.is_empty();
+        let mut by_key: HashMap<String, PlayableTrack> = HashMap::new();
+        let mut candidates: Vec<CandidateTrack> = Vec::new();
+
+        for (idx, t) in spotify_picks.into_iter().enumerate() {
+            let key = crate::integrations::feed::hybrid_ranker::normalized_track_key(
+                &t.title, &t.artist,
+            );
+            by_key.entry(key).or_insert_with(|| t.clone());
+            candidates.push(CandidateTrack::new(
+                GeneratedTrack {
+                    name: t.title,
+                    artist: t.artist,
+                    album: t.album,
+                    artwork_url: t.artwork_url,
+                    video_id: t.video_id,
+                    ..Default::default()
+                },
+                RecommendationSource::Spotify,
+                idx,
+            ));
+        }
+
+        for (idx, t) in yt_tracks.into_iter().enumerate() {
+            let key = crate::integrations::feed::hybrid_ranker::normalized_track_key(
+                &t.title, &t.artist,
+            );
+            by_key
+                .entry(key)
+                .and_modify(|existing| {
+                    if existing.video_id.is_empty() && !t.video_id.is_empty() {
+                        existing.video_id = t.video_id.clone();
+                    }
+                    if existing.artwork_url.is_empty() && !t.artwork_url.is_empty() {
+                        existing.artwork_url = t.artwork_url.clone();
+                    }
+                })
+                .or_insert_with(|| t.clone());
+            candidates.push(CandidateTrack::new(
+                GeneratedTrack {
+                    name: t.title,
+                    artist: t.artist,
+                    album: t.album,
+                    artwork_url: t.artwork_url,
+                    video_id: t.video_id,
+                    ..Default::default()
+                },
+                RecommendationSource::YouTubeMusic,
+                idx,
+            ));
+        }
+
+        let ranker = HybridRanker::new(HybridRankerConfig {
+            mode,
+            spotify_connected,
+            lastfm_connected: false,
+            now_ms,
+            ..Default::default()
+        });
+
+        ranker
+            .rank(&candidates, signals, limit)
+            .into_iter()
+            .filter_map(|r| by_key.remove(&r.normalized_key))
+            .collect()
     }
 
     fn append_radio(&self, fresh: Vec<PlayableTrack>) {
@@ -7065,7 +7202,7 @@ impl PlaybackService {
 
     pub fn flush_scrobble(self: &Arc<Self>, completed: bool) {
         let percent = self.prefs.scrobble_percent().clamp(0, 90);
-        let (local_ping, scrobble_ping) = {
+        let (local_ping, scrobble_ping, behavior_signal) = {
             let mut d = self.data.lock().expect("playback lock poisoned");
             let Some(track) = d.scrobble_track.clone().or_else(|| d.snapshot.current.clone())
             else {
@@ -7082,10 +7219,26 @@ impl PlaybackService {
             let threshold = Self::scrobble_threshold_secs(duration_sec, percent);
             let has_started_playback =
                 d.accumulated_seconds > 0.0 || d.snapshot.position_ms > 0 || completed;
+            let played_ms = ((d.accumulated_seconds * 1000.0) as i64)
+                .max(d.snapshot.position_ms as i64);
             let played_enough = if threshold == 0.0 {
                 has_started_playback
             } else {
                 d.accumulated_seconds >= threshold
+            };
+
+            let behavior_signal = if completed || played_enough {
+                let norm_key = crate::integrations::feed::hybrid_ranker::normalized_track_key(
+                    &track.title,
+                    &track.artist,
+                );
+                let is_replay = d.last_completed_track_key.as_deref() == Some(norm_key.as_str());
+                d.last_completed_track_key = Some(norm_key);
+                Some((track.title.clone(), track.artist.clone(), Some(is_replay), played_ms))
+            } else if has_started_playback {
+                Some((track.title.clone(), track.artist.clone(), None, played_ms))
+            } else {
+                None
             };
 
             let local_ping = if played_enough && !d.local_recorded_this_window {
@@ -7113,8 +7266,21 @@ impl PlaybackService {
             d.local_history_dur_ms = 0;
             d.scrobbled_this_window = false;
             d.local_recorded_this_window = false;
-            (local_ping, scrobble_ping)
+            (local_ping, scrobble_ping, behavior_signal)
         };
+
+        if let Some((title, artist, completion_replay, played_ms)) = behavior_signal {
+            match completion_replay {
+                Some(is_replay) => {
+                    self.sessions
+                        .record_track_completion(&title, &artist, is_replay, 0);
+                }
+                None => {
+                    self.sessions
+                        .record_track_early_skip(&title, &artist, played_ms, 0);
+                }
+            }
+        }
 
         if let Some((track, dur_ms)) = local_ping {
             self.sessions.record_local_play(
