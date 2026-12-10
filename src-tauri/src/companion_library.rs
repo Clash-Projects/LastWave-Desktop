@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -17,21 +17,49 @@ pub(crate) const LIBRARY_BODY_LIMIT: usize = 16 * 1024 * 1024;
 const LIBRARY_PAGE_LIMIT: usize = 4 * 1024 * 1024;
 const ENVELOPE_OVERHEAD: usize = 256;
 const HISTORY_EXPORT_BATCH: i64 = 2048;
+const MAX_EXPORT_SNAPSHOTS: usize = 4;
 
 pub(crate) struct LibrarySync {
     pub(crate) db: Arc<AppDatabase>,
     pub(crate) playlists: Arc<PlaylistRepository>,
     pub(crate) app_handle: Arc<Mutex<Option<AppHandle>>>,
+    export_snapshots: Mutex<ExportSnapshotStore>,
 }
 
 impl LibrarySync {
+    pub(crate) fn new(
+        db: Arc<AppDatabase>,
+        playlists: Arc<PlaylistRepository>,
+        app_handle: Arc<Mutex<Option<AppHandle>>>,
+    ) -> Self {
+        Self {
+            db,
+            playlists,
+            app_handle,
+            export_snapshots: Mutex::default(),
+        }
+    }
+
+    pub(crate) fn clear_export_snapshots(&self) {
+        if let Ok(mut store) = self.export_snapshots.lock() {
+            store.sessions.clear();
+        }
+    }
+
     pub(crate) fn sync(
         &self,
         incoming: &LibrarySnapshot,
         cursor: Option<&str>,
         export: bool,
     ) -> Result<Vec<u8>, SyncError> {
-        let wire = exchange_with_limit(&self.db, incoming, cursor, export, LIBRARY_PAGE_LIMIT)?;
+        let wire = exchange_with_limit(
+            &self.db,
+            &self.export_snapshots,
+            incoming,
+            cursor,
+            export,
+            LIBRARY_PAGE_LIMIT,
+        )?;
         self.playlists.refresh();
         let handle = self.app_handle.lock().ok().and_then(|h| h.clone());
         if let Some(handle) = handle {
@@ -41,9 +69,7 @@ impl LibrarySync {
     }
 
     pub(crate) fn export_page(&self, cursor: Option<&str>) -> Result<Vec<u8>, SyncError> {
-        let parsed = cursor.filter(|s| !s.is_empty()).map(decode_cursor).transpose()?;
-        self.db
-            .with_conn(|conn| export_page_checked(conn, parsed.as_ref(), LIBRARY_PAGE_LIMIT))
+        export_page_with_limit(&self.db, &self.export_snapshots, cursor, LIBRARY_PAGE_LIMIT)
     }
 }
 
@@ -60,7 +86,7 @@ pub(crate) struct LibrarySnapshot {
     next_cursor: Option<String>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct SyncPlaylist {
     id: Uuid,
     title: String,
@@ -68,7 +94,7 @@ struct SyncPlaylist {
     tracks: Vec<SyncTrack>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SyncTrack {
     video_id: String,
@@ -295,6 +321,7 @@ enum ExportStage {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 struct ExportCursor {
+    snapshot_id: Uuid,
     stage: ExportStage,
     #[serde(default)]
     like_index: usize,
@@ -306,6 +333,89 @@ struct ExportCursor {
     history_played_at: i64,
     #[serde(default)]
     history_id: i64,
+}
+
+struct ExportSnapshot {
+    likes: Vec<SyncTrack>,
+    playlists: Vec<SyncPlaylist>,
+    max_history_id: i64,
+}
+
+#[derive(Default)]
+struct ExportSnapshotStore {
+    sessions: VecDeque<(Uuid, Arc<ExportSnapshot>)>,
+}
+
+impl ExportSnapshotStore {
+    fn insert(&mut self, id: Uuid, snapshot: Arc<ExportSnapshot>) {
+        self.sessions.retain(|(existing, _)| *existing != id);
+        if self.sessions.len() >= MAX_EXPORT_SNAPSHOTS {
+            self.sessions.pop_front();
+        }
+        self.sessions.push_back((id, snapshot));
+    }
+
+    fn get(&self, id: Uuid) -> Option<Arc<ExportSnapshot>> {
+        self.sessions
+            .iter()
+            .find(|(existing, _)| *existing == id)
+            .map(|(_, snapshot)| Arc::clone(snapshot))
+    }
+
+    fn remove(&mut self, id: Uuid) {
+        self.sessions.retain(|(existing, _)| *existing != id);
+    }
+}
+
+fn ensure_companion_ids(db: &Connection) -> rusqlite::Result<Vec<PlaylistRow>> {
+    let mut rows = read_playlists(db)?;
+    for row in &mut rows {
+        if row.mode != "liked" && row.companion_id.is_none() {
+            let id = Uuid::new_v4();
+            db.execute(
+                "UPDATE saved_playlists SET companion_id = ? WHERE id = ?",
+                params![id.to_string(), row.id],
+            )?;
+            row.companion_id = Some(id);
+        }
+    }
+    Ok(rows)
+}
+
+fn capture_export_snapshot(db: &Connection) -> rusqlite::Result<ExportSnapshot> {
+    let rows = ensure_companion_ids(db)?;
+    let mut likes = Vec::new();
+    let mut found_liked = false;
+    let mut playlists = Vec::new();
+    for row in rows {
+        let tracks: Vec<SyncTrack> = row
+            .tracks
+            .into_iter()
+            .filter_map(SyncTrack::from_stored)
+            .collect();
+        if row.mode == "liked" {
+            if !found_liked {
+                likes = tracks;
+                found_liked = true;
+            }
+        } else if let Some(id) = row.companion_id.filter(|_| !row.title.trim().is_empty()) {
+            playlists.push(SyncPlaylist {
+                id,
+                title: row.title,
+                tracks,
+            });
+        }
+    }
+    let max_history_id: i64 = db.query_row(
+        "SELECT COALESCE(MAX(id), 0) FROM local_plays WHERE title <> '' AND played_at_millis > 0",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(ExportSnapshot {
+        likes,
+        playlists,
+        max_history_id,
+    })
 }
 
 fn encode_cursor(cursor: &ExportCursor) -> Result<String, serde_json::Error> {
@@ -323,130 +433,119 @@ fn snapshot_has_items(snapshot: &LibrarySnapshot) -> bool {
 
 fn export_page_inner(
     db: &Connection,
-    cursor: Option<&ExportCursor>,
+    frozen: &ExportSnapshot,
+    cursor: &ExportCursor,
     page_limit: usize,
 ) -> Result<LibrarySnapshot, Box<dyn std::error::Error>> {
     let mut snapshot = LibrarySnapshot::default();
     let mut used_bytes = ENVELOPE_OVERHEAD;
-    let mut cursor = cursor.cloned().unwrap_or_default();
+    let mut cursor = cursor.clone();
 
-    if cursor.stage != ExportStage::History {
-        let mut liked_tracks = Vec::new();
-        let mut found_liked = false;
-        let mut playlists = Vec::new();
-        for row in read_playlists(db)? {
-            let tracks: Vec<SyncTrack> = row
-                .tracks
-                .into_iter()
-                .filter_map(SyncTrack::from_stored)
-                .collect();
-            if row.mode == "liked" {
-                if !found_liked {
-                    liked_tracks = tracks;
-                    found_liked = true;
-                }
-            } else if let Some(id) = row.companion_id.filter(|_| !row.title.trim().is_empty()) {
-                playlists.push((id, row.title, tracks));
+    if cursor.stage == ExportStage::Likes {
+        for (idx, track) in frozen.likes.iter().enumerate().skip(cursor.like_index) {
+            let item_bytes = serde_json::to_vec(track)?.len() + 1;
+            if snapshot_has_items(&snapshot) && used_bytes + item_bytes > page_limit {
+                snapshot.next_cursor = Some(encode_cursor(&ExportCursor {
+                    snapshot_id: cursor.snapshot_id,
+                    stage: ExportStage::Likes,
+                    like_index: idx,
+                    ..Default::default()
+                })?);
+                return Ok(snapshot);
             }
+            snapshot.likes.push(track.clone());
+            used_bytes += item_bytes;
         }
+        cursor = ExportCursor {
+            snapshot_id: cursor.snapshot_id,
+            stage: ExportStage::Playlists,
+            ..Default::default()
+        };
+    }
 
-        if cursor.stage == ExportStage::Likes {
-            for (idx, track) in liked_tracks.into_iter().enumerate().skip(cursor.like_index) {
-                let item_bytes = serde_json::to_vec(&track)?.len() + 1;
-                if snapshot_has_items(&snapshot) && used_bytes + item_bytes > page_limit {
-                    snapshot.next_cursor = Some(encode_cursor(&ExportCursor {
-                        stage: ExportStage::Likes,
-                        like_index: idx,
-                        ..Default::default()
-                    })?);
-                    return Ok(snapshot);
-                }
-                snapshot.likes.push(track);
-                used_bytes += item_bytes;
-            }
-            cursor = ExportCursor {
-                stage: ExportStage::Playlists,
-                ..Default::default()
+    if cursor.stage == ExportStage::Playlists {
+        for (p_idx, playlist) in frozen
+            .playlists
+            .iter()
+            .enumerate()
+            .skip(cursor.playlist_index)
+        {
+            let start_t = if p_idx == cursor.playlist_index {
+                cursor.track_index
+            } else {
+                0
             };
-        }
-
-        if cursor.stage == ExportStage::Playlists {
-            for (p_idx, (id, title, tracks)) in
-                playlists.into_iter().enumerate().skip(cursor.playlist_index)
-            {
-                let start_t = if p_idx == cursor.playlist_index {
-                    cursor.track_index
-                } else {
-                    0
-                };
-                if start_t == 0 && tracks.is_empty() {
-                    let empty = SyncPlaylist {
-                        id,
-                        title,
-                        tracks: Vec::new(),
-                    };
-                    let item_bytes = serde_json::to_vec(&empty)?.len() + 1;
-                    if snapshot_has_items(&snapshot) && used_bytes + item_bytes > page_limit {
-                        snapshot.next_cursor = Some(encode_cursor(&ExportCursor {
-                            stage: ExportStage::Playlists,
-                            playlist_index: p_idx,
-                            track_index: 0,
-                            ..Default::default()
-                        })?);
-                        return Ok(snapshot);
-                    }
-                    snapshot.playlists.push(empty);
-                    used_bytes += item_bytes;
-                    continue;
-                }
-                if start_t >= tracks.len() {
-                    continue;
-                }
-                let mut chunk = SyncPlaylist {
-                    id,
-                    title,
+            if start_t == 0 && playlist.tracks.is_empty() {
+                let empty = SyncPlaylist {
+                    id: playlist.id,
+                    title: playlist.title.clone(),
                     tracks: Vec::new(),
                 };
-                let header_bytes = serde_json::to_vec(&chunk)?.len() + 1;
-                if snapshot_has_items(&snapshot) && used_bytes + header_bytes > page_limit {
+                let item_bytes = serde_json::to_vec(&empty)?.len() + 1;
+                if snapshot_has_items(&snapshot) && used_bytes + item_bytes > page_limit {
                     snapshot.next_cursor = Some(encode_cursor(&ExportCursor {
+                        snapshot_id: cursor.snapshot_id,
                         stage: ExportStage::Playlists,
                         playlist_index: p_idx,
-                        track_index: start_t,
+                        track_index: 0,
                         ..Default::default()
                     })?);
                     return Ok(snapshot);
                 }
-                used_bytes += header_bytes;
-                for (offset, track) in tracks.into_iter().skip(start_t).enumerate() {
-                    let t_idx = start_t + offset;
-                    let item_bytes = serde_json::to_vec(&track)?.len() + 1;
-                    if (snapshot_has_items(&snapshot) || !chunk.tracks.is_empty())
-                        && used_bytes + item_bytes > page_limit
-                    {
-                        if !chunk.tracks.is_empty() {
-                            snapshot.playlists.push(chunk);
-                        }
-                        snapshot.next_cursor = Some(encode_cursor(&ExportCursor {
-                            stage: ExportStage::Playlists,
-                            playlist_index: p_idx,
-                            track_index: t_idx,
-                            ..Default::default()
-                        })?);
-                        return Ok(snapshot);
-                    }
-                    chunk.tracks.push(track);
-                    used_bytes += item_bytes;
-                }
-                if !chunk.tracks.is_empty() {
-                    snapshot.playlists.push(chunk);
-                }
+                snapshot.playlists.push(empty);
+                used_bytes += item_bytes;
+                continue;
             }
-            cursor = ExportCursor {
-                stage: ExportStage::History,
-                ..Default::default()
+            if start_t >= playlist.tracks.len() {
+                continue;
+            }
+            let mut chunk = SyncPlaylist {
+                id: playlist.id,
+                title: playlist.title.clone(),
+                tracks: Vec::new(),
             };
+            let header_bytes = serde_json::to_vec(&chunk)?.len() + 1;
+            if snapshot_has_items(&snapshot) && used_bytes + header_bytes > page_limit {
+                snapshot.next_cursor = Some(encode_cursor(&ExportCursor {
+                    snapshot_id: cursor.snapshot_id,
+                    stage: ExportStage::Playlists,
+                    playlist_index: p_idx,
+                    track_index: start_t,
+                    ..Default::default()
+                })?);
+                return Ok(snapshot);
+            }
+            used_bytes += header_bytes;
+            for (offset, track) in playlist.tracks.iter().skip(start_t).enumerate() {
+                let t_idx = start_t + offset;
+                let item_bytes = serde_json::to_vec(track)?.len() + 1;
+                if (snapshot_has_items(&snapshot) || !chunk.tracks.is_empty())
+                    && used_bytes + item_bytes > page_limit
+                {
+                    if !chunk.tracks.is_empty() {
+                        snapshot.playlists.push(chunk);
+                    }
+                    snapshot.next_cursor = Some(encode_cursor(&ExportCursor {
+                        snapshot_id: cursor.snapshot_id,
+                        stage: ExportStage::Playlists,
+                        playlist_index: p_idx,
+                        track_index: t_idx,
+                        ..Default::default()
+                    })?);
+                    return Ok(snapshot);
+                }
+                chunk.tracks.push(track.clone());
+                used_bytes += item_bytes;
+            }
+            if !chunk.tracks.is_empty() {
+                snapshot.playlists.push(chunk);
+            }
         }
+        cursor = ExportCursor {
+            snapshot_id: cursor.snapshot_id,
+            stage: ExportStage::History,
+            ..Default::default()
+        };
     }
 
     let mut last_played_at = cursor.history_played_at;
@@ -454,13 +553,18 @@ fn export_page_inner(
     let mut stmt = db.prepare(
         "SELECT id, title, artist, album, duration_ms, played_at_millis
          FROM local_plays
-         WHERE title <> '' AND played_at_millis > 0
-           AND (played_at_millis > ?1 OR (played_at_millis = ?1 AND id > ?2))
+         WHERE title <> '' AND played_at_millis > 0 AND id <= ?1
+           AND (played_at_millis > ?2 OR (played_at_millis = ?2 AND id > ?3))
          ORDER BY played_at_millis ASC, id ASC
-         LIMIT ?3",
+         LIMIT ?4",
     )?;
     loop {
-        let mut rows = stmt.query(params![last_played_at, last_id, HISTORY_EXPORT_BATCH])?;
+        let mut rows = stmt.query(params![
+            frozen.max_history_id,
+            last_played_at,
+            last_id,
+            HISTORY_EXPORT_BATCH
+        ])?;
         let mut count = 0i64;
         while let Some(r) = rows.next()? {
             count += 1;
@@ -475,6 +579,7 @@ fn export_page_inner(
             let item_bytes = serde_json::to_vec(&listen)?.len() + 1;
             if snapshot_has_items(&snapshot) && used_bytes + item_bytes > page_limit {
                 snapshot.next_cursor = Some(encode_cursor(&ExportCursor {
+                    snapshot_id: cursor.snapshot_id,
                     stage: ExportStage::History,
                     history_played_at: last_played_at,
                     history_id: last_id,
@@ -497,31 +602,83 @@ fn export_page_inner(
 
 fn export_page_checked(
     db: &Connection,
-    cursor: Option<&ExportCursor>,
+    store: &Mutex<ExportSnapshotStore>,
+    frozen: &Arc<ExportSnapshot>,
+    cursor: &ExportCursor,
     page_limit: usize,
 ) -> Result<Vec<u8>, SyncError> {
-    let snapshot = export_page_inner(db, cursor, page_limit).map_err(|_| SyncError::Storage)?;
+    let snapshot =
+        export_page_inner(db, frozen, cursor, page_limit).map_err(|_| SyncError::Storage)?;
     let wire = serde_json::to_vec(&snapshot).map_err(|_| SyncError::Storage)?;
     if wire.len() > LIBRARY_BODY_LIMIT {
         return Err(SyncError::TooLarge);
     }
+    if snapshot.next_cursor.is_none() {
+        if let Ok(mut guard) = store.lock() {
+            guard.remove(cursor.snapshot_id);
+        }
+    }
     Ok(wire)
+}
+
+fn export_page_with_limit(
+    db: &AppDatabase,
+    store: &Mutex<ExportSnapshotStore>,
+    cursor: Option<&str>,
+    page_limit: usize,
+) -> Result<Vec<u8>, SyncError> {
+    let existing = cursor
+        .filter(|s| !s.is_empty())
+        .map(decode_cursor)
+        .transpose()?;
+    if let Some(cursor) = existing {
+        let frozen = store
+            .lock()
+            .map_err(|_| SyncError::Storage)?
+            .get(cursor.snapshot_id)
+            .ok_or(SyncError::Conflict)?;
+        return db.with_conn(|conn| export_page_checked(conn, store, &frozen, &cursor, page_limit));
+    }
+
+    let (frozen, cursor) = db.with_conn(|conn| -> Result<_, SyncError> {
+        let tx = conn.unchecked_transaction().map_err(|_| SyncError::Storage)?;
+        let snapshot = Arc::new(capture_export_snapshot(&tx).map_err(|_| SyncError::Storage)?);
+        tx.commit().map_err(|_| SyncError::Storage)?;
+        let snapshot_id = Uuid::new_v4();
+        store
+            .lock()
+            .map_err(|_| SyncError::Storage)?
+            .insert(snapshot_id, Arc::clone(&snapshot));
+        Ok((
+            snapshot,
+            ExportCursor {
+                snapshot_id,
+                stage: ExportStage::Likes,
+                ..Default::default()
+            },
+        ))
+    })?;
+
+    db.with_conn(|conn| export_page_checked(conn, store, &frozen, &cursor, page_limit))
 }
 
 #[derive(Debug)]
 pub(crate) enum SyncError {
     Invalid,
+    Conflict,
     TooLarge,
     Storage,
 }
 
 #[cfg(test)]
 pub(crate) fn exchange(db: &AppDatabase, incoming: &LibrarySnapshot) -> Result<Vec<u8>, SyncError> {
-    exchange_with_limit(db, incoming, None, true, LIBRARY_PAGE_LIMIT)
+    let store = Mutex::default();
+    exchange_with_limit(db, &store, incoming, None, true, LIBRARY_PAGE_LIMIT)
 }
 
-pub(crate) fn exchange_with_limit(
+fn exchange_with_limit(
     db: &AppDatabase,
+    store: &Mutex<ExportSnapshotStore>,
     incoming: &LibrarySnapshot,
     cursor: Option<&str>,
     export: bool,
@@ -535,11 +692,26 @@ pub(crate) fn exchange_with_limit(
     {
         return Err(SyncError::Invalid);
     }
-    let parsed_cursor = if export {
-        cursor.filter(|s| !s.is_empty()).map(decode_cursor).transpose()?
+    let existing_cursor = if export {
+        cursor
+            .filter(|s| !s.is_empty())
+            .map(decode_cursor)
+            .transpose()?
     } else {
         None
     };
+    let existing_snapshot = if let Some(ref cur) = existing_cursor {
+        Some(
+            store
+                .lock()
+                .map_err(|_| SyncError::Storage)?
+                .get(cur.snapshot_id)
+                .ok_or(SyncError::Conflict)?,
+        )
+    } else {
+        None
+    };
+
     db.with_conn(|conn| -> Result<Vec<u8>, SyncError> {
         let tx = conn.unchecked_transaction().map_err(|_| SyncError::Storage)?;
         merge_playlists(&tx, read_playlists(&tx).map_err(|_| SyncError::Storage)?, incoming)
@@ -557,11 +729,34 @@ pub(crate) fn exchange_with_limit(
                 }
             }
         }
-        tx.commit().map_err(|_| SyncError::Storage)?;
-        if export {
-            export_page_checked(conn, parsed_cursor.as_ref(), page_limit)
+        let fresh_export = if export && existing_cursor.is_none() {
+            let snapshot = Arc::new(capture_export_snapshot(&tx).map_err(|_| SyncError::Storage)?);
+            let snapshot_id = Uuid::new_v4();
+            store
+                .lock()
+                .map_err(|_| SyncError::Storage)?
+                .insert(snapshot_id, Arc::clone(&snapshot));
+            Some((
+                snapshot,
+                ExportCursor {
+                    snapshot_id,
+                    stage: ExportStage::Likes,
+                    ..Default::default()
+                },
+            ))
         } else {
-            serde_json::to_vec(&LibrarySnapshot::default()).map_err(|_| SyncError::Storage)
+            None
+        };
+        tx.commit().map_err(|_| SyncError::Storage)?;
+        if !export {
+            return serde_json::to_vec(&LibrarySnapshot::default()).map_err(|_| SyncError::Storage);
+        }
+        if let (Some(cur), Some(snap)) = (existing_cursor.as_ref(), existing_snapshot.as_ref()) {
+            export_page_checked(conn, store, snap, cur, page_limit)
+        } else if let Some((snap, cur)) = fresh_export {
+            export_page_checked(conn, store, &snap, &cur, page_limit)
+        } else {
+            Err(SyncError::Storage)
         }
     })
 }
@@ -672,6 +867,7 @@ mod tests {
         }))
         .unwrap();
 
+        let store = Mutex::default();
         let mut pages = 0usize;
         let mut cursor: Option<String> = None;
         let mut all_likes = Vec::new();
@@ -679,16 +875,11 @@ mod tests {
         let mut all_history = Vec::new();
         loop {
             let wire = if pages == 0 {
-                exchange_with_limit(&db, &incoming, None, true, 512).unwrap()
+                exchange_with_limit(&db, &store, &incoming, None, true, 512).unwrap()
             } else {
-                exchange_with_limit(
-                    &db,
-                    &LibrarySnapshot::default(),
-                    cursor.as_deref(),
-                    true,
-                    512,
-                )
-                .unwrap()
+                // Deleting playlists/tracks mid-export must not skip items in the remaining pages.
+                db.with_conn(|conn| conn.execute("DELETE FROM saved_playlists;", []).unwrap());
+                export_page_with_limit(&db, &store, cursor.as_deref(), 512).unwrap()
             };
             pages += 1;
             let page: LibrarySnapshot = serde_json::from_slice(&wire).unwrap();
@@ -711,5 +902,28 @@ mod tests {
         assert_eq!(all_history[0].title, "Phone Song");
         assert_eq!(all_history[25].title, "Song 25");
         assert_eq!(db.local_plays_count(), 26);
+    }
+
+    #[test]
+    fn get_export_assigns_companion_ids_to_unlinked_playlists() {
+        let db = AppDatabase::in_memory();
+        db.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO saved_playlists (id, title, mode, tracks_json) VALUES (1, 'Desktop Only', 'custom', '[]')",
+                [],
+            )
+            .unwrap();
+        });
+        let store = Mutex::default();
+        let wire = export_page_with_limit(&db, &store, None, LIBRARY_PAGE_LIMIT).unwrap();
+        let exported: LibrarySnapshot = serde_json::from_slice(&wire).unwrap();
+        assert_eq!(exported.playlists.len(), 1);
+        assert_eq!(exported.playlists[0].title, "Desktop Only");
+        db.with_conn(|conn| {
+            let saved: Option<String> = conn
+                .query_row("SELECT companion_id FROM saved_playlists WHERE id = 1", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(saved.as_deref(), Some(exported.playlists[0].id.to_string().as_str()));
+        });
     }
 }

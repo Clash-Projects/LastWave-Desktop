@@ -376,6 +376,7 @@ impl CompanionHost {
             .lock()
             .map_err(|_| "Companion state unavailable")? = Pairing::default();
         self.secure.delete(TOKEN_KEY);
+        self.library.clear_export_snapshots();
         Ok(())
     }
 }
@@ -584,6 +585,7 @@ fn default_true() -> bool {
 fn map_sync_error(err: SyncError) -> StatusCode {
     match err {
         SyncError::Invalid => StatusCode::BAD_REQUEST,
+        SyncError::Conflict => StatusCode::CONFLICT,
         SyncError::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
         SyncError::Storage => StatusCode::INTERNAL_SERVER_ERROR,
     }

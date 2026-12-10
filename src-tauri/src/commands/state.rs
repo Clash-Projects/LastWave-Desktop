@@ -349,11 +349,11 @@ impl AppState {
         let companion = Arc::new(crate::companion::CompanionHost::new(
             Arc::clone(&prefs),
             Arc::clone(&secure),
-            Arc::new(crate::companion_library::LibrarySync {
-                db: Arc::clone(&db),
-                playlists: Arc::clone(&playlists),
-                app_handle: Arc::clone(&app_handle_slot),
-            }),
+            Arc::new(crate::companion_library::LibrarySync::new(
+                Arc::clone(&db),
+                Arc::clone(&playlists),
+                Arc::clone(&app_handle_slot),
+            )),
         ));
 
         Self {
