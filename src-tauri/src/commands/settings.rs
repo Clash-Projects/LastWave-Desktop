@@ -532,6 +532,32 @@ fn linux_folder_picker_order(
 }
 
 #[cfg(any(test, not(any(windows, target_os = "macos"))))]
+fn is_linux_picker_launch_error(stderr: &str) -> bool {
+    let lower = stderr.to_ascii_lowercase();
+    [
+        "cannot open display",
+        "could not connect to display",
+        "could not connect to any x display",
+        "failed to open display",
+        "no protocol specified",
+        "error while loading shared libraries",
+        "cannot open shared object file",
+        "undefined symbol",
+        "could not load the qt platform plugin",
+        "could not find the qt platform plugin",
+        "command not found",
+        "no such file or directory",
+        "permission denied",
+        "exec format error",
+        "cannot execute binary file",
+        "unknown option",
+        "unrecognized option",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
+#[cfg(any(test, not(any(windows, target_os = "macos"))))]
 fn interpret_linux_picker_output(
     exit_code: Option<i32>,
     stdout: &str,
@@ -545,9 +571,12 @@ fn interpret_linux_picker_output(
         return PickerAttempt::Cancelled;
     }
     // Standard user-cancel exit code for zenity, kdialog, qarma, and yad is 1
-    // (yad also uses 252 on Escape/window close). Only treat as cancelled when
-    // stderr does not indicate a launch/library/display failure.
-    if matches!(exit_code, Some(1) | Some(252)) && stderr.trim().is_empty() {
+    // (yad also uses 252 on Escape/window close). Only fall back to another
+    // picker when stderr matches a recognized launch/display/library/exec error.
+    if matches!(exit_code, Some(1) | Some(252)) && stdout.trim().is_empty() {
+        if is_linux_picker_launch_error(stderr) {
+            return PickerAttempt::TryNext;
+        }
         return PickerAttempt::Cancelled;
     }
     PickerAttempt::TryNext
@@ -649,8 +678,36 @@ mod folder_picker_tests {
             PickerAttempt::TryNext
         );
         assert_eq!(
+            interpret_linux_picker_output(
+                Some(1),
+                "",
+                "kdialog: error while loading shared libraries: libKF5KIOWidgets.so.5: cannot open shared object file"
+            ),
+            PickerAttempt::TryNext
+        );
+        assert_eq!(
             interpret_linux_picker_output(Some(127), "", ""),
             PickerAttempt::TryNext
+        );
+    }
+
+    #[test]
+    fn treats_cancel_with_harmless_gtk_stderr_warning_as_cancelled() {
+        assert_eq!(
+            interpret_linux_picker_output(
+                Some(1),
+                "",
+                "Gtk-Message: 12:00:00.000: GtkDialog mapped without a transient parent. This is discouraged."
+            ),
+            PickerAttempt::Cancelled
+        );
+        assert_eq!(
+            interpret_linux_picker_output(
+                Some(252),
+                "",
+                "Gtk-WARNING **: 12:00:00.000: Theme parsing error: gtk.css:1:0: Expected a valid selector"
+            ),
+            PickerAttempt::Cancelled
         );
     }
 }

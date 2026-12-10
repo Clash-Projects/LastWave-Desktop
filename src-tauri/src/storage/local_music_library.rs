@@ -71,11 +71,23 @@ impl<'a> LocalMusicLibrary<'a> {
         #[cfg(windows)]
         {
             let s = canonical.to_string_lossy();
-            if let Some(stripped) = s.strip_prefix(r"\\?\") {
-                return PathBuf::from(stripped);
-            }
+            return PathBuf::from(Self::strip_windows_verbatim_prefix(&s));
         }
         canonical
+    }
+
+    #[cfg(any(test, windows))]
+    fn strip_windows_verbatim_prefix(path: &str) -> String {
+        if let Some(rest) = path.strip_prefix(r"\\?\") {
+            if let Some(unc) = rest
+                .strip_prefix(r"UNC\")
+                .or_else(|| rest.strip_prefix(r"unc\"))
+            {
+                return format!(r"\\{unc}");
+            }
+            return rest.to_string();
+        }
+        path.to_string()
     }
 
     pub fn add_folder_path(&self, path: &Path) -> bool {
@@ -354,5 +366,21 @@ mod tests {
         assert!(lib.folders().is_empty());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn strips_windows_verbatim_drive_and_unc_prefixes() {
+        assert_eq!(
+            LocalMusicLibrary::strip_windows_verbatim_prefix(r"\\?\C:\Music"),
+            r"C:\Music"
+        );
+        assert_eq!(
+            LocalMusicLibrary::strip_windows_verbatim_prefix(r"\\?\UNC\server\share\Music"),
+            r"\\server\share\Music"
+        );
+        assert_eq!(
+            LocalMusicLibrary::strip_windows_verbatim_prefix(r"C:\Music"),
+            r"C:\Music"
+        );
     }
 }
