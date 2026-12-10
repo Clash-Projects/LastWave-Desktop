@@ -1242,15 +1242,106 @@ pub async fn yt_swr_account_playlists(
         .await)
 }
 
+fn rerank_yt_tracks_with_hybrid(
+    tracks: Vec<YouTubeMusicTrack>,
+    mode: crate::integrations::feed::hybrid_ranker::RecommendationMode,
+    signals: &std::collections::HashMap<
+        String,
+        crate::integrations::feed::hybrid_ranker::TrackBehaviorSignal,
+    >,
+    now_ms: i64,
+) -> Vec<YouTubeMusicTrack> {
+    use crate::integrations::feed::feed_repository::GeneratedTrack;
+    use crate::integrations::feed::hybrid_ranker::{
+        CandidateTrack, HybridRanker, HybridRankerConfig, RecommendationSource,
+    };
+
+    if tracks.len() <= 1 {
+        return tracks;
+    }
+
+    let limit = tracks.len();
+    let mut by_key: std::collections::HashMap<String, YouTubeMusicTrack> =
+        std::collections::HashMap::with_capacity(limit);
+    let mut candidates = Vec::with_capacity(limit);
+
+    for (idx, t) in tracks.into_iter().enumerate() {
+        let key = crate::integrations::feed::hybrid_ranker::normalized_track_key(&t.title, &t.artist);
+        by_key.entry(key).or_insert_with(|| t.clone());
+        candidates.push(CandidateTrack::new(
+            GeneratedTrack {
+                name: t.title,
+                artist: t.artist,
+                album: t.album,
+                artwork_url: t.artwork_url,
+                video_id: t.video_id,
+                ..Default::default()
+            },
+            RecommendationSource::YouTubeMusic,
+            idx,
+        ));
+    }
+
+    let ranker = HybridRanker::new(HybridRankerConfig {
+        mode,
+        spotify_connected: false,
+        lastfm_connected: false,
+        now_ms,
+        ..Default::default()
+    });
+    let ranked = ranker.rank(&candidates, signals, limit);
+    ranked
+        .into_iter()
+        .filter_map(|r| by_key.remove(&r.normalized_key))
+        .collect()
+}
+
+pub(crate) fn rerank_home_shelves_for_mode(
+    shelves: Vec<YtHomeShelf>,
+    mode: crate::integrations::feed::hybrid_ranker::RecommendationMode,
+    signals: &std::collections::HashMap<
+        String,
+        crate::integrations::feed::hybrid_ranker::TrackBehaviorSignal,
+    >,
+    now_ms: i64,
+) -> Vec<YtHomeShelf> {
+    use crate::integrations::feed::hybrid_ranker::RecommendationMode;
+    if !matches!(mode, RecommendationMode::Hybrid | RecommendationMode::Lastfm) {
+        return shelves;
+    }
+    shelves
+        .into_iter()
+        .map(|mut shelf| {
+            if !shelf.tracks.is_empty() {
+                shelf.tracks = rerank_yt_tracks_with_hybrid(shelf.tracks, mode, signals, now_ms);
+            }
+            if !shelf.track_cards.is_empty() {
+                shelf.track_cards =
+                    rerank_yt_tracks_with_hybrid(shelf.track_cards, mode, signals, now_ms);
+            }
+            shelf
+        })
+        .collect()
+}
+
 #[tauri::command]
 pub async fn yt_swr_home_shelves(
     state: State<'_, AppState>,
     force_fresh: Option<bool>,
 ) -> Result<Vec<YtHomeShelf>, String> {
     let providers = library_providers_for(&state);
-    Ok(providers
+    let shelves = providers
         .yt_home_shelves(force_fresh.unwrap_or(false))
-        .await)
+        .await;
+    let mode = crate::integrations::feed::hybrid_ranker::RecommendationMode::from_pref(
+        &state.prefs.recommendation_mode(),
+    );
+    let signals = state.db.load_track_behavior_signals(500);
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    Ok(rerank_home_shelves_for_mode(shelves, mode, &signals, now_ms))
 }
 
 #[tauri::command]

@@ -75,6 +75,8 @@ pub const DOWNLOAD_STRUCTURES: [&str; 5] = [
     "year_album",
 ];
 
+pub const RECOMMENDATION_MODES: [&str; 4] = ["hybrid", "youtube", "spotify", "lastfm"];
+
 pub const DEFAULT_JAM_SERVER_URL: &str = "wss://jam.clashgram.org/ws";
 
 #[derive(Debug)]
@@ -1539,6 +1541,32 @@ impl Prefs {
             "lw_reco_source",
             if v == "spotify" { "spotify" } else { "youtube" },
         );
+    }
+
+    pub fn recommendation_mode(&self) -> String {
+        if let Some(mode) = self.get_string("lw_reco_mode") {
+            if RECOMMENDATION_MODES.contains(&mode.as_str()) {
+                return mode;
+            }
+        }
+        if let Some(legacy) = self.get_string("lw_reco_source") {
+            if legacy == "spotify" || legacy == "youtube" {
+                return legacy;
+            }
+        }
+        "hybrid".to_string()
+    }
+
+    pub fn set_recommendation_mode(&self, v: &str) {
+        let normalized = if RECOMMENDATION_MODES.contains(&v) {
+            v
+        } else {
+            "hybrid"
+        };
+        self.set_string("lw_reco_mode", normalized);
+        if normalized == "spotify" || normalized == "youtube" {
+            self.set_string("lw_reco_source", normalized);
+        }
     }
 
     pub fn spotify_device_id(&self) -> String {
