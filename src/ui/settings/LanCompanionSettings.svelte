@@ -1,0 +1,210 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { ipcInvokeOrThrow } from '$src/lib/ipc';
+  import Switch from '$src/ui/components/Switch.svelte';
+
+  type HostStatus = {
+    addresses: string[];
+    listening: string | null;
+    preferredAddress: string | null;
+    paired: boolean;
+  };
+
+  let status = $state<HostStatus | null>(null);
+  let address = $state('');
+  type PairingCode = {
+    code: string;
+    expiresInSeconds: number;
+    qrWidth: number;
+    qrModules: boolean[];
+  };
+  let pairing = $state<PairingCode | null>(null);
+  let canvas = $state<HTMLCanvasElement>();
+
+  $effect(() => {
+    const ctx = canvas?.getContext('2d');
+    if (!ctx || !pairing) return;
+    const { qrWidth, qrModules } = pairing;
+    const quietZone = 4;
+    const scale = 6;
+    const size = (qrWidth + quietZone * 2) * scale;
+    ctx.canvas.width = size;
+    ctx.canvas.height = size;
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = '#000';
+    qrModules.forEach((dark, index) => {
+      if (!dark) return;
+      const x = index % qrWidth + quietZone;
+      const y = Math.floor(index / qrWidth) + quietZone;
+      ctx.fillRect(x * scale, y * scale, scale, scale);
+    });
+  });
+  let busy = $state(false);
+  let copied = $state(false);
+  let error = $state('');
+  let expiry: ReturnType<typeof setTimeout> | undefined;
+
+  async function refresh() {
+    if (busy) return;
+    try {
+      const next = await ipcInvokeOrThrow<HostStatus>('companion_status');
+      if (!next || busy) return;
+      status = next;
+      if (!next.addresses.includes(address)) {
+        address = next.listening?.split(':')[0]
+          ?? next.preferredAddress ?? next.addresses[0] ?? '';
+        if (!next.addresses.includes(address)) address = next.addresses[0] ?? '';
+      }
+    } catch (reason) {
+      error = String(reason);
+    }
+  }
+
+  onMount(() => {
+    void refresh();
+    const interval = setInterval(() => void refresh(), 3000);
+    return () => {
+      clearInterval(interval);
+      clearTimeout(expiry);
+    };
+  });
+
+  async function configure(enabled: boolean) {
+    busy = true;
+    error = '';
+    try {
+      status = await ipcInvokeOrThrow<HostStatus>('companion_configure', {
+        address: enabled ? address : null,
+      });
+      pairing = null;
+    } catch (reason) {
+      error = String(reason);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function pair() {
+    busy = true;
+    copied = false;
+    error = '';
+    try {
+      const result = await ipcInvokeOrThrow<PairingCode>(
+        'companion_pair_code',
+      );
+      if (!result) return;
+      pairing = result;
+      clearTimeout(expiry);
+      expiry = setTimeout(() => { pairing = null; }, result.expiresInSeconds * 1000);
+    } catch (reason) {
+      error = String(reason);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function copy() {
+    try {
+      if (!pairing) return;
+      await navigator.clipboard.writeText(pairing.code);
+      copied = true;
+    } catch {
+      error = 'Select the code and copy it manually.';
+    }
+  }
+
+  async function revoke() {
+    busy = true;
+    error = '';
+    try {
+      status = await ipcInvokeOrThrow<HostStatus>('companion_revoke');
+      pairing = null;
+    } catch (reason) {
+      error = String(reason);
+    } finally {
+      busy = false;
+    }
+  }
+</script>
+
+<div class="space-y-3">
+  <div class="flex items-center justify-between gap-3">
+    <div>
+      <div class="text-[13.5px] font-semibold">Allow LAN remote control</div>
+      <div class="text-[12px] text-[var(--lw-text-secondary)]">
+        Play music on this computer and control it from LastWave on your phone.
+      </div>
+    </div>
+    <Switch
+      label="Allow LAN remote control"
+      checked={!!status?.listening}
+      disabled={busy || !status || (!address && !status?.listening)}
+      onchange={configure}
+    />
+  </div>
+  {#if status?.listening}
+    <div class="text-[12px] text-[var(--lw-text-secondary)]">
+      Listening on {status.listening} · {status.paired ? 'Phone paired' : 'No phone paired'}
+    </div>
+    <div class="flex flex-wrap gap-2">
+      <button class="companion-button" disabled={busy} onclick={pair}>
+        {status.paired ? 'Show replacement QR code' : 'Show pairing QR code'}
+      </button>
+      {#if status.paired || pairing}
+        <button class="companion-button" disabled={busy} onclick={revoke}>Revoke pairing</button>
+      {/if}
+    </div>
+    {#if pairing}
+      <p class="text-[12px]">
+        On Android, open Settings → Desktop remote → Scan QR code. The code expires in two minutes.
+      </p>
+      <div role="img" aria-label="One-time LastWave pairing QR code">
+        <canvas bind:this={canvas} aria-hidden="true"></canvas>
+      </div>
+      <details class="text-[12px]">
+        <summary class="cursor-pointer">Enter the code manually</summary>
+        <div class="mt-2 flex gap-2">
+          <input class="companion-input min-w-0 flex-1" aria-label="Manual pairing code" value={pairing.code} readonly
+            onfocus={(event) => event.currentTarget.select()} />
+          <button class="companion-button" onclick={copy}>{copied ? 'Copied' : 'Copy'}</button>
+        </div>
+      </details>
+    {/if}
+  {:else if status?.addresses.length}
+    <label class="block text-[12px]" for="companion-bind-address">Network address</label>
+    <select class="companion-input" id="companion-bind-address" bind:value={address} disabled={busy}>
+      {#each status.addresses as option (option)}
+        <option value={option}>{option}</option>
+      {/each}
+    </select>
+  {:else if status}
+    <p class="text-[12px] text-[var(--lw-text-secondary)]">Connect this computer to a private IPv4 network to enable the remote.</p>
+  {/if}
+  {#if status?.paired && !status.listening}
+    <button class="companion-button" disabled={busy} onclick={revoke}>Revoke pairing</button>
+  {/if}
+  {#if error}<p class="text-[12px]" role="alert">{error}</p>{/if}
+</div>
+
+<style>
+  .companion-button, .companion-input {
+    border: 1px solid var(--lw-outline-soft);
+    border-radius: 8px;
+    padding: 6px 10px;
+    background: var(--lw-surface-raised);
+    color: inherit;
+    font-size: 12px;
+  }
+
+  canvas {
+    display: block;
+    width: 240px;
+    max-width: 100%;
+    aspect-ratio: 1;
+    image-rendering: pixelated;
+  }
+
+  .companion-button:enabled { cursor: pointer; }
+  .companion-button:disabled { opacity: 0.5; }
+</style>

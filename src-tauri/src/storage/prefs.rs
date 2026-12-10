@@ -1612,6 +1612,7 @@ impl Prefs {
                 | "lw_audio_device_id"
                 | "lw_username"
                 | "lw_profile_picture_path"
+                | crate::companion::BIND_PREF
         )
     }
 

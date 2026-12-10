@@ -1,0 +1,784 @@
+//! Opt-in HTTPS companion for the desktop playback session.
+
+use std::{
+    collections::HashMap,
+    net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use axum::{
+    extract::{ConnectInfo, DefaultBodyLimit, Query, Request, State},
+    http::{
+        header::{AUTHORIZATION, CACHE_CONTROL},
+        HeaderValue, StatusCode,
+    },
+    middleware::{self, Next},
+    response::Response,
+    routing::{get, post},
+    Json, Router,
+};
+use axum_server::{tls_rustls::RustlsConfig, Handle};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use if_addrs::IfAddr;
+use rand::{rngs::OsRng, RngCore};
+use rustls::{pki_types::PrivatePkcs8KeyDer, ServerConfig};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
+use tokio::sync::Mutex as AsyncMutex;
+
+use crate::{
+    audio::{output_controller::AudioOutputController, playback_service::PlaybackService},
+    integrations::search::search_repository::{SearchRepository, SearchTab},
+    models::{player_state::PlayerSnapshot, stream_models::PlayableTrack},
+    storage::{prefs::Prefs, secure_store::SecureStore},
+};
+
+pub const BIND_PREF: &str = "lw_companion_bind_address";
+const IDENTITY_KEY: &str = "lastwave.companion_identity";
+const TOKEN_KEY: &str = "lastwave.companion_token_hash";
+const PORT: u16 = 47457;
+const PAIRING_TTL: Duration = Duration::from_secs(120);
+type SecretHash = [u8; 32];
+
+#[derive(Clone, Copy)]
+struct LanAddress {
+    ip: Ipv4Addr,
+    mask: Ipv4Addr,
+}
+
+impl LanAddress {
+    fn contains(self, peer: IpAddr) -> bool {
+        let IpAddr::V4(peer) = peer else { return false };
+        let mask = u32::from(self.mask);
+        peer.is_private() && (u32::from(peer) & mask) == (u32::from(self.ip) & mask)
+    }
+}
+
+fn lan_addresses() -> Result<Vec<LanAddress>, String> {
+    let mut addresses = if_addrs::get_if_addrs()
+        .map_err(|e| format!("Could not list network addresses: {e}"))?
+        .into_iter()
+        .filter_map(|interface| match interface.addr {
+            IfAddr::V4(addr) if addr.ip.is_private() && !addr.netmask.is_unspecified() => {
+                Some(LanAddress {
+                    ip: addr.ip,
+                    mask: addr.netmask,
+                })
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    addresses.sort_unstable_by_key(|address| address.ip);
+    addresses.dedup_by_key(|address| address.ip);
+    Ok(addresses)
+}
+
+fn bind_listener(address: SocketAddrV4) -> std::io::Result<TcpListener> {
+    let listener = TcpListener::bind(address)?;
+    // Tokio adopts this socket through axum-server and requires nonblocking I/O.
+    listener.set_nonblocking(true)?;
+    Ok(listener)
+}
+
+#[derive(Serialize, Deserialize)]
+struct Certificate {
+    cert: String,
+    key: String,
+}
+
+fn tls_identity(store: &SecureStore) -> Result<(RustlsConfig, String), String> {
+    let identity = if let Some(value) = store.read(IDENTITY_KEY) {
+        serde_json::from_str::<Certificate>(&value).map_err(|_| "Invalid companion identity")?
+    } else {
+        let rcgen::CertifiedKey { cert, signing_key } =
+            rcgen::generate_simple_self_signed(vec!["lastwave-companion.local".into()])
+                .map_err(|e| e.to_string())?;
+        let identity = Certificate {
+            cert: URL_SAFE_NO_PAD.encode(cert.der()),
+            key: URL_SAFE_NO_PAD.encode(signing_key.serialize_der()),
+        };
+        let encoded = serde_json::to_string(&identity).map_err(|e| e.to_string())?;
+        store.write(IDENTITY_KEY, Some(&encoded));
+        identity
+    };
+    let cert = URL_SAFE_NO_PAD
+        .decode(identity.cert)
+        .map_err(|e| e.to_string())?;
+    let key = URL_SAFE_NO_PAD
+        .decode(identity.key)
+        .map_err(|e| e.to_string())?;
+    let pin = URL_SAFE_NO_PAD.encode(Sha256::digest(&cert));
+    let config =
+        ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()
+            .map_err(|e| e.to_string())?
+            .with_no_client_auth()
+            .with_single_cert(vec![cert.into()], PrivatePkcs8KeyDer::from(key).into())
+            .map_err(|e| e.to_string())?;
+    Ok((RustlsConfig::from_config(Arc::new(config)), pin))
+}
+
+fn random_secret() -> String {
+    let mut bytes = [0u8; 32];
+    OsRng.fill_bytes(&mut bytes);
+    URL_SAFE_NO_PAD.encode(bytes)
+}
+
+fn secret_hash(secret: &str) -> SecretHash {
+    Sha256::digest(secret.as_bytes()).into()
+}
+
+#[derive(Default)]
+struct Pairing {
+    pending: Option<(SecretHash, Instant)>,
+    paired: Option<SecretHash>,
+}
+
+impl Pairing {
+    fn issue(&mut self, now: Instant) -> String {
+        let ticket = random_secret();
+        self.pending = Some((secret_hash(&ticket), now + PAIRING_TTL));
+        ticket
+    }
+
+    fn redeem(&mut self, ticket: &str, now: Instant) -> Option<String> {
+        let (expected, until) = self.pending?;
+        if now >= until || !bool::from(expected.ct_eq(&secret_hash(ticket))) {
+            return None;
+        }
+        self.pending = None;
+        let token = random_secret();
+        self.paired = Some(secret_hash(&token));
+        Some(token)
+    }
+
+    fn accepts(&self, token: &str) -> bool {
+        self.paired
+            .is_some_and(|expected| bool::from(expected.ct_eq(&secret_hash(token))))
+    }
+}
+
+struct Running {
+    address: SocketAddrV4,
+    pin: String,
+    handle: Handle<SocketAddr>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostStatus {
+    addresses: Vec<Ipv4Addr>,
+    listening: Option<SocketAddrV4>,
+    preferred_address: Option<Ipv4Addr>,
+    paired: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairingCode {
+    code: String,
+    qr_width: usize,
+    qr_modules: Vec<bool>,
+    expires_in_seconds: u64,
+}
+
+pub struct CompanionHost {
+    prefs: Arc<Prefs>,
+    secure: Arc<SecureStore>,
+    pairing: Arc<Mutex<Pairing>>,
+    running: AsyncMutex<Option<Running>>,
+}
+
+impl CompanionHost {
+    pub fn new(prefs: Arc<Prefs>, secure: Arc<SecureStore>) -> Self {
+        Self {
+            prefs,
+            secure,
+            pairing: Arc::default(),
+            running: AsyncMutex::new(None),
+        }
+    }
+
+    pub async fn status(&self) -> Result<HostStatus, String> {
+        let running = self.running.lock().await;
+        let listening = running
+            .as_ref()
+            .filter(|running| !running.task.is_finished())
+            .map(|running| running.address);
+        Ok(HostStatus {
+            addresses: lan_addresses()?
+                .into_iter()
+                .map(|address| address.ip)
+                .collect(),
+            listening,
+            preferred_address: self.saved_address(),
+            paired: if listening.is_some() {
+                self.pairing
+                    .lock()
+                    .map_err(|_| "Companion state unavailable")?
+                    .paired
+                    .is_some()
+            } else {
+                self.secure.read(TOKEN_KEY).is_some()
+            },
+        })
+    }
+
+    pub fn saved_address(&self) -> Option<Ipv4Addr> {
+        self.prefs.get_string(BIND_PREF)?.parse().ok()
+    }
+
+    pub async fn configure(
+        &self,
+        address: Option<Ipv4Addr>,
+        playback: Arc<PlaybackService>,
+        output: Arc<AudioOutputController>,
+        search: Arc<SearchRepository>,
+    ) -> Result<(), String> {
+        let mut running = self.running.lock().await;
+        if running.as_ref().is_some_and(|current| {
+            !current.task.is_finished() && Some(*current.address.ip()) == address
+        }) {
+            return Ok(());
+        }
+
+        let replacement = if let Some(address) = address {
+            let network = lan_addresses()?
+                .into_iter()
+                .find(|candidate| candidate.ip == address)
+                .ok_or("Choose an available private IPv4 address")?;
+            let address = SocketAddrV4::new(address, PORT);
+            let listener = bind_listener(address)
+                .map_err(|e| format!("Could not listen on {address}: {e}"))?;
+            let (tls, pin) = tls_identity(&self.secure)?;
+            let server = axum_server::from_tcp_rustls(listener, tls).map_err(|e| e.to_string())?;
+            Some((network, address, pin, server))
+        } else {
+            None
+        };
+
+        if let Some(previous) = running.take() {
+            previous.handle.shutdown();
+            let _ = previous.task.await;
+        }
+        *self
+            .pairing
+            .lock()
+            .map_err(|_| "Companion state unavailable")? = Pairing {
+            paired: self
+                .secure
+                .read(TOKEN_KEY)
+                .and_then(|value| hex::decode(value).ok())
+                .and_then(|bytes| bytes.try_into().ok()),
+            pending: None,
+        };
+        if let Some((network, address, pin, server)) = replacement {
+            let router = routes(Arc::new(ServerState {
+                network,
+                playback,
+                output,
+                search,
+                secure: Arc::clone(&self.secure),
+                pairing: Arc::clone(&self.pairing),
+                results: AsyncMutex::new(HashMap::new()),
+                command_lock: AsyncMutex::new(()),
+                session: uuid::Uuid::new_v4(),
+            }));
+            let handle = Handle::new();
+            let task_handle = handle.clone();
+            let task = tokio::spawn(async move {
+                if let Err(err) = server
+                    .handle(task_handle)
+                    .serve(router.into_make_service_with_connect_info::<SocketAddr>())
+                    .await
+                {
+                    crate::storage::diagnostics_log::DiagnosticsLog::info(&format!(
+                        "LAN companion stopped: {err}"
+                    ));
+                }
+            });
+            *running = Some(Running {
+                address,
+                pin,
+                handle,
+                task,
+            });
+        }
+        self.prefs.set_string(
+            BIND_PREF,
+            &address.map(|ip| ip.to_string()).unwrap_or_default(),
+        );
+        Ok(())
+    }
+
+    pub async fn pair_code(&self) -> Result<PairingCode, String> {
+        let running = self.running.lock().await;
+        let host = running
+            .as_ref()
+            .filter(|host| !host.task.is_finished())
+            .ok_or("Enable LAN remote first")?;
+        let ticket = self
+            .pairing
+            .lock()
+            .map_err(|_| "Companion state unavailable")?
+            .issue(Instant::now());
+        let code = format!("LW1|{}|{}|{ticket}", host.address, host.pin);
+        let qr = qrcode::QrCode::new(code.as_bytes()).map_err(|error| error.to_string())?;
+        Ok(PairingCode {
+            code,
+            qr_width: qr.width(),
+            qr_modules: qr
+                .into_colors()
+                .into_iter()
+                .map(|color| color == qrcode::Color::Dark)
+                .collect(),
+            expires_in_seconds: PAIRING_TTL.as_secs(),
+        })
+    }
+
+    pub async fn revoke(&self) -> Result<(), String> {
+        let _running = self.running.lock().await;
+        *self
+            .pairing
+            .lock()
+            .map_err(|_| "Companion state unavailable")? = Pairing::default();
+        self.secure.delete(TOKEN_KEY);
+        Ok(())
+    }
+}
+
+struct ServerState {
+    network: LanAddress,
+    playback: Arc<PlaybackService>,
+    output: Arc<AudioOutputController>,
+    search: Arc<SearchRepository>,
+    secure: Arc<SecureStore>,
+    pairing: Arc<Mutex<Pairing>>,
+    results: AsyncMutex<HashMap<String, PlayableTrack>>,
+    command_lock: AsyncMutex<()>,
+    session: uuid::Uuid,
+}
+
+fn routes(state: Arc<ServerState>) -> Router {
+    Router::new()
+        .route("/v1/state", get(snapshot))
+        .route("/v1/search", get(search))
+        .route("/v1/suggestions", get(suggestions))
+        .route("/v1/command", post(command))
+        .route_layer(middleware::from_fn_with_state(
+            Arc::clone(&state),
+            require_token,
+        ))
+        .route("/v1/pair", post(pair))
+        .layer(middleware::from_fn_with_state(
+            Arc::clone(&state),
+            require_lan,
+        ))
+        .layer(DefaultBodyLimit::max(4096))
+        .with_state(state)
+}
+
+async fn require_lan(
+    State(state): State<Arc<ServerState>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    request: Request,
+    next: Next,
+) -> Result<Response, StatusCode> {
+    if !state.network.contains(peer.ip()) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let mut response = next.run(request).await;
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(response)
+}
+
+fn authorized(state: &ServerState, headers: &axum::http::HeaderMap) -> bool {
+    headers
+        .get(AUTHORIZATION)
+        .and_then(|header| header.to_str().ok())
+        .and_then(|header| header.strip_prefix("Bearer "))
+        .filter(|token| token.len() == 43)
+        .is_some_and(|token| {
+            state
+                .pairing
+                .lock()
+                .is_ok_and(|pairing| pairing.accepts(token))
+        })
+}
+
+async fn require_token(
+    State(state): State<Arc<ServerState>>,
+    request: Request,
+    next: Next,
+) -> Result<Response, StatusCode> {
+    if !authorized(&state, request.headers()) {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    Ok(next.run(request).await)
+}
+
+#[derive(Deserialize)]
+struct PairRequest {
+    ticket: String,
+}
+
+#[derive(Serialize)]
+struct PairResponse {
+    token: String,
+}
+
+async fn pair(
+    State(state): State<Arc<ServerState>>,
+    Json(request): Json<PairRequest>,
+) -> Result<Json<PairResponse>, StatusCode> {
+    let mut pairing = state
+        .pairing
+        .lock()
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let token = pairing
+        .redeem(&request.ticket, Instant::now())
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    state
+        .secure
+        .write(TOKEN_KEY, Some(&hex::encode(secret_hash(&token))));
+    Ok(Json(PairResponse { token }))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Track<'a> {
+    title: &'a str,
+    artist: &'a str,
+    album: &'a str,
+    artwork_url: &'a str,
+    duration_ms: i64,
+}
+
+impl<'a> From<&'a PlayableTrack> for Track<'a> {
+    fn from(track: &'a PlayableTrack) -> Self {
+        Self {
+            title: &track.title,
+            artist: &track.artist,
+            album: &track.album,
+            artwork_url: if track.artwork_url.starts_with("https://") {
+                &track.artwork_url
+            } else {
+                ""
+            },
+            duration_ms: track.duration_ms,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StateQuery {
+    queue_version: Option<u64>,
+    session: Option<uuid::Uuid>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Snapshot<'a> {
+    session: uuid::Uuid,
+    current: Option<Track<'a>>,
+    queue: Option<Vec<Track<'a>>>,
+    queue_version: u64,
+    current_index: i32,
+    is_playing: bool,
+    is_buffering: bool,
+    position_ms: u64,
+    duration_ms: u64,
+    volume: f64,
+}
+
+async fn snapshot(
+    State(state): State<Arc<ServerState>>,
+    Query(query): Query<StateQuery>,
+) -> Response {
+    let PlayerSnapshot {
+        current,
+        queue,
+        queue_version,
+        current_index,
+        is_playing,
+        is_buffering,
+        position_ms,
+        duration_ms,
+        volume,
+        ..
+    } = state.playback.snapshot();
+    let queue_changed =
+        query.session != Some(state.session) || query.queue_version != Some(queue_version);
+    axum::response::IntoResponse::into_response(Json(Snapshot {
+        session: state.session,
+        current: current.as_ref().map(Track::from),
+        queue: queue_changed.then(|| queue.iter().map(Track::from).collect()),
+        queue_version,
+        current_index,
+        is_playing,
+        is_buffering,
+        position_ms,
+        duration_ms,
+        volume,
+    }))
+}
+
+#[derive(Deserialize)]
+struct SearchQuery {
+    q: String,
+}
+
+async fn suggestions(
+    State(state): State<Arc<ServerState>>,
+    Query(args): Query<SearchQuery>,
+) -> Result<Json<Vec<CompanionSuggestion>>, StatusCode> {
+    let query = args.q.trim();
+    if query.len() > 320 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let rows = state.search.get_suggestions(query).await;
+    Ok(Json(
+        rows.into_iter()
+            .map(|row| CompanionSuggestion {
+                text: row.text,
+                subtitle: row.subtitle,
+                artist: if row.tab == SearchTab::Tracks {
+                    row.artist
+                } else {
+                    String::new()
+                },
+            })
+            .collect(),
+    ))
+}
+
+#[derive(Serialize)]
+struct CompanionSuggestion {
+    text: String,
+    subtitle: String,
+    artist: String,
+}
+
+#[derive(Serialize)]
+struct SearchTrack<'a> {
+    id: &'a str,
+    #[serde(flatten)]
+    track: Track<'a>,
+}
+
+async fn search(
+    State(state): State<Arc<ServerState>>,
+    Query(args): Query<SearchQuery>,
+) -> Result<Response, StatusCode> {
+    let query = args.q.trim();
+    if query.is_empty() || query.len() > 320 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let rows = state
+        .search
+        .search(SearchTab::Tracks, query)
+        .await
+        .into_iter()
+        .filter(|row| !row.video_id.is_empty())
+        .take(30)
+        .map(|row| {
+            (
+                uuid::Uuid::new_v4().to_string(),
+                PlayableTrack {
+                    title: row.name,
+                    artist: row.artist,
+                    artwork_url: row.artwork_url,
+                    video_id: row.video_id,
+                    duration_ms: row.duration_seconds.saturating_mul(1000),
+                    ..Default::default()
+                },
+            )
+        })
+        .collect::<Vec<_>>();
+    let response = axum::response::IntoResponse::into_response(Json(
+        rows.iter()
+            .map(|(id, track)| SearchTrack {
+                id,
+                track: Track::from(track),
+            })
+            .collect::<Vec<_>>(),
+    ));
+    *state.results.lock().await = rows.into_iter().collect();
+    Ok(response)
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "action",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+enum Command {
+    Play,
+    Pause,
+    Next,
+    Previous,
+    Seek {
+        position_ms: u64,
+    },
+    Volume {
+        volume: f64,
+    },
+    Select {
+        index: usize,
+        queue_version: u64,
+        session: uuid::Uuid,
+    },
+    Add {
+        id: String,
+    },
+}
+
+async fn command(
+    State(state): State<Arc<ServerState>>,
+    headers: axum::http::HeaderMap,
+    Json(command): Json<Command>,
+) -> Result<StatusCode, StatusCode> {
+    let _guard = state.command_lock.lock().await;
+    if !authorized(&state, &headers) {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    match command {
+        Command::Play => {
+            let snapshot = state.playback.snapshot();
+            if snapshot.current.is_none() && !snapshot.queue.is_empty() {
+                if !state
+                    .playback
+                    .seek_to_queue_version(0, Some(snapshot.queue_version))
+                    .await
+                {
+                    return Err(StatusCode::CONFLICT);
+                }
+            } else if snapshot.current.is_some() {
+                state.playback.play_resume().await;
+            }
+        }
+        Command::Pause => state.playback.pause().await,
+        Command::Next => state.playback.next().await,
+        Command::Previous => state.playback.previous().await,
+        Command::Seek { position_ms } => {
+            let snap = state.playback.snapshot();
+            let position = if snap.duration_ms > 0 {
+                position_ms.min(snap.duration_ms)
+            } else {
+                position_ms
+            };
+            state.playback.seek(Duration::from_millis(position)).await;
+        }
+        Command::Volume { volume } if (0.0..=1.0).contains(&volume) => {
+            state.output.set_volume(volume).await
+        }
+        Command::Volume { .. } => return Err(StatusCode::BAD_REQUEST),
+        Command::Select {
+            index,
+            queue_version,
+            session,
+        } => {
+            if session != state.session
+                || !state
+                    .playback
+                    .seek_to_queue_version(index, Some(queue_version))
+                    .await
+            {
+                return Err(StatusCode::CONFLICT);
+            }
+        }
+        Command::Add { id } => {
+            let track = state
+                .results
+                .lock()
+                .await
+                .get(&id)
+                .cloned()
+                .ok_or(StatusCode::CONFLICT)?;
+            state.playback.add_to_queue(track).await;
+        }
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pairing_is_expiring_single_use_and_rotates_access() {
+        let now = Instant::now();
+        let mut pairing = Pairing::default();
+        let first = pairing.issue(now);
+        assert!(pairing.redeem("wrong", now).is_none());
+        let token = pairing.redeem(&first, now).unwrap();
+        assert!(pairing.accepts(&token));
+        assert!(pairing.redeem(&first, now).is_none());
+        let replacement = pairing.issue(now);
+        assert!(pairing.redeem(&replacement, now + PAIRING_TTL).is_none());
+        let replacement = pairing.issue(now);
+        let replacement_token = pairing.redeem(&replacement, now).unwrap();
+        assert!(!pairing.accepts(&token));
+        assert!(pairing.accepts(&replacement_token));
+    }
+
+    #[tokio::test]
+    async fn tls_uses_the_persisted_desktop_identity() {
+        let store = SecureStore::in_memory();
+        let (tls, first_pin) = tls_identity(&store).unwrap();
+        let (_, second_pin) = tls_identity(&store).unwrap();
+        assert_eq!(first_pin, second_pin);
+        let saved: Certificate = serde_json::from_str(&store.read(IDENTITY_KEY).unwrap()).unwrap();
+        let der = URL_SAFE_NO_PAD.decode(saved.cert).unwrap();
+        let listener = bind_listener(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let handle = Handle::new();
+        let server = axum_server::from_tcp_rustls(listener, tls)
+            .unwrap()
+            .handle(handle.clone());
+        let app = Router::new().route("/v1/state", get(|| async { StatusCode::NO_CONTENT }));
+        let task = tokio::spawn(async move { server.serve(app.into_make_service()).await });
+        let trusted = reqwest::Client::builder()
+            .no_proxy()
+            .resolve("lastwave-companion.local", address)
+            .timeout(Duration::from_secs(5))
+            .add_root_certificate(reqwest::Certificate::from_der(&der).unwrap())
+            .build()
+            .unwrap();
+        let untrusted = reqwest::Client::builder()
+            .no_proxy()
+            .resolve("lastwave-companion.local", address)
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let url = format!(
+            "https://lastwave-companion.local:{}/v1/state",
+            address.port()
+        );
+        let valid_response = trusted.get(&url).send().await;
+        let invalid_response = untrusted.get(&url).send().await;
+        handle.shutdown();
+        task.await.unwrap().unwrap();
+        assert_eq!(valid_response.unwrap().status(), StatusCode::NO_CONTENT);
+        assert!(invalid_response.is_err());
+    }
+
+    #[test]
+    fn checks_the_chosen_interface_subnet() {
+        let network = LanAddress {
+            ip: Ipv4Addr::new(192, 168, 12, 15),
+            mask: Ipv4Addr::new(255, 255, 255, 0),
+        };
+        assert!(network.contains("192.168.12.8".parse().unwrap()));
+        assert!(!network.contains("192.168.13.8".parse().unwrap()));
+        assert!(!network.contains("127.0.0.1".parse().unwrap()));
+        assert!(!network.contains("::ffff:192.168.12.8".parse().unwrap()));
+    }
+}

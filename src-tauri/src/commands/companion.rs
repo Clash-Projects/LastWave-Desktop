@@ -1,0 +1,39 @@
+use std::{net::Ipv4Addr, sync::Arc};
+
+use tauri::State;
+
+use crate::commands::state::AppState;
+use crate::companion::{HostStatus, PairingCode};
+
+#[tauri::command]
+pub async fn companion_status(state: State<'_, AppState>) -> Result<HostStatus, String> {
+    state.companion.status().await
+}
+
+#[tauri::command]
+pub async fn companion_configure(
+    state: State<'_, AppState>,
+    address: Option<Ipv4Addr>,
+) -> Result<HostStatus, String> {
+    state
+        .companion
+        .configure(
+            address,
+            Arc::clone(&state.playback),
+            Arc::clone(&state.audio_output),
+            Arc::clone(&state.search_repo),
+        )
+        .await?;
+    state.companion.status().await
+}
+
+#[tauri::command]
+pub async fn companion_pair_code(state: State<'_, AppState>) -> Result<PairingCode, String> {
+    state.companion.pair_code().await
+}
+
+#[tauri::command]
+pub async fn companion_revoke(state: State<'_, AppState>) -> Result<HostStatus, String> {
+    state.companion.revoke().await?;
+    state.companion.status().await
+}

@@ -1,5 +1,6 @@
 // Tauri IPC command handlers.
 
+pub mod companion;
 pub mod extractor;
 pub mod integrations;
 pub mod library;

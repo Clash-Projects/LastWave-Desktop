@@ -59,6 +59,7 @@
   import Input from '$src/ui/components/Input.svelte';
   import Select from '$src/ui/components/Select.svelte';
   import Switch from '$src/ui/components/Switch.svelte';
+  import LanCompanionSettings from './LanCompanionSettings.svelte';
   import WaveSlider from '$src/ui/components/WaveSlider.svelte';
   import { waveTooltip } from '$src/ui/components/tooltip';
   import LibraryFolders from '$src/ui/library/LibraryFolders.svelte';
@@ -772,6 +773,13 @@
 
   {:else if activeSection === 'integrations'}
     <div class="space-y-4">
+      <div id="settings-group-integrations.companion" class="lw-settings-group" data-spotlight={highlightId === 'integrations.companion'}>
+        {@render groupHeader('Desktop remote', 'Control playback from another device on your local network')}
+        <div class="lw-settings-group-body">
+          <LanCompanionSettings />
+        </div>
+      </div>
+
       <div id="settings-group-integrations.ytm" class="lw-settings-group" data-spotlight={highlightId === 'integrations.ytm'}>
         {@render groupHeader('YouTube Music', 'Personal library, history and uploads')}
         <div class="lw-settings-group-body">

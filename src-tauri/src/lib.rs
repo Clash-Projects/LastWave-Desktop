@@ -1,5 +1,6 @@
 pub mod audio;
 pub mod commands;
+mod companion;
 pub mod extractor;
 pub mod integrations;
 pub use firebird_models as models;
@@ -546,6 +547,17 @@ pub fn run() {
             start_instance_wake_listener(handle.clone(), wake_port_path.clone());
             let state = app.state::<AppState>();
             state.set_app_handle(handle.clone());
+            if let Some(address) = state.companion.saved_address() {
+                let companion = Arc::clone(&state.companion);
+                let playback = Arc::clone(&state.playback);
+                let output = Arc::clone(&state.audio_output);
+                let search = Arc::clone(&state.search_repo);
+                tauri::async_runtime::spawn(async move {
+                    if let Err(error) = companion.configure(Some(address), playback, output, search).await {
+                        DiagnosticsLog::info(&format!("LAN companion unavailable: {error}"));
+                    }
+                });
+            }
             {
                 let audio_output = Arc::clone(&state.audio_output);
                 let playback = Arc::clone(&state.playback);
@@ -952,6 +964,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             // commands::player
+            commands::companion::companion_status,
+            commands::companion::companion_configure,
+            commands::companion::companion_pair_code,
+            commands::companion::companion_revoke,
             commands::player::player_snapshot,
             commands::player::spectrum_subscribe,
             commands::player::spectrum_unsubscribe,

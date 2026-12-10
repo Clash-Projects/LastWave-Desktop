@@ -4601,11 +4601,24 @@ impl PlaybackService {
     }
 
     pub async fn seek_to_queue_item(self: &Arc<Self>, index: usize) {
+        self.seek_to_queue_version(index, None).await;
+    }
+
+    pub(crate) async fn seek_to_queue_version(
+        self: &Arc<Self>,
+        index: usize,
+        queue_version: Option<u64>,
+    ) -> bool {
+        if queue_version.is_some_and(|version| version != self.snapshot().queue_version) {
+            return false;
+        }
         self.cancel_crossfade();
         {
             let mut d = self.data.lock().expect("playback lock poisoned");
-            if index >= d.snapshot.queue.len() {
-                return;
+            if index >= d.snapshot.queue.len()
+                || queue_version.is_some_and(|version| version != d.snapshot.queue_version)
+            {
+                return false;
             }
             let qkey = d.snapshot.queue[index].queue_key();
             d.unavailable.remove(&qkey);
@@ -4618,6 +4631,7 @@ impl PlaybackService {
         }
         self.emit_snapshot(self.snapshot());
         self.resolve_and_open(index, false, false, 0).await;
+        true
     }
 
     pub async fn toggle_shuffle(&self) {

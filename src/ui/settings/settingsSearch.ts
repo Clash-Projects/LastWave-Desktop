@@ -57,6 +57,13 @@ export function getSettingsSearchIndex(platform: HostPlatform = 'windows'): Sett
       keywords: 'logs verbose logging export log folder crash report debug',
     },
     {
+      id: 'integrations.companion',
+      section: 'integrations',
+      title: 'Desktop remote',
+      subtitle: 'Pair an Android phone to control playback on this computer',
+      keywords: 'lan local companion phone android remote pair queue',
+    },
+    {
       id: 'integrations.ytm',
       section: 'integrations',
       title: 'YouTube Music',
