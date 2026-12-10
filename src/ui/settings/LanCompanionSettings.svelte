@@ -9,6 +9,13 @@
     preferredAddress: string | null;
     paired: boolean;
     librarySyncEnabled: boolean;
+    deviceName: string;
+    platform: string;
+    protocolVersion: number;
+    handoffReady: boolean;
+    discoveryEnabled: boolean;
+    discoveryActive: boolean;
+    discoveryServiceType: string;
   };
 
   let status = $state<HostStatus | null>(null);
@@ -118,6 +125,18 @@
     }
   }
 
+  async function setDiscovery(enabled: boolean) {
+    busy = true;
+    error = '';
+    try {
+      status = await ipcInvokeOrThrow<HostStatus>('companion_set_discovery', { enabled });
+    } catch (reason) {
+      error = String(reason);
+    } finally {
+      busy = false;
+    }
+  }
+
   async function copy() {
     try {
       if (!pairing) return;
@@ -165,6 +184,24 @@
   {#if status?.listening}
     <div class="text-[12px] text-[var(--lw-text-secondary)]">
       Listening on {status.listening} · {status.paired ? 'Phone paired' : 'No phone paired'}
+      {#if status.handoffReady}
+        · Playback handoff ready (v{status.protocolVersion})
+      {/if}
+    </div>
+    <div class="flex items-center justify-between gap-3">
+      <div>
+        <div class="text-[13.5px] font-semibold">Advertise on local network (mDNS)</div>
+        <div class="text-[12px] text-[var(--lw-text-secondary)]">
+          {#if status.discoveryActive}
+            Discoverable as {status.deviceName} ({status.discoveryServiceType}).
+          {:else if status.discoveryEnabled}
+            Enabled, but mDNS advertising is unavailable on this host.
+          {:else}
+            Broadcast this device on the LAN for automatic companion discovery and handoff.
+          {/if}
+        </div>
+      </div>
+      <Switch label="Advertise on local network (mDNS)" checked={status.discoveryEnabled} disabled={busy} onchange={setDiscovery} />
     </div>
     <div class="flex items-center justify-between gap-3">
       <div>

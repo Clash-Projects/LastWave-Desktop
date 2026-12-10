@@ -35,18 +35,137 @@ use crate::{
         playback_service::{PlaybackService, TrackLoad},
     },
     integrations::search::search_repository::{SearchRepository, SearchTab},
-    models::{player_state::PlayerSnapshot, stream_models::PlayableTrack},
+    models::{
+        player_state::PlayerSnapshot,
+        stream_models::{PlayableTrack, RepeatMode},
+    },
     storage::{prefs::Prefs, secure_store::SecureStore},
 };
 
 pub const BIND_PREF: &str = "lw_companion_bind_address";
+pub const DISCOVERY_PREF: &str = "lw_companion_mdns_discovery";
+pub const HANDOFF_PROTOCOL_VERSION: u32 = 1;
+pub const MDNS_SERVICE_TYPE: &str = "_lastwave-companion._tcp.local.";
 const IDENTITY_KEY: &str = "lastwave.companion_identity";
 const TOKEN_KEY: &str = "lastwave.companion_token_hash";
 const PORT: u16 = 47457;
 const PAIRING_TTL: Duration = Duration::from_secs(120);
 const SEARCH_RESULT_TTL: Duration = Duration::from_secs(10 * 60);
 const MAX_SEARCH_RESULTS: usize = 240;
+const HANDOFF_BODY_LIMIT: usize = 2 * 1024 * 1024;
+const MAX_HANDOFF_QUEUE_LEN: usize = 5000;
 type SecretHash = [u8; 32];
+
+pub const fn current_platform() -> &'static str {
+    #[cfg(target_os = "windows")]
+    {
+        "windows"
+    }
+    #[cfg(target_os = "macos")]
+    {
+        "macos"
+    }
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    {
+        "linux"
+    }
+}
+
+pub fn local_device_name() -> String {
+    for key in ["COMPUTERNAME", "HOSTNAME"] {
+        if let Ok(value) = std::env::var(key) {
+            let trimmed = value.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+    }
+    #[cfg(unix)]
+    {
+        let mut buf = [0u8; 256];
+        let rc = unsafe { libc::gethostname(buf.as_mut_ptr() as *mut libc::c_char, buf.len()) };
+        if rc == 0 {
+            let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+            if let Ok(name) = std::str::from_utf8(&buf[..len]) {
+                let trimmed = name.trim().trim_end_matches(".local");
+                if !trimmed.is_empty() {
+                    return trimmed.to_string();
+                }
+            }
+        }
+    }
+    "LastWave Desktop".to_string()
+}
+
+fn sanitize_mdns_label(raw: &str, fallback: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim_matches('-');
+    let label = if trimmed.is_empty() { fallback } else { trimmed };
+    label.chars().take(60).collect()
+}
+
+fn mdns_txt_properties(device_name: &str, port: u16) -> Vec<(&'static str, String)> {
+    vec![
+        ("deviceName", device_name.to_string()),
+        ("platform", current_platform().to_string()),
+        ("port", port.to_string()),
+        ("protocolVersion", HANDOFF_PROTOCOL_VERSION.to_string()),
+    ]
+}
+
+struct MdnsAdvertiser {
+    daemon: mdns_sd::ServiceDaemon,
+    fullname: String,
+}
+
+impl MdnsAdvertiser {
+    fn start(address: SocketAddrV4, device_name: &str) -> Result<Self, String> {
+        let daemon = mdns_sd::ServiceDaemon::new()
+            .map_err(|e| format!("Could not start mDNS daemon: {e}"))?;
+        let instance = device_name
+            .trim()
+            .chars()
+            .take(60)
+            .collect::<String>();
+        let instance = if instance.is_empty() {
+            "LastWave Desktop".to_string()
+        } else {
+            instance
+        };
+        let host_label = sanitize_mdns_label(device_name, "lastwave-desktop");
+        let host_name = format!("{host_label}.local.");
+        let props = mdns_txt_properties(&instance, address.port());
+        let prop_refs: Vec<(&str, &str)> = props.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let service_info = mdns_sd::ServiceInfo::new(
+            MDNS_SERVICE_TYPE,
+            &instance,
+            &host_name,
+            IpAddr::V4(*address.ip()),
+            address.port(),
+            &prop_refs[..],
+        )
+        .map_err(|e| format!("Could not create mDNS service info: {e}"))?;
+        let fullname = service_info.get_fullname().to_string();
+        daemon
+            .register(service_info)
+            .map_err(|e| format!("Could not register mDNS service: {e}"))?;
+        Ok(Self { daemon, fullname })
+    }
+
+    fn stop(self) {
+        let _ = self.daemon.unregister(&self.fullname);
+        let _ = self.daemon.shutdown();
+    }
+}
 
 #[derive(Clone, Copy)]
 struct LanAddress {
@@ -171,6 +290,7 @@ struct Running {
     pin: String,
     handle: Handle<SocketAddr>,
     task: tokio::task::JoinHandle<()>,
+    mdns: Option<MdnsAdvertiser>,
 }
 
 impl Running {
@@ -190,6 +310,13 @@ pub struct HostStatus {
     preferred_address: Option<Ipv4Addr>,
     paired: bool,
     library_sync_enabled: bool,
+    device_name: String,
+    platform: &'static str,
+    protocol_version: u32,
+    handoff_ready: bool,
+    discovery_enabled: bool,
+    discovery_active: bool,
+    discovery_service_type: &'static str,
 }
 
 #[derive(Serialize)]
@@ -227,20 +354,32 @@ impl CompanionHost {
             .as_ref()
             .filter(|running| running.is_available(&addresses))
             .map(|running| running.address);
+        let discovery_active = running
+            .as_ref()
+            .filter(|running| running.is_available(&addresses))
+            .is_some_and(|running| running.mdns.is_some());
+        let paired = if listening.is_some() {
+            self.pairing
+                .lock()
+                .map_err(|_| "Companion state unavailable")?
+                .paired
+                .is_some()
+        } else {
+            self.secure.read(TOKEN_KEY).is_some()
+        };
         Ok(HostStatus {
             addresses: addresses.into_iter().map(|address| address.ip).collect(),
             listening,
             preferred_address: self.saved_address(),
             library_sync_enabled: self.prefs.get_bool(LIBRARY_SYNC_PREF).unwrap_or(false),
-            paired: if listening.is_some() {
-                self.pairing
-                    .lock()
-                    .map_err(|_| "Companion state unavailable")?
-                    .paired
-                    .is_some()
-            } else {
-                self.secure.read(TOKEN_KEY).is_some()
-            },
+            paired,
+            device_name: local_device_name(),
+            platform: current_platform(),
+            protocol_version: HANDOFF_PROTOCOL_VERSION,
+            handoff_ready: listening.is_some() && paired,
+            discovery_enabled: self.prefs.get_bool(DISCOVERY_PREF).unwrap_or(false),
+            discovery_active,
+            discovery_service_type: MDNS_SERVICE_TYPE,
         })
     }
 
@@ -279,6 +418,9 @@ impl CompanionHost {
         };
 
         if let Some(previous) = running.take() {
+            if let Some(mdns) = previous.mdns {
+                mdns.stop();
+            }
             previous.handle.shutdown();
             let _ = previous.task.await;
         }
@@ -320,17 +462,53 @@ impl CompanionHost {
                     ));
                 }
             });
+            let mdns = if self.prefs.get_bool(DISCOVERY_PREF).unwrap_or(false) {
+                match MdnsAdvertiser::start(address, &local_device_name()) {
+                    Ok(advertiser) => Some(advertiser),
+                    Err(err) => {
+                        crate::storage::diagnostics_log::DiagnosticsLog::info(&format!(
+                            "LAN companion mDNS unavailable: {err}"
+                        ));
+                        None
+                    }
+                }
+            } else {
+                None
+            };
             *running = Some(Running {
                 address,
                 pin,
                 handle,
                 task,
+                mdns,
             });
         }
         self.prefs.set_string(
             BIND_PREF,
             &address.map(|ip| ip.to_string()).unwrap_or_default(),
         );
+        Ok(())
+    }
+
+    pub async fn set_discovery(&self, enabled: bool) -> Result<(), String> {
+        self.prefs.set_bool(DISCOVERY_PREF, enabled);
+        let mut running = self.running.lock().await;
+        if let Some(current) = running.as_mut() {
+            if enabled {
+                if current.mdns.is_none() {
+                    match MdnsAdvertiser::start(current.address, &local_device_name()) {
+                        Ok(advertiser) => current.mdns = Some(advertiser),
+                        Err(err) => {
+                            crate::storage::diagnostics_log::DiagnosticsLog::info(&format!(
+                                "LAN companion mDNS unavailable: {err}"
+                            ));
+                        }
+                    }
+                }
+            } else if let Some(mdns) = current.mdns.take() {
+                mdns.stop();
+            }
+        }
         Ok(())
     }
 
@@ -401,6 +579,11 @@ fn routes(state: Arc<ServerState>) -> Router {
         .route("/v1/search", get(search))
         .route("/v1/suggestions", get(suggestions))
         .route("/v1/command", post(command))
+        .route("/v1/handoff/export", get(export_handoff))
+        .route(
+            "/v1/handoff/import",
+            post(import_handoff).layer(DefaultBodyLimit::max(HANDOFF_BODY_LIMIT)),
+        )
         .route(
             "/v1/library",
             get(export_library)
@@ -851,6 +1034,194 @@ async fn command(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HandoffPayload {
+    pub protocol_version: u32,
+    pub device_name: String,
+    pub platform: String,
+    pub current_track: Option<PlayableTrack>,
+    pub queue: Vec<PlayableTrack>,
+    pub current_index: i32,
+    pub position_ms: u64,
+    pub is_playing: bool,
+    pub shuffle: bool,
+    pub repeat_mode: RepeatMode,
+}
+
+fn window_queue(
+    queue: &[PlayableTrack],
+    current_index: i32,
+    max_len: usize,
+) -> (Vec<PlayableTrack>, i32) {
+    if queue.len() <= max_len {
+        return (queue.to_vec(), current_index);
+    }
+    if max_len == 0 {
+        return (Vec::new(), -1);
+    }
+    if current_index >= 0 && (current_index as usize) < queue.len() {
+        let anchor = current_index as usize;
+        let half_before = max_len / 2;
+        let start = anchor.saturating_sub(half_before).min(queue.len() - max_len);
+        let end = start + max_len;
+        (queue[start..end].to_vec(), (anchor - start) as i32)
+    } else {
+        (queue[..max_len].to_vec(), current_index)
+    }
+}
+
+impl HandoffPayload {
+    fn from_snapshot_bounded(
+        snapshot: &PlayerSnapshot,
+        device_name: String,
+        platform: &'static str,
+    ) -> Result<Self, StatusCode> {
+        let mut limit = snapshot.queue.len().min(MAX_HANDOFF_QUEUE_LEN);
+        loop {
+            let (queue, current_index) =
+                window_queue(snapshot.queue.as_ref(), snapshot.current_index, limit);
+            let payload = Self {
+                protocol_version: HANDOFF_PROTOCOL_VERSION,
+                device_name: device_name.clone(),
+                platform: platform.to_string(),
+                current_track: snapshot.current.clone(),
+                queue,
+                current_index,
+                position_ms: snapshot.position_ms,
+                is_playing: snapshot.is_playing,
+                shuffle: snapshot.shuffle_enabled,
+                repeat_mode: snapshot.repeat_mode,
+            };
+            let encoded_len = serde_json::to_vec(&payload)
+                .map(|b| b.len())
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            if encoded_len <= HANDOFF_BODY_LIMIT {
+                return Ok(payload);
+            }
+            if limit <= 1 {
+                return Err(StatusCode::PAYLOAD_TOO_LARGE);
+            }
+            limit = (limit / 2).max(1);
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HandoffExportQuery {
+    #[serde(default)]
+    pause_source: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HandoffImportResponse {
+    pub ok: bool,
+    pub applied_position_ms: u64,
+}
+
+fn track_is_valid(track: &PlayableTrack) -> bool {
+    !track.title.trim().is_empty()
+        && (!track.video_id.trim().is_empty() || !track.playback_url.trim().is_empty())
+}
+
+fn validate_handoff_payload(
+    payload: &HandoffPayload,
+) -> Result<(Vec<PlayableTrack>, usize, u64), &'static str> {
+    if payload.protocol_version != HANDOFF_PROTOCOL_VERSION {
+        return Err("Unsupported handoff protocol version");
+    }
+    if payload.queue.len() > MAX_HANDOFF_QUEUE_LEN {
+        return Err("Handoff queue exceeds maximum length");
+    }
+
+    let (queue, index) = if !payload.queue.is_empty() {
+        if payload.current_index < 0 || (payload.current_index as usize) >= payload.queue.len() {
+            return Err("Handoff currentIndex is out of bounds");
+        }
+        (payload.queue.clone(), payload.current_index as usize)
+    } else if let Some(track) = &payload.current_track {
+        if payload.current_index != 0 && payload.current_index != -1 {
+            return Err("Handoff currentIndex is out of bounds");
+        }
+        (vec![track.clone()], 0)
+    } else {
+        return Err("Handoff payload has no tracks");
+    };
+
+    if !queue.iter().all(track_is_valid) {
+        return Err("Handoff queue contains an invalid track");
+    }
+
+    let track_duration_ms = queue[index].duration_ms.max(0) as u64;
+    let clamped_position_ms = if track_duration_ms > 0 {
+        payload.position_ms.min(track_duration_ms)
+    } else {
+        payload.position_ms
+    };
+
+    Ok((queue, index, clamped_position_ms))
+}
+
+async fn export_handoff(
+    State(state): State<Arc<ServerState>>,
+    headers: axum::http::HeaderMap,
+    Query(query): Query<HandoffExportQuery>,
+) -> Result<Json<HandoffPayload>, StatusCode> {
+    let _guard = state.command_lock.lock().await;
+    if !authorized(&state, &headers) {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let snapshot = state.playback.companion_snapshot();
+    let payload = HandoffPayload::from_snapshot_bounded(
+        &snapshot,
+        local_device_name(),
+        current_platform(),
+    )?;
+    if !payload.queue.is_empty() || payload.current_track.is_some() {
+        validate_handoff_payload(&payload).map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+    }
+    if query.pause_source && snapshot.is_playing {
+        state.playback.pause().await;
+    }
+    Ok(Json(payload))
+}
+
+async fn import_handoff(
+    State(state): State<Arc<ServerState>>,
+    headers: axum::http::HeaderMap,
+    Json(payload): Json<HandoffPayload>,
+) -> Result<Json<HandoffImportResponse>, StatusCode> {
+    let _guard = state.command_lock.lock().await;
+    if !authorized(&state, &headers) {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let (queue, index, clamped_position_ms) =
+        validate_handoff_payload(&payload).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let source_label = if payload.device_name.trim().is_empty() {
+        "LAN handoff".to_string()
+    } else {
+        format!("Handoff from {}", payload.device_name.trim())
+    };
+    let applied_position_ms = state
+        .playback
+        .apply_handoff(
+            queue,
+            index,
+            clamped_position_ms,
+            payload.is_playing,
+            payload.shuffle,
+            payload.repeat_mode,
+            source_label,
+        )
+        .await;
+    Ok(Json(HandoffImportResponse {
+        ok: true,
+        applied_position_ms,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -888,6 +1259,7 @@ mod tests {
             pin: String::new(),
             handle: Handle::new(),
             task: tokio::spawn(std::future::pending()),
+            mdns: None,
         };
         let mask = Ipv4Addr::new(255, 255, 255, 0);
         assert!(listener.is_available(&[LanAddress { ip: address, mask }]));
@@ -966,5 +1338,202 @@ mod tests {
         assert!(!network.contains("192.168.13.8".parse().unwrap()));
         assert!(!network.contains("127.0.0.1".parse().unwrap()));
         assert!(!network.contains("::ffff:192.168.12.8".parse().unwrap()));
+    }
+
+    fn sample_track(title: &str, video_id: &str, duration_ms: i64) -> PlayableTrack {
+        PlayableTrack {
+            title: title.to_string(),
+            artist: "Sample Artist".to_string(),
+            album: "Sample Album".to_string(),
+            artwork_url: "https://example.com/art.jpg".to_string(),
+            video_id: video_id.to_string(),
+            duration_ms,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn handoff_payload_round_trips_through_json_and_validates() {
+        let first = sample_track("Track One", "vid-1", 180_000);
+        let second = sample_track("Track Two", "vid-2", 240_000);
+        let snapshot = PlayerSnapshot {
+            current: Some(second.clone()),
+            queue: Arc::new(vec![first.clone(), second.clone()]),
+            current_index: 1,
+            position_ms: 42_500,
+            is_playing: true,
+            shuffle_enabled: true,
+            repeat_mode: RepeatMode::All,
+            ..Default::default()
+        };
+
+        let payload =
+            HandoffPayload::from_snapshot_bounded(&snapshot, "Desk".into(), "macos").unwrap();
+        let encoded = serde_json::to_string(&payload).unwrap();
+        let decoded: HandoffPayload = serde_json::from_str(&encoded).unwrap();
+
+        assert_eq!(decoded, payload);
+        assert_eq!(decoded.protocol_version, HANDOFF_PROTOCOL_VERSION);
+        assert_eq!(decoded.device_name, "Desk");
+        assert_eq!(decoded.platform, "macos");
+        assert_eq!(decoded.current_index, 1);
+        assert_eq!(decoded.position_ms, 42_500);
+        assert!(decoded.is_playing);
+        assert!(decoded.shuffle);
+        assert_eq!(decoded.repeat_mode, RepeatMode::All);
+
+        let (queue, index, pos) = validate_handoff_payload(&decoded).unwrap();
+        assert_eq!(queue, vec![first, second]);
+        assert_eq!(index, 1);
+        assert_eq!(pos, 42_500);
+    }
+
+    #[test]
+    fn handoff_validation_rejects_bad_version_empty_and_out_of_bounds() {
+        let track = sample_track("Track One", "vid-1", 100_000);
+        let base = HandoffPayload {
+            protocol_version: HANDOFF_PROTOCOL_VERSION,
+            device_name: "Phone".into(),
+            platform: "linux".into(),
+            current_track: Some(track.clone()),
+            queue: vec![track],
+            current_index: 0,
+            position_ms: 15_000,
+            is_playing: false,
+            shuffle: false,
+            repeat_mode: RepeatMode::Off,
+        };
+
+        let mut bad_version = base.clone();
+        bad_version.protocol_version = 99;
+        assert!(validate_handoff_payload(&bad_version).is_err());
+
+        let mut zero_version = base.clone();
+        zero_version.protocol_version = 0;
+        assert!(validate_handoff_payload(&zero_version).is_err());
+
+        let mut empty = base.clone();
+        empty.queue.clear();
+        empty.current_track = None;
+        assert!(validate_handoff_payload(&empty).is_err());
+
+        let mut negative_index = base.clone();
+        negative_index.current_index = -1;
+        assert!(validate_handoff_payload(&negative_index).is_err());
+
+        let mut oob_index = base.clone();
+        oob_index.current_index = 2;
+        assert!(validate_handoff_payload(&oob_index).is_err());
+
+        let mut missing_id = base.clone();
+        missing_id.queue[0].video_id.clear();
+        missing_id.queue[0].playback_url.clear();
+        assert!(validate_handoff_payload(&missing_id).is_err());
+
+        let mut empty_title = base.clone();
+        empty_title.queue[0].title = "   ".into();
+        assert!(validate_handoff_payload(&empty_title).is_err());
+    }
+
+    #[test]
+    fn handoff_validation_handles_current_track_fallback_and_clamps_position() {
+        let track = sample_track("Solo Track", "vid-solo", 60_000);
+        let payload = HandoffPayload {
+            protocol_version: HANDOFF_PROTOCOL_VERSION,
+            device_name: "Laptop".into(),
+            platform: "windows".into(),
+            current_track: Some(track.clone()),
+            queue: Vec::new(),
+            current_index: 0,
+            position_ms: 99_000,
+            is_playing: true,
+            shuffle: false,
+            repeat_mode: RepeatMode::One,
+        };
+
+        let (queue, index, clamped) = validate_handoff_payload(&payload).unwrap();
+        assert_eq!(queue, vec![track]);
+        assert_eq!(index, 0);
+        assert_eq!(clamped, 60_000);
+    }
+
+    #[test]
+    fn mdns_helpers_sanitize_host_label_and_include_required_txt_fields() {
+        assert_eq!(
+            sanitize_mdns_label("My MacBook Pro (2026)!", "fallback"),
+            "My-MacBook-Pro--2026"
+        );
+        assert_eq!(sanitize_mdns_label("!!!", "fallback"), "fallback");
+
+        let props = mdns_txt_properties("Studio Mac", PORT);
+        assert!(props.iter().any(|(k, v)| *k == "deviceName" && v == "Studio Mac"));
+        assert!(props
+            .iter()
+            .any(|(k, v)| *k == "platform" && v == current_platform()));
+        assert!(props
+            .iter()
+            .any(|(k, v)| *k == "port" && *v == PORT.to_string()));
+        assert!(props
+            .iter()
+            .any(|(k, v)| *k == "protocolVersion" && *v == HANDOFF_PROTOCOL_VERSION.to_string()));
+    }
+
+    #[test]
+    fn handoff_export_windows_large_queues_around_current_index() {
+        let total = MAX_HANDOFF_QUEUE_LEN + 1000;
+        let queue: Vec<PlayableTrack> = (0..total)
+            .map(|i| sample_track(&format!("Track {i}"), &format!("vid-{i}"), 180_000))
+            .collect();
+        let current_idx = 4200usize;
+        let snapshot = PlayerSnapshot {
+            current: Some(queue[current_idx].clone()),
+            queue: Arc::new(queue.clone()),
+            current_index: current_idx as i32,
+            position_ms: 33_000,
+            is_playing: true,
+            ..Default::default()
+        };
+
+        let payload =
+            HandoffPayload::from_snapshot_bounded(&snapshot, "Desk".into(), "macos").unwrap();
+        assert!(payload.queue.len() <= MAX_HANDOFF_QUEUE_LEN);
+        let encoded = serde_json::to_vec(&payload).unwrap();
+        assert!(encoded.len() <= HANDOFF_BODY_LIMIT);
+        let idx = payload.current_index as usize;
+        assert_eq!(payload.queue[idx], queue[current_idx]);
+        assert_eq!(payload.current_track.as_ref(), Some(&queue[current_idx]));
+        let (_, validated_idx, validated_pos) = validate_handoff_payload(&payload).unwrap();
+        assert_eq!(validated_idx, idx);
+        assert_eq!(validated_pos, 33_000);
+    }
+
+    #[test]
+    fn handoff_export_shrinks_window_to_fit_body_limit() {
+        let big_url = "https://example.com/".to_string() + &"a".repeat(8 * 1024);
+        let queue: Vec<PlayableTrack> = (0..400)
+            .map(|i| {
+                let mut t = sample_track(&format!("Big {i}"), &format!("big-{i}"), 200_000);
+                t.artwork_url = big_url.clone();
+                t
+            })
+            .collect();
+        let current_idx = 250usize;
+        let snapshot = PlayerSnapshot {
+            current: Some(queue[current_idx].clone()),
+            queue: Arc::new(queue.clone()),
+            current_index: current_idx as i32,
+            position_ms: 10_000,
+            is_playing: false,
+            ..Default::default()
+        };
+
+        let payload =
+            HandoffPayload::from_snapshot_bounded(&snapshot, "Desk".into(), "macos").unwrap();
+        assert!(payload.queue.len() < queue.len());
+        let encoded = serde_json::to_vec(&payload).unwrap();
+        assert!(encoded.len() <= HANDOFF_BODY_LIMIT);
+        let idx = payload.current_index as usize;
+        assert_eq!(payload.queue[idx], queue[current_idx]);
+        assert!(validate_handoff_payload(&payload).is_ok());
     }
 }

@@ -3536,6 +3536,88 @@ impl PlaybackService {
         self.resolve_and_open(index, false, false, 0).await;
     }
 
+    pub(crate) async fn apply_handoff(
+        self: &Arc<Self>,
+        queue: Vec<PlayableTrack>,
+        current_index: usize,
+        position_ms: u64,
+        is_playing: bool,
+        shuffle: bool,
+        repeat_mode: RepeatMode,
+        source_label: String,
+    ) -> u64 {
+        self.cancel_crossfade();
+        if queue.is_empty() {
+            return 0;
+        }
+        let index = current_index.min(queue.len() - 1);
+        let track_duration_ms = queue[index].duration_ms.max(0) as u64;
+        let clamped_pos_ms = if track_duration_ms > 0 {
+            position_ms.min(track_duration_ms)
+        } else {
+            position_ms
+        };
+
+        if !is_playing {
+            self.pause().await;
+            let (player, standby) = {
+                let d = self.data.lock().expect("playback lock poisoned");
+                (d.player.clone(), d.standby_player.clone())
+            };
+            let _guard = self.mpv_lock.lock().await;
+            if let Some(ref p) = player {
+                let _ = p.stop();
+            }
+            if let Some(ref sb) = standby {
+                let _ = sb.stop();
+            }
+        }
+
+        let clear_player = {
+            let mut d = self.data.lock().expect("playback lock poisoned");
+            d.resolve_generation += 1;
+            d.resolving = false;
+            d.resolving_index = -1;
+            d.active_queue_key.clear();
+            d.endless_radio = false;
+            d.radio_seeds.clear();
+            d.unavailable.clear();
+            d.lossless_bypass.clear();
+            d.prefetch_seed_key.clear();
+            d.standby_stream = None;
+            Self::rebuild_shuffle_order_in(&mut d, queue.len(), index as i32);
+            d.snapshot.set_queue(queue.clone());
+            d.snapshot.current_index = index as i32;
+            d.snapshot.current = Some(queue[index].clone());
+            d.snapshot.stream = None;
+            d.snapshot.source_label = source_label;
+            d.snapshot.shuffle_enabled = shuffle;
+            d.snapshot.repeat_mode = repeat_mode;
+            d.snapshot.is_playing = false;
+            d.snapshot.is_buffering = is_playing;
+            d.snapshot.error = None;
+            d.snapshot.position_ms = clamped_pos_ms;
+            d.snapshot.duration_ms = track_duration_ms;
+            if d.gapless_next.take().is_some() && is_playing {
+                d.player.clone()
+            } else {
+                None
+            }
+        };
+        if let Some(p) = clear_player {
+            let _ = p.command(&["playlist-clear"]);
+        }
+        self.emit_snapshot(self.snapshot());
+        self.schedule_persist();
+
+        if is_playing && self.ensure_player().await {
+            let resume_at = (clamped_pos_ms > 0).then(|| Duration::from_millis(clamped_pos_ms));
+            self.resolve_and_open_at(index, false, false, 0, resume_at)
+                .await;
+        }
+        clamped_pos_ms
+    }
+
     pub async fn play_next(self: &Arc<Self>, track: PlayableTrack) {
         {
             let mut d = self.data.lock().expect("playback lock poisoned");
@@ -8244,6 +8326,97 @@ mod tests {
         assert_eq!(svc.snapshot().current.as_ref().unwrap().title, "Challa");
         assert!(opened_after.len() > opened_before);
         assert!(opened_after.last().unwrap().contains("challa.mp3"));
+
+        svc.dispose_player().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn paused_handoff_clears_stale_stream_so_resume_opens_imported_track() {
+        let (svc, factory, dir) = test_service();
+        let f1 = dir.join("track_a.mp3");
+        let f2 = dir.join("track_b.mp3");
+        std::fs::write(&f1, b"ID3a").unwrap();
+        std::fs::write(&f2, b"ID3b").unwrap();
+
+        let mut track_a = PlayableTrack::new("Track A", "Artist A");
+        track_a.playback_url = f1.to_string_lossy().into_owned();
+        track_a.duration_ms = 180_000;
+
+        let mut track_b = PlayableTrack::new("Track B", "Artist B");
+        track_b.playback_url = f2.to_string_lossy().into_owned();
+        track_b.duration_ms = 240_000;
+
+        let stream_a = ResolvedStream {
+            url: f1.to_string_lossy().into_owned(),
+            mime_type: "audio/mpeg".to_string(),
+            audio_codec: "local".to_string(),
+            cache_key: "local:track_a".to_string(),
+            ..Default::default()
+        };
+
+        assert!(svc.ensure_player().await);
+        {
+            let mut d = svc.data.lock().unwrap();
+            d.snapshot.set_queue(vec![track_a.clone()]);
+            d.snapshot.current_index = 0;
+            d.snapshot.current = Some(track_a.clone());
+            d.snapshot.stream = Some(stream_a);
+            d.snapshot.is_playing = true;
+            d.snapshot.duration_ms = 180_000;
+            d.snapshot.position_ms = 12_000;
+        }
+
+        // Import track B in paused state at 45s.
+        let applied = svc
+            .apply_handoff(
+                vec![track_b.clone()],
+                0,
+                45_000,
+                false,
+                false,
+                RepeatMode::Off,
+                "Handoff from Phone".to_string(),
+            )
+            .await;
+        assert_eq!(applied, 45_000);
+
+        let snap = svc.snapshot();
+        assert_eq!(snap.current.as_ref().unwrap().title, "Track B");
+        assert!(snap.stream.is_none(), "stale stream from track A must be cleared");
+        assert!(!snap.is_playing);
+        assert_eq!(snap.position_ms, 45_000);
+
+        // Resuming via play_resume must open track B rather than resuming track A.
+        svc.play_resume().await;
+        let deck = factory.decks.lock().unwrap()[0].clone();
+        let opened = deck.inner.lock().unwrap().opened_urls.clone();
+        assert!(
+            opened.last().is_some_and(|u| u.contains("track_b.mp3")),
+            "expected track_b.mp3 to be opened on play_resume, got {opened:?}"
+        );
+
+        // Repeat the paused handoff and verify resume_from_companion also opens track B.
+        svc.apply_handoff(
+            vec![track_b.clone()],
+            0,
+            60_000,
+            false,
+            false,
+            RepeatMode::Off,
+            "Handoff from Phone".to_string(),
+        )
+        .await;
+        assert!(svc.snapshot().stream.is_none());
+        let opened_before = deck.inner.lock().unwrap().opened_urls.len();
+        svc.resume_from_companion().await;
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        let opened_after = deck.inner.lock().unwrap().opened_urls.clone();
+        assert!(opened_after.len() > opened_before);
+        assert!(
+            opened_after.last().is_some_and(|u| u.contains("track_b.mp3")),
+            "expected track_b.mp3 to be opened on resume_from_companion, got {opened_after:?}"
+        );
 
         svc.dispose_player().await;
         let _ = std::fs::remove_dir_all(&dir);

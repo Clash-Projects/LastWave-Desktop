@@ -1613,6 +1613,7 @@ impl Prefs {
                 | "lw_username"
                 | "lw_profile_picture_path"
                 | crate::companion::BIND_PREF
+                | crate::companion::DISCOVERY_PREF
                 | crate::companion_library::LIBRARY_SYNC_PREF
         )
     }
