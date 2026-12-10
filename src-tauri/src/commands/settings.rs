@@ -210,6 +210,7 @@ pub fn prefs_get_all_settings(state: State<'_, AppState>) -> Value {
     m.insert("spotifyCanvasEnabled".into(), Value::Bool(p.spotify_canvas_enabled()));
     m.insert("preferSpotifyCanvas".into(), Value::Bool(p.prefer_spotify_canvas()));
     m.insert("recommendationSource".into(), Value::String(p.recommendation_source()));
+    m.insert("recommendationMode".into(), Value::String(p.recommendation_mode()));
     m.insert("syncYtLibrary".into(), Value::Bool(p.sync_yt_library()));
     m.insert("syncYtHistory".into(), Value::Bool(p.get_bool("lw_sync_yt_history").unwrap_or(true)));
     m.insert("ignoredUpdateVersion".into(), Value::String(p.ignored_update_version()));
