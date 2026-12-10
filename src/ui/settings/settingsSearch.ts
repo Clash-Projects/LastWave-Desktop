@@ -178,7 +178,7 @@ export function getSettingsSearchIndex(platform: HostPlatform = 'windows'): Sett
       title: 'Theme',
       subtitle: 'Midnight, Pearl, artwork, or your own colours',
       keywords:
-        'dark light midnight pearl custom artwork cover theme background base tint glass glassmorphism frosted translucent blur accent colour color picker palette mode personalize',
+        'dark light midnight pearl custom artwork cover theme background base tint glass glassmorphism liquid glass vibrancy specular frosted translucent blur accent colour color picker palette mode personalize',
     },
     {
       id: 'appearance.now_playing_style',

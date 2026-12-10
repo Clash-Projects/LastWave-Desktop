@@ -48,6 +48,7 @@
     void settingsStore.accentColor;
     void settingsStore.accentSource;
     void settingsStore.glassmorphism;
+    void settingsStore.liquidGlass;
     void settingsStore.hazeMaterial;
     void settingsStore.hazeIntensity;
     void settingsStore.performanceMode;

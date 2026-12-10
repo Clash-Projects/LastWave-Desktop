@@ -336,6 +336,76 @@
   background-color: transparent;
 }
 
+/* Liquid Glass: opt-in frosted translucent material with specular hairline edges,
+   dynamic artwork-tinted ambient backdrop, and a floating glass transport pill. */
+:root[data-liquid-glass="true"] {
+  --lw-surface: rgba(255, 255, 255, 0.065);
+  --lw-surface-overlay: rgba(255, 255, 255, 0.11);
+  --lw-panel-translucent: rgba(18, 20, 28, 0.42);
+  --lw-dock-translucent: rgba(20, 22, 30, 0.52);
+  --lw-rail-translucent: rgba(16, 18, 26, 0.24);
+  --lw-outline: rgba(255, 255, 255, 0.18);
+  --lw-outline-soft: rgba(255, 255, 255, 0.10);
+  --lw-divider: rgba(255, 255, 255, 0.09);
+  --lw-liquid-edge: rgba(255, 255, 255, 0.22);
+  --lw-liquid-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.02) 48%, rgba(255, 255, 255, 0) 100%);
+  --lw-liquid-specular: inset 0 1px 0 rgba(255, 255, 255, 0.26), inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+  --lw-shadow-lift: 0 12px 32px rgba(0, 0, 0, 0.42);
+}
+
+:root[data-theme="light"][data-liquid-glass="true"] {
+  --lw-surface: rgba(255, 255, 255, 0.48);
+  --lw-surface-overlay: rgba(255, 255, 255, 0.62);
+  --lw-panel-translucent: rgba(248, 249, 254, 0.56);
+  --lw-dock-translucent: rgba(252, 252, 255, 0.68);
+  --lw-rail-translucent: rgba(245, 246, 252, 0.34);
+  --lw-outline: rgba(0, 0, 0, 0.12);
+  --lw-outline-soft: rgba(0, 0, 0, 0.07);
+  --lw-divider: rgba(0, 0, 0, 0.08);
+  --lw-liquid-edge: rgba(255, 255, 255, 0.72);
+  --lw-liquid-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.62) 0%, rgba(255, 255, 255, 0.12) 48%, rgba(255, 255, 255, 0) 100%);
+  --lw-liquid-specular: inset 0 1px 0 rgba(255, 255, 255, 0.85), inset 0 -1px 0 rgba(0, 0, 0, 0.06);
+  --lw-shadow-lift: 0 12px 28px rgba(0, 0, 0, 0.14);
+}
+
+/* macOS: give native traffic lights generous breathing room in Liquid Glass mode. */
+:root[data-platform="macos"][data-liquid-glass="true"] {
+  --lw-titlebar-h: 48px;
+}
+
+/* Linux: GPU-safe CSS translucency without WebKitGTK backdrop-filter scanline corruption,
+   degrading cleanly when renderGovernor freezes the window. */
+:root[data-platform="linux"][data-liquid-glass="true"] {
+  --lw-panel-translucent: rgba(20, 22, 28, 0.84);
+  --lw-dock-translucent: rgba(18, 20, 26, 0.88);
+  --lw-rail-translucent: rgba(16, 18, 24, 0.76);
+}
+
+:root[data-platform="linux"][data-theme="light"][data-liquid-glass="true"] {
+  --lw-panel-translucent: rgba(248, 249, 254, 0.88);
+  --lw-dock-translucent: rgba(252, 252, 255, 0.92);
+  --lw-rail-translucent: rgba(245, 246, 252, 0.82);
+}
+
+html[data-platform="linux"][data-liquid-glass="true"][data-lw-render="frozen"] {
+  --lw-panel-translucent: var(--lw-surface-raised);
+  --lw-dock-translucent: var(--lw-glass-veil);
+  --lw-rail-translucent: var(--lw-bg);
+}
+
+:root[data-liquid-glass="true"] [data-liquid-glass-surface="true"] {
+  border-color: var(--lw-liquid-edge);
+  box-shadow: var(--lw-liquid-specular);
+  background-image: var(--lw-liquid-sheen);
+}
+
+:root[data-liquid-glass="true"] [data-lw="player-dock"] {
+  border-radius: 22px;
+  border: 1px solid var(--lw-liquid-edge);
+  box-shadow: var(--lw-liquid-specular), var(--lw-shadow-lift);
+  background-image: var(--lw-liquid-sheen);
+}
+
 @layer components {
   .lw-glyph {
     display: inline-flex;

@@ -1508,6 +1508,29 @@
             {/each}
           </div>
 
+          <!-- Liquid Glass -->
+          <div class="flex items-center justify-between gap-3 py-1">
+            <div class="min-w-0 flex-1">
+              <div class="text-[13.5px] font-semibold">Liquid Glass</div>
+              <div class="text-[12px] text-[var(--lw-text-secondary)]">
+                Frosted translucent glass surfaces, specular borders, floating transport pill, and native window vibrancy
+              </div>
+            </div>
+            <Switch
+              label="Liquid Glass"
+              checked={settingsStore.liquidGlass}
+              onchange={(v) => {
+                settingsStore.liquidGlass = v;
+                settingsStore.saveBoolPref('lw_liquid_glass', v);
+                if (v && settingsStore.hazeMaterial === 'solid') {
+                  settingsStore.hazeMaterial = 'automatic';
+                  settingsStore.saveStringPref('lw_haze_material', 'automatic');
+                }
+                syncThemeDocument();
+              }}
+            />
+          </div>
+
           <!-- Glassmorphism -->
           <div class="flex items-center justify-between gap-3 py-1">
             <div class="min-w-0 flex-1">
@@ -1753,16 +1776,18 @@
           'Haze material',
           settingsStore.performanceMode
             ? 'Solid mode active · Managed by Performance Mode'
-            : settingsStore.glassmorphism
-              ? 'Frosted haze active · Managed by Glassmorphism'
-              : 'Automatic uses Haze L1–L3 as designed · Solid disables blur'
+            : settingsStore.liquidGlass
+              ? 'Liquid Glass active · Managed by Liquid Glass'
+              : settingsStore.glassmorphism
+                ? 'Frosted haze active · Managed by Glassmorphism'
+                : 'Automatic uses Haze L1–L3 as designed · Solid disables blur'
         )}
         <div class="lw-settings-group-body space-y-3 {settingsStore.performanceMode ? 'pointer-events-none opacity-45' : ''}">
-          <div class={!settingsStore.performanceMode && settingsStore.glassmorphism ? 'pointer-events-none opacity-45' : ''}>
+          <div class={!settingsStore.performanceMode && (settingsStore.glassmorphism || settingsStore.liquidGlass) ? 'pointer-events-none opacity-45' : ''}>
             <Select
               expanded
               label="Haze material"
-              value={settingsStore.performanceMode ? 'solid' : settingsStore.glassmorphism ? 'haze' : settingsStore.hazeMaterial}
+              value={settingsStore.performanceMode ? 'solid' : (settingsStore.glassmorphism || settingsStore.liquidGlass) ? 'haze' : settingsStore.hazeMaterial}
               options={[
                 { value: 'automatic', label: 'Automatic' },
                 { value: 'haze', label: 'Haze' },

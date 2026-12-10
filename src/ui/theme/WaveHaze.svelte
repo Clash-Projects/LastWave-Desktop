@@ -25,9 +25,24 @@
   let baseBlur = $derived(resolveHazeBlur(level, enableBlur));
   // Glass mode: Apple-style material — a deeper blur with rich saturation reads as smooth frosted
   // glass; the light 1.15 saturation looked grey and gritty over the cover.
-  let glass = $derived(settingsStore.glassmorphism && baseBlur > 0);
-  let blurPx = $derived(glass ? Math.round(baseBlur * 1.5) : baseBlur);
-  let filter = $derived(blurPx > 0 ? `blur(${blurPx}px) saturate(${glass ? 1.8 : 1.15})` : undefined);
+  let liquid = $derived(settingsStore.liquidGlass && baseBlur > 0);
+  let glass = $derived((settingsStore.glassmorphism || settingsStore.liquidGlass) && baseBlur > 0);
+  let blurPx = $derived(
+    liquid
+      ? settingsStore.platform === 'linux'
+        ? baseBlur
+        : Math.round(baseBlur * 1.65)
+      : glass
+        ? Math.round(baseBlur * 1.5)
+        : baseBlur
+  );
+  let filter = $derived(
+    blurPx > 0
+      ? liquid
+        ? `blur(${blurPx}px) saturate(1.9) brightness(1.03)`
+        : `blur(${blurPx}px) saturate(${glass ? 1.8 : 1.15})`
+      : undefined
+  );
   // A translucent panel only reads as glass when the page behind it is blurred. With blur
   // off (plugin themes, performance mode, solid material) an opaque backing goes under the
   // panel's own colour, so text behind can't ghost through.
@@ -38,6 +53,7 @@
   data-lw={dataLw}
   data-haze-level={level}
   data-haze-solid={solid || undefined}
+  data-liquid-glass-surface={liquid || undefined}
   class={className}
   style:backdrop-filter={filter}
   style:-webkit-backdrop-filter={filter}

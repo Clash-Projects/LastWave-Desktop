@@ -58,6 +58,7 @@ class SettingsStore {
   hazeMaterial = $state<HazeMaterial>('automatic');
   hazeIntensity = $state<HazeIntensity>('medium');
   glassmorphism = $state(false);
+  liquidGlass = $state(false);
   dynamicNowPlaying = $state(false);
   performanceMode = $state(false);
   ambientStyle = $state<AmbientStyle>('apple');
@@ -249,6 +250,7 @@ class SettingsStore {
         }
       }
       if (typeof all.glassmorphism === 'boolean') this.glassmorphism = all.glassmorphism;
+      if (typeof all.liquidGlass === 'boolean') this.liquidGlass = all.liquidGlass;
       if (typeof all.dynamicNowPlaying === 'boolean') this.dynamicNowPlaying = all.dynamicNowPlaying;
       if (typeof all.closeToTray === 'boolean') this.closeToTray = all.closeToTray;
       if (typeof all.appFont === 'string') this.appFont = all.appFont;

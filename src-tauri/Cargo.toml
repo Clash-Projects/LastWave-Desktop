@@ -110,6 +110,8 @@ windows = { version = "0.58", features = [
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# Native vibrancy under the webview for Liquid Glass mode.
+window-vibrancy = "0.8"
 # MPNowPlayingInfoCenter + MPRemoteCommandCenter (Now Playing, media keys).
 souvlaki = { version = "0.8", default-features = false }
 

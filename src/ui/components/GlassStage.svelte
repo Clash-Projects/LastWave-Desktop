@@ -29,7 +29,7 @@
   let glassActive = $derived(
     !pluginThemeActive &&
       !settingsStore.performanceMode &&
-      settingsStore.glassmorphism &&
+      (settingsStore.glassmorphism || settingsStore.liquidGlass) &&
       router.path !== '/now-playing'
   );
 

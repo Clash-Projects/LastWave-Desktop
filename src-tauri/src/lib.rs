@@ -401,6 +401,15 @@ fn show_or_recreate_main_window(app: &tauri::AppHandle) {
                 crate::audio::allocator_tuning::tune_linux_webview(&win);
                 #[cfg(windows)]
                 let _ = window_vibrancy::apply_mica(&win, Some(true));
+                #[cfg(target_os = "macos")]
+                if app.state::<AppState>().prefs.liquid_glass() {
+                    let _ = window_vibrancy::apply_vibrancy(
+                        &win,
+                        window_vibrancy::NSVisualEffectMaterial::UnderWindowBackground,
+                        Some(window_vibrancy::NSVisualEffectState::FollowsWindowActiveState),
+                        Some(16.0),
+                    );
+                }
                 let _ = win.set_always_on_top(false);
                 let snap = app.state::<AppState>().playback.snapshot();
                 let _ = win.set_title(&crate::audio::taskbar_controls::format_window_title(&snap));
@@ -696,6 +705,17 @@ pub fn run() {
                         &initial_snap,
                     ));
                     taskbar_controls.attach_to_window(hwnd.0 as isize, Some(&initial_snap));
+                }
+            }
+            #[cfg(target_os = "macos")]
+            if state.prefs.liquid_glass() {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = window_vibrancy::apply_vibrancy(
+                        &win,
+                        window_vibrancy::NSVisualEffectMaterial::UnderWindowBackground,
+                        Some(window_vibrancy::NSVisualEffectState::FollowsWindowActiveState),
+                        Some(16.0),
+                    );
                 }
             }
 
