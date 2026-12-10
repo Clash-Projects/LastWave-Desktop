@@ -476,10 +476,54 @@ fn quit_application(app: &tauri::AppHandle) {
     app.exit(0);
 }
 
+/// Determines whether `WEBKIT_DISABLE_DMABUF_RENDERER=1` should be set for a Linux Wayland
+/// session to prevent WebKitWebProcess SIGABRT crashes (e.g. bundled AppImage WebKitGTK +
+/// Wayland/EGL DMABUF surface instability).
+pub fn should_disable_webkit_dmabuf(
+    wayland_display: Option<&str>,
+    xdg_session_type: Option<&str>,
+    existing_disable_dmabuf: Option<&str>,
+    allow_dmabuf: Option<&str>,
+) -> bool {
+    if existing_disable_dmabuf.is_some() {
+        return false;
+    }
+    if let Some(opt_out) = allow_dmabuf {
+        let trimmed = opt_out.trim();
+        if trimmed == "1" || trimmed.eq_ignore_ascii_case("true") || trimmed.eq_ignore_ascii_case("yes") {
+            return false;
+        }
+    }
+    let has_wayland_display = wayland_display.is_some_and(|v| !v.trim().is_empty());
+    let is_wayland_session = xdg_session_type
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("wayland"));
+    has_wayland_display || is_wayland_session
+}
+
+/// Applies the WebKitGTK DMABUF workaround on Linux Wayland before GTK/WebKit initializes.
+/// Users can opt out by setting `LASTWAVE_ALLOW_DMABUF=1` or explicitly setting
+/// `WEBKIT_DISABLE_DMABUF_RENDERER`.
+#[cfg(target_os = "linux")]
+pub fn apply_linux_wayland_webkit_workaround() {
+    let wayland_display = std::env::var("WAYLAND_DISPLAY").ok();
+    let xdg_session_type = std::env::var("XDG_SESSION_TYPE").ok();
+    let existing = std::env::var("WEBKIT_DISABLE_DMABUF_RENDERER").ok();
+    let allow_dmabuf = std::env::var("LASTWAVE_ALLOW_DMABUF").ok();
+    if should_disable_webkit_dmabuf(
+        wayland_display.as_deref(),
+        xdg_session_type.as_deref(),
+        existing.as_deref(),
+        allow_dmabuf.as_deref(),
+    ) {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(target_os = "linux")]
     {
+        apply_linux_wayland_webkit_workaround();
         gtk::init().expect("failed to initialize GTK");
         unsafe {
             libc::setlocale(libc::LC_NUMERIC, b"C\0".as_ptr().cast());
@@ -1323,4 +1367,57 @@ pub fn run() {
         }
         _ => {}
     });
+}
+
+#[cfg(test)]
+mod wayland_workaround_tests {
+    use super::should_disable_webkit_dmabuf;
+
+    #[test]
+    fn enables_on_wayland_display_when_unset() {
+        assert!(should_disable_webkit_dmabuf(Some("wayland-0"), None, None, None));
+    }
+
+    #[test]
+    fn enables_on_xdg_session_type_wayland_case_insensitive() {
+        assert!(should_disable_webkit_dmabuf(None, Some("Wayland"), None, None));
+    }
+
+    #[test]
+    fn skips_on_x11_session() {
+        assert!(!should_disable_webkit_dmabuf(None, Some("x11"), None, None));
+        assert!(!should_disable_webkit_dmabuf(Some("  "), Some("x11"), None, None));
+    }
+
+    #[test]
+    fn respects_existing_webkit_env_var() {
+        assert!(!should_disable_webkit_dmabuf(
+            Some("wayland-0"),
+            Some("wayland"),
+            Some("0"),
+            None,
+        ));
+    }
+
+    #[test]
+    fn respects_opt_out_env_var() {
+        assert!(!should_disable_webkit_dmabuf(
+            Some("wayland-0"),
+            Some("wayland"),
+            None,
+            Some("1"),
+        ));
+        assert!(!should_disable_webkit_dmabuf(
+            Some("wayland-0"),
+            None,
+            None,
+            Some("true"),
+        ));
+        assert!(should_disable_webkit_dmabuf(
+            Some("wayland-0"),
+            None,
+            None,
+            Some("0"),
+        ));
+    }
 }

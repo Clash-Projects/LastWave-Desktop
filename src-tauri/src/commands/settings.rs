@@ -485,22 +485,174 @@ fn pick_folder_blocking(title: &str) -> Option<String> {
     if p.is_empty() { None } else { Some(p) }
 }
 
+#[cfg(any(test, not(any(windows, target_os = "macos"))))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LinuxFolderPicker {
+    Kdialog,
+    Zenity,
+    Qarma,
+    Yad,
+}
+
+#[cfg(any(test, not(any(windows, target_os = "macos"))))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PickerAttempt {
+    Selected(String),
+    Cancelled,
+    TryNext,
+}
+
+#[cfg(any(test, not(any(windows, target_os = "macos"))))]
+fn linux_folder_picker_order(
+    xdg_current_desktop: Option<&str>,
+    desktop_session: Option<&str>,
+) -> [LinuxFolderPicker; 4] {
+    let is_kde = [xdg_current_desktop, desktop_session]
+        .into_iter()
+        .flatten()
+        .any(|val| {
+            let lower = val.to_ascii_lowercase();
+            lower.contains("kde") || lower.contains("plasma")
+        });
+    if is_kde {
+        [
+            LinuxFolderPicker::Kdialog,
+            LinuxFolderPicker::Zenity,
+            LinuxFolderPicker::Qarma,
+            LinuxFolderPicker::Yad,
+        ]
+    } else {
+        [
+            LinuxFolderPicker::Zenity,
+            LinuxFolderPicker::Kdialog,
+            LinuxFolderPicker::Qarma,
+            LinuxFolderPicker::Yad,
+        ]
+    }
+}
+
+#[cfg(any(test, not(any(windows, target_os = "macos"))))]
+fn interpret_linux_picker_output(
+    exit_code: Option<i32>,
+    stdout: &str,
+    stderr: &str,
+) -> PickerAttempt {
+    if exit_code == Some(0) {
+        let picked = stdout.trim();
+        if !picked.is_empty() {
+            return PickerAttempt::Selected(picked.to_string());
+        }
+        return PickerAttempt::Cancelled;
+    }
+    // Standard user-cancel exit code for zenity, kdialog, qarma, and yad is 1
+    // (yad also uses 252 on Escape/window close). Only treat as cancelled when
+    // stderr does not indicate a launch/library/display failure.
+    if matches!(exit_code, Some(1) | Some(252)) && stderr.trim().is_empty() {
+        return PickerAttempt::Cancelled;
+    }
+    PickerAttempt::TryNext
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn run_linux_picker(picker: LinuxFolderPicker, title: &str, start_dir: &str) -> PickerAttempt {
+    let (program, args): (&str, Vec<&str>) = match picker {
+        LinuxFolderPicker::Kdialog => ("kdialog", vec!["--getexistingdirectory", start_dir, "--title", title]),
+        LinuxFolderPicker::Zenity => ("zenity", vec!["--file-selection", "--directory", "--title", title]),
+        LinuxFolderPicker::Qarma => ("qarma", vec!["--file-selection", "--directory", "--title", title]),
+        LinuxFolderPicker::Yad => ("yad", vec!["--file", "--directory", "--title", title]),
+    };
+
+    let mut cmd = std::process::Command::new(program);
+    cmd.args(args);
+    // AppImage runtime env vars can break host Qt/GTK dialog binaries (e.g. kdialog/zenity).
+    if std::env::var_os("APPDIR").is_some() || std::env::var_os("APPIMAGE").is_some() {
+        for var in [
+            "LD_LIBRARY_PATH",
+            "LD_PRELOAD",
+            "QT_PLUGIN_PATH",
+            "QML2_IMPORT_PATH",
+            "GIO_EXTRA_MODULES",
+            "GTK_PATH",
+        ] {
+            cmd.env_remove(var);
+        }
+    }
+
+    match cmd.output() {
+        Ok(out) => {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            interpret_linux_picker_output(out.status.code(), &stdout, &stderr)
+        }
+        Err(_) => PickerAttempt::TryNext,
+    }
+}
+
 #[cfg(not(any(windows, target_os = "macos")))]
 fn pick_folder_blocking(title: &str) -> Option<String> {
-    let out = std::process::Command::new("zenity")
-        .args(["--file-selection", "--directory", "--title", title])
-        .output()
-        .or_else(|_| {
-            std::process::Command::new("kdialog")
-                .args(["--getexistingdirectory", ".", "--title", title])
-                .output()
-        })
-        .ok()?;
-    if !out.status.success() {
-        return None;
+    let xdg_desktop = std::env::var("XDG_CURRENT_DESKTOP").ok();
+    let desktop_session = std::env::var("DESKTOP_SESSION").ok();
+    let start_dir = dirs::home_dir()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| ".".to_string());
+
+    for picker in linux_folder_picker_order(xdg_desktop.as_deref(), desktop_session.as_deref()) {
+        match run_linux_picker(picker, title, &start_dir) {
+            PickerAttempt::Selected(path) => return Some(path),
+            PickerAttempt::Cancelled => return None,
+            PickerAttempt::TryNext => continue,
+        }
     }
-    let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if p.is_empty() { None } else { Some(p) }
+    None
+}
+
+#[cfg(test)]
+mod folder_picker_tests {
+    use super::*;
+
+    #[test]
+    fn prefers_kdialog_on_kde_plasma() {
+        assert_eq!(
+            linux_folder_picker_order(Some("KDE"), None)[0],
+            LinuxFolderPicker::Kdialog
+        );
+        assert_eq!(
+            linux_folder_picker_order(None, Some("plasmawayland"))[0],
+            LinuxFolderPicker::Kdialog
+        );
+    }
+
+    #[test]
+    fn prefers_zenity_on_non_kde_desktops() {
+        assert_eq!(
+            linux_folder_picker_order(Some("GNOME"), Some("gnome"))[0],
+            LinuxFolderPicker::Zenity
+        );
+        assert_eq!(
+            linux_folder_picker_order(None, None)[0],
+            LinuxFolderPicker::Zenity
+        );
+    }
+
+    #[test]
+    fn distinguishes_selection_cancel_and_fallback() {
+        assert_eq!(
+            interpret_linux_picker_output(Some(0), "/home/user/Music\n", ""),
+            PickerAttempt::Selected("/home/user/Music".to_string())
+        );
+        assert_eq!(
+            interpret_linux_picker_output(Some(1), "", ""),
+            PickerAttempt::Cancelled
+        );
+        assert_eq!(
+            interpret_linux_picker_output(Some(1), "", "Gtk-WARNING **: cannot open display"),
+            PickerAttempt::TryNext
+        );
+        assert_eq!(
+            interpret_linux_picker_output(Some(127), "", ""),
+            PickerAttempt::TryNext
+        );
+    }
 }
 
 #[derive(Clone, Copy)]
