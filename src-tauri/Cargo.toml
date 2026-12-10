@@ -21,6 +21,12 @@ tauri = { version = "2", features = ["tray-icon"] }
 tokio = { version = "1", features = ["full"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "cookies", "stream", "rustls-tls"] }
 axum = "0.8"
+axum-server = { version = "0.8", features = ["tls-rustls-no-provider"] }
+if-addrs = "0.14"
+qrcode = { version = "0.14", default-features = false }
+rcgen = { version = "0.14", default-features = false, features = ["ring"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+subtle = "2.6"
 tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
 futures-util = "0.3"
 

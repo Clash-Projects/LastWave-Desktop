@@ -113,6 +113,7 @@ pub struct AppState {
     pub autoeq: Arc<AutoEqClient>,
     pub audio_output: Arc<AudioOutputController>,
     pub playback: Arc<PlaybackService>,
+    pub(crate) companion: Arc<crate::companion::CompanionHost>,
     pub spectrum: Arc<SpectrumStreamController>,
     pub jam_sync: Arc<JamSyncBridge>,
     app_handle: Arc<Mutex<Option<AppHandle>>>,
@@ -345,6 +346,7 @@ impl AppState {
             }));
         }
         let jam_sync = Arc::new(JamSyncBridge::new(Arc::clone(&jam), Arc::clone(&playback)));
+        let companion = Arc::new(crate::companion::CompanionHost::new(Arc::clone(&prefs), Arc::clone(&secure)));
 
         Self {
             app_support_dir,
@@ -385,6 +387,7 @@ impl AppState {
             playback,
             spectrum,
             jam_sync,
+            companion,
             app_handle: app_handle_slot,
         }
     }
