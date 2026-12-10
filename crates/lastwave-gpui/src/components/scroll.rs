@@ -256,7 +256,7 @@ fn scroll_axis<E: StatefulInteractiveElement + Styled + ParentElement>(
     el.on_mouse_down(MouseButton::Left, move |_, _, _| pointer_state.cancel())
         .on_scroll_wheel(move |ev, window, cx| {
             let target = ScrollTarget::Element(handle.clone(), vertical);
-            undo_native_scroll(&target, ev, window);
+            undo_native_scroll(&target, ev);
             wheel_scroll(&target, &state, ev, vertical, window, cx);
         })
 }
@@ -290,7 +290,7 @@ pub fn smooth_uniform_list(
     let pointer_state = state.clone();
     list.on_mouse_down(MouseButton::Left, move |_, _, _| pointer_state.cancel())
         .on_scroll_wheel(move |ev, window, cx| {
-            undo_native_scroll(&target, ev, window);
+            undo_native_scroll(&target, ev);
             wheel_scroll(&target, &state, ev, true, window, cx);
         })
 }
@@ -301,11 +301,13 @@ pub fn cancel_scroll(id: &str) {
 
 // GPUI's native element listener runs before its custom bubble listener.
 // Undo that immediate delta before applying the axis lock and glide.
-fn undo_native_scroll(target: &ScrollTarget, ev: &ScrollWheelEvent, window: &Window) {
-    let ScrollTarget::Element(_, vertical) = target else {
+fn undo_native_scroll(target: &ScrollTarget, ev: &ScrollWheelEvent) {
+    let ScrollTarget::Element(handle, vertical) = target else {
         return;
     };
-    let raw = ev.delta.pixel_delta(window.line_height());
+    // Native scrolling captured these metrics while painting the surface.
+    // Event dispatch has no inherited text style (notably on the Stats page).
+    let raw = ev.delta.pixel_delta(handle.scroll_line_height());
     let along = f32::from(if *vertical { raw.y } else { raw.x });
     target.set(target.get() - along);
 }
@@ -562,6 +564,62 @@ fn axis_set(handle: &ScrollHandle, vertical: bool, v: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn wheel_and_touchpad_scroll_under_inherited_text_metrics(cx: &mut gpui::TestAppContext) {
+        use gpui::{div, prelude::*, size};
+
+        struct Page;
+        impl Render for Page {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .text_size(px(13.0))
+                    .line_height(px(20.0))
+                    .child(
+                        div()
+                            .id("test-scroll")
+                            .size_full()
+                            .scroll_y("test:inherited-metrics")
+                            .child(div().h(px(2000.0))),
+                    )
+            }
+        }
+        let cx = cx.add_empty_window();
+        let page = cx.new(|_| Page);
+        let handle = persistent_scroll("test:inherited-metrics");
+        let state = ease_state("test:inherited-metrics");
+        for (offset, delta) in [
+            (0.0, ScrollDelta::Lines(point(0.0, -3.0))),
+            (-100.0, ScrollDelta::Lines(point(0.0, -3.0))),
+            (-100.0, ScrollDelta::Pixels(point(px(0.0), px(-96.0)))),
+        ] {
+            state.cancel();
+            state.running.set(false);
+            handle.set_offset(point(px(0.0), px(offset)));
+            cx.draw(
+                point(px(0.0), px(0.0)),
+                size(px(300.0), px(300.0)),
+                |_, _| page.clone(),
+            );
+            cx.simulate_event(ScrollWheelEvent {
+                position: point(px(20.0), px(20.0)),
+                delta,
+                ..Default::default()
+            });
+            // The native immediate step must be fully undone before easing.
+            assert_eq!(handle.offset().y, px(offset), "{delta:?}");
+            cx.update(|window, cx| {
+                ease_step(
+                    ScrollTarget::Element(handle.clone(), true),
+                    state.clone(),
+                    window,
+                    cx,
+                )
+            });
+            assert!(handle.offset().y < px(offset), "{delta:?}");
+        }
+    }
 
     #[test]
     fn glide_is_frame_rate_independent() {

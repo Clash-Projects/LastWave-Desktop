@@ -16,3 +16,10 @@ reshapes titles when virtualized shelves leave and reenter the viewport.
 The separate cache preserves the frame indices used for view reuse and
 layout rollback. Keys include text, font size, font runs, and forced width;
 wrapping is computed for the current width.
+
+Local change in `src/elements/div.rs`: retain the painted scroll surface's
+line height on its `ScrollHandle` and expose `scroll_line_height()`. LastWave's
+kinetic scrolling uses this to undo GPUI's immediate native wheel delta with
+the same metrics. During event dispatch, `Window::line_height()` lacks the
+surface's inherited text style and can otherwise leave a residual offset
+that cancels wheel animations; pixel-based touchpad deltas were unaffected.

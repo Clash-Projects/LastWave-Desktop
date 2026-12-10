@@ -2414,6 +2414,9 @@ impl Interactivity {
             let allow_concurrent_scroll = style.allow_concurrent_scroll;
             let restrict_scroll_to_axis = style.restrict_scroll_to_axis;
             let line_height = window.line_height();
+            if let Some(handle) = &self.tracked_scroll_handle {
+                handle.0.borrow_mut().scroll_line_height = line_height;
+            }
             let hitbox = hitbox.clone();
             let current_view = window.current_view();
             window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
@@ -3044,6 +3047,7 @@ struct ScrollHandleState {
     offset: Rc<RefCell<Point<Pixels>>>,
     bounds: Bounds<Pixels>,
     max_offset: Size<Pixels>,
+    scroll_line_height: Pixels,
     child_bounds: Vec<Bounds<Pixels>>,
     scroll_to_bottom: bool,
     overflow: Point<Overflow>,
@@ -3089,6 +3093,13 @@ impl ScrollHandle {
     /// Get the maximum scroll offset.
     pub fn max_offset(&self) -> Size<Pixels> {
         self.0.borrow().max_offset
+    }
+
+    /// The line height used by the native wheel listener in the last paint.
+    /// Event dispatch runs outside the element's inherited text style, so
+    /// `Window::line_height` there may produce a different pixel delta.
+    pub fn scroll_line_height(&self) -> Pixels {
+        self.0.borrow().scroll_line_height
     }
 
     /// Get the top child that's scrolled into view.
