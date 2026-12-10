@@ -3536,6 +3536,71 @@ impl PlaybackService {
         self.resolve_and_open(index, false, false, 0).await;
     }
 
+    pub(crate) async fn apply_handoff(
+        self: &Arc<Self>,
+        queue: Vec<PlayableTrack>,
+        current_index: usize,
+        position_ms: u64,
+        is_playing: bool,
+        shuffle: bool,
+        repeat_mode: RepeatMode,
+        source_label: String,
+    ) -> u64 {
+        self.cancel_crossfade();
+        if queue.is_empty() {
+            return 0;
+        }
+        let index = current_index.min(queue.len() - 1);
+        let track_duration_ms = queue[index].duration_ms.max(0) as u64;
+        let clamped_pos_ms = if track_duration_ms > 0 {
+            position_ms.min(track_duration_ms)
+        } else {
+            position_ms
+        };
+
+        if !is_playing {
+            self.pause().await;
+        }
+
+        let clear_player = {
+            let mut d = self.data.lock().expect("playback lock poisoned");
+            d.endless_radio = false;
+            d.radio_seeds.clear();
+            d.unavailable.clear();
+            d.lossless_bypass.clear();
+            d.prefetch_seed_key.clear();
+            Self::rebuild_shuffle_order_in(&mut d, queue.len(), index as i32);
+            d.snapshot.set_queue(queue.clone());
+            d.snapshot.current_index = index as i32;
+            d.snapshot.current = Some(queue[index].clone());
+            d.snapshot.source_label = source_label;
+            d.snapshot.shuffle_enabled = shuffle;
+            d.snapshot.repeat_mode = repeat_mode;
+            d.snapshot.is_playing = false;
+            d.snapshot.is_buffering = is_playing;
+            d.snapshot.error = None;
+            d.snapshot.position_ms = clamped_pos_ms;
+            d.snapshot.duration_ms = track_duration_ms;
+            if repeat_mode == RepeatMode::One && d.gapless_next.take().is_some() {
+                d.player.clone()
+            } else {
+                None
+            }
+        };
+        if let Some(p) = clear_player {
+            let _ = p.command(&["playlist-clear"]);
+        }
+        self.emit_snapshot(self.snapshot());
+        self.schedule_persist();
+
+        if is_playing && self.ensure_player().await {
+            let resume_at = (clamped_pos_ms > 0).then(|| Duration::from_millis(clamped_pos_ms));
+            self.resolve_and_open_at(index, false, false, 0, resume_at)
+                .await;
+        }
+        clamped_pos_ms
+    }
+
     pub async fn play_next(self: &Arc<Self>, track: PlayableTrack) {
         {
             let mut d = self.data.lock().expect("playback lock poisoned");
