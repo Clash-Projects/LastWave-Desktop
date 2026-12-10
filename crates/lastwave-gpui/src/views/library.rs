@@ -617,6 +617,12 @@ impl LibraryView {
         .track_scroll(self.songs_scroll.clone())
         .flex_1()
         .min_h_0();
+        let list = crate::components::scroll::smooth_uniform_list(
+            list,
+            &self.songs_scroll,
+            "library-songs",
+            cx.entity_id(),
+        );
 
         let play_all_q = Arc::clone(&self.songs_queue);
         div()

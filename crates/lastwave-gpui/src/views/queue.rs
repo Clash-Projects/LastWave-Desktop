@@ -1196,7 +1196,7 @@ impl Render for QueueView {
             // queue costs the same per frame as a 10-track one.
             let rows = filtered_upcoming.len();
             self.filtered_upcoming = filtered_upcoming;
-            uniform_list(
+            let list = uniform_list(
                 "queue-upcoming-list",
                 rows,
                 cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
@@ -1219,7 +1219,13 @@ impl Render for QueueView {
             .flex_1()
             .min_h_0()
             .px_2()
-            .py_1()
+            .py_1();
+            crate::components::scroll::smooth_uniform_list(
+                list,
+                &self.upcoming_scroll,
+                "queue-upcoming",
+                cx.entity_id(),
+            )
             .into_any_element()
         };
 

@@ -480,9 +480,16 @@ impl HomeView {
 
     fn rail_window(&self, id: &str, widths: &[f32]) -> RailWindow {
         let handle = crate::components::persistent_scroll(id);
-        // Window width is a conservative upper bound on the rail viewport;
-        // this avoids missing cards beside the navigation/sidebar chrome.
-        RailWindow::new(widths, -f32::from(handle.offset().x), self.viewport_width)
+        // The navigation and drawers reduce the actual viewport. Using the
+        // entire window builds/layouts cards hidden behind that chrome on
+        // every vertical scroll frame. The first layout uses an upper bound.
+        let measured_width = f32::from(handle.bounds().size.width);
+        let viewport = if measured_width > 0.0 {
+            measured_width
+        } else {
+            self.viewport_width
+        };
+        RailWindow::new(widths, -f32::from(handle.offset().x), viewport)
     }
 
     fn current_playing_id(&self) -> Option<String> {
@@ -2868,6 +2875,7 @@ impl Render for HomeView {
             // Data/layout changes invalidate cached heights. Preserve position
             // during SWR updates; ordinary redraws never reset measured rows.
             let top = self.feed_list.logical_scroll_top();
+            crate::components::scroll::cancel_scroll("home-feed");
             self.feed_list.reset(count);
             if self
                 .list_key
@@ -2883,35 +2891,45 @@ impl Render for HomeView {
         }
         let view = cx.entity().downgrade();
         let viewport_w = f32::from(window.viewport_size().width);
-        div().id("home-scroll").size_full().min_h_0().child(
-            list(self.feed_list.clone(), move |row, _, cx| {
-                let element = view
-                    .update(cx, |this, cx| {
-                        if row == 0 {
-                            this.render_feed_header(viewport_w, cx)
-                        } else if spotify_mode {
-                            let side_pad = (viewport_w * 0.025).clamp(18.0, 32.0).round();
-                            div()
-                                .w_full()
-                                .px(px(side_pad))
-                                .pb(px(24.0))
-                                .child(this.render_spotify_section(row - 1, cx))
-                                .into_any_element()
-                        } else {
-                            this.render_feed_shelf(
-                                row - 1,
-                                ordered_entries[row - 1],
-                                viewport_w,
-                                cx,
-                            )
-                        }
-                    })
-                    .unwrap_or_else(|_| div().into_any_element());
-                element
-            })
+        div()
+            .id("home-scroll")
             .size_full()
-            .pb(px(22.0)),
-        )
+            .min_h_0()
+            .on_mouse_down(MouseButton::Left, |_, _, _| {
+                crate::components::scroll::cancel_scroll("home-feed");
+            })
+            .child(crate::components::scroll::smooth_list(
+                list(self.feed_list.clone(), move |row, _, cx| {
+                    let element = view
+                        .update(cx, |this, cx| {
+                            if row == 0 {
+                                this.render_feed_header(viewport_w, cx)
+                            } else if spotify_mode {
+                                let side_pad = (viewport_w * 0.025).clamp(18.0, 32.0).round();
+                                div()
+                                    .w_full()
+                                    .px(px(side_pad))
+                                    .pb(px(24.0))
+                                    .child(this.render_spotify_section(row - 1, cx))
+                                    .into_any_element()
+                            } else {
+                                this.render_feed_shelf(
+                                    row - 1,
+                                    ordered_entries[row - 1],
+                                    viewport_w,
+                                    cx,
+                                )
+                            }
+                        })
+                        .unwrap_or_else(|_| div().into_any_element());
+                    element
+                })
+                .size_full()
+                .pb(px(22.0)),
+                &self.feed_list,
+                "home-feed",
+                cx.entity_id(),
+            ))
     }
 }
 

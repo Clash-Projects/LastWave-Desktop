@@ -23,8 +23,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    canvas, point, px, App, EntityId, ParentElement, ScrollDelta, ScrollHandle, ScrollWheelEvent,
-    StatefulInteractiveElement, Styled, Window,
+    canvas, point, px, App, EntityId, InteractiveElement, List, ListState, MouseButton,
+    ParentElement, ScrollDelta, ScrollHandle, ScrollWheelEvent, StatefulInteractiveElement, Styled,
+    UniformList, UniformListScrollHandle, Window,
 };
 
 use super::motion;
@@ -36,29 +37,12 @@ thread_local! {
     static EASE_STATE: RefCell<HashMap<String, Rc<EaseState>>> = RefCell::new(HashMap::new());
 }
 
-/// Pixels per wheel line.
-///
-/// `ScrollDelta::Lines` counts physical lines, not notches: Windows reports a
-/// notch as the user's "lines per notch" setting (3 by default). 20px/line
-/// therefore lands a standard notch at 60px, inside the 48-64px range native
-/// desktop apps use, while fractional touchpad line deltas stay proportional.
-const WHEEL_LINE_PX: f32 = 20.0;
-
-/// Fraction of the remaining glide distance left after one second.
-///
-/// `remaining *= WHEEL_DECAY.powf(dt)` is exactly `velocity *= friction.powf(dt)`
-/// for the exponential tail, and is frame-rate independent: splitting a frame
-/// into two halves multiplies the same decay factors, so 60Hz, 120Hz and
-/// 144Hz monitors follow the identical curve in wall-clock time. 1e-8 is a
-/// ~54ms time constant: a 60Hz frame already covers ~26% of a notch, 95% is
-/// consumed in ~160ms, and the last sub-pixel is snapped instead of creeping.
-const WHEEL_DECAY_PER_SECOND: f32 = 1e-8;
-
-/// Longest frame step fed to the physics; a stalled frame must not teleport.
+/// Match Tauri's waveSmoothScroll: 32px per line and an 85ms exponential
+/// time constant. Each step uses elapsed time, at the display's frame cadence.
+const WHEEL_LINE_PX: f32 = 32.0;
+const WHEEL_TAU_SECONDS: f32 = 0.085;
 const MAX_FRAME_DT: f32 = 0.05;
-
-/// Remaining distance at which the glide is snapped to its target.
-const SETTLE_PX: f32 = 0.25;
+const SETTLE_PX: f32 = 0.6;
 
 /// Arrow-button glide length (scaled by the user's motion preference).
 const ARROW_SCROLL_MS: u64 = 200;
@@ -102,7 +86,7 @@ pub fn scroll_horizontal(
     let Some(duration) = motion::dur(ARROW_SCROLL_MS) else {
         // Motion is off: jump, and cancel any glide that was in flight.
         handle.set_offset(point(px(to), offset.y));
-        state.anim.set(None);
+        state.cancel();
         if let Some(view) = state.view.get() {
             cx.notify(view);
         }
@@ -115,7 +99,9 @@ pub fn scroll_horizontal(
         started: Instant::now(),
         duration,
     }));
-    start_loop(handle.clone(), state, false, window, cx);
+    state.position.set(Some(from));
+    state.last_written.set(Some(from));
+    start_loop(ScrollTarget::Element(handle.clone(), false), state, window);
 }
 
 /// One scroll surface, locked to a single axis.
@@ -135,6 +121,51 @@ struct EaseState {
     view: Cell<Option<EntityId>>,
     /// Card stride for snapping rails: a finished glide settles on a card edge.
     snap: Cell<Option<f32>>,
+    // Keep sub-pixel integration separate from device-pixel readback.
+    position: Cell<Option<f32>>,
+    last_written: Cell<Option<f32>>,
+    painted: Cell<bool>,
+    awaiting_paint: Cell<bool>,
+    viewport_size: Cell<Option<gpui::Size<gpui::Pixels>>>,
+}
+
+impl EaseState {
+    fn cancel(&self) {
+        self.anim.set(None);
+        self.position.set(None);
+        self.last_written.set(None);
+        self.last_frame.set(None);
+        self.awaiting_paint.set(false);
+    }
+}
+
+#[derive(Clone)]
+enum ScrollTarget {
+    Element(ScrollHandle, bool),
+    List(ListState),
+}
+
+impl ScrollTarget {
+    fn get(&self) -> f32 {
+        match self {
+            Self::Element(handle, vertical) => axis_get(handle, *vertical),
+            Self::List(list) => f32::from(list.scroll_px_offset_for_scrollbar().y),
+        }
+    }
+
+    fn max(&self) -> f32 {
+        match self {
+            Self::Element(handle, vertical) => axis_max(handle, *vertical),
+            Self::List(list) => f32::from(list.max_scroll_offset()),
+        }
+    }
+
+    fn set(&self, offset: f32) {
+        match self {
+            Self::Element(handle, vertical) => axis_set(handle, *vertical, offset),
+            Self::List(list) => list.scroll_by(px(self.get() - offset)),
+        }
+    }
 }
 
 /// A running scroll animation. `Copy` so it can live in a `Cell`.
@@ -187,14 +218,27 @@ fn scroll_axis<E: StatefulInteractiveElement + Styled + ParentElement>(
 ) -> E {
     let handle = persistent_scroll(id.clone());
     let state = ease_state(&id);
-    if snap.is_some() {
-        state.snap.set(snap);
-    }
+    state.snap.set(snap);
     let paint_state = state.clone();
-    // Zero-size probe: `current_view` is only readable while painting.
+    let paint_handle = handle.clone();
+    // `current_view` is available during prepaint/paint, not during render.
     let el = el.track_scroll(&handle).child(
         canvas(
-            move |_, window, _| paint_state.view.set(Some(window.current_view())),
+            move |_, window, _| {
+                let view = window.current_view();
+                paint_state.view.set(Some(view));
+                paint_state.painted.set(true);
+                let size = paint_handle.bounds().size;
+                if paint_state
+                    .viewport_size
+                    .replace(Some(size))
+                    .is_some_and(|old| old != size)
+                {
+                    // Virtualized rails choose their visible cards using the
+                    // previous bounds. Rebuild once with the resized viewport.
+                    window.on_next_frame(move |_, cx| cx.notify(view));
+                }
+            },
             |_, _, _, _| {},
         )
         .absolute()
@@ -206,55 +250,129 @@ fn scroll_axis<E: StatefulInteractiveElement + Styled + ParentElement>(
         el.overflow_x_scroll()
     };
     el.style().restrict_scroll_to_axis = Some(true);
-    el.on_scroll_wheel(move |ev, window, cx| {
-        let raw = ev.delta.pixel_delta(window.line_height());
-        let raw_along = f32::from(if vertical { raw.y } else { raw.x });
-        let (along, across) = axis_delta(ev, vertical);
+    let pointer_state = state.clone();
+    el.on_mouse_down(MouseButton::Left, move |_, _, _| pointer_state.cancel())
+        .on_scroll_wheel(move |ev, window, cx| {
+            let target = ScrollTarget::Element(handle.clone(), vertical);
+            undo_native_scroll(&target, ev, window);
+            wheel_scroll(&target, &state, ev, vertical, window, cx);
+        })
+}
 
-        if along == 0.0 || along.abs() <= across.abs() {
-            // Not this surface's axis. Put back any minor-axis drift GPUI
-            // applied from a diagonal gesture, then let the surface behind
-            // take the event.
-            if raw_along != 0.0 {
-                let pre = axis_get(&handle, vertical) - raw_along;
-                axis_set(&handle, vertical, pre);
-            }
-            return;
-        }
-
-        let max = axis_max(&handle, vertical);
-        let pre = axis_get(&handle, vertical) - raw_along;
-
-        // Native scroll chaining: if this surface is already at the end the
-        // gesture pushes toward, leave the event for the surface behind.
-        let room = if along < 0.0 { -max - pre } else { -pre };
-        if room * along.signum() <= 0.5 {
-            axis_set(&handle, vertical, pre);
-            return;
-        }
-
-        cx.stop_propagation();
-
-        if ev.delta.precise() {
-            // Trackpads already deliver smooth, momentum-carrying deltas:
-            // stay 1:1 and cancel any notch glide that was in flight.
-            state.anim.set(None);
-            axis_set(&handle, vertical, (pre + along).clamp(-max, 0.0));
-            return;
-        }
-
-        // Notches accumulate into the glide target so a fast spin keeps its
-        // full speed instead of resetting to one notch per event.
-        let start = match state.anim.get() {
-            Some(ScrollAnim::Glide { target }) => target,
-            Some(ScrollAnim::Tween { to, .. }) => to,
-            None => pre,
-        };
-        let target = (start + along).clamp(-max, 0.0);
-        axis_set(&handle, vertical, pre);
-        state.anim.set(Some(ScrollAnim::Glide { target }));
-        start_loop(handle.clone(), state.clone(), vertical, window, cx);
+/// Apply the same wheel glide to a variable-height virtual list without
+/// measuring or constructing its offscreen rows.
+pub fn smooth_list(list: List, handle: &ListState, id: &str, view: EntityId) -> List {
+    let state = ease_state(id);
+    state.view.set(Some(view));
+    state.painted.set(true);
+    let target = ScrollTarget::List(handle.clone());
+    list.on_scroll_wheel(move |ev, window, cx| {
+        wheel_scroll(&target, &state, ev, true, window, cx);
+        // Boundary/other-axis gestures may bubble, but must never fall back
+        // to GPUI's additional immediate scroll on this list.
+        true
     })
+}
+
+/// Fixed-height virtual lists use GPUI's normal ScrollHandle internally.
+pub fn smooth_uniform_list(
+    list: UniformList,
+    handle: &UniformListScrollHandle,
+    id: &str,
+    view: EntityId,
+) -> UniformList {
+    let state = ease_state(id);
+    state.view.set(Some(view));
+    state.painted.set(true);
+    let target = ScrollTarget::Element(handle.0.borrow().base_handle.clone(), true);
+    let pointer_state = state.clone();
+    list.on_mouse_down(MouseButton::Left, move |_, _, _| pointer_state.cancel())
+        .on_scroll_wheel(move |ev, window, cx| {
+            undo_native_scroll(&target, ev, window);
+            wheel_scroll(&target, &state, ev, true, window, cx);
+        })
+}
+
+pub fn cancel_scroll(id: &str) {
+    ease_state(id).cancel();
+}
+
+// GPUI's native element listener runs before its custom bubble listener.
+// Undo that immediate delta before applying the axis lock and glide.
+fn undo_native_scroll(target: &ScrollTarget, ev: &ScrollWheelEvent, window: &Window) {
+    let ScrollTarget::Element(_, vertical) = target else {
+        return;
+    };
+    let raw = ev.delta.pixel_delta(window.line_height());
+    let along = f32::from(if *vertical { raw.y } else { raw.x });
+    target.set(target.get() - along);
+}
+
+fn wheel_scroll(
+    handle: &ScrollTarget,
+    state: &Rc<EaseState>,
+    ev: &ScrollWheelEvent,
+    vertical: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    if ev.modifiers.control || ev.modifiers.platform {
+        return false;
+    }
+    if vertical && ev.modifiers.shift {
+        return false;
+    }
+    let (along, across) = axis_delta(ev, vertical);
+    if along == 0.0 || along.abs() <= across.abs() {
+        return false;
+    }
+    let max = handle.max();
+    let pre = handle.get().clamp(-max, 0.0);
+    if externally_scrolled(state.last_written.get(), pre) {
+        state.cancel();
+    }
+    if state.anim.get().is_none()
+        && ((along > 0.0 && pre >= -0.5) || (along < 0.0 && pre <= -max + 0.5))
+    {
+        return false;
+    }
+    cx.stop_propagation();
+    if !is_notched(ev.delta, along) || motion::dur(1).is_none() {
+        state.cancel();
+        let next = (pre + along).clamp(-max, 0.0);
+        handle.set(next);
+        if next != pre {
+            notify_scroll(state, window, cx);
+        }
+        return true;
+    }
+    let start = match state.anim.get() {
+        Some(ScrollAnim::Glide { target }) => target,
+        Some(ScrollAnim::Tween { to, .. }) => to,
+        None => {
+            state.awaiting_paint.set(false);
+            state.position.set(Some(pre));
+            state.last_written.set(Some(pre));
+            pre
+        }
+    };
+    let target =
+        align_to_device((start + along).clamp(-max, 0.0), window.scale_factor()).clamp(-max, 0.0);
+    state.anim.set(Some(ScrollAnim::Glide { target }));
+    start_loop(handle.clone(), state.clone(), window);
+    true
+}
+
+fn is_notched(delta: ScrollDelta, along: f32) -> bool {
+    matches!(delta, ScrollDelta::Lines(_)) || (along.fract() == 0.0 && along.abs() >= 40.0)
+}
+
+fn externally_scrolled(last_written: Option<f32>, current: f32) -> bool {
+    last_written.is_some_and(|last| (last - current).abs() > 0.001)
+}
+
+fn align_to_device(offset: f32, scale: f32) -> f32 {
+    (offset * scale).round() / scale
 }
 
 /// Pixels this event should move along the surface's own axis, plus the
@@ -275,50 +393,54 @@ fn axis_delta(ev: &ScrollWheelEvent, vertical: bool) -> (f32, f32) {
     (along, across)
 }
 
-fn start_loop(
-    handle: ScrollHandle,
-    state: Rc<EaseState>,
-    vertical: bool,
-    window: &mut Window,
-    cx: &mut App,
-) {
+fn start_loop(handle: ScrollTarget, state: Rc<EaseState>, window: &Window) {
     if state.running.replace(true) {
         return;
     }
     state.last_frame.set(None);
-    ease_step(handle, state, vertical, window, cx);
+    // Frame callbacks follow the compositor/display, with no 60Hz timer.
+    window.on_next_frame(move |window, cx| ease_step(handle, state, window, cx));
 }
 
-fn ease_step(
-    handle: ScrollHandle,
-    state: Rc<EaseState>,
-    vertical: bool,
-    window: &mut Window,
-    cx: &mut App,
-) {
+fn notify_scroll(state: &EaseState, window: &mut Window, cx: &mut App) {
+    state.painted.set(false);
+    state.awaiting_paint.set(true);
+    match state.view.get() {
+        Some(view) => cx.notify(view),
+        None => window.refresh(),
+    }
+}
+
+fn ease_step(handle: ScrollTarget, state: Rc<EaseState>, window: &mut Window, cx: &mut App) {
     let Some(anim) = state.anim.get() else {
         state.running.set(false);
         return;
     };
-
+    // A route change/unmounted surface must not keep a hidden view animating.
+    if (state.awaiting_paint.replace(false) && !state.painted.get())
+        || externally_scrolled(state.last_written.get(), handle.get())
+    {
+        state.cancel();
+        state.running.set(false);
+        return;
+    }
     let now = Instant::now();
     let dt = state
         .last_frame
         .replace(Some(now))
         .map(|last| now.saturating_duration_since(last).as_secs_f32())
-        .unwrap_or(1.0 / 120.0)
+        .unwrap_or(0.016)
         .clamp(0.0, MAX_FRAME_DT);
-
-    let max = axis_max(&handle, vertical);
-    let current = axis_get(&handle, vertical).clamp(-max, 0.0);
+    let max = handle.max();
+    let current = handle.get().clamp(-max, 0.0);
     let (next, done) = match anim {
         ScrollAnim::Glide { target } => {
             let target = target.clamp(-max, 0.0);
-            let next = glide_step(current, target, dt);
-            if (target - next).abs() <= SETTLE_PX {
+            let position = state.position.get().unwrap_or(current);
+            if (target - position).abs() < SETTLE_PX || motion::dur(1).is_none() {
                 (target, true)
             } else {
-                (next, false)
+                (glide_step(position, target, dt), false)
             }
         }
         ScrollAnim::Tween {
@@ -327,21 +449,21 @@ fn ease_step(
             started,
             duration,
         } => {
-            let to = to.clamp(-max, 0.0);
-            let elapsed = now.saturating_duration_since(started).as_secs_f32();
             let t = if duration.is_zero() {
                 1.0
             } else {
-                (elapsed / duration.as_secs_f32()).clamp(0.0, 1.0)
+                (now.saturating_duration_since(started).as_secs_f32() / duration.as_secs_f32())
+                    .clamp(0.0, 1.0)
             };
-            (tween_step(from, to, t), t >= 1.0)
+            (tween_step(from, to.clamp(-max, 0.0), t), t >= 1.0)
         }
     };
-
-    axis_set(&handle, vertical, next);
+    state.position.set(Some(next));
+    let aligned = align_to_device(next, window.scale_factor()).clamp(-max, 0.0);
+    handle.set(aligned);
+    state.last_written.set(Some(handle.get()));
+    let mut done = done;
     if done {
-        // A snapping rail settles on a card boundary instead of wherever the
-        // wheel decay happened to stop.
         if let (ScrollAnim::Glide { .. }, Some(stride)) = (anim, state.snap.get()) {
             let snapped = snap_offset(next, stride, max);
             if (snapped - next).abs() > 0.5 {
@@ -351,32 +473,29 @@ fn ease_step(
                     started: now,
                     duration: motion::dur(160).unwrap_or_default(),
                 }));
-                let st = state.clone();
-                window.on_next_frame(move |w, cx| ease_step(handle, st, vertical, w, cx));
-                match state.view.get() {
-                    Some(view) => cx.notify(view),
-                    None => window.refresh(),
-                }
-                return;
+                done = false;
             }
         }
-        state.anim.set(None);
-        state.running.set(false);
-    } else {
-        let st = state.clone();
-        window.on_next_frame(move |w, cx| ease_step(handle, st, vertical, w, cx));
+        if done {
+            state.cancel();
+            state.running.set(false);
+        }
     }
-    // Redraw only the owning view; `window.refresh()` would bypass every view cache.
-    match state.view.get() {
-        Some(view) => cx.notify(view),
-        None => window.refresh(),
+    if !done {
+        let st = state.clone();
+        window.on_next_frame(move |window, cx| ease_step(handle, st, window, cx));
+    }
+    // Fractional progress is retained even when rounding produces the same
+    // device pixel. Those steps need no layout, paint or GPU presentation.
+    if aligned != current {
+        notify_scroll(&state, window, cx);
     }
 }
 
 /// One exponential-decay step. Pure so the frame-rate independence is testable.
 fn glide_step(current: f32, target: f32, dt: f32) -> f32 {
     let dt = dt.clamp(0.0, MAX_FRAME_DT);
-    target + (current - target) * WHEEL_DECAY_PER_SECOND.powf(dt)
+    target + (current - target) * (-dt / WHEEL_TAU_SECONDS).exp()
 }
 
 /// Cubic ease-out, `t` already in 0..=1.
@@ -419,23 +538,32 @@ mod tests {
 
     #[test]
     fn glide_is_frame_rate_independent() {
-        // 10 frames at 60Hz and 24 at 144Hz cover the same wall time.
+        // The same half-second gesture must cover the same distance at 200Hz.
         let target = -120.0;
         let mut at_60 = 0.0;
-        for _ in 0..10 {
+        for _ in 0..30 {
             at_60 = glide_step(at_60, target, 1.0 / 60.0);
         }
         let mut at_144 = 0.0;
-        for _ in 0..24 {
+        for _ in 0..72 {
             at_144 = glide_step(at_144, target, 1.0 / 144.0);
         }
         assert!((at_60 - at_144).abs() < 0.01, "{at_60} vs {at_144}");
+        let mut at_200 = 0.0;
+        for _ in 0..100 {
+            at_200 = glide_step(at_200, target, 1.0 / 200.0);
+        }
+        assert!((at_60 - at_200).abs() < 0.01, "{at_60} vs {at_200}");
     }
 
     #[test]
     fn glide_attacks_on_the_first_frame() {
         let first = glide_step(0.0, -60.0, 1.0 / 60.0);
-        assert!((-first) > 12.0, "first 60Hz frame only moved {}", -first);
+        assert!(
+            (-first - 10.683).abs() < 0.01,
+            "first 60Hz frame moved {}",
+            -first
+        );
     }
 
     #[test]
@@ -448,6 +576,61 @@ mod tests {
             frames += 1;
         }
         assert!(frames < 60, "glide took {frames} frames");
+    }
+
+    #[test]
+    fn small_external_scrolls_cancel_but_rounded_readback_does_not() {
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let written = align_to_device(-87.348, scale);
+            assert!(!externally_scrolled(Some(written), written));
+            assert!(externally_scrolled(Some(written), written + 1.0));
+            assert!(externally_scrolled(Some(written), 0.0));
+        }
+    }
+
+    #[test]
+    fn device_rounding_does_not_stall_high_refresh_glides() {
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let target = -240.0f32;
+            let mut position = 0.0f32;
+            let mut frames = 0;
+            while (target - position).abs() >= SETTLE_PX && frames < 400 {
+                position = glide_step(position, target, 1.0 / 200.0);
+                let written = align_to_device(position, scale);
+                assert!(written >= target && written <= 0.0);
+                frames += 1;
+            }
+            assert!(
+                frames < 130,
+                "glide did not settle at scale {scale}: {position}"
+            );
+            assert_eq!(align_to_device(target, scale), target);
+        }
+    }
+
+    #[test]
+    fn fine_touchpad_pixels_stay_direct_but_pixel_wheel_notches_glide() {
+        assert!(!is_notched(
+            ScrollDelta::Pixels(point(px(0.0), px(-3.5))),
+            -3.5
+        ));
+        assert!(is_notched(
+            ScrollDelta::Pixels(point(px(0.0), px(-120.0))),
+            -120.0
+        ));
+        assert!(is_notched(ScrollDelta::Lines(point(0.0, -3.0)), -96.0));
+    }
+
+    #[test]
+    fn shift_wheel_goes_to_rails_and_normal_wheel_stays_vertical() {
+        let mut ev = ScrollWheelEvent {
+            delta: ScrollDelta::Lines(point(0.0, -3.0)),
+            ..Default::default()
+        };
+        assert_eq!(axis_delta(&ev, true), (-96.0, 0.0));
+        assert_eq!(axis_delta(&ev, false), (0.0, -96.0));
+        ev.modifiers.shift = true;
+        assert_eq!(axis_delta(&ev, false), (-96.0, 0.0));
     }
 
     #[test]

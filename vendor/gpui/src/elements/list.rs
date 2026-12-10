@@ -19,6 +19,7 @@ use std::{cell::RefCell, ops::Range, rc::Rc};
 use sum_tree::{Bias, Dimensions, SumTree};
 
 type RenderItemFn = dyn FnMut(usize, &mut Window, &mut App) -> AnyElement + 'static;
+type WheelHandler = dyn FnMut(&ScrollWheelEvent, &mut Window, &mut App) -> bool + 'static;
 
 /// Construct a new list element
 pub fn list(
@@ -30,6 +31,7 @@ pub fn list(
         render_item: Box::new(render_item),
         style: StyleRefinement::default(),
         sizing_behavior: ListSizingBehavior::default(),
+        wheel_handler: None,
     }
 }
 
@@ -39,9 +41,20 @@ pub struct List {
     render_item: Box<RenderItemFn>,
     style: StyleRefinement,
     sizing_behavior: ListSizingBehavior,
+    wheel_handler: Option<Box<WheelHandler>>,
 }
 
 impl List {
+    /// Override wheel scrolling. Return true when the event was handled.
+    /// Nested elements receive the event first during bubbling.
+    pub fn on_scroll_wheel(
+        mut self,
+        handler: impl FnMut(&ScrollWheelEvent, &mut Window, &mut App) -> bool + 'static,
+    ) -> Self {
+        self.wheel_handler = Some(Box::new(handler));
+        self
+    }
+
     /// Set the sizing behavior for the list.
     pub fn with_sizing_behavior(mut self, behavior: ListSizingBehavior) -> Self {
         self.sizing_behavior = behavior;
@@ -472,6 +485,14 @@ impl ListState {
     /// Return the bounds of the viewport in pixels.
     pub fn viewport_bounds(&self) -> Bounds<Pixels> {
         self.0.borrow().last_layout_bounds.unwrap_or_default()
+    }
+
+    /// Maximum vertical scroll offset, including padding and measured items.
+    pub fn max_scroll_offset(&self) -> Pixels {
+        let state = self.0.borrow();
+        let padding = state.last_padding.unwrap_or_default();
+        let height = state.last_layout_bounds.unwrap_or_default().size.height;
+        (state.items.summary().height + padding.top + padding.bottom - height).max(px(0.))
     }
 }
 
@@ -1067,19 +1088,20 @@ impl Element for List {
         cx: &mut App,
     ) {
         let current_view = window.current_view();
-        window.with_content_mask(Some(ContentMask { bounds }), |window| {
-            for item in &mut prepaint.layout.item_layouts {
-                item.element.paint(window, cx);
-            }
-        });
-
         let list_state = self.state.clone();
         let height = bounds.size.height;
         let scroll_top = prepaint.layout.scroll_top;
         let hitbox_id = prepaint.hitbox.id;
         let mut accumulated_scroll_delta = ScrollDelta::default();
+        let mut wheel_handler = self.wheel_handler.take();
         window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
             if phase == DispatchPhase::Bubble && hitbox_id.should_handle_scroll(window) {
+                if wheel_handler
+                    .as_mut()
+                    .is_some_and(|handler| handler(event, window, cx))
+                {
+                    return;
+                }
                 accumulated_scroll_delta = accumulated_scroll_delta.coalesce(event.delta);
                 let pixel_delta = accumulated_scroll_delta.pixel_delta(px(20.));
                 list_state.0.borrow_mut().scroll(
@@ -1090,6 +1112,13 @@ impl Element for List {
                     window,
                     cx,
                 )
+            }
+        });
+        // Bubble listeners run in reverse registration order: children must
+        // handle their own scrolling before the list consumes a gesture.
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            for item in &mut prepaint.layout.item_layouts {
+                item.element.paint(window, cx);
             }
         });
     }
@@ -1186,6 +1215,86 @@ mod test {
     use gpui::{ScrollDelta, ScrollWheelEvent};
 
     use crate::{self as gpui, TestAppContext};
+
+    #[gpui::test]
+    fn wheel_override_runs_after_children_and_can_replace_native_scroll(cx: &mut TestAppContext) {
+        use crate::{
+            AppContext, Context, Element, InteractiveElement, IntoElement, ListState, Render,
+            Styled, Window, div, list, point, px, size,
+        };
+        use std::{cell::Cell, rc::Rc};
+
+        struct TestView {
+            state: ListState,
+            parent: Rc<Cell<usize>>,
+            child: Rc<Cell<usize>>,
+        }
+        impl Render for TestView {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let child = self.child.clone();
+                let parent = self.parent.clone();
+                list(self.state.clone(), move |_, _, _| {
+                    let child = child.clone();
+                    div()
+                        .h(px(100.))
+                        .w_full()
+                        .on_scroll_wheel(move |event, _, cx| {
+                            if event.delta.pixel_delta(px(20.)).x != px(0.) {
+                                child.set(child.get() + 1);
+                                cx.stop_propagation();
+                            }
+                        })
+                        .into_any()
+                })
+                .on_scroll_wheel(move |event, _, cx| {
+                    if event.modifiers.alt {
+                        return false;
+                    }
+                    parent.set(parent.get() + 1);
+                    cx.stop_propagation();
+                    true
+                })
+                .w_full()
+                .h_full()
+                .pb(px(22.))
+            }
+        }
+
+        let cx = cx.add_empty_window();
+        let state = ListState::new(5, crate::ListAlignment::Top, px(10.)).measure_all();
+        let parent = Rc::new(Cell::new(0));
+        let child = Rc::new(Cell::new(0));
+        cx.draw(point(px(0.), px(0.)), size(px(100.), px(100.)), |_, cx| {
+            cx.new(|_| TestView {
+                state: state.clone(),
+                parent: parent.clone(),
+                child: child.clone(),
+            })
+        });
+        assert_eq!(state.max_scroll_offset(), px(422.));
+        cx.simulate_event(ScrollWheelEvent {
+            position: point(px(1.), px(1.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-40.))),
+            ..Default::default()
+        });
+        assert_eq!(parent.get(), 1);
+        assert_eq!(state.scroll_px_offset_for_scrollbar().y, px(0.));
+        cx.simulate_event(ScrollWheelEvent {
+            position: point(px(1.), px(1.)),
+            delta: ScrollDelta::Pixels(point(px(-40.), px(0.))),
+            ..Default::default()
+        });
+        assert_eq!(child.get(), 1);
+        assert_eq!(parent.get(), 1);
+        let mut fallback = ScrollWheelEvent {
+            position: point(px(1.), px(1.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-40.))),
+            ..Default::default()
+        };
+        fallback.modifiers.alt = true;
+        cx.simulate_event(fallback);
+        assert_eq!(state.scroll_px_offset_for_scrollbar().y, px(-40.));
+    }
 
     #[gpui::test]
     fn test_reset_after_paint_before_scroll(cx: &mut TestAppContext) {
