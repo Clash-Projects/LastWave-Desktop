@@ -5,7 +5,7 @@ members = [
     "crates/lastwave-core",
     "crates/lastwave-gpui",
 ]
-exclude = ["vendor/xattr", "vendor/gpui-component"]
+exclude = ["vendor/xattr", "vendor/gpui", "vendor/gpui-component"]
 
 [profile.release]
 lto = "thin"
@@ -19,6 +19,8 @@ opt-level = "z"
 xattr = { path = "vendor/xattr" }
 # Keep client-side resize hit testing in drawable coordinates and off tiled edges.
 gpui-component = { path = "vendor/gpui-component" }
+# Local GPUI rendering fixes are documented in vendor/gpui/LASTWAVE-PATCH.md.
+gpui = { path = "vendor/gpui" }
 
 [profile.dev]
 debug = false
