@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::{Arc, RwLock};
 
 use chrono::Utc;
-use rusqlite::params;
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
@@ -135,39 +135,45 @@ impl PlaylistRepository {
         self.state.read().map(|g| g.clone()).unwrap_or_default()
     }
 
-    pub fn refresh(&self) {
-        let rows: Vec<SavedPlaylist> = self.db.with_conn(|conn| {
-            let Ok(mut stmt) = conn.prepare(
-                "SELECT id, title, subtitle, mode, tracks_json, created_at_millis, \
-                 is_pinned, custom_cover_uri FROM saved_playlists \
-                 ORDER BY is_pinned DESC, created_at_millis DESC;",
-            ) else {
-                return Vec::new();
-            };
-            let Ok(mapped) = stmt.query_map([], |r| {
-                let tracks_json: String = r.get::<_, Option<String>>(4)?.unwrap_or_default();
-                let tracks: Vec<StoredTrack> =
-                    serde_json::from_str::<Vec<StoredTrack>>(&tracks_json).unwrap_or_default();
-                Ok(SavedPlaylist {
-                    id: r.get(0)?,
-                    title: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
-                    subtitle: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
-                    mode: r
-                        .get::<_, Option<String>>(3)?
-                        .unwrap_or_else(|| "custom".to_string()),
-                    tracks,
-                    created_at_millis: r.get::<_, Option<i64>>(5)?.unwrap_or(0),
-                    is_pinned: r.get::<_, Option<i64>>(6)?.unwrap_or(0) == 1,
-                    custom_cover_uri: r.get::<_, Option<String>>(7)?.unwrap_or_default(),
-                })
-            }) else {
-                return Vec::new();
-            };
-            mapped.filter_map(Result::ok).collect()
-        });
+    fn load_rows(conn: &Connection) -> Vec<SavedPlaylist> {
+        let Ok(mut stmt) = conn.prepare(
+            "SELECT id, title, subtitle, mode, tracks_json, created_at_millis, \
+             is_pinned, custom_cover_uri FROM saved_playlists \
+             ORDER BY is_pinned DESC, created_at_millis DESC;",
+        ) else {
+            return Vec::new();
+        };
+        let Ok(mapped) = stmt.query_map([], |r| {
+            let tracks_json: String = r.get::<_, Option<String>>(4)?.unwrap_or_default();
+            let tracks: Vec<StoredTrack> =
+                serde_json::from_str::<Vec<StoredTrack>>(&tracks_json).unwrap_or_default();
+            Ok(SavedPlaylist {
+                id: r.get(0)?,
+                title: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                subtitle: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                mode: r
+                    .get::<_, Option<String>>(3)?
+                    .unwrap_or_else(|| "custom".to_string()),
+                tracks,
+                created_at_millis: r.get::<_, Option<i64>>(5)?.unwrap_or(0),
+                is_pinned: r.get::<_, Option<i64>>(6)?.unwrap_or(0) == 1,
+                custom_cover_uri: r.get::<_, Option<String>>(7)?.unwrap_or_default(),
+            })
+        }) else {
+            return Vec::new();
+        };
+        mapped.filter_map(Result::ok).collect()
+    }
+
+    fn refresh_with_conn(&self, conn: &Connection) {
+        let rows = Self::load_rows(conn);
         if let Ok(mut guard) = self.state.write() {
             *guard = rows;
         }
+    }
+
+    pub fn refresh(&self) {
+        self.db.with_conn(|conn| self.refresh_with_conn(conn));
     }
 
     /// Collapses pre-existing duplicate Liked Songs rows into the one with the
@@ -294,8 +300,8 @@ impl PlaylistRepository {
                 "UPDATE saved_playlists SET title = ? WHERE id = ?;",
                 params![title.trim(), id],
             );
+            self.refresh_with_conn(conn);
         });
-        self.refresh();
     }
 
     pub fn set_pinned(&self, id: i64, pinned: bool) {
@@ -304,63 +310,87 @@ impl PlaylistRepository {
                 "UPDATE saved_playlists SET is_pinned = ? WHERE id = ?;",
                 params![if pinned { 1 } else { 0 }, id],
             );
+            self.refresh_with_conn(conn);
         });
-        self.refresh();
     }
 
     pub fn delete(&self, id: i64) {
         self.db.with_conn(|conn| {
             let _ = conn.execute("DELETE FROM saved_playlists WHERE id = ?;", [id]);
+            self.refresh_with_conn(conn);
         });
-        self.refresh();
+    }
+
+    /// Reads and updates `tracks_json` inside one database lock + transaction so
+    /// concurrent SQLite merges (e.g. LAN companion sync) are never overwritten.
+    fn edit_tracks<F>(&self, id: i64, edit: F) -> bool
+    where
+        F: FnOnce(&mut Vec<StoredTrack>) -> bool,
+    {
+        self.db.with_conn(|conn| {
+            let Ok(tx) = conn.unchecked_transaction() else {
+                return false;
+            };
+            let Ok(Some(raw)) = tx
+                .query_row(
+                    "SELECT tracks_json FROM saved_playlists WHERE id = ?;",
+                    [id],
+                    |r| r.get::<_, Option<String>>(0),
+                )
+                .optional()
+            else {
+                return false;
+            };
+            let mut tracks: Vec<StoredTrack> = raw
+                .as_deref()
+                .and_then(|s| serde_json::from_str(s).ok())
+                .unwrap_or_default();
+            if !edit(&mut tracks) {
+                return false;
+            }
+            let encoded = serde_json::to_string(&tracks).unwrap_or_else(|_| "[]".to_string());
+            if tx
+                .execute(
+                    "UPDATE saved_playlists SET tracks_json = ? WHERE id = ?;",
+                    params![encoded, id],
+                )
+                .is_err()
+            {
+                return false;
+            }
+            if tx.commit().is_err() {
+                return false;
+            }
+            self.refresh_with_conn(conn);
+            true
+        })
     }
 
     pub fn add_track(&self, id: i64, track: StoredTrack) -> bool {
-        let Some(playlist) = self.all().into_iter().find(|p| p.id == id) else {
-            return false;
-        };
-        let key = track.key();
-        if playlist.tracks.iter().any(|t| t.key() == key) {
-            return false;
-        }
-        let stamped = if track.added_at_millis == 0 {
-            StoredTrack {
-                added_at_millis: Utc::now().timestamp_millis(),
-                ..track
+        self.edit_tracks(id, |tracks| {
+            let key = track.key();
+            if tracks.iter().any(|t| t.key() == key) {
+                return false;
             }
-        } else {
-            track
-        };
-        let mut updated = playlist.tracks;
-        updated.push(stamped);
-        let encoded = serde_json::to_string(&updated).unwrap_or_else(|_| "[]".to_string());
-        self.db.with_conn(|conn| {
-            let _ = conn.execute(
-                "UPDATE saved_playlists SET tracks_json = ? WHERE id = ?;",
-                params![encoded, id],
-            );
-        });
-        self.refresh();
-        true
+            let stamped = if track.added_at_millis == 0 {
+                StoredTrack {
+                    added_at_millis: Utc::now().timestamp_millis(),
+                    ..track
+                }
+            } else {
+                track
+            };
+            tracks.push(stamped);
+            true
+        })
     }
 
     pub fn remove_track(&self, id: i64, track_key: &str) {
-        let Some(playlist) = self.all().into_iter().find(|p| p.id == id) else {
-            return;
-        };
-        let updated: Vec<StoredTrack> = playlist
-            .tracks
-            .into_iter()
-            .filter(|t| t.key() != track_key)
-            .collect();
-        let encoded = serde_json::to_string(&updated).unwrap_or_else(|_| "[]".to_string());
-        self.db.with_conn(|conn| {
-            let _ = conn.execute(
-                "UPDATE saved_playlists SET tracks_json = ? WHERE id = ?;",
-                params![encoded, id],
-            );
+        self.edit_tracks(id, |tracks| {
+            let before = tracks.len();
+            tracks.retain(|t| t.key() != track_key);
+            tracks.len() != before
         });
-        self.refresh();
     }
 
     /// One atomic edit: drop `remove_keys`, then append `add` (deduped by `name|artist`).
@@ -368,34 +398,25 @@ impl PlaylistRepository {
         if add.is_empty() && remove_keys.is_empty() {
             return;
         }
-        let Some(playlist) = self.all().into_iter().find(|p| p.id == id) else {
-            return;
-        };
-        let mut updated: Vec<StoredTrack> = playlist
-            .tracks
-            .into_iter()
-            .filter(|t| !remove_keys.contains(&t.key()))
-            .collect();
-        let mut seen: HashSet<String> = updated.iter().map(StoredTrack::key).collect();
-        let now = Utc::now().timestamp_millis();
-        for t in add {
-            if !seen.insert(t.key()) {
-                continue;
+        self.edit_tracks(id, |tracks| {
+            let before = tracks.len();
+            tracks.retain(|t| !remove_keys.contains(&t.key()));
+            let mut changed = tracks.len() != before;
+            let mut seen: HashSet<String> = tracks.iter().map(StoredTrack::key).collect();
+            let now = Utc::now().timestamp_millis();
+            for t in add {
+                if !seen.insert(t.key()) {
+                    continue;
+                }
+                let mut copy = t.clone();
+                if copy.added_at_millis == 0 {
+                    copy.added_at_millis = now;
+                }
+                tracks.push(copy);
+                changed = true;
             }
-            let mut copy = t.clone();
-            if copy.added_at_millis == 0 {
-                copy.added_at_millis = now;
-            }
-            updated.push(copy);
-        }
-        let encoded = serde_json::to_string(&updated).unwrap_or_else(|_| "[]".to_string());
-        self.db.with_conn(|conn| {
-            let _ = conn.execute(
-                "UPDATE saved_playlists SET tracks_json = ? WHERE id = ?;",
-                params![encoded, id],
-            );
+            changed
         });
-        self.refresh();
     }
 
     pub fn replace_tracks(&self, id: i64, tracks: &[StoredTrack]) {
@@ -405,8 +426,8 @@ impl PlaylistRepository {
                 "UPDATE saved_playlists SET tracks_json = ? WHERE id = ?;",
                 params![encoded, id],
             );
+            self.refresh_with_conn(conn);
         });
-        self.refresh();
     }
 
     /// New Library playlist (`mode: library`).
@@ -643,5 +664,74 @@ mod tests {
         assert_eq!(parsed.video_id, "vid9");
         assert_eq!(parsed.duration_seconds, 180);
         assert_eq!(parsed.added_at_millis, 42);
+    }
+
+    #[test]
+    fn track_edits_preserve_concurrent_database_updates() {
+        let db = Arc::new(AppDatabase::in_memory());
+        let repo = PlaylistRepository::new(Arc::clone(&db));
+        let playlist = repo.create_custom("Mix");
+        let existing = StoredTrack {
+            name: "Local".to_string(),
+            artist: "Artist A".to_string(),
+            video_id: "aaaaaaaaaaa".to_string(),
+            ..Default::default()
+        };
+        assert!(repo.add_track(playlist.id, existing.clone()));
+
+        // Simulate companion_library writing a synced track directly to SQLite
+        // while PlaylistRepository's in-memory cache still holds only `existing`.
+        let synced = StoredTrack {
+            name: "Synced".to_string(),
+            artist: "Artist B".to_string(),
+            video_id: "bbbbbbbbbbb".to_string(),
+            ..Default::default()
+        };
+        db.with_conn(|conn| {
+            let json = serde_json::to_string(&vec![existing.clone(), synced.clone()]).unwrap();
+            conn.execute(
+                "UPDATE saved_playlists SET tracks_json = ? WHERE id = ?;",
+                params![json, playlist.id],
+            )
+            .unwrap();
+        });
+
+        let added = StoredTrack {
+            name: "Edited".to_string(),
+            artist: "Artist C".to_string(),
+            video_id: "ccccccccccc".to_string(),
+            ..Default::default()
+        };
+        assert!(repo.add_track(playlist.id, added.clone()));
+        let tracks = repo
+            .all()
+            .into_iter()
+            .find(|p| p.id == playlist.id)
+            .unwrap()
+            .tracks;
+        assert_eq!(tracks.len(), 3);
+        assert!(tracks.iter().any(|t| t.video_id == "bbbbbbbbbbb"));
+
+        repo.remove_track(playlist.id, &existing.key());
+        let batch_track = StoredTrack {
+            name: "Batched".to_string(),
+            artist: "Artist D".to_string(),
+            video_id: "ddddddddddd".to_string(),
+            ..Default::default()
+        };
+        repo.apply_batch(
+            playlist.id,
+            &[batch_track],
+            &HashSet::from([added.key()]),
+        );
+        let tracks = repo
+            .all()
+            .into_iter()
+            .find(|p| p.id == playlist.id)
+            .unwrap()
+            .tracks;
+        assert_eq!(tracks.len(), 2);
+        assert!(tracks.iter().any(|t| t.video_id == "bbbbbbbbbbb"));
+        assert!(tracks.iter().any(|t| t.video_id == "ddddddddddd"));
     }
 }

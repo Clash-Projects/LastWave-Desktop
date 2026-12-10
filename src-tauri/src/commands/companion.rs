@@ -11,6 +11,12 @@ pub async fn companion_status(state: State<'_, AppState>) -> Result<HostStatus, 
 }
 
 #[tauri::command]
+pub async fn companion_allow_library_sync(state: State<'_, AppState>, allowed: bool) -> Result<HostStatus, String> {
+    state.prefs.set_bool(crate::companion_library::LIBRARY_SYNC_PREF, allowed);
+    state.companion.status().await
+}
+
+#[tauri::command]
 pub async fn companion_configure(
     state: State<'_, AppState>,
     address: Option<Ipv4Addr>,

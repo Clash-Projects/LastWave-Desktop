@@ -29,6 +29,7 @@ use subtle::ConstantTimeEq;
 use tokio::sync::Mutex as AsyncMutex;
 
 use crate::{
+    companion_library::{LibrarySnapshot, LibrarySync, SyncError, LIBRARY_BODY_LIMIT, LIBRARY_SYNC_PREF},
     audio::{
         output_controller::AudioOutputController,
         playback_service::{PlaybackService, TrackLoad},
@@ -188,6 +189,7 @@ pub struct HostStatus {
     listening: Option<SocketAddrV4>,
     preferred_address: Option<Ipv4Addr>,
     paired: bool,
+    library_sync_enabled: bool,
 }
 
 #[derive(Serialize)]
@@ -202,15 +204,17 @@ pub struct PairingCode {
 pub struct CompanionHost {
     prefs: Arc<Prefs>,
     secure: Arc<SecureStore>,
+    library: Arc<LibrarySync>,
     pairing: Arc<Mutex<Pairing>>,
     running: AsyncMutex<Option<Running>>,
 }
 
 impl CompanionHost {
-    pub fn new(prefs: Arc<Prefs>, secure: Arc<SecureStore>) -> Self {
+    pub(crate) fn new(prefs: Arc<Prefs>, secure: Arc<SecureStore>, library: Arc<LibrarySync>) -> Self {
         Self {
             prefs,
             secure,
+            library,
             pairing: Arc::default(),
             running: AsyncMutex::new(None),
         }
@@ -227,6 +231,7 @@ impl CompanionHost {
             addresses: addresses.into_iter().map(|address| address.ip).collect(),
             listening,
             preferred_address: self.saved_address(),
+            library_sync_enabled: self.prefs.get_bool(LIBRARY_SYNC_PREF).unwrap_or(false),
             paired: if listening.is_some() {
                 self.pairing
                     .lock()
@@ -295,6 +300,8 @@ impl CompanionHost {
                 output,
                 search,
                 secure: Arc::clone(&self.secure),
+                prefs: Arc::clone(&self.prefs),
+                library: Arc::clone(&self.library),
                 pairing: Arc::clone(&self.pairing),
                 results: AsyncMutex::new(SearchResults::default()),
                 command_lock: AsyncMutex::new(()),
@@ -369,6 +376,7 @@ impl CompanionHost {
             .lock()
             .map_err(|_| "Companion state unavailable")? = Pairing::default();
         self.secure.delete(TOKEN_KEY);
+        self.library.clear_export_snapshots();
         Ok(())
     }
 }
@@ -379,6 +387,8 @@ struct ServerState {
     output: Arc<AudioOutputController>,
     search: Arc<SearchRepository>,
     secure: Arc<SecureStore>,
+    prefs: Arc<Prefs>,
+    library: Arc<LibrarySync>,
     pairing: Arc<Mutex<Pairing>>,
     results: AsyncMutex<SearchResults>,
     command_lock: AsyncMutex<()>,
@@ -391,6 +401,12 @@ fn routes(state: Arc<ServerState>) -> Router {
         .route("/v1/search", get(search))
         .route("/v1/suggestions", get(suggestions))
         .route("/v1/command", post(command))
+        .route(
+            "/v1/library",
+            get(export_library)
+                .post(sync_library)
+                .layer(DefaultBodyLimit::max(LIBRARY_BODY_LIMIT)),
+        )
         .route_layer(middleware::from_fn_with_state(
             Arc::clone(&state),
             require_token,
@@ -518,6 +534,7 @@ struct Snapshot<'a> {
     position_ms: u64,
     duration_ms: u64,
     volume: f64,
+    library_sync_enabled: bool,
 }
 
 async fn snapshot(
@@ -549,7 +566,73 @@ async fn snapshot(
         position_ms,
         duration_ms,
         volume,
+        library_sync_enabled: state.prefs.get_bool(LIBRARY_SYNC_PREF).unwrap_or(false),
     }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LibraryQuery {
+    cursor: Option<String>,
+    #[serde(default = "default_true")]
+    export: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn map_sync_error(err: SyncError) -> StatusCode {
+    match err {
+        SyncError::Invalid => StatusCode::BAD_REQUEST,
+        SyncError::Conflict => StatusCode::CONFLICT,
+        SyncError::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+        SyncError::Storage => StatusCode::INTERNAL_SERVER_ERROR,
+    }
+}
+
+fn verify_library_access(
+    state: &ServerState,
+    headers: &axum::http::HeaderMap,
+) -> Result<(), StatusCode> {
+    if !authorized(state, headers) {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    if !state.prefs.get_bool(LIBRARY_SYNC_PREF).unwrap_or(false) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    Ok(())
+}
+
+async fn export_library(
+    State(state): State<Arc<ServerState>>,
+    headers: axum::http::HeaderMap,
+    Query(query): Query<LibraryQuery>,
+) -> Result<impl axum::response::IntoResponse, StatusCode> {
+    verify_library_access(&state, &headers)?;
+    let library = Arc::clone(&state.library);
+    let body = tokio::task::spawn_blocking(move || library.export_page(query.cursor.as_deref()))
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(map_sync_error)?;
+    Ok(([(axum::http::header::CONTENT_TYPE, "application/json")], body))
+}
+
+async fn sync_library(
+    State(state): State<Arc<ServerState>>,
+    headers: axum::http::HeaderMap,
+    Query(query): Query<LibraryQuery>,
+    Json(incoming): Json<LibrarySnapshot>,
+) -> Result<impl axum::response::IntoResponse, StatusCode> {
+    verify_library_access(&state, &headers)?;
+    let library = Arc::clone(&state.library);
+    let body = tokio::task::spawn_blocking(move || {
+        library.sync(&incoming, query.cursor.as_deref(), query.export)
+    })
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .map_err(map_sync_error)?;
+    Ok(([(axum::http::header::CONTENT_TYPE, "application/json")], body))
 }
 
 #[derive(Deserialize)]

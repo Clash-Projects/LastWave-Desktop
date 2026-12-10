@@ -12,7 +12,7 @@ use crate::models::artist_parser::split_artist_credits;
 
 use super::diagnostics_log::DiagnosticsLog;
 
-pub const SCHEMA_VERSION: i64 = 12;
+pub const SCHEMA_VERSION: i64 = 13;
 pub const DEFAULT_CACHE_CAP: i64 = 100;
 // Rows are ~100 bytes: 500k plays (~50MB) keeps decades of history for all-time stats.
 pub const LOCAL_PLAYS_CAP: i64 = 500_000;
@@ -382,6 +382,15 @@ impl AppDatabase {
         if version < 12 {
             Self::create_v12(&conn);
             conn.execute_batch("PRAGMA user_version=12;")?;
+        }
+        if version < 13 {
+            conn.execute_batch(
+                "BEGIN;
+                 ALTER TABLE saved_playlists ADD COLUMN companion_id TEXT;
+                 CREATE UNIQUE INDEX idx_saved_playlists_companion_id ON saved_playlists(companion_id);
+                 PRAGMA user_version=13;
+                 COMMIT;",
+            )?;
         }
         Ok(())
     }
@@ -1035,6 +1044,37 @@ impl AppDatabase {
 
     // -- local play log (keyless-guest taste) --------------------------------
 
+    fn last_recorded_local_play(conn: &Connection) -> Option<(i64, String, String, i64, i64)> {
+        let last_id = conn
+            .prepare_cached("SELECT v FROM kv_store WHERE k = ?;")
+            .ok()
+            .and_then(|mut stmt| {
+                stmt.query_row(["last_local_play_id"], |r| r.get::<_, String>(0))
+                    .optional()
+                    .ok()
+                    .flatten()
+            })
+            .and_then(|s| s.parse::<i64>().ok())?;
+        conn.prepare_cached(
+            "SELECT id, title, artist, duration_ms, played_at_millis FROM local_plays WHERE id = ?;",
+        )
+        .ok()
+        .and_then(|mut stmt| {
+            stmt.query_row([last_id], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                    r.get::<_, Option<i64>>(3)?.unwrap_or(0),
+                    r.get::<_, Option<i64>>(4)?.unwrap_or(0),
+                ))
+            })
+            .optional()
+            .ok()
+            .flatten()
+        })
+    }
+
     pub fn record_local_play(
         &self,
         title: &str,
@@ -1052,27 +1092,8 @@ impl AppDatabase {
         }
         let now = now_millis();
         self.with_conn(|conn| {
-            let last: Option<(String, String, i64)> = conn
-                .prepare_cached(
-                    "SELECT title, artist, played_at_millis FROM local_plays \
-                     ORDER BY id DESC LIMIT 1;",
-                )
-                .ok()
-                .and_then(|mut stmt| {
-                    stmt.query_row([], |r| {
-                        Ok((
-                            r.get::<_, Option<String>>(0)?.unwrap_or_default(),
-                            r.get::<_, Option<String>>(1)?.unwrap_or_default(),
-                            r.get::<_, Option<i64>>(2)?.unwrap_or(0),
-                        ))
-                    })
-                    .optional()
-                    .ok()
-                    .flatten()
-                });
-
-            if let Some((lt, la, lat)) = last {
-                if lt == t && la == a && now - lat < 10 * 60 * 1000 {
+            if let Some((_, lt, la, _, lat)) = Self::last_recorded_local_play(conn) {
+                if lt == t && la == a && now >= lat && now - lat < 10 * 60 * 1000 {
                     return;
                 }
             }
@@ -1082,7 +1103,18 @@ impl AppDatabase {
                  (title, artist, album, duration_ms, artwork_url, played_at_millis) \
                  VALUES (?, ?, ?, ?, ?, ?);",
             ) {
-                let _ = stmt.execute(params![t, a, al, dur, artwork_url.trim(), now]);
+                if stmt
+                    .execute(params![t, a, al, dur, artwork_url.trim(), now])
+                    .is_ok()
+                {
+                    let inserted_id = conn.last_insert_rowid();
+                    if let Ok(mut kv) = conn.prepare_cached(
+                        "INSERT INTO kv_store(k, v) VALUES(?, ?) \
+                         ON CONFLICT(k) DO UPDATE SET v = excluded.v;",
+                    ) {
+                        let _ = kv.execute(params!["last_local_play_id", inserted_id.to_string()]);
+                    }
+                }
             }
             if let Ok(mut stmt) = conn.prepare_cached(
                 // PK range delete: O(log n) instead of scanning a NOT IN subquery on every play.
@@ -1101,25 +1133,7 @@ impl AppDatabase {
             return;
         }
         self.with_conn(|conn| {
-            let last: Option<(i64, String, String, i64)> = conn
-                .query_row(
-                    "SELECT id, title, artist, duration_ms FROM local_plays \
-                     ORDER BY id DESC LIMIT 1;",
-                    [],
-                    |r| {
-                        Ok((
-                            r.get::<_, i64>(0)?,
-                            r.get::<_, Option<String>>(1)?.unwrap_or_default(),
-                            r.get::<_, Option<String>>(2)?.unwrap_or_default(),
-                            r.get::<_, Option<i64>>(3)?.unwrap_or(0),
-                        ))
-                    },
-                )
-                .optional()
-                .ok()
-                .flatten();
-
-            if let Some((id, lt, la, dur)) = last {
+            if let Some((id, lt, la, dur, _)) = Self::last_recorded_local_play(conn) {
                 if lt == t && la == a && dur <= 0 {
                     let _ = conn.execute(
                         "UPDATE local_plays SET duration_ms = ? WHERE id = ?;",
@@ -1344,7 +1358,7 @@ impl AppDatabase {
                 &format!(
                     "SELECT artwork_url FROM local_plays \
                      WHERE {column} = ? COLLATE NOCASE AND artist = ? COLLATE NOCASE \
-                     AND artwork_url <> '' ORDER BY id DESC LIMIT 1;"
+                     AND artwork_url <> '' ORDER BY played_at_millis DESC, id DESC LIMIT 1;"
                 ),
                 params![name.trim(), artist.trim()],
                 |r| r.get::<_, String>(0),
@@ -1359,7 +1373,7 @@ impl AppDatabase {
             let Ok(mut stmt) = conn.prepare(
                 "SELECT title, artist FROM local_plays \
                  WHERE album = ? COLLATE NOCASE AND artist = ? COLLATE NOCASE AND title <> '' \
-                 GROUP BY title COLLATE NOCASE ORDER BY MAX(id) DESC LIMIT 8;",
+                 GROUP BY title COLLATE NOCASE ORDER BY MAX(played_at_millis) DESC, MAX(id) DESC LIMIT 8;",
             ) else {
                 return Vec::new();
             };
@@ -1381,7 +1395,7 @@ impl AppDatabase {
             };
             let sql = format!(
                 "SELECT title, artist, played_at_millis FROM local_plays \
-                 {where_clause} ORDER BY id DESC LIMIT ?;"
+                 {where_clause} ORDER BY played_at_millis DESC, id DESC LIMIT ?;"
             );
             let Ok(mut stmt) = conn.prepare(&sql) else {
                 return Vec::new();
@@ -1446,7 +1460,7 @@ impl AppDatabase {
             let Ok(mut stmt) = conn.prepare(
                 "SELECT title, artist, played_at_millis FROM local_plays \
                  WHERE strftime('%Y-%m-%d', played_at_millis / 1000, 'unixepoch', 'localtime') = ? \
-                 ORDER BY id DESC LIMIT 100;",
+                 ORDER BY played_at_millis DESC, id DESC LIMIT 100;",
             ) else {
                 return Vec::new();
             };
@@ -1578,6 +1592,7 @@ impl AppDatabase {
                 return 0;
             };
             let deleted = tx.execute("DELETE FROM local_plays;", []).unwrap_or(0);
+            let _ = tx.execute("DELETE FROM kv_store WHERE k = 'last_local_play_id';", []);
             let _ = tx.execute(
                 "DELETE FROM artwork_cache WHERE provider = 'apple-genre';",
                 [],
@@ -2078,5 +2093,76 @@ mod tests {
 
         drop(db);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recent_play_readers_sort_by_play_time_not_row_id() {
+        let db = AppDatabase::in_memory();
+        let newer_ts = 1_700_000_000_000i64;
+        let older_ts = 1_600_000_000_000i64;
+        db.with_conn(|c| {
+            c.execute(
+                "INSERT INTO local_plays (title, artist, album, duration_ms, artwork_url, played_at_millis)
+                 VALUES ('New Song', 'Artist A', 'Album A', 180000, 'https://img/new.jpg', ?);",
+                [newer_ts],
+            )
+            .unwrap();
+            // Imported later (higher id) but played much earlier.
+            c.execute(
+                "INSERT INTO local_plays (title, artist, album, duration_ms, artwork_url, played_at_millis)
+                 VALUES ('Old Song', 'Artist A', 'Album A', 180000, 'https://img/old.jpg', ?);",
+                [older_ts],
+            )
+            .unwrap();
+        });
+
+        let recent = db.load_recent_plays(1, None);
+        assert_eq!(recent.len(), 1);
+        assert_eq!(recent[0].title, "New Song");
+        assert_eq!(recent[0].at_millis, newer_ts);
+
+        assert_eq!(
+            db.latest_play_artwork("Album A", "Artist A", true),
+            "https://img/new.jpg"
+        );
+        let album_tracks = db.album_play_tracks("Album A", "Artist A");
+        assert_eq!(album_tracks[0].0, "New Song");
+    }
+
+    #[test]
+    fn local_play_writes_ignore_future_dated_imported_listens() {
+        let db = AppDatabase::in_memory();
+        let future = now_millis() + 3_600_000;
+        db.with_conn(|c| {
+            c.execute(
+                "INSERT INTO local_plays (title, artist, album, duration_ms, played_at_millis)
+                 VALUES ('Song X', 'Artist X', 'Album X', 120000, ?);",
+                [future],
+            )
+            .unwrap();
+        });
+
+        db.record_local_play("Song X", "Artist X", "Album X", 0, "");
+        assert_eq!(db.local_plays_count(), 2);
+
+        db.with_conn(|c| {
+            c.execute(
+                "INSERT INTO local_plays (title, artist, album, duration_ms, played_at_millis)
+                 VALUES ('Song Y', 'Artist Y', 'Album Y', 0, ?);",
+                [future + 10_000],
+            )
+            .unwrap();
+        });
+
+        db.update_latest_local_play_duration("Song X", "Artist X", 195_000);
+        let local_dur: i64 = db.with_conn(|c| {
+            c.query_row(
+                "SELECT duration_ms FROM local_plays WHERE title = 'Song X' AND played_at_millis < ?;",
+                [future],
+                |r| r.get(0),
+            )
+            .unwrap()
+        });
+        assert_eq!(local_dur, 195_000);
     }
 }

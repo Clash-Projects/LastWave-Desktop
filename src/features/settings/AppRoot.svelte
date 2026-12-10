@@ -139,6 +139,7 @@
     let disconnectPlayer: (() => void) | undefined;
     let unlistenYt: (() => void) | undefined;
     let unlistenSync: (() => void) | undefined;
+    let unlistenCompanion: (() => void) | undefined;
     let unlistenQuota: (() => void) | undefined;
 
     playerStore.connectBackend().then((fn) => {
@@ -211,6 +212,12 @@
         }
         unlistenSync = fn ?? undefined;
       });
+      void ipcListen('companion-library-synced', () => {
+        void libraryStore.loadLocalStorage();
+      }).then((fn) => {
+        if (!mounted) fn?.();
+        else unlistenCompanion = fn ?? undefined;
+      });
       void ipcListen<string>('addon:quota', (msg) => {
         featuresStore.showToast(
           {
@@ -236,6 +243,7 @@
       disconnectPlayer?.();
       unlistenYt?.();
       unlistenSync?.();
+      unlistenCompanion?.();
       unlistenQuota?.();
       detachKeys();
       detachLife();

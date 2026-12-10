@@ -8,6 +8,7 @@
     listening: string | null;
     preferredAddress: string | null;
     paired: boolean;
+    librarySyncEnabled: boolean;
   };
 
   let status = $state<HostStatus | null>(null);
@@ -105,6 +106,18 @@
     }
   }
 
+  async function allowLibrarySync(allowed: boolean) {
+    busy = true;
+    error = '';
+    try {
+      status = await ipcInvokeOrThrow<HostStatus>('companion_allow_library_sync', { allowed });
+    } catch (reason) {
+      error = String(reason);
+    } finally {
+      busy = false;
+    }
+  }
+
   async function copy() {
     try {
       if (!pairing) return;
@@ -152,6 +165,15 @@
   {#if status?.listening}
     <div class="text-[12px] text-[var(--lw-text-secondary)]">
       Listening on {status.listening} · {status.paired ? 'Phone paired' : 'No phone paired'}
+    </div>
+    <div class="flex items-center justify-between gap-3">
+      <div>
+        <div class="text-[13.5px] font-semibold">Allow library sync</div>
+        <div class="text-[12px] text-[var(--lw-text-secondary)]">
+          Let the paired phone merge playlists, liked songs, and listening history.
+        </div>
+      </div>
+      <Switch label="Allow library sync" checked={status.librarySyncEnabled} disabled={busy} onchange={allowLibrarySync} />
     </div>
     <div class="flex flex-wrap gap-2">
       <button class="companion-button" disabled={busy} onclick={pair}>

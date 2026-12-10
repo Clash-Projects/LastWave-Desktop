@@ -1,6 +1,7 @@
 pub mod audio;
 pub mod commands;
 mod companion;
+mod companion_library;
 pub mod extractor;
 pub mod integrations;
 pub use firebird_models as models;
@@ -966,6 +967,7 @@ pub fn run() {
             // commands::player
             commands::companion::companion_status,
             commands::companion::companion_configure,
+            commands::companion::companion_allow_library_sync,
             commands::companion::companion_pair_code,
             commands::companion::companion_revoke,
             commands::player::player_snapshot,
