@@ -779,7 +779,7 @@ impl SettingsView {
                 AppTheme::midnight()
             }
         };
-        self.apply_preset(next_theme.schema);
+        self.apply_preset(next_theme.into_schema());
         cx.notify();
     }
 
@@ -4728,7 +4728,7 @@ impl SettingsView {
                         .ghost()
                         .label("OLED Black")
                         .on_click(cx.listener(|this, _, window, cx| {
-                            let s = AppTheme::oled().schema;
+                            let s = AppTheme::oled().into_schema();
                             if let Ok(pretty) = s.to_json_pretty() {
                                 this.json_editor_input
                                     .update(cx, |inp, cx| inp.set_value(pretty, window, cx));

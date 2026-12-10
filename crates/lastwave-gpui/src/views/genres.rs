@@ -1,6 +1,7 @@
 use crate::components::controls::LwButton;
 use crate::components::ScrollSurface as _;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
@@ -444,7 +445,8 @@ impl GenresView {
         let mut page = div()
             .id("genres-scroll")
             .size_full()
-            .min_h_0().scroll_y("scroll:views/genres.rs:454")
+            .min_h_0()
+            .scroll_y("scroll:views/genres.rs:454")
             .px_7()
             .py_5()
             .pb_12()
@@ -633,46 +635,63 @@ impl GenresView {
         }
 
         let view_entity = cx.entity().downgrade();
-        let all_tracks = tracks.clone();
+        let all_tracks = Rc::new(tracks);
         let station_label = display_title;
-        page = page.child(div().flex().flex_col().gap_0p5().children(
-            tracks.into_iter().enumerate().map(|(idx, track)| {
-                let is_cur = current_id.as_deref() == Some(track.id.as_str());
-                let is_liked = liked_keys.contains(&track.queue_key());
-                let list_for_play = all_tracks.clone();
-                let label_for_play = station_label.clone();
-                let view_for_play = view_entity.clone();
-                let view_for_like = view_entity.clone();
+        let row_theme = theme.clone();
+        let artwork = self.artwork.clone();
+        let app_handle = self.app_handle.clone();
+        page = page.child(crate::components::virtual_rows::virtual_rows(
+            all_tracks.len(),
+            54.0,
+            gpui::rems(0.125),
+            move |range, _, _| {
+                range
+                    .map(|idx| {
+                        let track = all_tracks[idx].clone();
+                        let is_cur = current_id.as_deref() == Some(track.id.as_str());
+                        let is_liked = liked_keys.contains(&track.queue_key());
+                        let list_for_play = all_tracks.clone();
+                        let label_for_play = station_label.clone();
+                        let view_for_play = view_entity.clone();
+                        let view_for_like = view_entity.clone();
 
-                TrackRow::new(
-                    "genre-track",
-                    idx,
-                    track,
-                    theme.clone(),
-                    self.artwork.clone(),
-                    self.app_handle.clone(),
-                )
-                .is_current(is_cur)
-                .is_playing(is_cur && is_playing)
-                .is_liked(is_liked)
-                .on_play(move |_, _, cx| {
-                    if let Some(ent) = view_for_play.upgrade() {
-                        let _ = ent.update(cx, |v, cx| {
-                            v.play_genre_tracks(&list_for_play, idx, &label_for_play, false);
-                            cx.notify();
-                        });
-                    }
-                })
-                .on_toggle_like(move |t, _, cx| {
-                    if let Some(ent) = view_for_like.upgrade() {
-                        let track_owned = t.clone();
-                        let _ = ent.update(cx, |v, cx| {
-                            v.toggle_like(&track_owned, cx);
-                            cx.notify();
-                        });
-                    }
-                })
-            }),
+                        TrackRow::new(
+                            "genre-track",
+                            idx,
+                            track,
+                            row_theme.clone(),
+                            artwork.clone(),
+                            app_handle.clone(),
+                        )
+                        .is_current(is_cur)
+                        .is_playing(is_cur && is_playing)
+                        .is_liked(is_liked)
+                        .on_play(move |_, _, cx| {
+                            if let Some(ent) = view_for_play.upgrade() {
+                                let _ = ent.update(cx, |v, cx| {
+                                    v.play_genre_tracks(
+                                        &list_for_play,
+                                        idx,
+                                        &label_for_play,
+                                        false,
+                                    );
+                                    cx.notify();
+                                });
+                            }
+                        })
+                        .on_toggle_like(move |t, _, cx| {
+                            if let Some(ent) = view_for_like.upgrade() {
+                                let track_owned = t.clone();
+                                let _ = ent.update(cx, |v, cx| {
+                                    v.toggle_like(&track_owned, cx);
+                                    cx.notify();
+                                });
+                            }
+                        })
+                        .into_any_element()
+                    })
+                    .collect()
+            },
         ));
 
         page.into_any_element()

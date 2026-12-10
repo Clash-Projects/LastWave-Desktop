@@ -14,6 +14,7 @@ pub mod toast_host;
 pub mod track_row;
 pub mod typography;
 pub mod video_surface;
+pub mod virtual_rows;
 pub mod yt_login;
 
 use gpui::{div, prelude::*, px, AnyElement, Rgba};

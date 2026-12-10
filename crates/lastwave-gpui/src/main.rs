@@ -1695,7 +1695,7 @@ fn run_app() {
             .get_string("lw_animation_speed")
             .unwrap_or_else(|| "normal".to_string()),
     );
-    let initial_theme = AppTheme::from_schema_with_prefs(base_theme.schema, &app_state.prefs);
+    let initial_theme = AppTheme::from_schema_with_prefs(base_theme.into_schema(), &app_state.prefs);
 
     Application::new()
         .with_assets(assets::IconAssets)

@@ -1,6 +1,7 @@
 use crate::components::controls::LwButton;
 use crate::components::ScrollSurface as _;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
@@ -497,7 +498,8 @@ impl MoodsView {
         let mut page = div()
             .id("moods-scroll")
             .size_full()
-            .min_h_0().scroll_y("scroll:views/moods.rs:499")
+            .min_h_0()
+            .scroll_y("scroll:views/moods.rs:499")
             .px_7()
             .py_6()
             .pb_12()
@@ -707,52 +709,66 @@ impl MoodsView {
                 } else {
                     shelf.title.clone()
                 };
-                let table_list = shelf_tracks.clone();
+                let table_list = Rc::new(shelf_tracks);
+                let row_theme = theme.clone();
+                let artwork = self.artwork.clone();
+                let app_handle = self.app_handle.clone();
+                let current_id = current_id.clone();
+                let liked_keys = liked_keys.clone();
+                let view_entity = view_entity.clone();
+                section = section.child(crate::components::virtual_rows::virtual_rows(
+                    table_list.len(),
+                    54.0,
+                    gpui::rems(0.125),
+                    move |range, _, _| {
+                        range
+                            .map(|t_idx| {
+                                let track = table_list[t_idx].clone();
+                                let is_cur = current_id.as_deref() == Some(track.id.as_str());
+                                let is_liked = liked_keys.contains(&track.queue_key());
+                                let play_list = table_list.clone();
+                                let play_label = shelf_label.clone();
+                                let view_play = view_entity.clone();
+                                let view_like = view_entity.clone();
 
-                section = section.child(div().flex().flex_col().gap_0p5().children(
-                    shelf_tracks.into_iter().enumerate().map(|(t_idx, track)| {
-                        let is_cur = current_id.as_deref() == Some(track.id.as_str());
-                        let is_liked = liked_keys.contains(&track.queue_key());
-                        let play_list = table_list.clone();
-                        let play_label = shelf_label.clone();
-                        let view_play = view_entity.clone();
-                        let view_like = view_entity.clone();
-
-                        TrackRow::new(
-                            format!("mood-shelf-{s_idx}"),
-                            t_idx,
-                            track,
-                            theme.clone(),
-                            self.artwork.clone(),
-                            self.app_handle.clone(),
-                        )
-                        .is_current(is_cur)
-                        .is_playing(is_cur && is_playing)
-                        .is_liked(is_liked)
-                        .on_play(move |_, _, cx| {
-                            if let Some(ent) = view_play.upgrade() {
-                                let _ = ent.update(cx, |v, cx| {
-                                    v.play_tracks_now(&play_list, t_idx, &play_label);
-                                    cx.notify();
-                                });
-                            }
-                        })
-                        .on_toggle_like(move |t, _, cx| {
-                            if let Some(ent) = view_like.upgrade() {
-                                let track_owned = t.clone();
-                                let _ = ent.update(cx, |v, cx| {
-                                    v.toggle_like(&track_owned, cx);
-                                    cx.notify();
-                                });
-                            }
-                        })
-                    }),
+                                TrackRow::new(
+                                    format!("mood-shelf-{s_idx}"),
+                                    t_idx,
+                                    track,
+                                    row_theme.clone(),
+                                    artwork.clone(),
+                                    app_handle.clone(),
+                                )
+                                .is_current(is_cur)
+                                .is_playing(is_cur && is_playing)
+                                .is_liked(is_liked)
+                                .on_play(move |_, _, cx| {
+                                    if let Some(ent) = view_play.upgrade() {
+                                        let _ = ent.update(cx, |v, cx| {
+                                            v.play_tracks_now(&play_list, t_idx, &play_label);
+                                            cx.notify();
+                                        });
+                                    }
+                                })
+                                .on_toggle_like(move |t, _, cx| {
+                                    if let Some(ent) = view_like.upgrade() {
+                                        let track_owned = t.clone();
+                                        let _ = ent.update(cx, |v, cx| {
+                                            v.toggle_like(&track_owned, cx);
+                                            cx.notify();
+                                        });
+                                    }
+                                })
+                                .into_any_element()
+                            })
+                            .collect()
+                    },
                 ));
             }
 
             if !shelf.track_cards.is_empty() || !shelf.entities.is_empty() {
-                let card_tracks: Vec<TrackSummary> =
-                    shelf.track_cards.iter().map(TrackSummary::from).collect();
+                let card_tracks: Rc<Vec<TrackSummary>> =
+                    Rc::new(shelf.track_cards.iter().map(TrackSummary::from).collect());
                 let card_label = if shelf.title.trim().is_empty() {
                     title.to_string()
                 } else {

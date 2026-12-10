@@ -1,9 +1,32 @@
 use gpui::{div, prelude::*, px, rems, App, Div, FontWeight, Hsla, Rgba, SharedString};
 use gpui_component::theme::{Theme, ThemeMode};
 use lastwave_core::plugins::ui_schema::{IconOverride, UiThemeLayout};
+use std::{
+    ops::{Deref, DerefMut},
+    sync::Arc,
+};
 
 #[derive(Clone, Debug)]
-pub struct AppTheme {
+pub struct AppTheme(Arc<ThemeData>);
+
+// Every row, card, button and slider takes a theme snapshot. Share its strings,
+// schema and icon map across those snapshots; theme edits copy on write.
+impl Deref for AppTheme {
+    type Target = ThemeData;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for AppTheme {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ThemeData {
     pub schema: UiThemeLayout,
     pub bg_base: Rgba,
     pub bg_deep: Rgba,
@@ -65,6 +88,25 @@ pub struct AppTheme {
     pub font_size_base: f32,
     pub font_weight: FontWeight,
     pub line_height: f32,
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+
+    #[test]
+    fn theme_edits_leave_existing_component_snapshots_unchanged() {
+        let original = AppTheme::midnight();
+        let mut edited = original.clone();
+        assert!(Arc::ptr_eq(&original.0, &edited.0));
+        let original_accent = original.accent;
+        edited.accent = gpui::rgb(0x123456).into();
+        edited.schema.preset_name = "Edited".to_string();
+        assert!(!Arc::ptr_eq(&original.0, &edited.0));
+        assert_eq!(original.accent, original_accent);
+        assert_eq!(original.schema.preset_name, "Midnight");
+        assert_eq!(edited.schema.preset_name, "Edited");
+    }
 }
 
 /// Depth tier for glass surfaces, from background chrome to popovers.
@@ -140,6 +182,10 @@ fn finite_or(value: f32, fallback: f32) -> f32 {
 }
 
 impl AppTheme {
+    pub fn into_schema(self) -> UiThemeLayout {
+        Arc::unwrap_or_clone(self.0).schema
+    }
+
     pub fn from_schema(schema: UiThemeLayout) -> Self {
         let t = &schema.theme;
         let bg_base = parse_hex(&t.bg_base, 0x0e0e0e);
@@ -210,7 +256,7 @@ impl AppTheme {
             400.0
         });
 
-        Self {
+        Self(Arc::new(ThemeData {
             glass_backdrop: false,
             page_bg: bg_base,
             acrylic_menus: false,
@@ -259,7 +305,7 @@ impl AppTheme {
             font_weight,
             line_height,
             schema,
-        }
+        }))
     }
 
     /// Builds a theme and then applies the user's Appearance preferences
@@ -304,7 +350,8 @@ impl AppTheme {
         // without glass.
         self.acrylic_menus =
             !performance && (glass || prefs.haze_material() != "solid");
-        let t = &self.schema.theme;
+        let tokens = self.schema.theme.clone();
+        let t = &tokens;
         let scale_alpha = |opacity: f32| {
             if solid {
                 1.0

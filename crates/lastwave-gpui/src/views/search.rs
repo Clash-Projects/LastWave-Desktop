@@ -1,6 +1,7 @@
 use crate::components::controls::LwButton;
 use crate::components::ScrollSurface as _;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -1076,7 +1077,7 @@ impl SearchView {
     fn render_side_songs(&self, songs: &[TrackSummary], cx: &mut Context<Self>) -> AnyElement {
         let theme = &self.theme;
         let hover_bg = theme.surface_hover;
-        let all_tracks = self.results.clone();
+        let all_tracks = Rc::new(self.results.clone());
 
         div()
             .flex()
@@ -1210,15 +1211,10 @@ impl SearchView {
         full_queue: &[TrackSummary],
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let snap = self.app_state.playback.snapshot();
-        let current_id = snap.current.as_ref().map(PlayableTrack::media_id);
-        let is_playing = snap.is_playing;
-        let liked_keys = self.app_state.playlists.liked_key_set();
-        let weak_self = cx.entity().downgrade();
-        let queue_vec = full_queue.to_vec();
-        let app_state = Arc::clone(&self.app_state);
-        let query_for_hist = self.query.trim().to_string();
-
+        let full_queue = Rc::new(full_queue.to_vec());
+        let tracks = tracks.to_vec();
+        let id_prefix = id_prefix.to_string();
+        let view = cx.entity().downgrade();
         div()
             .flex()
             .flex_col()
@@ -1227,17 +1223,44 @@ impl SearchView {
                 true,
                 self.viewport_w >= 1024.0,
             ))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_0p5()
-                    .children(tracks.iter().enumerate().map(|(idx, track)| {
+            .child(crate::components::virtual_rows::virtual_rows(
+                tracks.len(),
+                54.0,
+                gpui::rems(0.125),
+                move |range, _, cx| {
+                    view.update(cx, |this, cx| {
+                        this.render_track_rows(&id_prefix, range, &tracks, &full_queue, cx)
+                    })
+                    .unwrap_or_default()
+                },
+            ))
+            .into_any_element()
+    }
+
+    fn render_track_rows(
+        &self,
+        id_prefix: &str,
+        range: std::ops::Range<usize>,
+        tracks: &[TrackSummary],
+        full_queue: &Rc<Vec<TrackSummary>>,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let snap = self.app_state.playback.snapshot();
+        let current_id = snap.current.as_ref().map(PlayableTrack::media_id);
+        let is_playing = snap.is_playing;
+        let liked_keys = self.app_state.playlists.liked_key_set();
+        let weak_self = cx.entity().downgrade();
+        let app_state = Arc::clone(&self.app_state);
+        let query_for_hist = self.query.trim().to_string();
+
+        range
+            .map(|idx| {
+                let track = &tracks[idx];
                 let is_curr = current_id.as_deref() == Some(track.id.as_str())
                     || (!track.video_id.is_empty()
                         && current_id.as_deref() == Some(track.video_id.as_str()));
                 let is_liked = liked_keys.contains(&track.queue_key());
-                let queue_for_row = queue_vec.clone();
+                let queue_for_row = Rc::clone(full_queue);
                 let state_for_play = Arc::clone(&app_state);
                 let q_hist = query_for_hist.clone();
                 let weak_for_play = weak_self.clone();
@@ -1292,8 +1315,9 @@ impl SearchView {
                             .toggle_liked(liked_track.to_stored());
                     }
                 })
-            })))
-            .into_any_element()
+                .into_any_element()
+            })
+            .collect()
     }
 
     fn render_albums_grid(&self, limit: usize, cx: &mut Context<Self>) -> AnyElement {

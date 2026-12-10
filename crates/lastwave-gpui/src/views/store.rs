@@ -1309,22 +1309,22 @@ impl StoreView {
             (
                 "Midnight",
                 "Deep charcoal surface palette",
-                AppTheme::midnight().schema,
+                AppTheme::midnight().into_schema(),
             ),
             (
                 "Pearl (Light)",
                 "Crisp daylight light theme",
-                AppTheme::pearl().schema,
+                AppTheme::pearl().into_schema(),
             ),
             (
                 "OLED Black",
                 "Pure #000000 AMOLED background",
-                AppTheme::oled().schema,
+                AppTheme::oled().into_schema(),
             ),
             (
                 "LastWave Volt",
                 "High-contrast lime accent theme",
-                AppTheme::volt().schema,
+                AppTheme::volt().into_schema(),
             ),
             (
                 "Top Nav + Floating Dock",

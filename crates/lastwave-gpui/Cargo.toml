@@ -33,3 +33,6 @@ tray-icon = { version = "0.27", default-features = false, features = ["ksni"] }
 ksni = { version = "0.3", default-features = false }
 wayland-client = { version = "0.31", features = ["system"] }
 wayland-protocols = { version = "0.31", features = ["client", "staging"] }
+
+[dev-dependencies]
+gpui = { version = "0.2", features = ["test-support"] }

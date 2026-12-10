@@ -1288,31 +1288,72 @@ impl CollectionsView {
         tracks: &[TrackSummary],
         show_album: bool,
         source_label: &str,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
+        let tracks = Rc::new(tracks.to_vec());
+        let count = tracks.len();
+        let prefix = prefix.to_string();
+        let source_label = source_label.to_string();
+        let view = cx.entity().downgrade();
+        div()
+            .flex()
+            .flex_col()
+            .child(crate::components::track_row::track_list_header(
+                &self.theme,
+                show_album,
+                self.viewport_w >= 1024.0,
+            ))
+            .child(crate::components::virtual_rows::virtual_rows(
+                count,
+                54.0,
+                gpui::rems(0.125),
+                move |range, _, cx| {
+                    view.update(cx, |this, cx| {
+                        this.render_track_rows(
+                            &prefix,
+                            range,
+                            &tracks,
+                            show_album,
+                            &source_label,
+                            cx,
+                        )
+                    })
+                    .unwrap_or_default()
+                },
+            ))
+            .into_any_element()
+    }
+
+    fn render_track_rows(
+        &self,
+        prefix: &str,
+        range: std::ops::Range<usize>,
+        tracks: &Rc<Vec<TrackSummary>>,
+        show_album: bool,
+        source_label: &str,
+        _cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let theme = &self.theme;
         let snap = self.app_state.playback.snapshot();
         let current_id = snap.current.as_ref().map(|t| t.media_id());
         let is_playing = snap.is_playing;
         let liked_keys = self.app_state.playlists.liked_key_set();
-        // Shared, not cloned per row: this list re-renders on every scroll
-        // frame, and a per-row Vec clone is O(rows^2) allocation churn.
-        let queue: Rc<Vec<_>> = Rc::new(tracks.iter().map(TrackSummary::to_playable).collect());
         let state_like = Arc::clone(&self.app_state);
         let handle_like = self.app_handle.clone();
         let label_owned = source_label.to_string();
 
-        let mut list = div().flex().flex_col().gap_0p5();
-        for (idx, track) in tracks.iter().enumerate() {
+        let mut rows = Vec::with_capacity(range.len());
+        for idx in range {
+            let track = &tracks[idx];
             let is_cur = current_id.as_deref() == Some(track.id.as_str());
             let is_liked = liked_keys.contains(&track.queue_key());
-            let q = Rc::clone(&queue);
+            let q = Rc::clone(tracks);
             let pb = Arc::clone(&self.app_state.playback);
             let lbl = label_owned.clone();
             let st_l = Arc::clone(&state_like);
             let hd_l = handle_like.clone();
 
-            list = list.child(
+            rows.push(
                 TrackRow::new(
                     prefix,
                     idx,
@@ -1326,9 +1367,8 @@ impl CollectionsView {
                 .is_playing(is_cur && is_playing)
                 .is_liked(is_liked)
                 .on_play(move |_, _, _| {
-                    // Clone the queue only when the row is actually played;
-                    // the async task must own a Send value, not the Rc.
-                    let q_c = (*q).clone();
+                    // Materialize playback data only when a row is played.
+                    let q_c = q.iter().map(TrackSummary::to_playable).collect();
                     let pb = Arc::clone(&pb);
                     let l_c = lbl.clone();
                     tokio::spawn(async move {
@@ -1360,19 +1400,11 @@ impl CollectionsView {
                     );
                     let hd_defer = hd_l.clone();
                     cx.defer(move |cx| hd_defer.refresh_playlist_views(cx));
-                }),
+                })
+                .into_any_element(),
             );
         }
-        div()
-            .flex()
-            .flex_col()
-            .child(crate::components::track_row::track_list_header(
-                theme,
-                show_album,
-                self.viewport_w >= 1024.0,
-            ))
-            .child(list)
-            .into_any_element()
+        rows
     }
 
     fn render_playlists_overview(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -4058,22 +4090,51 @@ impl CollectionsView {
 
         col = col.child(controls);
 
+        let remote_id = (st.source == PlaylistSource::YouTube).then(|| st.id.clone());
+        let tracks = Rc::new(tracks);
+        let view = cx.entity().downgrade();
+        let list = crate::components::virtual_rows::virtual_rows(
+            tracks.len(),
+            56.0,
+            gpui::rems(0.125),
+            move |range, _, cx| {
+                view.update(cx, |this, cx| {
+                    this.render_playlist_rows(
+                        range,
+                        &tracks,
+                        &title,
+                        numeric_id,
+                        can_edit_local,
+                        &remote_id,
+                        cx,
+                    )
+                })
+                .unwrap_or_default()
+            },
+        );
+        col.child(list).into_any_element()
+    }
+
+    fn render_playlist_rows(
+        &self,
+        range: std::ops::Range<usize>,
+        tracks: &Rc<Vec<TrackSummary>>,
+        title: &str,
+        numeric_id: i64,
+        can_edit_local: bool,
+        remote_id_opt: &Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let theme = &self.theme;
         let snap = self.app_state.playback.snapshot();
         let current_id = snap.current.as_ref().map(|t| t.media_id());
         let is_playing = snap.is_playing;
         let liked_keys = self.app_state.playlists.liked_key_set();
-        let remote_id_opt = if st.source == PlaylistSource::YouTube {
-            Some(st.id.clone())
-        } else {
-            None
-        };
-        // Shared, not cloned per row: the detail page re-renders on every
-        // scroll frame, so per-row Vec clones would be O(rows^2) churn.
-        let queue_all: Rc<Vec<_>> = Rc::new(tracks.iter().map(TrackSummary::to_playable).collect());
         let hover_bg = theme.surface_hover;
 
-        let mut list = div().flex().flex_col().gap_0p5();
-        for (idx, tr) in tracks.iter().enumerate() {
+        let mut rows = Vec::with_capacity(range.len());
+        for idx in range {
+            let tr = &tracks[idx];
             let is_cur = current_id.as_deref() == Some(tr.id.as_str());
             let is_liked = liked_keys.contains(&tr.queue_key());
             let art = artwork_tile(
@@ -4085,14 +4146,14 @@ impl CollectionsView {
                 theme,
                 cx,
             );
-            let q = Rc::clone(&queue_all);
+            let q = Rc::clone(tracks);
             let tr_ctx = tr.clone();
             let tr_more = tr.clone();
             let tr_like = tr.clone();
             let tr_rm = tr.clone();
             let rid_ctx = remote_id_opt.clone();
             let rid_more = remote_id_opt.clone();
-            let lbl = title.clone();
+            let lbl = title.to_string();
             let dur = if tr.duration_ms > 0 {
                 tr.format_duration()
             } else {
@@ -4118,9 +4179,8 @@ impl CollectionsView {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, _| {
-                        // Clone the queue only on click: the task needs a
-                        // Send value, and per-row storage stays an Rc.
-                        let q_c = (*q).clone();
+                        // Materialize playback data only on click.
+                        let q_c = q.iter().map(TrackSummary::to_playable).collect();
                         let pb = Arc::clone(&this.app_state.playback);
                         let l_c = lbl.clone();
                         tokio::spawn(async move {
@@ -4323,10 +4383,10 @@ impl CollectionsView {
                     )),
             );
 
-            list = list.child(row);
+            rows.push(row.into_any_element());
         }
 
-        col.child(list).into_any_element()
+        rows
     }
 }
 
