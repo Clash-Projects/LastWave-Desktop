@@ -63,6 +63,12 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 const PLAYBACK_FADE_DURATION: Duration = Duration::from_millis(200);
 
+#[derive(Clone, Copy)]
+pub(crate) enum TrackLoad {
+    Wait,
+    Background,
+}
+
 // ---- Injection Traits & Adapters ------------------------------------------
 
 #[derive(Debug, Clone)]
@@ -1388,6 +1394,24 @@ impl PlaybackService {
             .lock()
             .map(|d| d.snapshot.clone())
             .unwrap_or_default()
+    }
+
+    pub(crate) fn companion_snapshot(&self) -> PlayerSnapshot {
+        let Ok(d) = self.data.lock() else {
+            return PlayerSnapshot::default();
+        };
+        let mut snapshot = d.snapshot.clone();
+        if Self::current_track_is_loading(&d) {
+            // The remote uses this field for its play/pause button even before audio starts.
+            snapshot.is_playing = !d.user_paused;
+        }
+        snapshot
+    }
+
+    fn current_track_is_loading(d: &PlaybackData) -> bool {
+        d.resolving_index >= 0
+            && d.resolving_index == d.snapshot.current_index
+            && d.audio_open_done_at.is_none()
     }
 
     pub fn debug_mix_state(&self) -> (usize, f64, Option<f64>, bool) {
@@ -3763,6 +3787,29 @@ impl PlaybackService {
         self.fade_playback(true).await;
     }
 
+    pub(crate) async fn resume_from_companion(self: &Arc<Self>) {
+        let snapshot = {
+            let mut d = self.data.lock().expect("playback lock poisoned");
+            d.user_paused = false;
+            if Self::current_track_is_loading(&d) {
+                // The pending load reads the latest pause intent when it opens.
+                return;
+            }
+            d.snapshot.clone()
+        };
+        if snapshot.stream.is_none() && snapshot.current_index >= 0 {
+            tokio::spawn(self.resolve_and_open_at(
+                snapshot.current_index as usize,
+                false,
+                false,
+                0,
+                Some(snapshot.position()),
+            ));
+        } else {
+            self.fade_playback(true).await;
+        }
+    }
+
     pub async fn pause(&self) {
         if let Ok(mut d) = self.data.lock() {
             d.user_paused = true;
@@ -4552,6 +4599,10 @@ impl PlaybackService {
     }
 
     pub async fn next(self: &Arc<Self>) {
+        self.next_with_load(TrackLoad::Wait).await;
+    }
+
+    pub(crate) async fn next_with_load(self: &Arc<Self>, load: TrackLoad) {
         self.cancel_crossfade();
         let next_idx = {
             let mut d = self.data.lock().expect("playback lock poisoned");
@@ -4567,10 +4618,14 @@ impl PlaybackService {
             ni
         };
         self.emit_snapshot(self.snapshot());
-        self.resolve_and_open(next_idx, false, false, 0).await;
+        self.load_queue_selection(next_idx, load).await;
     }
 
     pub async fn previous(self: &Arc<Self>) {
+        self.previous_with_load(TrackLoad::Wait).await;
+    }
+
+    pub(crate) async fn previous_with_load(self: &Arc<Self>, load: TrackLoad) {
         self.cancel_crossfade();
         if self.snapshot().position() > Duration::from_secs(5) {
             self.seek(Duration::ZERO).await;
@@ -4597,17 +4652,18 @@ impl PlaybackService {
             return;
         };
         self.emit_snapshot(self.snapshot());
-        self.resolve_and_open(prev_idx, false, false, 0).await;
+        self.load_queue_selection(prev_idx, load).await;
     }
 
     pub async fn seek_to_queue_item(self: &Arc<Self>, index: usize) {
-        self.seek_to_queue_version(index, None).await;
+        self.seek_to_queue_version(index, None, TrackLoad::Wait).await;
     }
 
     pub(crate) async fn seek_to_queue_version(
         self: &Arc<Self>,
         index: usize,
         queue_version: Option<u64>,
+        load: TrackLoad,
     ) -> bool {
         if queue_version.is_some_and(|version| version != self.snapshot().queue_version) {
             return false;
@@ -4630,8 +4686,18 @@ impl PlaybackService {
             d.snapshot.duration_ms = 0;
         }
         self.emit_snapshot(self.snapshot());
-        self.resolve_and_open(index, false, false, 0).await;
+        self.load_queue_selection(index, load).await;
         true
+    }
+
+    async fn load_queue_selection(self: &Arc<Self>, index: usize, load: TrackLoad) {
+        let resolution = self.resolve_and_open(index, false, false, 0);
+        match load {
+            TrackLoad::Wait => resolution.await,
+            TrackLoad::Background => {
+                tokio::spawn(resolution);
+            }
+        }
     }
 
     pub async fn toggle_shuffle(&self) {
@@ -4882,111 +4948,132 @@ impl PlaybackService {
 
     // ---- Resolution Fast Path & Prefetch ----------------------------------
 
-    fn resolve_and_open<'a>(
-        self: &'a Arc<Self>,
+    fn resolve_and_open(
+        self: &Arc<Self>,
         index: usize,
         force_youtube: bool,
         force_refresh: bool,
         attempt: u32,
-    ) -> BoxFuture<'a, ()> {
-        Box::pin(async move {
-            let setup = {
-                let mut d = self.data.lock().expect("playback lock poisoned");
-                if index >= d.snapshot.queue.len() {
-                    return;
-                }
-                let track = d.snapshot.queue[index].clone();
-                let wanted_key = track.queue_key();
-                if d.resolving
-                    && d.resolving_index == index as i32
-                    && d.active_queue_key == wanted_key
-                    && attempt == 0
-                    && !force_refresh
-                    && !force_youtube
-                {
-                    return;
-                }
-                if attempt == 0 && !force_refresh && !force_youtube {
+    ) -> BoxFuture<'static, ()> {
+        self.resolve_and_open_at(index, force_youtube, force_refresh, attempt, None)
+    }
+
+    fn resolve_and_open_at(
+        self: &Arc<Self>,
+        index: usize,
+        force_youtube: bool,
+        force_refresh: bool,
+        attempt: u32,
+        resume_at: Option<Duration>,
+    ) -> BoxFuture<'static, ()> {
+        let (track, wanted_key, generation, cached, unavail) = {
+            let mut d = self.data.lock().expect("playback lock poisoned");
+            if index >= d.snapshot.queue.len() {
+                return Box::pin(async {});
+            }
+            let track = d.snapshot.queue[index].clone();
+            let wanted_key = track.queue_key();
+            if d.resolving
+                && d.resolving_index == index as i32
+                && d.active_queue_key == wanted_key
+                && attempt == 0
+                && !force_refresh
+                && !force_youtube
+            {
+                return Box::pin(async {});
+            }
+            if attempt == 0 && !force_refresh && !force_youtube {
+                if let Some(position) = resume_at.filter(|position| !position.is_zero()) {
+                    d.resume_key = wanted_key.clone();
+                    d.resume_at = Some(position);
+                } else {
                     d.resume_key.clear();
                     d.resume_at = None;
                 }
-                d.resolve_generation += 1;
-                d.playback_fade_generation = d.playback_fade_generation.wrapping_add(1);
-                d.fade_in_pending = false;
-                let generation = d.resolve_generation;
-                d.resolving = true;
-                d.resolving_index = index as i32;
-                d.playback_attempt = attempt;
-                d.active_queue_key = wanted_key.clone();
+            }
+            d.resolve_generation += 1;
+            d.playback_fade_generation = d.playback_fade_generation.wrapping_add(1);
+            d.fade_in_pending = false;
+            let generation = d.resolve_generation;
+            d.resolving = true;
+            d.resolving_index = index as i32;
+            d.playback_attempt = attempt;
+            d.active_queue_key = wanted_key.clone();
+            if attempt == 0 {
                 d.user_paused = false;
-                d.audio_clock_start = Some(Instant::now());
-                d.audio_clock_key = wanted_key.clone();
-                d.audio_clock_generation = Some(generation);
-                d.audio_open_done_at = None;
+            }
+            d.audio_clock_start = Some(Instant::now());
+            d.audio_clock_key = wanted_key.clone();
+            d.audio_clock_generation = Some(generation);
+            d.audio_open_done_at = None;
 
-                let cache_key = self.play_cache_key_with(&d, &track, force_youtube);
-                let cached = if !force_refresh {
-                    d.play_cache.get(&cache_key)
-                } else {
-                    None
-                };
-                d.snapshot.is_buffering = true;
-                d.snapshot.error = None;
-                d.snapshot.stream = cached.clone();
-                d.snapshot.position_ms = 0;
-                d.snapshot.buffered_ms = 0;
-                d.snapshot.duration_ms = 0;
-                d.snapshot.bitrate_kbps = cached.as_ref().map(|s| s.bitrate_kbps).unwrap_or(0);
-                let unavail = d.unavailable.contains(&wanted_key);
-                (track, wanted_key, generation, cached, unavail)
+            let cache_key = self.play_cache_key_with(&d, &track, force_youtube);
+            let cached = if !force_refresh {
+                d.play_cache.get(&cache_key)
+            } else {
+                None
             };
+            d.snapshot.is_buffering = true;
+            d.snapshot.error = None;
+            d.snapshot.stream = cached.clone();
+            d.snapshot.position_ms = 0;
+            d.snapshot.buffered_ms = 0;
+            d.snapshot.duration_ms = 0;
+            d.snapshot.bitrate_kbps = cached.as_ref().map(|s| s.bitrate_kbps).unwrap_or(0);
+            let unavail = d.unavailable.contains(&wanted_key);
+            (track, wanted_key, generation, cached, unavail)
+        };
 
-            let (track, wanted_key, generation, cached, unavail) = setup;
+        // Reserve the generation before background loading so later controls can supersede it.
+        self.emit_snapshot(self.snapshot());
+        let service = Arc::clone(self);
+        Box::pin(async move {
             let total_sw = Instant::now();
-            self.emit_snapshot(self.snapshot());
-
-            if self.is_stale(generation, &wanted_key) {
-                self.release_resolving(generation);
+            if service.is_stale(generation, &wanted_key) {
+                service.release_resolving(generation);
                 return;
             }
             if unavail && attempt == 0 {
-                self.skip_unavailable(index).await;
-                self.release_resolving(generation);
+                service.skip_unavailable(generation).await;
+                service.release_resolving(generation);
                 return;
             }
-            self.begin_scrobble_window(&track);
+            service.begin_scrobble_window(&track);
 
-            if let Some(local) = self.local_stream(&track) {
-                if let Ok(mut d) = self.data.lock() {
+            if let Some(local) = service.local_stream(&track) {
+                if let Ok(mut d) = service.data.lock() {
                     if d.resolve_generation == generation {
                         d.resolving = false;
                     }
                 }
                 let local_sw = Instant::now();
-                self.open(&track, &local, generation, &wanted_key).await;
-                self.log_timing(&format!(
+                service.open(&track, &local, generation, &wanted_key).await;
+                service.log_timing(&format!(
                     "play key={wanted_key} path=local mpv_open_ms={} total_ms={}",
                     local_sw.elapsed().as_millis(),
                     total_sw.elapsed().as_millis()
                 ));
-                self.maybe_refill_radio();
-                self.release_resolving(generation);
+                service.maybe_refill_radio();
+                service.release_resolving(generation);
                 return;
             }
 
             if cached.is_none() {
-                self.crumb(&format!(
+                service.crumb(&format!(
                     "stop requested resolve={index} key={wanted_key}"
                 ));
                 let stop_sw = Instant::now();
-                let p = self.data.lock().ok().and_then(|d| d.player.clone());
+                let p = service.data.lock().ok().and_then(|d| d.player.clone());
                 {
-                    let _guard = self.mpv_lock.lock().await;
+                    let _guard = service.mpv_lock.lock().await;
+                    if service.is_stale(generation, &wanted_key) {
+                        return;
+                    }
                     if let Some(player) = p {
                         let _ = player.stop();
                     }
                 }
-                self.crumb(&format!(
+                service.crumb(&format!(
                     "stop done key={wanted_key} ms={}",
                     stop_sw.elapsed().as_millis()
                 ));
@@ -4995,7 +5082,7 @@ impl PlaybackService {
             let resolve_sw = Instant::now();
             let stream = match cached.clone() {
                 Some(s) => Some(s),
-                None => self.resolve_remote(&track, force_youtube, force_refresh).await,
+                None => service.resolve_remote(&track, force_youtube, force_refresh).await,
             };
             let resolve_ms = if cached.is_some() {
                 0
@@ -5004,7 +5091,7 @@ impl PlaybackService {
             };
 
             let queue_matches = {
-                let d = self.data.lock().expect("playback lock poisoned");
+                let d = service.data.lock().expect("playback lock poisoned");
                 d.resolve_generation == generation
                     && d.snapshot
                         .queue
@@ -5012,52 +5099,52 @@ impl PlaybackService {
                         .is_some_and(|t| t.queue_key() == wanted_key)
             };
             if !queue_matches {
-                self.release_resolving(generation);
+                service.release_resolving(generation);
                 return;
             }
 
             let Some(stream) = stream else {
-                if self.is_stale(generation, &wanted_key) {
-                    self.release_resolving(generation);
+                if service.is_stale(generation, &wanted_key) {
+                    service.release_resolving(generation);
                     return;
                 }
                 if attempt == 0
                     && !force_youtube
-                    && (self.would_try_lossless(&track, false) || self.would_try_jiosaavn(&track, false))
+                    && (service.would_try_lossless(&track, false) || service.would_try_jiosaavn(&track, false))
                 {
-                    self.resolve_and_open(index, true, false, 1).await;
-                    self.release_resolving(generation);
+                    service.resolve_and_open(index, true, false, 1).await;
+                    service.release_resolving(generation);
                     return;
                 }
-                if let Ok(mut d) = self.data.lock() {
+                if let Ok(mut d) = service.data.lock() {
                     d.unavailable.insert(wanted_key.clone());
                 }
-                if !self.is_stale(generation, &wanted_key) {
-                    self.skip_unavailable(index).await;
+                if !service.is_stale(generation, &wanted_key) {
+                    service.skip_unavailable(generation).await;
                 }
-                self.release_resolving(generation);
+                service.release_resolving(generation);
                 return;
             };
 
-            if let Ok(mut d) = self.data.lock() {
+            if let Ok(mut d) = service.data.lock() {
                 if d.resolve_generation == generation {
                     d.resolving = false;
                 }
             }
             let open_sw = Instant::now();
-            self.open(&track, &stream, generation, &wanted_key).await;
-            if self.is_stale(generation, &wanted_key) {
-                self.release_resolving(generation);
+            service.open(&track, &stream, generation, &wanted_key).await;
+            if service.is_stale(generation, &wanted_key) {
+                service.release_resolving(generation);
                 return;
             }
-            self.log_timing(&format!(
+            service.log_timing(&format!(
                 "play key={wanted_key} path=remote playcache_hit={} resolve_ms={resolve_ms} mpv_open_ms={} total_ms={}",
                 cached.is_some(),
                 open_sw.elapsed().as_millis(),
                 total_sw.elapsed().as_millis()
             ));
-            self.maybe_refill_radio();
-            self.release_resolving(generation);
+            service.maybe_refill_radio();
+            service.release_resolving(generation);
         })
     }
 
@@ -5680,6 +5767,9 @@ impl PlaybackService {
             }
             let updated_snap = {
                 let mut d = self.data.lock().expect("playback lock poisoned");
+                if d.resolve_generation != generation || d.active_queue_key != wanted_key {
+                    return;
+                }
                 if let Some(i) = d
                     .snapshot
                     .queue
@@ -5711,6 +5801,9 @@ impl PlaybackService {
 
         {
             let mut d = self.data.lock().expect("playback lock poisoned");
+            if d.resolve_generation != generation || d.active_queue_key != wanted_key {
+                return;
+            }
             if d.snapshot.current_index >= 0
                 && d.snapshot
                     .queue
@@ -5797,11 +5890,6 @@ impl PlaybackService {
                     return;
                 }
             }
-            if let Ok(mut d) = self.data.lock() {
-                if d.resolve_generation == generation && d.active_queue_key == wanted_key {
-                    d.audio_open_done_at = Some(Instant::now());
-                }
-            }
             if self.is_stale(generation, wanted_key) {
                 return;
             }
@@ -5827,13 +5915,6 @@ impl PlaybackService {
                     let d = self.data.lock().expect("playback lock poisoned");
                     (Self::full_deck_volume_from(&d), d.exclusive_applied)
                 };
-                {
-                    let mut d = self.data.lock().expect("playback lock poisoned");
-                    d.playback_fade_generation = d.playback_fade_generation.wrapping_add(1);
-                    d.playback_gain = 0.0;
-                    d.fade_in_pending = true;
-                }
-                let _ = p.set_volume(0.0);
                 if full_vol > 0.0 {
                     let _ = p.set_property("mute", "no");
                 }
@@ -5844,9 +5925,19 @@ impl PlaybackService {
                     self.crumb(&format!("open key={wanted_key} resume={}s", ra.as_secs()));
                 }
                 let load_sw = Instant::now();
-                if let Err(e) = p.open(&play_url, &stream.request_headers, resume_at, true) {
+                let mut d = self.data.lock().expect("playback lock poisoned");
+                if d.resolve_generation != generation || d.active_queue_key != wanted_key {
+                    return;
+                }
+                let play = !d.user_paused;
+                d.audio_open_done_at = Some(Instant::now());
+                d.playback_fade_generation = d.playback_fade_generation.wrapping_add(1);
+                d.playback_gain = 0.0;
+                d.fade_in_pending = play;
+                let _ = p.set_volume(0.0);
+                if let Err(e) = p.open(&play_url, &stream.request_headers, resume_at, play) {
                     open_err = Some(e);
-                } else if let Ok(mut d) = self.data.lock() {
+                } else {
                     d.last_was_dash = is_dash;
                 }
                 load_ms = load_sw.elapsed().as_millis();
@@ -6072,13 +6163,24 @@ impl PlaybackService {
                 "unavailable after retries -> skip key={}",
                 track.queue_key()
             ));
-            self.skip_unavailable(idx).await;
+            self.skip_unavailable(generation).await;
         })
     }
 
-    async fn skip_unavailable(self: &Arc<Self>, _failed_index: usize) {
+    async fn skip_unavailable(self: &Arc<Self>, generation: u64) {
         let next_idx = {
             let mut d = self.data.lock().expect("playback lock poisoned");
+            if d.resolve_generation != generation {
+                return;
+            }
+            if d.user_paused {
+                d.snapshot.is_buffering = false;
+                d.snapshot.is_playing = false;
+                d.snapshot.error = Some("Track unavailable.".to_string());
+                drop(d);
+                self.emit_snapshot(self.snapshot());
+                return;
+            }
             let Some(ni) = Self::next_index_from(&d, true) else {
                 d.snapshot.is_buffering = false;
                 d.snapshot.is_playing = false;
@@ -7922,6 +8024,56 @@ mod tests {
         svc.data.lock().unwrap().accumulated_seconds = 100.0;
         svc.flush_scrobble(true);
         assert_eq!(svc.sessions.db.load_play_log().track.len(), 1);
+
+        svc.dispose_player().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn background_selection_can_be_superseded_and_paused_before_opening() {
+        let (svc, factory, dir) = test_service();
+        assert!(svc.ensure_player().await);
+        let deck = factory.decks.lock().unwrap()[0].clone();
+        let tracks = ["first.flac", "second.flac"].map(|name| {
+            let path = dir.join(name);
+            std::fs::write(&path, b"fLaCmock").unwrap();
+            let mut track = PlayableTrack::new(name, "Artist");
+            track.playback_url = path.to_string_lossy().into_owned();
+            track
+        });
+        svc.data.lock().unwrap().snapshot.set_queue(tracks.to_vec());
+        let version = svc.snapshot().queue_version;
+        let blocker = svc.mpv_lock.lock().await;
+
+        tokio::time::timeout(Duration::from_secs(1), async {
+            assert!(svc
+                .seek_to_queue_version(0, Some(version), TrackLoad::Background)
+                .await);
+            svc.next_with_load(TrackLoad::Background).await;
+            assert!(svc.companion_snapshot().is_playing);
+            svc.pause().await;
+            svc.set_volume(0.4, true).await;
+        })
+        .await
+        .expect("controls should return while the deck is blocked");
+
+        assert_eq!(svc.snapshot().current_index, 1);
+        assert_eq!(svc.snapshot().volume, 0.4);
+        assert!(!svc.companion_snapshot().is_playing);
+        assert!(deck.inner.lock().unwrap().opened_urls.is_empty());
+        drop(blocker);
+
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while deck.inner.lock().unwrap().opened_urls.is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the latest selection should open");
+        let urls = deck.inner.lock().unwrap().opened_urls.clone();
+        assert_eq!(urls.len(), 1);
+        assert!(urls[0].ends_with("second.flac"));
+        assert!(!deck.state().playing);
 
         svc.dispose_player().await;
         let _ = std::fs::remove_dir_all(&dir);

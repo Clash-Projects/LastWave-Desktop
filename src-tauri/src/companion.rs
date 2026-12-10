@@ -1,7 +1,7 @@
 //! Opt-in HTTPS companion for the desktop playback session.
 
 use std::{
-    collections::HashMap,
+    collections::VecDeque,
     net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -29,7 +29,10 @@ use subtle::ConstantTimeEq;
 use tokio::sync::Mutex as AsyncMutex;
 
 use crate::{
-    audio::{output_controller::AudioOutputController, playback_service::PlaybackService},
+    audio::{
+        output_controller::AudioOutputController,
+        playback_service::{PlaybackService, TrackLoad},
+    },
     integrations::search::search_repository::{SearchRepository, SearchTab},
     models::{player_state::PlayerSnapshot, stream_models::PlayableTrack},
     storage::{prefs::Prefs, secure_store::SecureStore},
@@ -40,6 +43,8 @@ const IDENTITY_KEY: &str = "lastwave.companion_identity";
 const TOKEN_KEY: &str = "lastwave.companion_token_hash";
 const PORT: u16 = 47457;
 const PAIRING_TTL: Duration = Duration::from_secs(120);
+const SEARCH_RESULT_TTL: Duration = Duration::from_secs(10 * 60);
+const MAX_SEARCH_RESULTS: usize = 240;
 type SecretHash = [u8; 32];
 
 #[derive(Clone, Copy)]
@@ -167,6 +172,15 @@ struct Running {
     task: tokio::task::JoinHandle<()>,
 }
 
+impl Running {
+    fn is_available(&self, addresses: &[LanAddress]) -> bool {
+        !self.task.is_finished()
+            && addresses
+                .iter()
+                .any(|address| address.ip == *self.address.ip())
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostStatus {
@@ -204,15 +218,13 @@ impl CompanionHost {
 
     pub async fn status(&self) -> Result<HostStatus, String> {
         let running = self.running.lock().await;
+        let addresses = lan_addresses()?;
         let listening = running
             .as_ref()
-            .filter(|running| !running.task.is_finished())
+            .filter(|running| running.is_available(&addresses))
             .map(|running| running.address);
         Ok(HostStatus {
-            addresses: lan_addresses()?
-                .into_iter()
-                .map(|address| address.ip)
-                .collect(),
+            addresses: addresses.into_iter().map(|address| address.ip).collect(),
             listening,
             preferred_address: self.saved_address(),
             paired: if listening.is_some() {
@@ -239,17 +251,18 @@ impl CompanionHost {
         search: Arc<SearchRepository>,
     ) -> Result<(), String> {
         let mut running = self.running.lock().await;
-        if running.as_ref().is_some_and(|current| {
-            !current.task.is_finished() && Some(*current.address.ip()) == address
-        }) {
-            return Ok(());
-        }
-
         let replacement = if let Some(address) = address {
-            let network = lan_addresses()?
-                .into_iter()
+            let addresses = lan_addresses()?;
+            let network = addresses
+                .iter()
                 .find(|candidate| candidate.ip == address)
+                .copied()
                 .ok_or("Choose an available private IPv4 address")?;
+            if running.as_ref().is_some_and(|current| {
+                *current.address.ip() == address && current.is_available(&addresses)
+            }) {
+                return Ok(());
+            }
             let address = SocketAddrV4::new(address, PORT);
             let listener = bind_listener(address)
                 .map_err(|e| format!("Could not listen on {address}: {e}"))?;
@@ -283,7 +296,7 @@ impl CompanionHost {
                 search,
                 secure: Arc::clone(&self.secure),
                 pairing: Arc::clone(&self.pairing),
-                results: AsyncMutex::new(HashMap::new()),
+                results: AsyncMutex::new(SearchResults::default()),
                 command_lock: AsyncMutex::new(()),
                 session: uuid::Uuid::new_v4(),
             }));
@@ -320,6 +333,16 @@ impl CompanionHost {
             .as_ref()
             .filter(|host| !host.task.is_finished())
             .ok_or("Enable LAN remote first")?;
+        if !host.is_available(&lan_addresses()?) {
+            self.pairing
+                .lock()
+                .map_err(|_| "Companion state unavailable")?
+                .pending = None;
+            return Err(
+                "Network address changed. Choose an available address and restart LAN remote."
+                    .into(),
+            );
+        }
         let ticket = self
             .pairing
             .lock()
@@ -357,7 +380,7 @@ struct ServerState {
     search: Arc<SearchRepository>,
     secure: Arc<SecureStore>,
     pairing: Arc<Mutex<Pairing>>,
-    results: AsyncMutex<HashMap<String, PlayableTrack>>,
+    results: AsyncMutex<SearchResults>,
     command_lock: AsyncMutex<()>,
     session: uuid::Uuid,
 }
@@ -512,7 +535,7 @@ async fn snapshot(
         duration_ms,
         volume,
         ..
-    } = state.playback.snapshot();
+    } = state.playback.companion_snapshot();
     let queue_changed =
         query.session != Some(state.session) || query.queue_version != Some(queue_version);
     axum::response::IntoResponse::into_response(Json(Snapshot {
@@ -572,6 +595,39 @@ struct SearchTrack<'a> {
     track: Track<'a>,
 }
 
+#[derive(Default)]
+struct SearchResults {
+    rows: VecDeque<(Instant, String, PlayableTrack)>,
+}
+
+impl SearchResults {
+    fn remember(&mut self, rows: Vec<(String, PlayableTrack)>, now: Instant) {
+        self.expire(now);
+        self.rows
+            .extend(rows.into_iter().map(|(id, track)| (now, id, track)));
+        let excess = self.rows.len().saturating_sub(MAX_SEARCH_RESULTS);
+        self.rows.drain(..excess);
+    }
+
+    fn get(&mut self, id: &str, now: Instant) -> Option<PlayableTrack> {
+        self.expire(now);
+        self.rows
+            .iter()
+            .find(|(_, key, _)| key == id)
+            .map(|(_, _, track)| track.clone())
+    }
+
+    fn expire(&mut self, now: Instant) {
+        while self
+            .rows
+            .front()
+            .is_some_and(|(created, _, _)| now.duration_since(*created) >= SEARCH_RESULT_TTL)
+        {
+            self.rows.pop_front();
+        }
+    }
+}
+
 async fn search(
     State(state): State<Arc<ServerState>>,
     Query(args): Query<SearchQuery>,
@@ -609,7 +665,7 @@ async fn search(
             })
             .collect::<Vec<_>>(),
     ));
-    *state.results.lock().await = rows.into_iter().collect();
+    state.results.lock().await.remember(rows, Instant::now());
     Ok(response)
 }
 
@@ -655,18 +711,23 @@ async fn command(
             if snapshot.current.is_none() && !snapshot.queue.is_empty() {
                 if !state
                     .playback
-                    .seek_to_queue_version(0, Some(snapshot.queue_version))
+                    .seek_to_queue_version(0, Some(snapshot.queue_version), TrackLoad::Background)
                     .await
                 {
                     return Err(StatusCode::CONFLICT);
                 }
             } else if snapshot.current.is_some() {
-                state.playback.play_resume().await;
+                state.playback.resume_from_companion().await;
             }
         }
         Command::Pause => state.playback.pause().await,
-        Command::Next => state.playback.next().await,
-        Command::Previous => state.playback.previous().await,
+        Command::Next => state.playback.next_with_load(TrackLoad::Background).await,
+        Command::Previous => {
+            state
+                .playback
+                .previous_with_load(TrackLoad::Background)
+                .await
+        }
         Command::Seek { position_ms } => {
             let snap = state.playback.snapshot();
             let position = if snap.duration_ms > 0 {
@@ -688,7 +749,7 @@ async fn command(
             if session != state.session
                 || !state
                     .playback
-                    .seek_to_queue_version(index, Some(queue_version))
+                    .seek_to_queue_version(index, Some(queue_version), TrackLoad::Background)
                     .await
             {
                 return Err(StatusCode::CONFLICT);
@@ -699,8 +760,7 @@ async fn command(
                 .results
                 .lock()
                 .await
-                .get(&id)
-                .cloned()
+                .get(&id, Instant::now())
                 .ok_or(StatusCode::CONFLICT)?;
             state.playback.add_to_queue(track).await;
         }
@@ -711,6 +771,49 @@ async fn command(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_results_survive_other_searches_until_expired_or_evicted() {
+        let now = Instant::now();
+        let mut results = SearchResults::default();
+        let track = PlayableTrack::new("Track", "Artist");
+        results.remember(vec![("newer-query".into(), track.clone())], now);
+        let later = now + Duration::from_secs(1);
+        results.remember(vec![("slower-query".into(), track.clone())], later);
+        assert!(results.get("newer-query", later).is_some());
+        assert!(results.get("slower-query", later).is_some());
+
+        let expired = now + SEARCH_RESULT_TTL;
+        assert!(results.get("newer-query", expired).is_none());
+        assert!(results.get("slower-query", expired).is_some());
+        results.remember(
+            (0..MAX_SEARCH_RESULTS)
+                .map(|i| (i.to_string(), track.clone()))
+                .collect(),
+            expired,
+        );
+        assert_eq!(results.rows.len(), MAX_SEARCH_RESULTS);
+        assert!(results.get("slower-query", expired).is_none());
+        assert!(results.get("0", expired).is_some());
+    }
+
+    #[tokio::test]
+    async fn running_socket_is_unavailable_after_an_address_change() {
+        let address = Ipv4Addr::new(192, 168, 12, 15);
+        let listener = Running {
+            address: SocketAddrV4::new(address, PORT),
+            pin: String::new(),
+            handle: Handle::new(),
+            task: tokio::spawn(std::future::pending()),
+        };
+        let mask = Ipv4Addr::new(255, 255, 255, 0);
+        assert!(listener.is_available(&[LanAddress { ip: address, mask }]));
+        assert!(!listener.is_available(&[LanAddress {
+            ip: Ipv4Addr::new(192, 168, 12, 16),
+            mask,
+        }]));
+        listener.task.abort();
+    }
 
     #[test]
     fn pairing_is_expiring_single_use_and_rotates_access() {

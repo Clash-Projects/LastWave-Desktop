@@ -50,6 +50,7 @@
     try {
       const next = await ipcInvokeOrThrow<HostStatus>('companion_status');
       if (!next || busy) return;
+      if (next.listening !== status?.listening) pairing = null;
       status = next;
       if (!next.addresses.includes(address)) {
         address = next.listening?.split(':')[0]
@@ -143,6 +144,11 @@
       onchange={configure}
     />
   </div>
+  {#if status?.preferredAddress && !status.listening}
+    <p class="text-[12px] text-[var(--lw-text-secondary)]">
+      The LAN remote stopped listening. Choose an available network address and turn it back on.
+    </p>
+  {/if}
   {#if status?.listening}
     <div class="text-[12px] text-[var(--lw-text-secondary)]">
       Listening on {status.listening} · {status.paired ? 'Phone paired' : 'No phone paired'}
