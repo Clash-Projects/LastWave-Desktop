@@ -400,7 +400,12 @@ fn routes(state: Arc<ServerState>) -> Router {
         .route("/v1/search", get(search))
         .route("/v1/suggestions", get(suggestions))
         .route("/v1/command", post(command))
-        .route("/v1/library", post(sync_library).layer(DefaultBodyLimit::max(LIBRARY_BODY_LIMIT)))
+        .route(
+            "/v1/library",
+            get(export_library)
+                .post(sync_library)
+                .layer(DefaultBodyLimit::max(LIBRARY_BODY_LIMIT)),
+        )
         .route_layer(middleware::from_fn_with_state(
             Arc::clone(&state),
             require_token,
@@ -564,21 +569,67 @@ async fn snapshot(
     }))
 }
 
-async fn sync_library(
-    State(state): State<Arc<ServerState>>,
-    Json(incoming): Json<LibrarySnapshot>,
-) -> Result<impl axum::response::IntoResponse, StatusCode> {
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LibraryQuery {
+    cursor: Option<String>,
+    #[serde(default = "default_true")]
+    export: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn map_sync_error(err: SyncError) -> StatusCode {
+    match err {
+        SyncError::Invalid => StatusCode::BAD_REQUEST,
+        SyncError::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+        SyncError::Storage => StatusCode::INTERNAL_SERVER_ERROR,
+    }
+}
+
+fn verify_library_access(
+    state: &ServerState,
+    headers: &axum::http::HeaderMap,
+) -> Result<(), StatusCode> {
+    if !authorized(state, headers) {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
     if !state.prefs.get_bool(LIBRARY_SYNC_PREF).unwrap_or(false) {
         return Err(StatusCode::FORBIDDEN);
     }
+    Ok(())
+}
+
+async fn export_library(
+    State(state): State<Arc<ServerState>>,
+    headers: axum::http::HeaderMap,
+    Query(query): Query<LibraryQuery>,
+) -> Result<impl axum::response::IntoResponse, StatusCode> {
+    verify_library_access(&state, &headers)?;
     let library = Arc::clone(&state.library);
-    let body = tokio::task::spawn_blocking(move || library.sync(&incoming)).await
+    let body = tokio::task::spawn_blocking(move || library.export_page(query.cursor.as_deref()))
+        .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .map_err(|err| match err {
-            SyncError::Invalid => StatusCode::BAD_REQUEST,
-            SyncError::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-            SyncError::Storage => StatusCode::INTERNAL_SERVER_ERROR,
-        })?;
+        .map_err(map_sync_error)?;
+    Ok(([(axum::http::header::CONTENT_TYPE, "application/json")], body))
+}
+
+async fn sync_library(
+    State(state): State<Arc<ServerState>>,
+    headers: axum::http::HeaderMap,
+    Query(query): Query<LibraryQuery>,
+    Json(incoming): Json<LibrarySnapshot>,
+) -> Result<impl axum::response::IntoResponse, StatusCode> {
+    verify_library_access(&state, &headers)?;
+    let library = Arc::clone(&state.library);
+    let body = tokio::task::spawn_blocking(move || {
+        library.sync(&incoming, query.cursor.as_deref(), query.export)
+    })
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .map_err(map_sync_error)?;
     Ok(([(axum::http::header::CONTENT_TYPE, "application/json")], body))
 }
 

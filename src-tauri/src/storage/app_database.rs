@@ -1064,7 +1064,7 @@ impl AppDatabase {
             let last: Option<(String, String, i64)> = conn
                 .prepare_cached(
                     "SELECT title, artist, played_at_millis FROM local_plays \
-                     ORDER BY id DESC LIMIT 1;",
+                     ORDER BY played_at_millis DESC, id DESC LIMIT 1;",
                 )
                 .ok()
                 .and_then(|mut stmt| {
@@ -1113,7 +1113,7 @@ impl AppDatabase {
             let last: Option<(i64, String, String, i64)> = conn
                 .query_row(
                     "SELECT id, title, artist, duration_ms FROM local_plays \
-                     ORDER BY id DESC LIMIT 1;",
+                     ORDER BY played_at_millis DESC, id DESC LIMIT 1;",
                     [],
                     |r| {
                         Ok((
@@ -1353,7 +1353,7 @@ impl AppDatabase {
                 &format!(
                     "SELECT artwork_url FROM local_plays \
                      WHERE {column} = ? COLLATE NOCASE AND artist = ? COLLATE NOCASE \
-                     AND artwork_url <> '' ORDER BY id DESC LIMIT 1;"
+                     AND artwork_url <> '' ORDER BY played_at_millis DESC, id DESC LIMIT 1;"
                 ),
                 params![name.trim(), artist.trim()],
                 |r| r.get::<_, String>(0),
@@ -1368,7 +1368,7 @@ impl AppDatabase {
             let Ok(mut stmt) = conn.prepare(
                 "SELECT title, artist FROM local_plays \
                  WHERE album = ? COLLATE NOCASE AND artist = ? COLLATE NOCASE AND title <> '' \
-                 GROUP BY title COLLATE NOCASE ORDER BY MAX(id) DESC LIMIT 8;",
+                 GROUP BY title COLLATE NOCASE ORDER BY MAX(played_at_millis) DESC, MAX(id) DESC LIMIT 8;",
             ) else {
                 return Vec::new();
             };
@@ -1390,7 +1390,7 @@ impl AppDatabase {
             };
             let sql = format!(
                 "SELECT title, artist, played_at_millis FROM local_plays \
-                 {where_clause} ORDER BY id DESC LIMIT ?;"
+                 {where_clause} ORDER BY played_at_millis DESC, id DESC LIMIT ?;"
             );
             let Ok(mut stmt) = conn.prepare(&sql) else {
                 return Vec::new();
@@ -1455,7 +1455,7 @@ impl AppDatabase {
             let Ok(mut stmt) = conn.prepare(
                 "SELECT title, artist, played_at_millis FROM local_plays \
                  WHERE strftime('%Y-%m-%d', played_at_millis / 1000, 'unixepoch', 'localtime') = ? \
-                 ORDER BY id DESC LIMIT 100;",
+                 ORDER BY played_at_millis DESC, id DESC LIMIT 100;",
             ) else {
                 return Vec::new();
             };
@@ -2087,5 +2087,39 @@ mod tests {
 
         drop(db);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recent_play_readers_sort_by_play_time_not_row_id() {
+        let db = AppDatabase::in_memory();
+        let newer_ts = 1_700_000_000_000i64;
+        let older_ts = 1_600_000_000_000i64;
+        db.with_conn(|c| {
+            c.execute(
+                "INSERT INTO local_plays (title, artist, album, duration_ms, artwork_url, played_at_millis)
+                 VALUES ('New Song', 'Artist A', 'Album A', 180000, 'https://img/new.jpg', ?);",
+                [newer_ts],
+            )
+            .unwrap();
+            // Imported later (higher id) but played much earlier.
+            c.execute(
+                "INSERT INTO local_plays (title, artist, album, duration_ms, artwork_url, played_at_millis)
+                 VALUES ('Old Song', 'Artist A', 'Album A', 180000, 'https://img/old.jpg', ?);",
+                [older_ts],
+            )
+            .unwrap();
+        });
+
+        let recent = db.load_recent_plays(1, None);
+        assert_eq!(recent.len(), 1);
+        assert_eq!(recent[0].title, "New Song");
+        assert_eq!(recent[0].at_millis, newer_ts);
+
+        assert_eq!(
+            db.latest_play_artwork("Album A", "Artist A", true),
+            "https://img/new.jpg"
+        );
+        let album_tracks = db.album_play_tracks("Album A", "Artist A");
+        assert_eq!(album_tracks[0].0, "New Song");
     }
 }
