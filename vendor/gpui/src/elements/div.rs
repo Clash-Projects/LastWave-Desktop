@@ -1544,21 +1544,23 @@ impl Interactivity {
         f: impl FnOnce(Style, &mut Window, &mut App) -> LayoutId,
     ) -> LayoutId {
         #[cfg(any(feature = "inspector", debug_assertions))]
-        window.with_inspector_state(
-            _inspector_id,
-            cx,
-            |inspector_state: &mut Option<DivInspectorState>, _window| {
-                if let Some(inspector_state) = inspector_state {
-                    self.base_style = inspector_state.base_style.clone();
-                } else {
-                    *inspector_state = Some(DivInspectorState {
-                        base_style: self.base_style.clone(),
-                        bounds: Default::default(),
-                        content_size: Default::default(),
-                    })
-                }
-            },
-        );
+        if _inspector_id.is_some() {
+            window.with_inspector_state(
+                _inspector_id,
+                cx,
+                |inspector_state: &mut Option<DivInspectorState>, _window| {
+                    if let Some(inspector_state) = inspector_state {
+                        self.base_style = inspector_state.base_style.clone();
+                    } else {
+                        *inspector_state = Some(DivInspectorState {
+                            base_style: self.base_style.clone(),
+                            bounds: Default::default(),
+                            content_size: Default::default(),
+                        })
+                    }
+                },
+            );
+        }
 
         window.with_optional_element_state::<InteractiveElementState, _>(
             global_id,

@@ -208,6 +208,29 @@ slotmap::new_key_type! {
     pub struct FocusId;
 }
 
+#[cfg(all(test, any(feature = "inspector", debug_assertions)))]
+mod inspector_tests {
+    use crate::{self as gpui, ParentElement, Styled, TestAppContext, canvas, div, point, px, size};
+
+    #[gpui::test]
+    fn inspector_metadata_is_built_only_while_open(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        for enabled in [false, true, false] {
+            cx.update(|window, cx| {
+                if window.has_inspector() != enabled {
+                    window.toggle_inspector(cx);
+                }
+                window.next_frame.next_inspector_instance_ids.clear();
+            });
+            cx.draw(point(px(0.), px(0.)), size(px(100.), px(100.)), |_, _| {
+                div().size_full().child(canvas(move |_, window, _| {
+                    assert_eq!(!window.next_frame.next_inspector_instance_ids.is_empty(), enabled);
+                }, |_, _, _, _| {}))
+            });
+        }
+    }
+}
+
 thread_local! {
     pub(crate) static ELEMENT_ARENA: RefCell<Arena> = RefCell::new(Arena::new(1024 * 1024));
 }
@@ -4431,6 +4454,12 @@ impl Window {
     }
 
     /// Returns true if the window is in inspector mode.
+    #[cfg(any(feature = "inspector", debug_assertions))]
+    pub(crate) fn has_inspector(&self) -> bool {
+        self.inspector.is_some()
+    }
+
+    /// Returns true if the window is in inspector picking mode.
     pub fn is_inspector_picking(&self, _cx: &App) -> bool {
         #[cfg(any(feature = "inspector", debug_assertions))]
         {
