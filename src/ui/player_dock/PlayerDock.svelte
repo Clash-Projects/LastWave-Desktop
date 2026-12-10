@@ -21,7 +21,7 @@
 
   let track = $derived(playerStore.currentTrack);
   let liked = $derived(track ? libraryStore.isLiked(track.id, track) : false);
-  let glass = $derived(!settingsStore.performanceMode && settingsStore.glassmorphism);
+  let glass = $derived(!settingsStore.performanceMode && (settingsStore.glassmorphism || settingsStore.liquidGlass));
   let shortcutMod = $derived(settingsStore.platform === 'macos' ? 'Cmd' : 'Ctrl');
 
   let seekDragging = $state(false);

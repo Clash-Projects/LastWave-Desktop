@@ -64,13 +64,16 @@
   // title bar and dock take the dark ink too (light themes would put dark text on it).
   let darkStage = $derived(
     isNowPlaying &&
-      settingsStore.glassmorphism &&
+      (settingsStore.glassmorphism || settingsStore.liquidGlass) &&
       !settingsStore.performanceMode &&
       Boolean(playerStore.currentTrack) &&
       ['apple', 'aurora', 'mesh'].includes(settingsStore.ambientStyle)
   );
   let floatDock = $derived(
-    !pluginThemeActive && !settingsStore.performanceMode && settingsStore.glassmorphism && !isImmersive
+    !pluginThemeActive &&
+      !settingsStore.performanceMode &&
+      (settingsStore.glassmorphism || settingsStore.liquidGlass) &&
+      !isImmersive
   );
   let hasOpenedMiniPlayer = $state(false);
   let keepHome = $state(false);

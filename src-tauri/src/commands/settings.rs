@@ -155,6 +155,7 @@ pub fn prefs_get_all_settings(state: State<'_, AppState>) -> Value {
     m.insert("accentSource".into(), Value::String(p.accent_source()));
     m.insert("accentColor".into(), Value::from(p.accent_color()));
     m.insert("glassmorphism".into(), Value::Bool(p.glassmorphism()));
+    m.insert("liquidGlass".into(), Value::Bool(p.liquid_glass()));
     m.insert("appFont".into(), Value::String(p.app_font()));
     m.insert("uiScale".into(), Value::from(p.ui_scale()));
     m.insert("nowPlayingStyle".into(), Value::String(p.now_playing_style()));
@@ -783,11 +784,40 @@ pub fn window_show_snap_layouts(window: WebviewWindow) {
 }
 
 #[tauri::command]
-pub fn set_window_material(window: WebviewWindow, dark: bool) {
+pub fn set_window_material(window: WebviewWindow, dark: bool, liquid_glass: Option<bool>) {
+    let liquid = liquid_glass.unwrap_or(false);
     #[cfg(windows)]
-    let _ = window_vibrancy::apply_mica(&window, Some(dark));
-    #[cfg(not(windows))]
-    let _ = (window, dark);
+    {
+        if liquid {
+            let tint = if dark {
+                Some((18, 18, 24, 150))
+            } else {
+                Some((246, 246, 252, 165))
+            };
+            if window_vibrancy::apply_acrylic(&window, tint).is_err() {
+                let _ = window_vibrancy::apply_mica(&window, Some(dark));
+            }
+        } else {
+            let _ = window_vibrancy::apply_mica(&window, Some(dark));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = dark;
+        use window_vibrancy::{NSVisualEffectMaterial, NSVisualEffectState};
+        if liquid {
+            let _ = window_vibrancy::apply_vibrancy(
+                &window,
+                NSVisualEffectMaterial::UnderWindowBackground,
+                Some(NSVisualEffectState::FollowsWindowActiveState),
+                Some(16.0),
+            );
+        } else {
+            let _ = window_vibrancy::clear_vibrancy(&window);
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = (window, dark, liquid);
 }
 
 #[derive(serde::Serialize)]

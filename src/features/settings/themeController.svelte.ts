@@ -7,7 +7,7 @@ import { resolveAccent } from './accent.svelte';
 import { artworkPalette } from './artworkPalette.svelte';
 import { ensureWebFontLoaded, fontFamilyFor, isWebFont } from './appFonts.svelte';
 
-let windowMaterialDark: boolean | null = null;
+let windowMaterialState: { dark: boolean; liquidGlass: boolean } | null = null;
 
 if (typeof document !== 'undefined') {
   document.documentElement.dataset.platform = settingsStore.platform;
@@ -22,11 +22,13 @@ export function syncThemeDocument() {
   const active = !pluginManager.safeMode && !pluginManager.allDisabled;
   const pluginTheme = active && Boolean(pluginManager.activeThemeId);
   const pluginOverride = active && Boolean(pluginManager.activeThemeId || pluginManager.activePaletteId);
+  const liquidGlassActive = settingsStore.liquidGlass && !settingsStore.performanceMode && !pluginTheme;
   applyWaveThemeToDocument({
     mode: settingsStore.themeMode,
     customBase: settingsStore.customThemeBase,
     accent: accent.color || WaveColors.defaultAccent,
     glass: settingsStore.glassmorphism,
+    liquidGlass: settingsStore.liquidGlass,
     fontFamily: resolvedFont,
     uiScale: settingsStore.uiScale,
     artworkColor: artworkPalette.base,
@@ -37,11 +39,16 @@ export function syncThemeDocument() {
     pluginTheme,
     platform: settingsStore.platform,
   });
-  // Native Mica follows the rendered brightness (Flutter applyWindowMaterial); only on change.
+  // Native vibrancy / Mica / Acrylic follows rendered brightness and Liquid Glass mode; only on change.
   const dark = document.documentElement.dataset.theme !== 'light';
-  if (dark !== windowMaterialDark && isTauriRuntime()) {
-    windowMaterialDark = dark;
-    void ipcInvoke('set_window_material', { dark }).catch(() => {});
+  if (
+    isTauriRuntime() &&
+    (!windowMaterialState ||
+      windowMaterialState.dark !== dark ||
+      windowMaterialState.liquidGlass !== liquidGlassActive)
+  ) {
+    windowMaterialState = { dark, liquidGlass: liquidGlassActive };
+    void ipcInvoke('set_window_material', { dark, liquidGlass: liquidGlassActive }).catch(() => {});
   }
 }
 

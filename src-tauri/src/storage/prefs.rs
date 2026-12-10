@@ -1016,6 +1016,14 @@ impl Prefs {
         self.set_bool("lw_glassmorphism", v);
     }
 
+    pub fn liquid_glass(&self) -> bool {
+        self.get_bool("lw_liquid_glass").unwrap_or(false)
+    }
+
+    pub fn set_liquid_glass(&self, v: bool) {
+        self.set_bool("lw_liquid_glass", v);
+    }
+
     pub fn app_font(&self) -> String {
         self.get_string("lw_app_font").unwrap_or_default()
     }

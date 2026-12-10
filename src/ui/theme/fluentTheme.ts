@@ -7,6 +7,7 @@ export interface WaveThemeOptions {
   customBase: string;
   accent: string;
   glass: boolean;
+  liquidGlass?: boolean;
   fontFamily: string;
   uiScale: number;
   artworkColor?: string | null;
@@ -87,8 +88,10 @@ export function applyWaveThemeToDocument(opts: WaveThemeOptions) {
     opts.mode === 'artwork' && opts.artworkColor ? opts.artworkColor : opts.customBase;
   const isCustomOrArtwork = opts.mode === 'custom' || (opts.mode === 'artwork' && Boolean(opts.artworkColor));
   // Flutter `effectiveGlass`: performance mode drops glass entirely.
-  const glass = opts.glass && !opts.performanceMode;
-  const forceSolidSurfaces = Boolean(opts.performanceMode || platform === 'linux');
+  // Yield to active plugin themes and community palettes (`pluginOverride`).
+  const liquidGlass = Boolean(opts.liquidGlass && !opts.performanceMode && !opts.pluginTheme && !opts.pluginOverride);
+  const glass = (opts.glass || liquidGlass) && !opts.performanceMode;
+  const forceSolidSurfaces = Boolean(opts.performanceMode || (platform === 'linux' && !liquidGlass));
   const effectiveLight =
     opts.mode === 'light' || (opts.mode === 'custom' && isLightBase(opts.customBase));
 
@@ -109,12 +112,18 @@ export function applyWaveThemeToDocument(opts: WaveThemeOptions) {
   if (opts.pluginTheme) {
     root.dataset.pluginTheme = 'true';
     delete root.dataset.glass;
+    delete root.dataset.liquidGlass;
   } else {
     delete root.dataset.pluginTheme;
     if (glass) {
       root.dataset.glass = 'true';
     } else {
       delete root.dataset.glass;
+    }
+    if (liquidGlass) {
+      root.dataset.liquidGlass = 'true';
+    } else {
+      delete root.dataset.liquidGlass;
     }
   }
 

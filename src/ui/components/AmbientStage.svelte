@@ -61,7 +61,7 @@
   // With glassmorphism the rail and title bar are clear, so the aura spans the whole window behind
   // them (Flutter paints the stage under the shell); otherwise it stays inside the page.
   let windowWide = $derived(
-    settingsStore.glassmorphism &&
+    (settingsStore.glassmorphism || settingsStore.liquidGlass) &&
       !settingsStore.performanceMode &&
       (pluginManager.safeMode || pluginManager.allDisabled || !pluginManager.activeThemeId)
   );
