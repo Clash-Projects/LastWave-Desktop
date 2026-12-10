@@ -8,3 +8,11 @@ while the pointer moved over ordinary surfaces.
 
 The workspace patches crates.io `gpui` to this copy so the upstream behavior
 remains isolated and reviewable.
+
+Local change in `src/text_system/line_layout.rs`: retain up to 1,024 recently
+shaped lines across frames, bounded additionally by 128K glyphs and 1 MiB of
+text. Upstream keeps only the current and preceding frame, which repeatedly
+reshapes titles when virtualized shelves leave and reenter the viewport.
+The separate cache preserves the frame indices used for view reuse and
+layout rollback. Keys include text, font size, font runs, and forced width;
+wrapping is computed for the current width.

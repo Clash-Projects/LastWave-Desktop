@@ -4,6 +4,7 @@ use parking_lot::{Mutex, RwLock, RwLockUpgradableReadGuard};
 use smallvec::SmallVec;
 use std::{
     borrow::Borrow,
+    collections::VecDeque,
     hash::{Hash, Hasher},
     ops::Range,
     sync::Arc,
@@ -392,7 +393,52 @@ impl WrappedLineLayout {
 pub(crate) struct LineLayoutCache {
     previous_frame: Mutex<FrameCache>,
     current_frame: RwLock<FrameCache>,
+    recent_lines: Mutex<RecentLineLayouts>,
     platform_text_system: Arc<dyn PlatformTextSystem>,
+}
+
+// Frame caches preserve layout indices used by view reuse and transactions.
+// Retain a bounded set of unwrapped lines separately so virtualized content
+// does not have to be shaped again whenever it scrolls back into view.
+const RECENT_LINE_LIMIT: usize = 1024;
+const RECENT_GLYPH_LIMIT: usize = 128 * 1024;
+const RECENT_TEXT_BYTE_LIMIT: usize = 1024 * 1024;
+
+#[derive(Default)]
+struct RecentLineLayouts {
+    lines: FxHashMap<Arc<CacheKey>, Arc<LineLayout>>,
+    order: VecDeque<Arc<CacheKey>>,
+    glyphs: usize,
+    text_bytes: usize,
+}
+
+impl RecentLineLayouts {
+    fn insert(&mut self, key: Arc<CacheKey>, layout: Arc<LineLayout>) {
+        let glyphs = layout
+            .runs
+            .iter()
+            .map(|run| run.glyphs.len())
+            .sum::<usize>();
+        if glyphs > RECENT_GLYPH_LIMIT || key.text.len() > RECENT_TEXT_BYTE_LIMIT {
+            return;
+        }
+        if self.lines.contains_key(&key) {
+            return;
+        }
+        while self.lines.len() >= RECENT_LINE_LIMIT
+            || self.glyphs + glyphs > RECENT_GLYPH_LIMIT
+            || self.text_bytes + key.text.len() > RECENT_TEXT_BYTE_LIMIT
+        {
+            let oldest = self.order.pop_front().unwrap();
+            let old = self.lines.remove(&oldest).unwrap();
+            self.glyphs -= old.runs.iter().map(|run| run.glyphs.len()).sum::<usize>();
+            self.text_bytes -= oldest.text.len();
+        }
+        self.glyphs += glyphs;
+        self.text_bytes += key.text.len();
+        self.order.push_back(key.clone());
+        self.lines.insert(key, layout);
+    }
 }
 
 #[derive(Default)]
@@ -414,6 +460,7 @@ impl LineLayoutCache {
         Self {
             previous_frame: Mutex::default(),
             current_frame: RwLock::default(),
+            recent_lines: Mutex::default(),
             platform_text_system,
         }
     }
@@ -555,7 +602,19 @@ impl LineLayoutCache {
         }
 
         let mut current_frame = RwLockUpgradableReadGuard::upgrade(current_frame);
-        if let Some((key, layout)) = self.previous_frame.lock().lines.remove_entry(key) {
+        let cached_line = self
+            .previous_frame
+            .lock()
+            .lines
+            .remove_entry(key)
+            .or_else(|| {
+                self.recent_lines
+                    .lock()
+                    .lines
+                    .get_key_value(key)
+                    .map(|(key, layout)| (key.clone(), layout.clone()))
+            });
+        if let Some((key, layout)) = cached_line {
             current_frame.lines.insert(key.clone(), layout.clone());
             current_frame.used_lines.push(key);
             layout
@@ -564,7 +623,6 @@ impl LineLayoutCache {
             let mut layout = self
                 .platform_text_system
                 .layout_line(&text, font_size, runs);
-
             if let Some(force_width) = force_width {
                 let mut glyph_pos = 0;
                 for run in layout.runs.iter_mut() {
@@ -585,6 +643,7 @@ impl LineLayoutCache {
                 force_width,
             });
             let layout = Arc::new(layout);
+            self.recent_lines.lock().insert(key.clone(), layout.clone());
             current_frame.lines.insert(key.clone(), layout.clone());
             current_frame.used_lines.push(key);
             layout
@@ -668,5 +727,106 @@ impl<'a> Borrow<dyn AsCacheKeyRef + 'a> for Arc<CacheKey> {
 impl AsCacheKeyRef for CacheKeyRef<'_> {
     fn as_cache_key_ref(&self) -> CacheKeyRef<'_> {
         *self
+    }
+}
+
+#[cfg(test)]
+mod recent_line_tests {
+    use super::*;
+    use crate::NoopTextSystem;
+
+    fn cache() -> LineLayoutCache {
+        LineLayoutCache::new(Arc::new(NoopTextSystem))
+    }
+
+    #[test]
+    fn reuses_shaping_after_content_leaves_the_frame() {
+        let cache = cache();
+        let original =
+            cache.layout_wrapped_line("A returning shelf title", px(13.), &[], Some(px(80.)), None);
+        cache.finish_frame();
+        cache.finish_frame();
+        let returned = cache.layout_wrapped_line(
+            "A returning shelf title",
+            px(13.),
+            &[],
+            Some(px(160.)),
+            None,
+        );
+        assert!(Arc::ptr_eq(
+            &original.unwrapped_layout,
+            &returned.unwrapped_layout
+        ));
+        assert_eq!(returned.wrap_width, Some(px(160.)));
+    }
+
+    #[test]
+    fn keeps_font_size_runs_and_forced_width_separate() {
+        let cache = cache();
+        let original = cache.layout_line("Title", px(13.), &[], None);
+        cache.finish_frame();
+        cache.finish_frame();
+        let larger = cache.layout_line("Title", px(16.), &[], None);
+        let different_font = cache.layout_line(
+            "Title",
+            px(13.),
+            &[FontRun {
+                len: 5,
+                font_id: FontId(2),
+            }],
+            None,
+        );
+        let fixed_width = cache.layout_line("Title", px(13.), &[], Some(px(10.)));
+        assert!(!Arc::ptr_eq(&original, &larger));
+        assert!(!Arc::ptr_eq(&original, &different_font));
+        assert!(!Arc::ptr_eq(&original, &fixed_width));
+    }
+
+    #[test]
+    fn cached_lines_still_participate_in_view_reuse_and_rollback() {
+        let cache = cache();
+        let original = cache.layout_line("Title", px(13.), &[], None);
+        cache.finish_frame();
+        cache.finish_frame();
+        let start = cache.layout_index();
+        cache.layout_line("Title", px(13.), &[], None);
+        let end = cache.layout_index();
+        assert_eq!(end.lines_index, start.lines_index + 1);
+        cache.truncate_layouts(start);
+        assert_eq!(cache.layout_index().lines_index, 0);
+        cache.finish_frame();
+        let start = cache.layout_index();
+        cache.layout_line("Title", px(13.), &[], None);
+        let end = cache.layout_index();
+        cache.finish_frame();
+        cache.reuse_layouts(start..end);
+        let reused = cache.layout_line("Title", px(13.), &[], None);
+        assert!(Arc::ptr_eq(&original, &reused));
+        assert_eq!(cache.layout_index().lines_index, 1);
+    }
+
+    #[test]
+    fn bounds_retained_entries_and_glyph_memory() {
+        let cache = cache();
+        let original = cache.layout_line("Title", px(13.), &[], None);
+        cache.finish_frame();
+        cache.finish_frame();
+        for i in 0..RECENT_LINE_LIMIT {
+            cache.layout_line(format!("Shelf {i}"), px(13.), &[], None);
+            cache.finish_frame();
+        }
+        assert_eq!(cache.recent_lines.lock().lines.len(), RECENT_LINE_LIMIT);
+        cache.finish_frame();
+        assert!(!Arc::ptr_eq(
+            &original,
+            &cache.layout_line("Title", px(13.), &[], None)
+        ));
+        let large = "x".repeat(RECENT_GLYPH_LIMIT / 2 + 1);
+        cache.layout_line(large.clone(), px(13.), &[], None);
+        cache.layout_line(large, px(14.), &[], None);
+        let retained = cache.recent_lines.lock();
+        assert_eq!(retained.lines.len(), 1);
+        assert!(retained.glyphs <= RECENT_GLYPH_LIMIT);
+        assert!(retained.text_bytes <= RECENT_TEXT_BYTE_LIMIT);
     }
 }

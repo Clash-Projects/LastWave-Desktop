@@ -19,7 +19,8 @@ opt-level = "z"
 xattr = { path = "vendor/xattr" }
 # Keep client-side resize hit testing in drawable coordinates and off tiled edges.
 gpui-component = { path = "vendor/gpui-component" }
-# Local GPUI rendering fixes are documented in vendor/gpui/LASTWAVE-PATCH.md.
+# Avoid idle presentations after input and retain bounded text layouts across
+# frames so virtualized content does not repeat expensive shaping on scroll.
 gpui = { path = "vendor/gpui" }
 
 [profile.dev]
@@ -28,6 +29,44 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 0
+
+# Layout and text shaping run synchronously on the UI thread. Optimize these
+# hot paths in dev, and favor throughput over size in release as well.
+[profile.dev.package.gpui]
+opt-level = 2
+
+[profile.dev.package.taffy]
+opt-level = 2
+
+[profile.dev.package.cosmic-text]
+opt-level = 2
+
+[profile.dev.package.rustybuzz]
+opt-level = 2
+
+[profile.dev.package.ttf-parser]
+opt-level = 2
+
+[profile.dev.package.unicode-bidi]
+opt-level = 2
+
+[profile.release.package.gpui]
+opt-level = 2
+
+[profile.release.package.taffy]
+opt-level = 2
+
+[profile.release.package.cosmic-text]
+opt-level = 2
+
+[profile.release.package.rustybuzz]
+opt-level = 2
+
+[profile.release.package.ttf-parser]
+opt-level = 2
+
+[profile.release.package.unicode-bidi]
+opt-level = 2
 
 # Artwork decoding and resampling run on every cold in-memory cache load.
 # Keep these hot loops optimized in dev builds as well as release builds.
