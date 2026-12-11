@@ -94,17 +94,23 @@ fn has_term(text: &str, term: &str) -> bool {
 
 /// Mirrors Native's `core()`: strips bracketed context, " - From ..." suffixes and
 /// `feat.`/`ft.` credits so the same recording can still compare equal.
+///
+/// Only recognized metadata suffixes are removed. Any other " - ..." text is part of
+/// the title ("Song - Part 1" must not collapse to "Song" and match "Song - Part 2").
 fn core(raw: &str) -> String {
     static BRACKETS: OnceLock<regex::Regex> = OnceLock::new();
     let brackets =
         BRACKETS.get_or_init(|| regex::Regex::new(r"\([^)]*\)|\[[^\]]*\]").expect("title regex"));
+    static FROM: OnceLock<regex::Regex> = OnceLock::new();
+    let from = FROM
+        .get_or_init(|| regex::Regex::new(r"(?i)\s+-\s+from\b.*$").expect("from suffix regex"));
     static FEAT: OnceLock<regex::Regex> = OnceLock::new();
     let feat = FEAT.get_or_init(|| {
         regex::Regex::new(r"(?i)\s(?:feat|ft)\.?\s.*$").expect("feat regex")
     });
     let stripped = brackets.replace_all(raw, " ");
-    let before_dash = stripped.split(" - ").next().unwrap_or("");
-    norm(&feat.replace(before_dash, ""))
+    let without_from = from.replace(stripped.as_ref(), "");
+    norm(feat.replace(without_from.as_ref(), "").as_ref())
 }
 
 /// Same scoring as Native's `scoreJioSaavnMatch`; `None` = reject.
@@ -699,6 +705,18 @@ mod tests {
             None
         )
         .is_some());
+        // A non-metadata " - ..." suffix is title text: different parts are not the same song.
+        assert!(score_match(
+            "Song - Part 1",
+            "Some Artist",
+            "Song - Part 2",
+            "Some Artist",
+            "",
+            "",
+            Some(200),
+            Some(202)
+        )
+        .is_none());
         assert!(score_match(
             "Kesariya",
             "Pritam, Arijit Singh",
