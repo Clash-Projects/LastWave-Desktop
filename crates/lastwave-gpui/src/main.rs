@@ -1275,6 +1275,7 @@ impl Render for LastWaveApp {
         }
 
         if self.mini_player_mode {
+            self.player_dock.update(cx, |dock, cx| dock.set_progress_visible(false, cx));
             return div()
                 .id("lastwave-mini-root")
                 .track_focus(&self.focus_handle)
@@ -1388,6 +1389,7 @@ impl Render for LastWaveApp {
         // Immersive Now Playing: fullscreen on the player hides the shell
         // chrome (title bar and rail), like the reference immersive mode.
         let immersive = self.route == Route::NowPlaying && window.is_fullscreen();
+        self.player_dock.update(cx, |dock, cx| dock.set_progress_visible(!immersive, cx));
         let rail_w = if layout.nav_collapsed { 60.0 } else { layout.nav_width.max(60.0) };
         let side_rail = || {
             gpui::AnyView::from(self.nav_rail.clone())
@@ -1472,18 +1474,18 @@ impl Render for LastWaveApp {
                 )
             });
 
-        // Floating adds margins around the bar, so only the edge docks are cached.
-        let dock: gpui::AnyElement = if layout.dock_position == DockPosition::Floating {
-            self.player_dock.clone().into_any_element()
+        // Keep floating margins outside the cached dock so progress frames can
+        // reuse its static widgets in every dock position.
+        let dock = gpui::AnyView::from(self.player_dock.clone()).cached(
+            gpui::StyleRefinement::default()
+                .w_full()
+                .h(px(layout.dock_height))
+                .flex_shrink_0(),
+        );
+        let dock = if layout.dock_position == DockPosition::Floating {
+            div().mx_4().mb_3().flex_shrink_0().child(dock).into_any_element()
         } else {
-            gpui::AnyView::from(self.player_dock.clone())
-                .cached(
-                    gpui::StyleRefinement::default()
-                        .w_full()
-                        .h(px(layout.dock_height))
-                        .flex_shrink_0(),
-                )
-                .into_any_element()
+            dock.into_any_element()
         };
         match layout.dock_position {
             DockPosition::Top => {
@@ -1502,11 +1504,14 @@ impl Render for LastWaveApp {
             }
         }
 
-        root.child(self.toast_host.clone())
-            .child(self.modal_host.clone())
-            .child(self.command_palette.clone())
-            .child(self.context_menu.clone())
-            .into_any_element()
+        root.when(!immersive, |root| {
+            root.child(self.player_dock.read(cx).progress_overlay())
+        })
+        .child(self.toast_host.clone())
+        .child(self.modal_host.clone())
+        .child(self.command_palette.clone())
+        .child(self.context_menu.clone())
+        .into_any_element()
     }
 }
 

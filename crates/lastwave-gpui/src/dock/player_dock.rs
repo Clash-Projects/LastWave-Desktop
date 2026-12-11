@@ -28,7 +28,10 @@ use crate::{
     state::{
         format_ms, AppHandle, ModalKind, PlayerUiState, RightPanelKind, ToastSeverity, TrackSummary,
     },
-    theme::{icon_box, icon_box_px, with_alpha, AppTheme, GlassElevation, IconSize, WaveIcon, SVG_ICON_PREFIX},
+    theme::{
+        icon_box, icon_box_px, with_alpha, AppTheme, GlassElevation, IconSize, WaveIcon,
+        SVG_ICON_PREFIX,
+    },
     views::navigation::Route,
 };
 
@@ -44,10 +47,13 @@ const SLEEP_PRESETS: [u64; 3] = [15, 30, 60];
 /// Persistent player dock (1:1 port of `src/ui/player_dock`), driven by `UiThemeLayout` & `AppState`.
 pub struct PlayerDock {
     pub theme: AppTheme,
+    #[cfg(test)]
+    render_count: usize,
     pub app_state: Arc<AppState>,
     pub app_handle: AppHandle,
     pub artwork: Entity<ArtworkCache>,
     pub player: PlayerUiState,
+    structural_snapshot: PlayerSnapshot,
     pub title: String,
     pub artist: String,
     pub is_playing: bool,
@@ -55,11 +61,13 @@ pub struct PlayerDock {
     pub duration_ms: u64,
     pub volume: f32,
     seek_slider: Entity<WaveSliderState>,
+    seekbar: Entity<Seekbar>,
     volume_slider: Entity<WaveSliderState>,
     seek_preview_ms: Option<u64>,
     display_position_ms: u64,
     last_tick_at: Option<Instant>,
     interpolation_active: bool,
+    progress_visible: bool,
     seek_grace_until: Option<Instant>,
     quality_popover_open: bool,
     overflow_open: bool,
@@ -86,6 +94,97 @@ fn split_glyph(raw: &str) -> (Option<String>, SharedString) {
         Some(format!("{SVG_ICON_PREFIX}{path}")),
         text.to_string().into(),
     )
+}
+
+// Position and buffering progress belong to the progress surface. Everything
+// else (including duration, quality, queue and sleep countdown) can affect dock widgets.
+fn structural_snapshot(snapshot: &PlayerSnapshot) -> PlayerSnapshot {
+    let mut snapshot = snapshot.clone();
+    snapshot.position_ms = 0;
+    snapshot.buffered_ms = 0;
+    snapshot
+}
+
+struct Seekbar {
+    theme: AppTheme,
+    slider: Entity<WaveSliderState>,
+    position_ms: u64,
+    duration_label: String,
+    bounds: Option<gpui::Bounds<gpui::Pixels>>,
+}
+
+struct ElapsedLabel {
+    seconds: u64,
+    color: gpui::Rgba,
+}
+impl Render for ElapsedLabel {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .w(px(38.0))
+            .flex_shrink_0()
+            .text_right()
+            .text_size(px(11.0))
+            .text_color(self.color)
+            .child(format_ms(self.seconds * 1000))
+    }
+}
+
+impl Render for Seekbar {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = &self.theme;
+        let effective_pos = self.position_ms;
+        let slider = WaveSlider::horizontal(&self.slider, theme.clone())
+            .track_thickness(3.0)
+            .thumb_size(9.0)
+            .show_thumb_always(true)
+            .active_color(theme.text_primary)
+            .tooltip(|secs| format_ms((secs.max(0.0) * 1000.0).round() as u64));
+
+        // .dock-time { width:38px; font-size:11px; color: 72% primary ink }
+        let time_color = with_alpha(theme.text_primary, 0.72);
+        let seconds = effective_pos / 1000;
+        let elapsed = window.use_keyed_state("dock-elapsed", cx, |_, _| ElapsedLabel {
+            seconds,
+            color: time_color,
+        });
+        elapsed.update(cx, |label, cx| {
+            if label.seconds != seconds || label.color != time_color {
+                label.seconds = seconds;
+                label.color = time_color;
+                cx.notify();
+            }
+        });
+
+        let bar = div()
+            .absolute()
+            .left(self.bounds.map_or(px(0.0), |bounds| bounds.left()))
+            .top(self.bounds.map_or(px(0.0), |bounds| bounds.top()))
+            .w(self.bounds.map_or(px(0.0), |bounds| bounds.size.width))
+            .h(self.bounds.map_or(px(0.0), |bounds| bounds.size.height))
+            .max_w(px(560.0))
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                gpui::AnyView::from(elapsed)
+                    .cached(gpui::StyleRefinement::default().w(px(38.0)).flex_shrink_0()),
+            )
+            .child(div().flex_1().min_w_0().child(slider))
+            .child(
+                div()
+                    .w(px(38.0))
+                    .flex_shrink_0()
+                    .text_left()
+                    .text_size(px(11.0))
+                    .text_color(time_color)
+                    .child(self.duration_label.clone()),
+            )
+            .into_any_element();
+        div()
+            .absolute()
+            .inset_0()
+            .when(self.bounds.is_some(), |el| el.child(bar))
+    }
 }
 
 impl PlayerDock {
@@ -120,7 +219,10 @@ impl PlayerDock {
                     if let Some(ent) = dock_weak_preview.upgrade() {
                         let _ = ent.update(cx, |dock, cx| {
                             dock.seek_preview_ms = Some(ms);
-                            cx.notify();
+                            dock.seekbar.update(cx, |bar, cx| {
+                                bar.position_ms = ms;
+                                cx.notify();
+                            });
                         });
                     }
                 })
@@ -134,7 +236,10 @@ impl PlayerDock {
                             dock.last_tick_at = Some(Instant::now());
                             dock.seek_grace_until =
                                 Some(Instant::now() + Duration::from_millis(800));
-                            cx.notify();
+                            dock.seekbar.update(cx, |bar, cx| {
+                                bar.position_ms = ms;
+                                cx.notify();
+                            });
                         });
                     }
                     let pb = Arc::clone(&pb_seek);
@@ -177,12 +282,23 @@ impl PlayerDock {
                 })
         });
 
+        let seekbar = cx.new(|_| Seekbar {
+            theme: theme.clone(),
+            slider: seek_slider.clone(),
+            position_ms: initial_player.position_ms,
+            duration_label: format_ms(initial_player.duration_ms),
+            bounds: None,
+        });
+
         let mut dock = Self {
+            #[cfg(test)]
+            render_count: 0,
             theme,
             app_state,
             app_handle,
             artwork,
             player: initial_player,
+            structural_snapshot: structural_snapshot(&initial),
             title: "Nothing playing".to_string(),
             artist: "Pick something to start".to_string(),
             is_playing: false,
@@ -190,11 +306,13 @@ impl PlayerDock {
             duration_ms: 0,
             volume: init_vol,
             seek_slider,
+            seekbar,
             volume_slider,
             seek_preview_ms: None,
             display_position_ms: 0,
             last_tick_at: None,
             interpolation_active: false,
+            progress_visible: false,
             seek_grace_until: None,
             quality_popover_open: false,
             overflow_open: false,
@@ -219,15 +337,27 @@ impl PlayerDock {
         include_queue: bool,
         cx: &mut Context<Self>,
     ) {
+        let structural = structural_snapshot(snap);
+        let dock_changed = structural != self.structural_snapshot;
+        self.structural_snapshot = structural;
         self.player.apply_snapshot(snap, include_queue);
         self.sync_fields_from_player(cx);
+        self.seekbar.update(cx, |bar, cx| {
+            let position = self.seek_preview_ms.unwrap_or(self.display_position_ms);
+            if bar.position_ms != position {
+                bar.position_ms = position;
+                cx.notify();
+            }
+        });
         if self.player.is_playing
             && !self.player.is_buffering
             && self.player.current_track.is_some()
         {
             self.ensure_interpolation_loop(cx);
         }
-        cx.notify();
+        if dock_changed {
+            cx.notify();
+        }
     }
 
     fn sync_fields_from_player(&mut self, cx: &mut Context<Self>) {
@@ -284,8 +414,25 @@ impl PlayerDock {
         });
     }
 
+    pub fn set_progress_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if self.progress_visible == visible {
+            return;
+        }
+        self.progress_visible = visible;
+        if visible {
+            self.display_position_ms = self.player.position_ms;
+            self.last_tick_at = Some(Instant::now());
+            if self.player.is_playing
+                && !self.player.is_buffering
+                && self.player.current_track.is_some()
+            {
+                self.ensure_interpolation_loop(cx);
+            }
+        }
+    }
+
     fn ensure_interpolation_loop(&mut self, cx: &mut Context<Self>) {
-        if self.interpolation_active {
+        if self.interpolation_active || !self.progress_visible {
             return;
         }
         self.interpolation_active = true;
@@ -293,7 +440,8 @@ impl PlayerDock {
             tokio::time::sleep(Duration::from_millis(100)).await;
             let keep_running = this
                 .update(cx, |dock, cx| {
-                    let active = dock.player.is_playing
+                    let active = dock.progress_visible
+                        && dock.player.is_playing
                         && !dock.player.is_buffering
                         && dock.player.current_track.is_some();
                     if !active {
@@ -328,7 +476,10 @@ impl PlayerDock {
                         let _ = dock.seek_slider.update(cx, |s, cx| {
                             s.set_value_external(next_ms as f32 / 1000.0, cx);
                         });
-                        cx.notify();
+                        dock.seekbar.update(cx, |bar, cx| {
+                            bar.position_ms = next_ms;
+                            cx.notify();
+                        });
                     }
                     true
                 })
@@ -482,8 +633,9 @@ impl PlayerDock {
                 .or_insert_with(|| cx.focus_handle())
                 .clone()
         };
-        let on_click: Rc<dyn Fn(&mut Self, &gpui::MouseDownEvent, &mut Window, &mut Context<Self>)> =
-            Rc::new(on_click);
+        let on_click: Rc<
+            dyn Fn(&mut Self, &gpui::MouseDownEvent, &mut Window, &mut Context<Self>),
+        > = Rc::new(on_click);
         let click_mouse = on_click.clone();
         let click_key = on_click;
 
@@ -500,7 +652,11 @@ impl PlayerDock {
             .text_color(fg)
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             // .dock-glyph:hover > .lw-glyph { scale: 1.2 }
-            .child(icon_box_px(icon, if hovered { 18.0 } else { 15.0 }, icon_color));
+            .child(icon_box_px(
+                icon,
+                if hovered { 18.0 } else { 15.0 },
+                icon_color,
+            ));
 
         if !disabled {
             btn = btn
@@ -518,29 +674,31 @@ impl PlayerDock {
                         spread_radius: px(2.0),
                     }])
                 })
-                .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
-                    if !matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                        return;
-                    }
-                    cx.stop_propagation();
-                    if dismiss_flyouts {
-                        this.quality_popover_open = false;
-                        this.overflow_open = false;
-                        this.overflow_submenu = None;
-                        this.volume_flyout_open = false;
-                    }
-                    let event = gpui::MouseDownEvent {
-                        button: MouseButton::Left,
-                        position: gpui::Point {
-                            x: px(0.0),
-                            y: px(0.0),
-                        },
-                        modifiers: Default::default(),
-                        click_count: 1,
-                        first_mouse: false,
-                    };
-                    click_key(this, &event, window, cx);
-                }))
+                .on_key_down(
+                    cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                        if !matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                            return;
+                        }
+                        cx.stop_propagation();
+                        if dismiss_flyouts {
+                            this.quality_popover_open = false;
+                            this.overflow_open = false;
+                            this.overflow_submenu = None;
+                            this.volume_flyout_open = false;
+                        }
+                        let event = gpui::MouseDownEvent {
+                            button: MouseButton::Left,
+                            position: gpui::Point {
+                                x: px(0.0),
+                                y: px(0.0),
+                            },
+                            modifiers: Default::default(),
+                            click_count: 1,
+                            first_mouse: false,
+                        };
+                        click_key(this, &event, window, cx);
+                    }),
+                )
                 .hover(move |s| s.text_color(hover_fg))
                 .on_hover(cx.listener(move |this, is_hovered, _, cx| {
                     if *is_hovered {
@@ -906,58 +1064,30 @@ impl PlayerDock {
     }
 
     fn render_seekbar_widget(&self) -> AnyElement {
-        let theme = &self.theme;
-        let effective_pos = self.seek_preview_ms.unwrap_or(self.display_position_ms);
-        // A restored, not-yet-loaded track has no engine duration; its
-        // metadata length is the right label until playback reports one.
-        let meta_ms = self
-            .player
-            .current_track
-            .as_ref()
-            .map_or(0, |t| t.duration_ms);
-        let dur_label = if self.duration_ms > 0 {
-            format_ms(self.duration_ms)
-        } else if meta_ms > 0 {
-            format_ms(meta_ms)
-        } else {
-            "--:--".to_string()
-        };
+        let seekbar = self.seekbar.clone();
+        // Keep the progress view beside the dock in the shell: GPUI also
+        // invalidates ancestors when a nested view requests a frame.
+        gpui::canvas(
+            move |bounds, _, cx| {
+                seekbar.update(cx, |bar, cx| {
+                    if bar.bounds != Some(bounds) {
+                        bar.bounds = Some(bounds);
+                        cx.notify();
+                    }
+                });
+            },
+            |_, _, _, _| {},
+        )
+        .w_full()
+        .max_w(px(560.0))
+        .h(px(20.0))
+        .into_any_element()
+    }
 
-        let slider = WaveSlider::horizontal(&self.seek_slider, theme.clone())
-            .track_thickness(3.0)
-            .thumb_size(9.0)
-            .show_thumb_always(true)
-            .active_color(theme.text_primary)
-            .tooltip(|secs| format_ms((secs.max(0.0) * 1000.0).round() as u64));
-
-        // .dock-time { width:38px; font-size:11px; color: 72% primary ink }
-        let time_color = with_alpha(theme.text_primary, 0.72);
-        div()
-            .w_full()
-            .max_w(px(560.0))
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(
-                div()
-                    .w(px(38.0))
-                    .flex_shrink_0()
-                    .text_right()
-                    .text_size(px(11.0))
-                    .text_color(time_color)
-                    .child(format_ms(effective_pos)),
-            )
-            .child(div().flex_1().min_w_0().child(slider))
-            .child(
-                div()
-                    .w(px(38.0))
-                    .flex_shrink_0()
-                    .text_left()
-                    .text_size(px(11.0))
-                    .text_color(time_color)
-                    .child(dur_label),
-            )
-            .into_any_element()
+    pub fn progress_overlay(&self) -> gpui::AnyView {
+        // The host is cheap and deliberately uncached, allowing the elapsed
+        // label's cache to survive slider-only frames.
+        gpui::AnyView::from(self.seekbar.clone())
     }
 
     fn render_volume_widget(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -1358,10 +1488,11 @@ impl PlayerDock {
                     .flex_1()
                     .truncate()
                     .when_some(label_icon, |el, icon| {
-                        el.flex()
-                            .items_center()
-                            .gap_1()
-                            .child(icon_box(icon, IconSize::Xs, theme.text_primary))
+                        el.flex().items_center().gap_1().child(icon_box(
+                            icon,
+                            IconSize::Xs,
+                            theme.text_primary,
+                        ))
                     })
                     .child(label_text),
             )
@@ -1450,7 +1581,8 @@ impl PlayerDock {
             let mut list = div()
                 .max_h(px(180.0))
                 .id("overflow-device-list")
-                .min_h_0().scroll_y("scroll:dock/player_dock.rs:1376")
+                .min_h_0()
+                .scroll_y("scroll:dock/player_dock.rs:1376")
                 .p_1()
                 .rounded(px(6.0))
                 .bg(theme.bg_base)
@@ -1801,6 +1933,32 @@ impl PlayerDock {
 
 impl Render for PlayerDock {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        {
+            self.render_count += 1;
+        }
+        let duration_ms = if self.duration_ms > 0 {
+            self.duration_ms
+        } else {
+            self.player
+                .current_track
+                .as_ref()
+                .map_or(0, |t| t.duration_ms)
+        };
+        self.seekbar.update(cx, |bar, cx| {
+            // A theme may remove the seekbar. A placeholder that is present
+            // restores its current bounds during prepaint before the overlay.
+            bar.bounds = None;
+            bar.theme = self.theme.clone();
+            bar.position_ms = self.seek_preview_ms.unwrap_or(self.display_position_ms);
+            bar.duration_label = if duration_ms > 0 {
+                format_ms(duration_ms)
+            } else {
+                "--:--".into()
+            };
+            cx.notify();
+        });
+
         let layout = self.theme.schema.layout.clone();
         // Match PlayerDock.svelte's 960px breakpoint: the identity column narrows and the
         // quality flyout is dropped before the transport starts to squeeze.
@@ -1945,8 +2103,6 @@ impl Render for PlayerDock {
             }
             DockPosition::Top => dock.border_b_1(),
             DockPosition::Floating => dock
-                .mx_4()
-                .mb_3()
                 .rounded(px(self.theme.radius.max(8.0)))
                 .border_1()
                 .shadow_lg(),
@@ -1954,25 +2110,17 @@ impl Render for PlayerDock {
 
         if self.theme.glass_backdrop {
             // .glass-sheen backdrop: linear-gradient(180deg, white 8%, transparent 70%)
-            dock = dock.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .bg(gpui::linear_gradient(
-                        180.0,
-                        gpui::linear_color_stop(
-                            with_alpha(
-                                gpui::rgb(0xffffff).into(),
-                                if self.theme.is_light() { 0.30 } else { 0.08 },
-                            ),
-                            0.0,
-                        ),
-                        gpui::linear_color_stop(
-                            with_alpha(gpui::rgb(0xffffff).into(), 0.0),
-                            0.70,
-                        ),
-                    )),
-            );
+            dock = dock.child(div().absolute().inset_0().bg(gpui::linear_gradient(
+                180.0,
+                gpui::linear_color_stop(
+                    with_alpha(
+                        gpui::rgb(0xffffff).into(),
+                        if self.theme.is_light() { 0.30 } else { 0.08 },
+                    ),
+                    0.0,
+                ),
+                gpui::linear_color_stop(with_alpha(gpui::rgb(0xffffff).into(), 0.0), 0.70),
+            )));
         }
 
         dock.child(
@@ -1996,5 +2144,115 @@ impl Render for PlayerDock {
                 .gap(px(1.0))
                 .children(right_widgets),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[gpui::test]
+    fn progress_frames_keep_the_cached_dock_and_seek_geometry(cx: &mut gpui::TestAppContext) {
+        struct Shell {
+            dock: Entity<PlayerDock>,
+        }
+        impl Render for Shell {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .relative()
+                    .size_full()
+                    .child(
+                        gpui::AnyView::from(self.dock.clone())
+                            .cached(gpui::StyleRefinement::default().w_full().h(px(68.0))),
+                    )
+                    .child(self.dock.read(cx).progress_overlay())
+            }
+        }
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        let root = std::env::temp_dir().join(format!(
+            "lw_dock_progress_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            gpui_component::init(cx);
+            let state = Arc::new(AppState::new(root.clone()));
+            let artwork = cx.new(|_| ArtworkCache::new(reqwest::Client::new(), root.clone()));
+            Shell {
+                dock: cx.new(|cx| {
+                    PlayerDock::new(
+                        AppTheme::midnight(),
+                        state,
+                        AppHandle::default(),
+                        artwork,
+                        window,
+                        cx,
+                    )
+                }),
+            }
+        });
+        let dock = shell.read_with(cx, |shell, _| shell.dock.clone());
+        for _ in 0..2 {
+            cx.update(|window, cx| {
+                let _ = window.draw(cx);
+            });
+        }
+        let (renders, seekbar) =
+            dock.read_with(cx, |dock, _| (dock.render_count, dock.seekbar.clone()));
+        let bounds = seekbar.read_with(cx, |bar, _| bar.bounds.unwrap());
+        assert!(bounds.size.width > px(0.0));
+        seekbar.update(cx, |bar, cx| {
+            bar.position_ms = 100;
+            cx.notify();
+        });
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+        assert_eq!(dock.read_with(cx, |dock, _| dock.render_count), renders);
+        assert_eq!(seekbar.read_with(cx, |bar, _| bar.bounds), Some(bounds));
+        seekbar.update(cx, |bar, cx| {
+            bar.position_ms = 1100;
+            cx.notify();
+        });
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+        assert_eq!(dock.read_with(cx, |dock, _| dock.render_count), renders);
+        // The sibling overlay must receive real pointer input at the dock's
+        // measured seekbar location, rather than blocking it behind the dock.
+        let slider = seekbar.read_with(cx, |bar, _| bar.slider.clone());
+        slider.update(cx, |slider, cx| {
+            slider.disabled = false;
+            slider.max = 120.0;
+            cx.notify();
+        });
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+        cx.simulate_event(gpui::MouseDownEvent {
+            position: bounds.center(),
+            button: MouseButton::Left,
+            ..Default::default()
+        });
+        assert!(slider.read_with(cx, |slider, _| slider.value > 0.0));
+        assert!(dock.read_with(cx, |dock, _| dock.seek_preview_ms.is_some()));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn position_snapshots_do_not_invalidate_static_dock_widgets() {
+        let initial = PlayerSnapshot::default();
+        let mut tick = initial.clone();
+        tick.position_ms = 1234;
+        tick.buffered_ms = 6000;
+        assert_eq!(structural_snapshot(&initial), structural_snapshot(&tick));
+        tick.duration_ms = 120_000;
+        assert_ne!(structural_snapshot(&initial), structural_snapshot(&tick));
+        tick = initial.clone();
+        tick.volume = 0.5;
+        assert_ne!(structural_snapshot(&initial), structural_snapshot(&tick));
     }
 }
