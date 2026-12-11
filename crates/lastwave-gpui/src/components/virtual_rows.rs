@@ -94,6 +94,143 @@ impl RenderOnce for VirtualRows {
     }
 }
 
+/// Fixed-size cards that wrap at the actual available content width. Measurement
+/// and prepaint use the same column calculation, including after a resize.
+pub fn virtual_grid(
+    count: usize,
+    card_width: f32,
+    card_height: f32,
+    gap: f32,
+    render: impl FnOnce(Range<usize>, &mut Window, &mut App) -> Vec<AnyElement> + 'static,
+) -> impl IntoElement {
+    assert!(card_width > 0.0 && card_height > 0.0 && gap >= 0.0);
+    VirtualGrid {
+        count,
+        card_width,
+        card_height,
+        gap,
+        render: Some(Box::new(render)),
+    }
+}
+struct VirtualGrid {
+    count: usize,
+    card_width: f32,
+    card_height: f32,
+    gap: f32,
+    render: Option<RowRenderer>,
+}
+fn grid_columns(width: f32, card_width: f32, gap: f32) -> usize {
+    ((width + gap) / (card_width + gap)).floor().max(1.0) as usize
+}
+impl IntoElement for VirtualGrid {
+    type Element = Self;
+    fn into_element(self) -> Self {
+        self
+    }
+}
+impl gpui::Element for VirtualGrid {
+    type RequestLayoutState = ();
+    type PrepaintState = Vec<AnyElement>;
+    fn id(&self) -> Option<gpui::ElementId> {
+        None
+    }
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+    fn request_layout(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        _: &mut App,
+    ) -> (gpui::LayoutId, ()) {
+        let (count, w, h, gap) = (self.count, self.card_width, self.card_height, self.gap);
+        let mut style = gpui::Style::default();
+        style.size.width = gpui::relative(1.0).into();
+        style.flex_shrink = 0.0;
+        (
+            window.request_measured_layout(style, move |known, available, _, _| {
+                let width = known.width.unwrap_or(match available.width {
+                    AvailableSpace::Definite(width) => width,
+                    _ => px(w),
+                });
+                let rows = count.div_ceil(grid_columns(f32::from(width), w, gap));
+                size(
+                    width,
+                    px(if rows == 0 {
+                        0.0
+                    } else {
+                        rows as f32 * (h + gap) - gap
+                    }),
+                )
+            }),
+            (),
+        )
+    }
+    fn prepaint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        bounds: gpui::Bounds<gpui::Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<AnyElement> {
+        let mask = window.content_mask().bounds;
+        if bounds.right() <= mask.left() || bounds.left() >= mask.right() {
+            return Vec::new();
+        }
+        let columns = grid_columns(f32::from(bounds.size.width), self.card_width, self.gap);
+        let rows = visible_range(
+            self.count.div_ceil(columns),
+            self.card_height + self.gap,
+            f32::from(bounds.top()),
+            f32::from(mask.top()),
+            f32::from(mask.bottom()),
+        );
+        let range = rows.start * columns..(rows.end * columns).min(self.count);
+        if range.is_empty() {
+            return Vec::new();
+        }
+        let mut cards = (self.render.take().unwrap())(range.clone(), window, cx);
+        debug_assert_eq!(cards.len(), range.len());
+        for (card, index) in cards.iter_mut().zip(range) {
+            card.layout_as_root(
+                size(
+                    AvailableSpace::Definite(px(self.card_width)),
+                    AvailableSpace::Definite(px(self.card_height)),
+                ),
+                window,
+                cx,
+            );
+            card.prepaint_at(
+                bounds.origin
+                    + point(
+                        px((index % columns) as f32 * (self.card_width + self.gap)),
+                        px((index / columns) as f32 * (self.card_height + self.gap)),
+                    ),
+                window,
+                cx,
+            );
+        }
+        cards
+    }
+    fn paint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        _: gpui::Bounds<gpui::Pixels>,
+        _: &mut (),
+        cards: &mut Vec<AnyElement>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        for card in cards {
+            card.paint(window, cx);
+        }
+    }
+}
+
 fn visible_range(
     count: usize,
     stride: f32,
@@ -124,6 +261,83 @@ mod tests {
         assert_eq!(visible_range(3, 56.0, 600.0, 0.0, 560.0), 0..0);
         assert_eq!(visible_range(0, 56.0, 0.0, 0.0, 560.0), 0..0);
         assert_eq!(visible_range(10, 56.0, 0.0, 10.0, 10.0), 0..0);
+    }
+
+    #[gpui::test]
+    fn grid_wraps_virtualizes_and_keeps_clicks_correct_after_resize(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let built = Rc::new(RefCell::new(Vec::new()));
+        let clicked = Rc::new(RefCell::new(None));
+        let scroll = ScrollHandle::new();
+        struct Page {
+            built: Rc<RefCell<Vec<usize>>>,
+            clicked: Rc<RefCell<Option<usize>>>,
+            scroll: ScrollHandle,
+        }
+        impl Render for Page {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let built = self.built.clone();
+                let clicked = self.clicked.clone();
+                div()
+                    .id("grid-scroll")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(virtual_grid(
+                        10_000,
+                        100.0,
+                        50.0,
+                        10.0,
+                        move |range, _, _| {
+                            built.borrow_mut().extend(range.clone());
+                            range
+                                .map(|index| {
+                                    let clicked = clicked.clone();
+                                    div()
+                                        .id(("card", index))
+                                        .size_full()
+                                        .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                                            *clicked.borrow_mut() = Some(index)
+                                        })
+                                        .into_any_element()
+                                })
+                                .collect()
+                        },
+                    ))
+            }
+        }
+        let page = cx.new(|_| Page {
+            built: built.clone(),
+            clicked: clicked.clone(),
+            scroll: scroll.clone(),
+        });
+        let draw = |cx: &mut gpui::VisualTestContext, width: f32| {
+            built.borrow_mut().clear();
+            cx.draw(
+                point(px(0.0), px(0.0)),
+                size(px(width), px(300.0)),
+                |_, _| page.clone(),
+            );
+        };
+        draw(cx, 300.0);
+        assert_eq!(*built.borrow(), (0..10).collect::<Vec<_>>());
+        assert_eq!(scroll.max_offset().height, px(299_690.0));
+        scroll.set_offset(point(px(0.0), px(-600.0)));
+        draw(cx, 300.0);
+        assert_eq!(*built.borrow(), (20..30).collect::<Vec<_>>());
+        cx.simulate_event(MouseDownEvent {
+            position: point(px(120.0), px(10.0)),
+            button: MouseButton::Left,
+            ..Default::default()
+        });
+        assert_eq!(*clicked.borrow(), Some(21));
+        draw(cx, 330.0);
+        assert_eq!(*built.borrow(), (30..45).collect::<Vec<_>>());
+        assert_eq!(scroll.max_offset().height, px(199_730.0));
+        scroll.set_offset(point(px(0.0), -scroll.max_offset().height));
+        draw(cx, 330.0);
+        assert_eq!(built.borrow().last(), Some(&9_999));
+        assert!(built.borrow().len() <= 18);
     }
 
     #[gpui::test]

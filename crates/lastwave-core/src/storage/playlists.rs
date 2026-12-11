@@ -58,7 +58,11 @@ pub struct StoredTrack {
 
 impl StoredTrack {
     pub fn key(&self) -> String {
-        format!("{}|{}", self.name.to_lowercase(), self.artist.to_lowercase())
+        format!(
+            "{}|{}",
+            self.name.to_lowercase(),
+            self.artist.to_lowercase()
+        )
     }
 
     pub fn to_playable(&self) -> PlayableTrack {
@@ -116,7 +120,7 @@ impl SavedPlaylist {
 /// Mirrors Android `PlaylistRepository` + `LikedSongsManager`.
 pub struct PlaylistRepository {
     db: Arc<AppDatabase>,
-    state: RwLock<Vec<SavedPlaylist>>,
+    state: RwLock<Arc<Vec<SavedPlaylist>>>,
     /// Liked-song keys, rebuilt only when the playlists reload. Render paths
     /// check likes every frame; they must not clone every playlist to do it.
     liked: RwLock<Arc<HashSet<String>>>,
@@ -126,7 +130,7 @@ impl PlaylistRepository {
     pub fn new(db: Arc<AppDatabase>) -> Self {
         let repo = Self {
             db,
-            state: RwLock::new(Vec::new()),
+            state: RwLock::new(Arc::new(Vec::new())),
             liked: RwLock::new(Arc::new(HashSet::new())),
         };
         repo.refresh();
@@ -136,7 +140,15 @@ impl PlaylistRepository {
 
     /// Current rows snapshot.
     pub fn all(&self) -> Vec<SavedPlaylist> {
-        self.state.read().map(|g| g.clone()).unwrap_or_default()
+        self.snapshot().as_ref().clone()
+    }
+
+    /// Immutable snapshot; identity changes whenever repository data reloads.
+    pub fn snapshot(&self) -> Arc<Vec<SavedPlaylist>> {
+        self.state
+            .read()
+            .map(|g| Arc::clone(&g))
+            .unwrap_or_default()
     }
 
     pub fn refresh(&self) {
@@ -175,7 +187,7 @@ impl PlaylistRepository {
             .map(|l| l.tracks.iter().map(StoredTrack::key).collect())
             .unwrap_or_default();
         if let Ok(mut guard) = self.state.write() {
-            *guard = rows;
+            *guard = Arc::new(rows);
         }
         if let Ok(mut guard) = self.liked.write() {
             *guard = Arc::new(liked);
@@ -600,6 +612,21 @@ impl PlaylistRepository {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshots_share_storage_until_refresh_and_preserve_old_rows() {
+        let db = Arc::new(AppDatabase::in_memory());
+        let repo = PlaylistRepository::new(db.clone());
+        let before = repo.snapshot();
+        assert!(Arc::ptr_eq(&before, &repo.snapshot()));
+        db.with_conn(|conn| conn.execute("INSERT INTO saved_playlists(title, mode, tracks_json, created_at_millis) VALUES('Added', 'custom', '[]', 1)", []).unwrap());
+        repo.refresh();
+        let after = repo.snapshot();
+        assert!(!Arc::ptr_eq(&before, &after));
+        assert!(before.is_empty());
+        assert_eq!(after.len(), 1);
+        assert_eq!(repo.all()[0].title, "Added");
+    }
 
     #[test]
     fn collapse_duplicate_liked_rows_and_toggle_liked() {

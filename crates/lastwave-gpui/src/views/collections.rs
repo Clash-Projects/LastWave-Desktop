@@ -16,8 +16,8 @@ use lastwave_core::{
     extractor::{
         album_match::resolve_album_browse_id,
         innertube_api::{
-            YouTubeEntityKind, YouTubeMusicEntity, YouTubePlaylistSummary,
-            YtArtistPageUpdate, YtHomeShelf,
+            YouTubeEntityKind, YouTubeMusicEntity, YouTubePlaylistSummary, YtArtistPageUpdate,
+            YtHomeShelf,
         },
         yt_library_providers::YtLibraryProviders,
     },
@@ -183,6 +183,52 @@ struct LibraryArtistSummary {
     track_count: usize,
 }
 
+struct OrderedTracks {
+    storage: Arc<Vec<TrackSummary>>,
+    indices: Vec<usize>,
+}
+impl OrderedTracks {
+    fn len(&self) -> usize {
+        self.indices.len()
+    }
+    fn is_empty(&self) -> bool {
+        self.indices.is_empty()
+    }
+    fn iter(&self) -> impl Iterator<Item = &TrackSummary> {
+        self.indices.iter().map(|&i| &self.storage[i])
+    }
+}
+impl std::ops::Index<usize> for OrderedTracks {
+    type Output = TrackSummary;
+    fn index(&self, index: usize) -> &TrackSummary {
+        &self.storage[self.indices[index]]
+    }
+}
+struct GridPreparation<T> {
+    source: Arc<Vec<T>>,
+    query: String,
+    indices: Rc<Vec<usize>>,
+}
+
+struct TrackListPreparation {
+    key: (u64, u64, usize, usize),
+    tracks: Rc<OrderedTracks>,
+}
+
+struct LikedPreparation {
+    snapshot: Arc<Vec<SavedPlaylist>>,
+    youtube_revision: u64,
+    youtube: bool,
+    query: String,
+    tracks: Rc<OrderedTracks>,
+}
+
+struct PlaylistPreparation {
+    snapshot: Arc<Vec<SavedPlaylist>>,
+    key: (String, u64, usize, usize, String, PlaylistSortBy, bool),
+    tracks: Rc<OrderedTracks>,
+}
+
 /// Collections, playlists, liked songs, history, and entity detail views
 /// (1:1 port of `src/ui/collections/*.svelte`).
 pub struct CollectionsView {
@@ -205,10 +251,14 @@ pub struct CollectionsView {
     spotify_playlists: Vec<SpotifyPlaylistSummary>,
     spotify_connected: bool,
     yt_liked_tracks: Vec<TrackSummary>,
+    yt_liked_revision: u64,
+    liked_preparation: std::cell::RefCell<Option<LikedPreparation>>,
     yt_liked_loading: bool,
     yt_liked_error: Option<String>,
-    library_albums: Vec<LibraryAlbumSummary>,
-    library_artists: Vec<LibraryArtistSummary>,
+    library_albums: Arc<Vec<LibraryAlbumSummary>>,
+    albums_preparation: std::cell::RefCell<Option<GridPreparation<LibraryAlbumSummary>>>,
+    library_artists: Arc<Vec<LibraryArtistSummary>>,
+    artists_preparation: std::cell::RefCell<Option<GridPreparation<LibraryArtistSummary>>>,
     downloads: Vec<DownloadEntry>,
     download_sizes: HashMap<String, u64>,
     history_tracks: Vec<TrackSummary>,
@@ -217,6 +267,9 @@ pub struct CollectionsView {
     yt_shelf_tracks: Vec<TrackSummary>,
     yt_shelf_loading: bool,
     detail_gen: u64,
+    preparation_revision: u64,
+    track_preparation: std::cell::RefCell<HashMap<String, TrackListPreparation>>,
+    playlist_preparation: std::cell::RefCell<Option<PlaylistPreparation>>,
     /// Last window width seen in render; drives responsive column headers.
     viewport_w: f32,
     /// Deferred until the Collections route is first opened.
@@ -281,10 +334,14 @@ impl CollectionsView {
             spotify_playlists: Vec::new(),
             spotify_connected: false,
             yt_liked_tracks: Vec::new(),
+            yt_liked_revision: 0,
+            liked_preparation: Default::default(),
             yt_liked_loading: false,
             yt_liked_error: None,
-            library_albums: Vec::new(),
-            library_artists: Vec::new(),
+            library_albums: Arc::new(Vec::new()),
+            albums_preparation: Default::default(),
+            library_artists: Arc::new(Vec::new()),
+            artists_preparation: Default::default(),
             downloads,
             download_sizes: HashMap::new(),
             history_tracks: Vec::new(),
@@ -293,6 +350,9 @@ impl CollectionsView {
             yt_shelf_tracks: Vec::new(),
             yt_shelf_loading: false,
             detail_gen: 0,
+            preparation_revision: 0,
+            track_preparation: Default::default(),
+            playlist_preparation: Default::default(),
             viewport_w: 0.0,
             initialized: false,
             _subscriptions: vec![sub_filter, sub_add],
@@ -311,6 +371,7 @@ impl CollectionsView {
     }
 
     pub fn open_target(&mut self, target: RouteTarget, cx: &mut Context<Self>) {
+        self.track_preparation.borrow_mut().clear();
         self.route_target = target.clone();
         self.filter_query.clear();
         self.add_track_results.clear();
@@ -440,8 +501,9 @@ impl CollectionsView {
 
             if let Ok((albums, artists, downloads, dl_sizes)) = res {
                 let _ = this.update(cx, |view, cx| {
-                    view.library_albums = albums;
-                    view.library_artists = artists;
+                    view.preparation_revision = view.preparation_revision.wrapping_add(1);
+                    view.library_albums = Arc::new(albums);
+                    view.library_artists = Arc::new(artists);
                     view.downloads = downloads;
                     view.download_sizes = dl_sizes;
                     cx.notify();
@@ -479,6 +541,7 @@ impl CollectionsView {
             };
             let (yt_pls, sp_pls) = tokio::join!(yt_fut, sp_fut);
             let _ = this.update(cx, |view, cx| {
+                view.preparation_revision = view.preparation_revision.wrapping_add(1);
                 view.spotify_connected = sp_connected;
                 view.yt_playlists = yt_pls;
                 view.spotify_playlists = sp_pls;
@@ -491,6 +554,7 @@ impl CollectionsView {
     fn load_yt_liked(&mut self, force: bool, cx: &mut Context<Self>) {
         if !self.app_state.tube.connection().connected {
             self.yt_liked_tracks.clear();
+            self.yt_liked_revision = self.yt_liked_revision.wrapping_add(1);
             self.yt_liked_loading = false;
             self.yt_liked_error = None;
             return;
@@ -503,10 +567,12 @@ impl CollectionsView {
             let providers = YtLibraryProviders::new(Arc::clone(&state.tube), Arc::clone(&state.db));
             let res = providers.yt_liked_songs(force).await;
             let _ = this.update(cx, |view, cx| {
+                view.preparation_revision = view.preparation_revision.wrapping_add(1);
                 view.yt_liked_loading = false;
                 match res {
                     Ok(tracks) => {
                         view.yt_liked_tracks = tracks.iter().map(TrackSummary::from).collect();
+                        view.yt_liked_revision = view.yt_liked_revision.wrapping_add(1);
                         view.yt_liked_error = None;
                     }
                     Err(e) => {
@@ -599,6 +665,7 @@ impl CollectionsView {
             }
 
             let _ = this.update(cx, |view, cx| {
+                view.preparation_revision = view.preparation_revision.wrapping_add(1);
                 view.history_loading = false;
                 view.history_tracks = merged;
                 view.history_error = yt_err;
@@ -637,6 +704,7 @@ impl CollectionsView {
             }
 
             let _ = this.update(cx, |view, cx| {
+                view.preparation_revision = view.preparation_revision.wrapping_add(1);
                 view.yt_shelf_loading = false;
                 view.yt_shelf_tracks = tracks;
                 cx.notify();
@@ -696,6 +764,7 @@ impl CollectionsView {
                 .flatten();
 
                 let _ = this.update(cx, |view, cx| {
+                    view.preparation_revision = view.preparation_revision.wrapping_add(1);
                     if view.detail_gen != gen {
                         return;
                     }
@@ -728,6 +797,7 @@ impl CollectionsView {
             };
 
             let _ = this.update(cx, |view, cx| {
+                view.preparation_revision = view.preparation_revision.wrapping_add(1);
                 if view.detail_gen != gen {
                     return;
                 }
@@ -858,6 +928,7 @@ impl CollectionsView {
 
             if let Ok(Some(local_artist)) = local_fut.await {
                 let _ = this.update(cx, |view, cx| {
+                    view.preparation_revision = view.preparation_revision.wrapping_add(1);
                     if view.detail_gen != gen {
                         return;
                     }
@@ -876,6 +947,7 @@ impl CollectionsView {
 
             if browse_id.is_empty() {
                 let _ = this.update(cx, |view, cx| {
+                    view.preparation_revision = view.preparation_revision.wrapping_add(1);
                     if view.detail_gen != gen {
                         return;
                     }
@@ -932,6 +1004,7 @@ impl CollectionsView {
 
             if let Ok(Some(final_page)) = page_task.await {
                 let _ = this.update(cx, |view, cx| {
+                    view.preparation_revision = view.preparation_revision.wrapping_add(1);
                     if view.detail_gen != gen {
                         return;
                     }
@@ -944,6 +1017,7 @@ impl CollectionsView {
                 });
             } else {
                 let _ = this.update(cx, |view, cx| {
+                    view.preparation_revision = view.preparation_revision.wrapping_add(1);
                     if view.detail_gen != gen {
                         return;
                     }
@@ -1051,6 +1125,7 @@ impl CollectionsView {
                         None => state.tube.fetch_playlist(&id, None).await,
                     };
                     let _ = this.update(cx, |view, cx| {
+                        view.preparation_revision = view.preparation_revision.wrapping_add(1);
                         if view.detail_gen != gen {
                             return;
                         }
@@ -1102,6 +1177,7 @@ impl CollectionsView {
                 cx.spawn(async move |this, cx| {
                     let res = state.spotify_api.playlist(&id).await;
                     let _ = this.update(cx, |view, cx| {
+                        view.preparation_revision = view.preparation_revision.wrapping_add(1);
                         if view.detail_gen != gen {
                             return;
                         }
@@ -1160,6 +1236,7 @@ impl CollectionsView {
             let hits = tube.search_songs(&q, 8).await.unwrap_or_default();
             let summaries: Vec<TrackSummary> = hits.iter().map(TrackSummary::from).collect();
             let _ = this.update(cx, |view, cx| {
+                view.preparation_revision = view.preparation_revision.wrapping_add(1);
                 view.add_track_busy = false;
                 view.add_track_results = summaries;
                 cx.notify();
@@ -1290,7 +1367,44 @@ impl CollectionsView {
         source_label: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let tracks = Rc::new(tracks.to_vec());
+        let key = (
+            self.preparation_revision,
+            self.detail_gen,
+            tracks.as_ptr() as usize,
+            tracks.len(),
+        );
+        let mut cache = self.track_preparation.borrow_mut();
+        let cached = cache
+            .entry(prefix.to_string())
+            .or_insert_with(|| TrackListPreparation {
+                key,
+                tracks: Rc::new(OrderedTracks {
+                    indices: (0..tracks.len()).collect(),
+                    storage: Arc::new(tracks.to_vec()),
+                }),
+            });
+        if cached.key != key {
+            *cached = TrackListPreparation {
+                key,
+                tracks: Rc::new(OrderedTracks {
+                    indices: (0..tracks.len()).collect(),
+                    storage: Arc::new(tracks.to_vec()),
+                }),
+            };
+        }
+        let tracks = cached.tracks.clone();
+        drop(cache);
+        self.render_ordered_track_list(prefix, tracks, show_album, source_label, cx)
+    }
+
+    fn render_ordered_track_list(
+        &self,
+        prefix: &str,
+        tracks: Rc<OrderedTracks>,
+        show_album: bool,
+        source_label: &str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let count = tracks.len();
         let prefix = prefix.to_string();
         let source_label = source_label.to_string();
@@ -1328,7 +1442,7 @@ impl CollectionsView {
         &self,
         prefix: &str,
         range: std::ops::Range<usize>,
-        tracks: &Rc<Vec<TrackSummary>>,
+        tracks: &Rc<OrderedTracks>,
         show_album: bool,
         source_label: &str,
         _cx: &mut Context<Self>,
@@ -1688,7 +1802,8 @@ impl CollectionsView {
                     .child(div().w(px(260.0)).child(TextInput::new(&self.filter_input)))
                     .children(filters.into_iter().map(|(f, lbl)| {
                         let btn =
-                            LwButton::new(SharedString::from(format!("col-src-{lbl}")), theme).label(lbl);
+                            LwButton::new(SharedString::from(format!("col-src-{lbl}")), theme)
+                                .label(lbl);
                         let btn = if self.source_filter == f {
                             btn.primary()
                         } else {
@@ -1838,30 +1953,69 @@ impl CollectionsView {
         let is_yt = self.liked_source == LikedSource::YouTube;
         let yt_connected = self.app_state.tube.connection().connected;
 
-        let local_liked = self.app_state.playlists.ensure_liked_songs();
-        let all_tracks: Vec<TrackSummary> = if is_yt {
-            self.yt_liked_tracks.clone()
-        } else {
-            local_liked.tracks.iter().map(TrackSummary::from).collect()
-        };
-
+        let snapshot = self.app_state.playlists.snapshot();
+        let local_liked = snapshot.iter().find(|playlist| playlist.is_liked_songs());
         let q = self.filter_query.trim().to_lowercase();
-        let tracks: Vec<TrackSummary> = all_tracks
-            .iter()
-            .filter(|t| {
-                q.is_empty()
-                    || t.title.to_lowercase().contains(&q)
-                    || t.artist.to_lowercase().contains(&q)
-                    || t.album.to_lowercase().contains(&q)
-            })
-            .cloned()
-            .collect();
-
-        let cover = if !is_yt && !local_liked.custom_cover_uri.is_empty() {
-            Some(local_liked.custom_cover_uri.clone())
+        let mut cache = self.liked_preparation.borrow_mut();
+        if !cache.as_ref().is_some_and(|cache| {
+            Arc::ptr_eq(&cache.snapshot, &snapshot)
+                && cache.youtube_revision == self.yt_liked_revision
+                && cache.youtube == is_yt
+                && cache.query == q
+        }) {
+            let storage = cache
+                .as_ref()
+                .filter(|cache| {
+                    Arc::ptr_eq(&cache.snapshot, &snapshot)
+                        && cache.youtube_revision == self.yt_liked_revision
+                        && cache.youtube == is_yt
+                })
+                .map(|cache| cache.tracks.storage.clone())
+                .unwrap_or_else(|| {
+                    Arc::new(if is_yt {
+                        self.yt_liked_tracks.clone()
+                    } else {
+                        local_liked
+                            .map(|playlist| {
+                                playlist.tracks.iter().map(TrackSummary::from).collect()
+                            })
+                            .unwrap_or_default()
+                    })
+                });
+            let indices = storage
+                .iter()
+                .enumerate()
+                .filter(|(_, track)| {
+                    q.is_empty()
+                        || track.title.to_lowercase().contains(&q)
+                        || track.artist.to_lowercase().contains(&q)
+                        || track.album.to_lowercase().contains(&q)
+                })
+                .map(|(i, _)| i)
+                .collect();
+            *cache = Some(LikedPreparation {
+                snapshot: snapshot.clone(),
+                youtube_revision: self.yt_liked_revision,
+                youtube: is_yt,
+                query: q,
+                tracks: Rc::new(OrderedTracks { storage, indices }),
+            });
+        }
+        let tracks = cache.as_ref().unwrap().tracks.clone();
+        let all_tracks = tracks.storage.clone();
+        drop(cache);
+        let cover = if !is_yt {
+            local_liked
+                .filter(|playlist| !playlist.custom_cover_uri.is_empty())
+                .map(|playlist| playlist.custom_cover_uri.clone())
         } else {
-            all_tracks.first().and_then(|t| t.artwork_url.clone())
-        };
+            None
+        }
+        .or_else(|| {
+            all_tracks
+                .first()
+                .and_then(|track| track.artwork_url.clone())
+        });
 
         let liked_cover_label = "Liked".to_string();
         let art = artwork_tile(
@@ -1874,7 +2028,7 @@ impl CollectionsView {
             cx,
         );
 
-        let play_q: Vec<_> = tracks.iter().map(TrackSummary::to_playable).collect();
+        let play_q = tracks.clone();
         let shuffle_q = play_q.clone();
 
         let hero = div()
@@ -1945,7 +2099,8 @@ impl CollectionsView {
                                         if play_q.is_empty() {
                                             return;
                                         }
-                                        let q_c = play_q.clone();
+                                        let q_c =
+                                            play_q.iter().map(TrackSummary::to_playable).collect();
                                         let pb = Arc::clone(&this.app_state.playback);
                                         tokio::spawn(async move {
                                             pb.play_queue(q_c, 0, "Liked Songs", false, false)
@@ -1961,7 +2116,10 @@ impl CollectionsView {
                                         if shuffle_q.is_empty() {
                                             return;
                                         }
-                                        let q_c = shuffle_q.clone();
+                                        let q_c = shuffle_q
+                                            .iter()
+                                            .map(TrackSummary::to_playable)
+                                            .collect();
                                         let pb = Arc::clone(&this.app_state.playback);
                                         tokio::spawn(async move {
                                             pb.play_queue(q_c, 0, "Liked Songs", true, false).await;
@@ -2040,7 +2198,13 @@ impl CollectionsView {
                 }),
             );
         } else {
-            col = col.child(self.render_track_list("liked-row", &tracks, true, "Liked Songs", cx));
+            col = col.child(self.render_ordered_track_list(
+                "liked-row",
+                tracks,
+                true,
+                "Liked Songs",
+                cx,
+            ));
         }
 
         col.into_any_element()
@@ -2049,15 +2213,30 @@ impl CollectionsView {
     fn render_albums_overview(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = &self.theme;
         let q = self.filter_query.trim().to_lowercase();
-        let filtered: Vec<&LibraryAlbumSummary> = self
-            .library_albums
-            .iter()
-            .filter(|a| {
-                q.is_empty()
-                    || a.title.to_lowercase().contains(&q)
-                    || a.artist.to_lowercase().contains(&q)
-            })
-            .collect();
+        let mut cache = self.albums_preparation.borrow_mut();
+        if !cache.as_ref().is_some_and(|cache| {
+            Arc::ptr_eq(&cache.source, &self.library_albums) && cache.query == q
+        }) {
+            let indices = Rc::new(
+                self.library_albums
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, a)| {
+                        q.is_empty()
+                            || a.title.to_lowercase().contains(&q)
+                            || a.artist.to_lowercase().contains(&q)
+                    })
+                    .map(|(i, _)| i)
+                    .collect(),
+            );
+            *cache = Some(GridPreparation {
+                source: self.library_albums.clone(),
+                query: q,
+                indices,
+            });
+        }
+        let indices = cache.as_ref().unwrap().indices.clone();
+        drop(cache);
 
         let header = div()
             .flex()
@@ -2069,10 +2248,10 @@ impl CollectionsView {
                 div()
                     .text_xs()
                     .text_color(theme.text_secondary)
-                    .child(format!("{} albums", filtered.len())),
+                    .child(format!("{} albums", indices.len())),
             );
 
-        if filtered.is_empty() {
+        if indices.is_empty() {
             return div()
                 .flex()
                 .flex_col()
@@ -2089,9 +2268,38 @@ impl CollectionsView {
                 .into_any_element();
         }
 
+        let view = cx.entity().downgrade();
+        let grid = crate::components::virtual_rows::virtual_grid(
+            indices.len(),
+            164.0,
+            212.0,
+            16.0,
+            move |range, _, cx| {
+                view.update(cx, |this, cx| this.render_albums_cards(range, &indices, cx))
+                    .unwrap_or_default()
+            },
+        );
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(header)
+            .child(grid)
+            .into_any_element()
+    }
+
+    fn render_albums_cards(
+        &self,
+        range: std::ops::Range<usize>,
+        indices: &[usize],
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let theme = &self.theme;
         let hover_bg = theme.surface_hover;
-        let mut grid = div().flex().flex_wrap().gap_4();
-        for (idx, alb) in filtered.into_iter().enumerate() {
+        let mut cards = Vec::with_capacity(range.len());
+        for idx in range {
+            let alb = &self.library_albums[indices[idx]];
             let title = alb.title.clone();
             let artist = alb.artist.clone();
             let art_url = alb.artwork_url.clone();
@@ -2107,7 +2315,7 @@ impl CollectionsView {
             );
             let id_open = format!("local:{title}");
 
-            grid = grid.child(
+            cards.push(
                 div()
                     .id(SharedString::from(format!("col-alb-{idx}")))
                     .w(px(164.0))
@@ -2161,27 +2369,36 @@ impl CollectionsView {
                                     .text_color(theme.text_secondary)
                                     .child(format!("{} · {} tracks", alb.artist, alb.track_count)),
                             ),
-                    ),
+                    )
+                    .into_any_element(),
             );
         }
-
-        div()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(header)
-            .child(grid)
-            .into_any_element()
+        cards
     }
 
     fn render_artists_overview(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = &self.theme;
         let q = self.filter_query.trim().to_lowercase();
-        let filtered: Vec<&LibraryArtistSummary> = self
-            .library_artists
-            .iter()
-            .filter(|a| q.is_empty() || a.name.to_lowercase().contains(&q))
-            .collect();
+        let mut cache = self.artists_preparation.borrow_mut();
+        if !cache.as_ref().is_some_and(|cache| {
+            Arc::ptr_eq(&cache.source, &self.library_artists) && cache.query == q
+        }) {
+            let indices = Rc::new(
+                self.library_artists
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, a)| q.is_empty() || a.name.to_lowercase().contains(&q))
+                    .map(|(i, _)| i)
+                    .collect(),
+            );
+            *cache = Some(GridPreparation {
+                source: self.library_artists.clone(),
+                query: q,
+                indices,
+            });
+        }
+        let indices = cache.as_ref().unwrap().indices.clone();
+        drop(cache);
 
         let header = div()
             .flex()
@@ -2193,10 +2410,10 @@ impl CollectionsView {
                 div()
                     .text_xs()
                     .text_color(theme.text_secondary)
-                    .child(format!("{} artists", filtered.len())),
+                    .child(format!("{} artists", indices.len())),
             );
 
-        if filtered.is_empty() {
+        if indices.is_empty() {
             return div()
                 .flex()
                 .flex_col()
@@ -2213,9 +2430,40 @@ impl CollectionsView {
                 .into_any_element();
         }
 
+        let view = cx.entity().downgrade();
+        let grid = crate::components::virtual_rows::virtual_grid(
+            indices.len(),
+            160.0,
+            212.0,
+            16.0,
+            move |range, _, cx| {
+                view.update(cx, |this, cx| {
+                    this.render_artists_cards(range, &indices, cx)
+                })
+                .unwrap_or_default()
+            },
+        );
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(header)
+            .child(grid)
+            .into_any_element()
+    }
+
+    fn render_artists_cards(
+        &self,
+        range: std::ops::Range<usize>,
+        indices: &[usize],
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let theme = &self.theme;
         let hover_bg = theme.surface_hover;
-        let mut grid = div().flex().flex_wrap().gap_4();
-        for (idx, artist) in filtered.into_iter().enumerate() {
+        let mut cards = Vec::with_capacity(range.len());
+        for idx in range {
+            let artist = &self.library_artists[indices[idx]];
             let name = artist.name.clone();
             let art_url = artist.artwork_url.clone();
             let art = artwork_tile(
@@ -2228,7 +2476,7 @@ impl CollectionsView {
                 cx,
             );
             let id_open = format!("name:{name}");
-            grid = grid.child(
+            cards.push(
                 div()
                     .id(SharedString::from(format!("col-art-{idx}")))
                     .w(px(160.0))
@@ -2270,17 +2518,11 @@ impl CollectionsView {
                             .text_xs()
                             .text_color(theme.text_secondary)
                             .child(format!("{} songs", artist.track_count)),
-                    ),
+                    )
+                    .into_any_element(),
             );
         }
-
-        div()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(header)
-            .child(grid)
-            .into_any_element()
+        cards
     }
 
     fn render_downloads_overview(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -3566,17 +3808,15 @@ impl CollectionsView {
     ) -> AnyElement {
         let theme = &self.theme;
         // For Local playlists, read live SavedPlaylist from PlaylistRepository so edits via ModalHost/ContextMenu reflect immediately.
-        let live_local: Option<SavedPlaylist> = if st.source == PlaylistSource::Local {
-            st.id.parse::<i64>().ok().and_then(|num_id| {
-                self.app_state
-                    .playlists
-                    .all()
-                    .into_iter()
-                    .find(|p| p.id == num_id)
+        let snapshot = self.app_state.playlists.snapshot();
+        let live_local = (st.source == PlaylistSource::Local)
+            .then(|| {
+                st.id
+                    .parse::<i64>()
+                    .ok()
+                    .and_then(|id| snapshot.iter().find(|p| p.id == id))
             })
-        } else {
-            None
-        };
+            .flatten();
 
         let title = live_local
             .as_ref()
@@ -3598,11 +3838,68 @@ impl CollectionsView {
             .is_some_and(|p| p.mode == "custom" || p.mode == "library");
         let numeric_id = live_local.as_ref().map(|p| p.id).unwrap_or(0);
 
-        let all_tracks: Vec<TrackSummary> = if let Some(ref pl) = live_local {
-            pl.tracks.iter().map(TrackSummary::from).collect()
-        } else {
-            st.tracks.clone()
-        };
+        let key = (
+            st.id.clone(),
+            self.detail_gen,
+            st.tracks.as_ptr() as usize,
+            st.tracks.len(),
+            self.filter_query.trim().to_lowercase(),
+            st.sort_by,
+            st.sort_asc,
+        );
+        let mut cache = self.playlist_preparation.borrow_mut();
+        if !cache
+            .as_ref()
+            .is_some_and(|cache| Arc::ptr_eq(&cache.snapshot, &snapshot) && cache.key == key)
+        {
+            let storage = cache
+                .as_ref()
+                .filter(|cache| {
+                    Arc::ptr_eq(&cache.snapshot, &snapshot)
+                        && cache.key.0 == key.0
+                        && cache.key.1 == key.1
+                        && cache.key.2 == key.2
+                        && cache.key.3 == key.3
+                })
+                .map(|cache| cache.tracks.storage.clone())
+                .unwrap_or_else(|| {
+                    Arc::new(if let Some(pl) = live_local {
+                        pl.tracks.iter().map(TrackSummary::from).collect()
+                    } else {
+                        st.tracks.clone()
+                    })
+                });
+            let mut indices: Vec<usize> = (0..storage.len())
+                .filter(|&i| {
+                    let t = &storage[i];
+                    key.4.is_empty()
+                        || t.title.to_lowercase().contains(&key.4)
+                        || t.artist.to_lowercase().contains(&key.4)
+                        || t.album.to_lowercase().contains(&key.4)
+                })
+                .collect();
+            match st.sort_by {
+                PlaylistSortBy::Custom => {}
+                PlaylistSortBy::Title => {
+                    indices.sort_by_cached_key(|&i| (storage[i].title.to_lowercase(), i))
+                }
+                PlaylistSortBy::Artist => {
+                    indices.sort_by_cached_key(|&i| (storage[i].artist.to_lowercase(), i))
+                }
+                PlaylistSortBy::Duration => indices.sort_by_key(|&i| (storage[i].duration_ms, i)),
+            }
+            if !st.sort_asc {
+                indices.reverse();
+            }
+            *cache = Some(PlaylistPreparation {
+                snapshot: snapshot.clone(),
+                key,
+                tracks: Rc::new(OrderedTracks { storage, indices }),
+            });
+        }
+        let tracks = cache.as_ref().unwrap().tracks.clone();
+        let all_tracks = tracks.storage.clone();
+        drop(cache);
 
         let artwork_url = live_local
             .as_ref()
@@ -3614,50 +3911,6 @@ impl CollectionsView {
                 }
             })
             .or_else(|| st.artwork_url.clone());
-
-        let mut sorted = all_tracks.clone();
-        match st.sort_by {
-            PlaylistSortBy::Custom => {
-                if !st.sort_asc {
-                    sorted.reverse();
-                }
-            }
-            PlaylistSortBy::Title => sorted.sort_by(|a, b| {
-                let c = a.title.to_lowercase().cmp(&b.title.to_lowercase());
-                if st.sort_asc {
-                    c
-                } else {
-                    c.reverse()
-                }
-            }),
-            PlaylistSortBy::Artist => sorted.sort_by(|a, b| {
-                let c = a.artist.to_lowercase().cmp(&b.artist.to_lowercase());
-                if st.sort_asc {
-                    c
-                } else {
-                    c.reverse()
-                }
-            }),
-            PlaylistSortBy::Duration => sorted.sort_by(|a, b| {
-                let c = a.duration_ms.cmp(&b.duration_ms);
-                if st.sort_asc {
-                    c
-                } else {
-                    c.reverse()
-                }
-            }),
-        }
-
-        let q = self.filter_query.trim().to_lowercase();
-        let tracks: Vec<TrackSummary> = sorted
-            .into_iter()
-            .filter(|t| {
-                q.is_empty()
-                    || t.title.to_lowercase().contains(&q)
-                    || t.artist.to_lowercase().contains(&q)
-                    || t.album.to_lowercase().contains(&q)
-            })
-            .collect();
 
         let overline = match st.source {
             PlaylistSource::Local => "PLAYLIST",
@@ -3674,9 +3927,9 @@ impl CollectionsView {
             cx,
         );
 
-        let play_q: Vec<_> = tracks.iter().map(TrackSummary::to_playable).collect();
-        let shuffle_q = play_q.clone();
-        let queue_q = play_q.clone();
+        let play_q = tracks.clone();
+        let shuffle_q = tracks.clone();
+        let queue_q = tracks.clone();
         let export_tracks_m3u = all_tracks.clone();
         let export_tracks_csv = all_tracks.clone();
         let title_m3u = title.clone();
@@ -3740,7 +3993,8 @@ impl CollectionsView {
                                         if play_q.is_empty() {
                                             return;
                                         }
-                                        let q_c = play_q.clone();
+                                        let q_c =
+                                            play_q.iter().map(TrackSummary::to_playable).collect();
                                         let pb = Arc::clone(&this.app_state.playback);
                                         let lbl = title_play.clone();
                                         tokio::spawn(async move {
@@ -3756,7 +4010,10 @@ impl CollectionsView {
                                         if shuffle_q.is_empty() {
                                             return;
                                         }
-                                        let q_c = shuffle_q.clone();
+                                        let q_c = shuffle_q
+                                            .iter()
+                                            .map(TrackSummary::to_playable)
+                                            .collect();
                                         let pb = Arc::clone(&this.app_state.playback);
                                         tokio::spawn(async move {
                                             pb.play_queue(q_c, 0, "Playlist", true, false).await;
@@ -3771,7 +4028,8 @@ impl CollectionsView {
                                         if queue_q.is_empty() {
                                             return;
                                         }
-                                        let q_c = queue_q.clone();
+                                        let q_c: Vec<_> =
+                                            queue_q.iter().map(TrackSummary::to_playable).collect();
                                         let count = q_c.len();
                                         let pb = Arc::clone(&this.app_state.playback);
                                         tokio::spawn(async move {
@@ -3830,18 +4088,21 @@ impl CollectionsView {
                             )
                             .when(can_edit_local, |el| {
                                 let t_ren = title_rename.clone();
-                                el.child(LwButton::new("pl-rename", theme).ghost().label("Rename").on_click(
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.app_handle.open_modal(
-                                            ModalKind::RenamePlaylist {
-                                                id: numeric_id,
-                                                current_title: t_ren.clone(),
-                                                remote_id: None,
-                                            },
-                                            cx,
-                                        );
-                                    }),
-                                ))
+                                el.child(
+                                    LwButton::new("pl-rename", theme)
+                                        .ghost()
+                                        .label("Rename")
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.app_handle.open_modal(
+                                                ModalKind::RenamePlaylist {
+                                                    id: numeric_id,
+                                                    current_title: t_ren.clone(),
+                                                    remote_id: None,
+                                                },
+                                                cx,
+                                            );
+                                        })),
+                                )
                                 .child(
                                     LwButton::new("pl-delete-ask", theme)
                                         .ghost()
@@ -3982,15 +4243,19 @@ impl CollectionsView {
                                     .child(format!("{} — {}", hit.title, hit.artist)),
                             )
                             .child(
-                                LwButton::new(SharedString::from(format!("pl-add-do-{r_idx}")), theme)
-                                    .primary()
-                                    .child(icon_box(
-                                        theme.icon(WaveIcon::Plus),
-                                        IconSize::Sm,
-                                        theme.on_accent,
-                                    ))
-                                    .child("Add")
-                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                LwButton::new(
+                                    SharedString::from(format!("pl-add-do-{r_idx}")),
+                                    theme,
+                                )
+                                .primary()
+                                .child(icon_box(
+                                    theme.icon(WaveIcon::Plus),
+                                    IconSize::Sm,
+                                    theme.on_accent,
+                                ))
+                                .child("Add")
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
                                         let added = this
                                             .app_state
                                             .playlists
@@ -4013,7 +4278,8 @@ impl CollectionsView {
                                             cx,
                                         );
                                         cx.notify();
-                                    })),
+                                    },
+                                )),
                             ),
                     );
                 }
@@ -4091,7 +4357,6 @@ impl CollectionsView {
         col = col.child(controls);
 
         let remote_id = (st.source == PlaylistSource::YouTube).then(|| st.id.clone());
-        let tracks = Rc::new(tracks);
         let view = cx.entity().downgrade();
         let list = crate::components::virtual_rows::virtual_rows(
             tracks.len(),
@@ -4118,7 +4383,7 @@ impl CollectionsView {
     fn render_playlist_rows(
         &self,
         range: std::ops::Range<usize>,
-        tracks: &Rc<Vec<TrackSummary>>,
+        tracks: &Rc<OrderedTracks>,
         title: &str,
         numeric_id: i64,
         can_edit_local: bool,
@@ -4575,7 +4840,8 @@ impl Render for CollectionsView {
                     div()
                         .id("collections-detail-scroll")
                         .size_full()
-                        .min_h_0().scroll_y("scroll:views/collections.rs:4488")
+                        .min_h_0()
+                        .scroll_y("scroll:views/collections.rs:4488")
                         .px(px(32.0))
                         .pt(px(32.0))
                         .pb(px(40.0))
@@ -4647,8 +4913,11 @@ impl Render for CollectionsView {
                     )
                     .child(div().flex().flex_wrap().items_center().gap_2().children(
                         tabs.into_iter().map(|(t, label)| {
-                            let btn = LwButton::new(SharedString::from(format!("col-tab-{label}")), theme)
-                                .label(label);
+                            let btn = LwButton::new(
+                                SharedString::from(format!("col-tab-{label}")),
+                                theme,
+                            )
+                            .label(label);
                             let btn = if self.tab == t {
                                 btn.primary()
                             } else {
@@ -4684,12 +4953,173 @@ impl Render for CollectionsView {
                     .id("collections-overview-scroll")
                     .flex_1()
                     .min_h_0()
-                    .min_h_0().scroll_y("scroll:views/collections.rs:4597")
+                    .min_h_0()
+                    .scroll_y("scroll:views/collections.rs:4597")
                     .px_8()
                     .pt_8()
                     .pb_10()
                     .child(content),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod preparation_tests {
+    use super::*;
+
+    #[gpui::test]
+    fn playlist_preparation_reuses_indices_and_storage_and_observes_edits(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        let cx = cx.add_empty_window();
+        let root = std::env::temp_dir().join(format!(
+            "lw_collection_cache_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let state = Arc::new(AppState::new(root.clone()));
+        let playlist = state.playlists.create_custom("Test");
+        for title in ["Beta", "Alpha", "Alpha"] {
+            state.playlists.add_track(
+                playlist.id,
+                StoredTrack {
+                    name: title.into(),
+                    artist: format!("Artist {}", state.playlists.snapshot()[0].tracks.len()),
+                    ..Default::default()
+                },
+            );
+        }
+        cx.update(|_, cx| gpui_component::init(cx));
+        let artwork = cx.new(|_| ArtworkCache::new(reqwest::Client::new(), root.clone()));
+        let view = cx.update(|window, cx| {
+            cx.new(|cx| {
+                CollectionsView::new(
+                    AppTheme::midnight(),
+                    state.clone(),
+                    AppHandle::default(),
+                    artwork,
+                    window,
+                    cx,
+                )
+            })
+        });
+        let detail = PlaylistDetailState {
+            id: playlist.id.to_string(),
+            title: "Test".into(),
+            subtitle: String::new(),
+            source: PlaylistSource::Local,
+            artwork_url: None,
+            tracks: Vec::new(),
+            loading: false,
+            error: None,
+            confirm_delete: false,
+            sort_by: PlaylistSortBy::Title,
+            sort_asc: true,
+        };
+        let draw = |cx: &mut gpui::VisualTestContext, detail: &PlaylistDetailState| {
+            view.update(cx, |view, _| {
+                view.detail = Some(DetailView::Playlist(detail.clone()))
+            });
+            cx.draw(
+                gpui::point(px(0.0), px(0.0)),
+                gpui::size(px(900.0), px(500.0)),
+                |_, _| view.clone(),
+            );
+        };
+        draw(cx, &detail);
+        let first = view.read_with(cx, |view, _| {
+            view.playlist_preparation
+                .borrow()
+                .as_ref()
+                .unwrap()
+                .tracks
+                .clone()
+        });
+        assert_eq!(first.indices, vec![1, 2, 0]);
+        view.update(cx, |view, cx| {
+            let _ = view.render_liked_overview(cx);
+        });
+        let liked_before = view.read_with(cx, |view, _| {
+            view.liked_preparation
+                .borrow()
+                .as_ref()
+                .unwrap()
+                .tracks
+                .clone()
+        });
+        view.update(cx, |view, cx| {
+            let _ = view.render_liked_overview(cx);
+        });
+        assert!(view.read_with(cx, |view, _| Rc::ptr_eq(
+            &liked_before,
+            &view.liked_preparation.borrow().as_ref().unwrap().tracks
+        )));
+        state.playlists.toggle_liked(StoredTrack {
+            name: "Liked".into(),
+            artist: "Artist".into(),
+            ..Default::default()
+        });
+        view.update(cx, |view, cx| {
+            let _ = view.render_liked_overview(cx);
+        });
+        assert_eq!(
+            view.read_with(cx, |view, _| view
+                .liked_preparation
+                .borrow()
+                .as_ref()
+                .unwrap()
+                .tracks
+                .len()),
+            1
+        );
+
+        draw(cx, &detail);
+        let first = view.read_with(cx, |view, _| {
+            view.playlist_preparation
+                .borrow()
+                .as_ref()
+                .unwrap()
+                .tracks
+                .clone()
+        });
+        draw(cx, &detail);
+        assert!(view.read_with(cx, |view, _| Rc::ptr_eq(
+            &first,
+            &view.playlist_preparation.borrow().as_ref().unwrap().tracks
+        )));
+        view.update(cx, |view, _| view.filter_query = "beta".into());
+        draw(cx, &detail);
+        let filtered = view.read_with(cx, |view, _| {
+            view.playlist_preparation
+                .borrow()
+                .as_ref()
+                .unwrap()
+                .tracks
+                .clone()
+        });
+        assert!(Arc::ptr_eq(&first.storage, &filtered.storage));
+        assert_eq!(filtered.indices, vec![0]);
+        state.playlists.add_track(
+            playlist.id,
+            StoredTrack {
+                name: "Beta two".into(),
+                artist: "Other".into(),
+                ..Default::default()
+            },
+        );
+        draw(cx, &detail);
+        view.read_with(cx, |view, _| {
+            let cache = view.playlist_preparation.borrow();
+            let current = &cache.as_ref().unwrap().tracks;
+            assert!(!Arc::ptr_eq(&filtered.storage, &current.storage));
+            assert_eq!(current.len(), 2);
+        });
+        let _ = std::fs::remove_dir_all(root);
     }
 }
