@@ -28,7 +28,7 @@ use crate::{
     components::{
         artwork::{artwork_tile_scaled, ArtworkCache},
         motion::pulse,
-        painter::{font_with, tracked_text},
+        painter::{font_with, rail_caption, tracked_text},
     },
     state::{non_empty_opt, AppHandle, PlaylistSource, ToastSeverity, TrackSummary},
     theme::{icon_box, icon_box_px, with_alpha, AppTheme, IconSize, WaveIcon},
@@ -1870,22 +1870,13 @@ impl HomeView {
                             }),
                         )
                         .child(art_box)
-                        .child(
-                            div()
-                                .mt_2()
-                                .truncate()
-                                .text_size(px(13.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.text_primary)
-                                .child(track.title.clone()),
-                        )
-                        .child(
-                            div()
-                                .truncate()
-                                .text_xs()
-                                .text_color(theme.text_secondary)
-                                .child(track.artist.clone()),
-                        ),
+                        .child(rail_caption(
+                            track.title.clone(),
+                            Some(track.artist.clone().into()),
+                            theme.text_primary,
+                            theme.text_secondary,
+                            false,
+                        )),
                 );
             }
 
@@ -1916,7 +1907,7 @@ impl HomeView {
                     String::new()
                 };
 
-                let mut card = div()
+                let card = div()
                     .id(SharedString::from(format!("{prefix}-ent-{e_idx}")))
                     .w(px(if is_artist { 148.0 } else { 160.0 }))
                     .flex_shrink_0()
@@ -1935,33 +1926,18 @@ impl HomeView {
                         }),
                     )
                     .child(art)
-                    .child(
-                        div()
-                            .mt_2()
-                            .w_full()
-                            .truncate()
-                            .when(is_artist, |el| el.text_center())
-                            .text_size(px(13.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.text_primary)
-                            .child(entity.name.clone()),
-                    );
+                    .child(rail_caption(
+                        entity.name.clone(),
+                        (!subtitle.is_empty()).then(|| subtitle.into()),
+                        theme.text_primary,
+                        if is_artist {
+                            theme.text_tertiary
+                        } else {
+                            theme.text_secondary
+                        },
+                        is_artist,
+                    ));
 
-                if !subtitle.is_empty() {
-                    card = card.child(
-                        div()
-                            .w_full()
-                            .truncate()
-                            .when(is_artist, |el| el.text_center())
-                            .text_xs()
-                            .text_color(if is_artist {
-                                theme.text_tertiary
-                            } else {
-                                theme.text_secondary
-                            })
-                            .child(subtitle),
-                    );
-                }
                 rail = rail.child(card);
             }
             if visible.after > 0.0 {
