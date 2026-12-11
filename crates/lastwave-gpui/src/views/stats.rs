@@ -358,6 +358,7 @@ impl StatsCache {
         self.revision = self.revision.wrapping_add(1);
     }
 
+    #[cfg(test)]
     fn stats(&mut self, idx: &IndexedLog, period: PeriodId) -> Arc<StatsResult> {
         let (cached_period, stats) = self
             .stats
@@ -369,6 +370,7 @@ impl StatsCache {
         stats.clone()
     }
 
+    #[cfg(test)]
     fn genres(
         &mut self,
         idx: &IndexedLog,
@@ -1722,6 +1724,14 @@ fn compute_genre_stats(
     }
 }
 
+struct RankPreparation {
+    stats: Arc<StatsResult>,
+    kind: RankKind,
+    query: String,
+    sort: SortKey,
+    indices: Arc<Vec<usize>>,
+}
+
 /// Listening stats view (1:1 port of `src/ui/stats/StatsPage.svelte`).
 pub struct StatsView {
     pub theme: AppTheme,
@@ -1737,8 +1747,10 @@ pub struct StatsView {
     filter_query: String,
     loading: bool,
     load_error: Option<String>,
-    indexed: Option<IndexedLog>,
+    indexed: Option<Arc<IndexedLog>>,
     summaries: StatsCache,
+    summary_request: Option<(PeriodId, u64)>,
+    rank_preparation: std::cell::RefCell<Option<RankPreparation>>,
     overview_list: ListState,
     overview_key: Option<OverviewKey>,
     overview_theme: Option<AppTheme>,
@@ -1746,10 +1758,12 @@ pub struct StatsView {
     sections_built: std::cell::RefCell<Vec<OverviewSection>>,
     #[cfg(test)]
     eager_probe: bool,
+    #[cfg(test)]
+    rows_built: std::cell::Cell<usize>,
     track_art: HashMap<String, String>,
     artist_art: HashMap<String, String>,
     album_art: HashMap<String, String>,
-    genres: Vec<Option<String>>,
+    genres: Arc<Vec<Option<String>>>,
     selection: Option<SliceSelection>,
     load_seq: u64,
     needs_refresh: bool,
@@ -1796,6 +1810,8 @@ impl StatsView {
             load_error: None,
             indexed: None,
             summaries: StatsCache::default(),
+            summary_request: None,
+            rank_preparation: Default::default(),
             overview_list: ListState::new(12, ListAlignment::Top, px(64.0)),
             overview_key: None,
             overview_theme: None,
@@ -1803,10 +1819,12 @@ impl StatsView {
             sections_built: Default::default(),
             #[cfg(test)]
             eager_probe: false,
+            #[cfg(test)]
+            rows_built: std::cell::Cell::new(0),
             track_art: HashMap::new(),
             artist_art: HashMap::new(),
             album_art: HashMap::new(),
-            genres: Vec::new(),
+            genres: Arc::new(Vec::new()),
             selection: None,
             load_seq: 0,
             needs_refresh: false,
@@ -1831,6 +1849,54 @@ impl StatsView {
     pub fn mark_dirty(&mut self, cx: &mut Context<Self>) {
         self.needs_refresh = true;
         cx.notify();
+    }
+
+    fn prepare_summaries(&mut self, cx: &mut Context<Self>) {
+        let Some(indexed) = self.indexed.clone() else {
+            return;
+        };
+        let key = (self.period, self.summaries.revision);
+        let stats = self
+            .summaries
+            .stats
+            .as_ref()
+            .filter(|(period, _)| *period == self.period)
+            .map(|(_, stats)| stats.clone());
+        let genres_ready = self.genres.is_empty()
+            || self
+                .summaries
+                .genres
+                .as_ref()
+                .is_some_and(|(period, _)| *period == self.period);
+        if (stats.is_some() && genres_ready) || self.summary_request == Some(key) {
+            return;
+        }
+        self.summary_request = Some(key);
+        let genres = self.genres.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let stats = stats.unwrap_or_else(|| Arc::new(compute_stats(&indexed, key.0)));
+                    let genres = (!genres.is_empty())
+                        .then(|| Arc::new(compute_genre_stats(&indexed, key.0, &genres)));
+                    (stats, genres)
+                })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                if view.summary_request != Some(key) {
+                    return;
+                }
+                view.summary_request = None;
+                if view.period != key.0 || view.summaries.revision != key.1 {
+                    return;
+                }
+                view.summaries.stats = Some((key.0, result.0));
+                view.summaries.genres = result.1.map(|data| (key.0, data));
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -1873,8 +1939,8 @@ impl StatsView {
                         if view.load_seq != seq {
                             return;
                         }
-                        view.indexed = Some(indexed);
-                        view.genres.clear();
+                        view.indexed = Some(Arc::new(indexed));
+                        view.genres = Arc::new(Vec::new());
                         view.summaries.invalidate();
                         view.loading = false;
                         cx.notify();
@@ -1950,7 +2016,7 @@ impl StatsView {
                         if view.load_seq != seq {
                             return;
                         }
-                        view.genres = genres;
+                        view.genres = Arc::new(genres);
                         view.summaries.invalidate_genres();
                         cx.notify();
                     });
@@ -1994,7 +2060,9 @@ impl StatsView {
                                             return;
                                         }
                                         for (idx_t, g) in updates {
-                                            if let Some(slot) = view.genres.get_mut(idx_t) {
+                                            if let Some(slot) =
+                                                Arc::make_mut(&mut view.genres).get_mut(idx_t)
+                                            {
                                                 *slot = Some(g);
                                             }
                                         }
@@ -2014,7 +2082,9 @@ impl StatsView {
                                         return;
                                     }
                                     for (idx_t, g) in batch {
-                                        if let Some(slot) = view.genres.get_mut(idx_t) {
+                                        if let Some(slot) =
+                                            Arc::make_mut(&mut view.genres).get_mut(idx_t)
+                                        {
                                             *slot = Some(g);
                                         }
                                     }
@@ -2141,7 +2211,13 @@ impl StatsView {
         let Some(idx) = &self.indexed else {
             return;
         };
-        let stats = self.summaries.stats(idx, self.period);
+        let Some((period, stats)) = &self.summaries.stats else {
+            return;
+        };
+        if *period != self.period {
+            return;
+        }
+        let stats = stats.clone();
         let mut map: HashMap<String, usize> = HashMap::new();
         for (i, [t, a, _]) in idx.log.tracks.iter().enumerate() {
             map.insert(track_key(t, a), i);
@@ -2341,6 +2417,8 @@ impl StatsView {
         id_prefix: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        #[cfg(test)]
+        self.rows_built.set(self.rows_built.get() + 1);
         let theme = &self.theme;
         let hover_bg = theme.surface_hover;
         let rank_color = match item.rank {
@@ -2537,6 +2615,8 @@ impl StatsView {
         id_prefix: &str,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        #[cfg(test)]
+        self.rows_built.set(self.rows_built.get() + 1);
         let theme = &self.theme;
         let hover_bg = theme.surface_hover;
         let t_idx = *idx.log.track.get(play_idx)? as usize;
@@ -4780,7 +4860,7 @@ impl StatsView {
 
     fn render_ranked_tab(
         &self,
-        stats: &StatsResult,
+        stats: &Arc<StatsResult>,
         kind: RankKind,
         now_sec: i64,
         cx: &mut Context<Self>,
@@ -4793,24 +4873,46 @@ impl StatsView {
             RankKind::Album => &stats.top_albums,
         };
         let q = self.filter_query.trim().to_lowercase();
-        let mut filtered: Vec<&RankedItem> = source
-            .iter()
-            .filter(|i| {
-                q.is_empty()
-                    || i.name.to_lowercase().contains(&q)
-                    || i.artist.to_lowercase().contains(&q)
-                    || i.album.to_lowercase().contains(&q)
-            })
-            .collect();
-
-        match self.sort_key {
-            SortKey::Plays => {}
-            SortKey::Time => filtered.sort_by(|a, b| b.seconds.cmp(&a.seconds)),
-            SortKey::Recent => filtered.sort_by(|a, b| b.last_at.cmp(&a.last_at)),
-            SortKey::Name => {
-                filtered.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        let mut cache = self.rank_preparation.borrow_mut();
+        if !cache.as_ref().is_some_and(|cache| {
+            Arc::ptr_eq(&cache.stats, stats)
+                && cache.kind == kind
+                && cache.query == q
+                && cache.sort == self.sort_key
+        }) {
+            let mut indices: Vec<usize> = source
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| {
+                    q.is_empty()
+                        || item.name.to_lowercase().contains(&q)
+                        || item.artist.to_lowercase().contains(&q)
+                        || item.album.to_lowercase().contains(&q)
+                })
+                .map(|(i, _)| i)
+                .collect();
+            match self.sort_key {
+                SortKey::Plays => {}
+                SortKey::Time => {
+                    indices.sort_by_key(|&i| (std::cmp::Reverse(source[i].seconds), i))
+                }
+                SortKey::Recent => {
+                    indices.sort_by_key(|&i| (std::cmp::Reverse(source[i].last_at), i))
+                }
+                SortKey::Name => {
+                    indices.sort_by_cached_key(|&i| (source[i].name.to_lowercase(), i))
+                }
             }
+            *cache = Some(RankPreparation {
+                stats: stats.clone(),
+                kind,
+                query: q.clone(),
+                sort: self.sort_key,
+                indices: Arc::new(indices),
+            });
         }
+        let indices = cache.as_ref().unwrap().indices.clone();
+        drop(cache);
 
         let list_max = source.first().map(|i| i.plays).unwrap_or(1);
         let tab_word = match kind {
@@ -4823,7 +4925,7 @@ impl StatsView {
         } else {
             format!(
                 "{} of {} {tab_word} · {scope}",
-                format_num(filtered.len() as i64),
+                format_num(indices.len() as i64),
                 format_num(source.len() as i64)
             )
         };
@@ -4879,7 +4981,7 @@ impl StatsView {
                     .child(count_text),
             );
 
-        if filtered.is_empty() {
+        if indices.is_empty() {
             return div()
                 .flex()
                 .flex_col()
@@ -4904,19 +5006,38 @@ impl StatsView {
                 .into_any_element();
         }
 
-        let remaining = filtered.len().saturating_sub(self.limit);
-        let rows = filtered.into_iter().take(self.limit).map(|item| {
-            self.render_ranked_row(
-                item,
-                kind,
-                false,
-                list_max,
-                stats.has_prev,
-                now_sec,
-                "tab",
-                cx,
-            )
-        });
+        let remaining = indices.len().saturating_sub(self.limit);
+        let stats = stats.clone();
+        let view = cx.entity().downgrade();
+        let rows = crate::components::virtual_rows::virtual_rows(
+            indices.len().min(self.limit),
+            54.0,
+            gpui::rems(0.125),
+            move |range, _, cx| {
+                view.update(cx, |this, cx| {
+                    let source = match kind {
+                        RankKind::Track => &stats.top_tracks,
+                        RankKind::Artist => &stats.top_artists,
+                        RankKind::Album => &stats.top_albums,
+                    };
+                    range
+                        .map(|index| {
+                            this.render_ranked_row(
+                                &source[indices[index]],
+                                kind,
+                                false,
+                                list_max,
+                                stats.has_prev,
+                                now_sec,
+                                "tab",
+                                cx,
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+            },
+        );
 
         div()
             .flex()
@@ -4954,7 +5075,7 @@ impl StatsView {
                             .child(div().w(px(48.0)).text_right().child("SHARE"))
                             .child(div().w(px(72.0)).text_right().child("PLAYS")),
                     )
-                    .children(rows),
+                    .child(rows),
             )
             .when(remaining > 0, |el| {
                 el.child(
@@ -5305,7 +5426,7 @@ impl StatsView {
 
     fn render_history_tab(
         &self,
-        idx: &IndexedLog,
+        idx: &Arc<IndexedLog>,
         stats: &StatsResult,
         now_sec: i64,
         cx: &mut Context<Self>,
@@ -5400,53 +5521,60 @@ impl StatsView {
                 .into_any_element();
         }
 
+        enum HistoryRow {
+            Day(i64, usize, i64),
+            Play(usize),
+        }
+        let mut entries = Vec::new();
+        for (day, plays, seconds) in groups {
+            entries.push(HistoryRow::Day(day, plays.len(), seconds));
+            entries.extend(plays.into_iter().map(HistoryRow::Play));
+        }
+        let idx = idx.clone();
+        let view = cx.entity().downgrade();
+        let rows = crate::components::virtual_rows::virtual_rows(
+            entries.len(),
+            50.0,
+            px(2.0),
+            move |range, _, cx| {
+                view.update(cx, |this, cx| {
+                    range
+                        .map(|index| match entries[index] {
+                            HistoryRow::Play(pi) => this
+                                .render_play_row(pi, &idx, false, now_sec, "hist", cx)
+                                .unwrap_or_else(|| div().into_any_element()),
+                            HistoryRow::Day(day, count, seconds) => div()
+                                .h_full()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .px_2()
+                                .text_color(this.theme.text_primary)
+                                .child(relative_day_label(day, idx.today_day))
+                                .child(div().text_xs().text_color(this.theme.text_tertiary).child(
+                                    format!("{count} plays · {}", format_duration(seconds, true)),
+                                ))
+                                .into_any_element(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+            },
+        );
         div()
             .flex()
             .flex_col()
             .gap_3()
             .child(toolbar)
-            .children(groups.into_iter().map(|(day, plays, sec)| {
-                let count = plays.len();
+            .child(
                 div()
                     .rounded(px(14.0))
                     .border_1()
                     .border_color(theme.border)
                     .bg(theme.bg_elevated)
                     .p_2()
-                    .flex()
-                    .flex_col()
-                    .gap_0p5()
-                    .child(
-                        div()
-                            .flex()
-                            .items_baseline()
-                            .gap_2()
-                            .px_2()
-                            .pt_1()
-                            .pb_1p5()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme.text_primary)
-                                    .child(relative_day_label(day, idx.today_day)),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.5))
-                                    .text_color(theme.text_tertiary)
-                                    .child(format!(
-                                        "{count} plays · {}",
-                                        format_duration(sec, true)
-                                    )),
-                            ),
-                    )
-                    .children(
-                        plays.into_iter().filter_map(|pi| {
-                            self.render_play_row(pi, idx, false, now_sec, "hist", cx)
-                        }),
-                    )
-            }))
+                    .child(rows),
+            )
             .when(total > shown, |el| {
                 el.child(
                     div().flex().justify_center().child(
@@ -5477,18 +5605,24 @@ impl Render for StatsView {
             self.needs_refresh = false;
             self.refresh(cx);
         }
+        self.prepare_summaries(cx);
         let theme = &self.theme;
         let now_sec = now_unix_secs();
         let stats_opt = self
-            .indexed
+            .summaries
+            .stats
             .as_ref()
-            .map(|idx| self.summaries.stats(idx, self.period));
+            .filter(|(period, _)| *period == self.period)
+            .map(|(_, data)| data.clone());
         let genre_data = self
-            .indexed
+            .summaries
+            .genres
             .as_ref()
-            .and_then(|idx| self.summaries.genres(idx, self.period, &self.genres));
+            .filter(|(period, _)| *period == self.period)
+            .map(|(_, data)| data.clone());
 
         if self.tab == StatsTab::Overview
+            && stats_opt.is_some()
             && self.load_error.is_none()
             && self
                 .indexed
@@ -5525,7 +5659,7 @@ impl Render for StatsView {
                         })),
                 )
                 .into_any_element()
-        } else if self.indexed.is_none() {
+        } else if self.indexed.is_none() || stats_opt.is_none() {
             div()
                 .py_12()
                 .text_center()
@@ -5855,14 +5989,73 @@ mod ranking_tests {
                     window,
                     cx,
                 );
-                view.indexed = Some(history_fixture());
-                view.genres = vec![Some("Pop".into()); 2000];
+                view.indexed = Some(Arc::new(history_fixture()));
+                view.genres = Arc::new(vec![Some("Pop".into()); 2000]);
+                view.summaries
+                    .stats(view.indexed.as_ref().unwrap(), view.period);
+                view.summaries
+                    .genres(view.indexed.as_ref().unwrap(), view.period, &view.genres);
                 view.initialized = true;
                 view.loading = false;
                 view
             })
         });
         (view, root)
+    }
+
+    #[gpui::test]
+    fn expanded_ranking_and_history_build_only_visible_rows(cx: &mut gpui::TestAppContext) {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        let cx = cx.add_empty_window();
+        let (view, root) = rendering_fixture(cx);
+        for tab in [StatsTab::Tracks, StatsTab::History] {
+            view.update(cx, |view, _| {
+                view.tab = tab;
+                view.limit = 10_000;
+                view.rows_built.set(0);
+            });
+            cx.draw(
+                gpui::point(px(0.0), px(0.0)),
+                gpui::size(px(1200.0), px(500.0)),
+                |_, _| view.clone(),
+            );
+            view.read_with(cx, |view, _| {
+                assert!(view.rows_built.get() > 0);
+                assert!(
+                    view.rows_built.get() <= 12,
+                    "built {} rows",
+                    view.rows_built.get()
+                );
+            });
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[gpui::test]
+    fn background_summaries_reject_stale_period_and_revision(cx: &mut gpui::TestAppContext) {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        let cx = cx.add_empty_window();
+        let (view, root) = rendering_fixture(cx);
+        view.update(cx, |view, cx| {
+            view.summaries.invalidate();
+            view.prepare_summaries(cx);
+            view.period = PeriodId::Days7;
+            view.summaries.invalidate();
+            view.genres = Arc::new(vec![Some("Rock".into()); 2000]);
+            view.prepare_summaries(cx);
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.summaries.stats.as_ref().unwrap().0, PeriodId::Days7);
+            assert_eq!(
+                view.summaries.genres.as_ref().unwrap().1.items[0].genre,
+                "Rock"
+            );
+            assert!(view.summary_request.is_none());
+        });
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -5978,6 +6171,9 @@ mod ranking_tests {
         });
         // Period switches reset the viewport and replace the shared summaries.
         view.update(cx, |view, _| view.period = PeriodId::Days7);
+        draw(cx, 1200.0);
+        // A period miss displays loading until background preparation completes.
+        cx.run_until_parked();
         draw(cx, 1200.0);
         view.read_with(cx, |view, _| {
             assert!(view
