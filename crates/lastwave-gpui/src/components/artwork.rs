@@ -683,6 +683,22 @@ pub fn artwork_tile_scaled(
     )
 }
 
+/// Return a cached image and fade value for a tile painted into a larger
+/// canvas. Dense card rails can reuse the async loader and size bucket without
+/// adding a separate image element for every visible card.
+pub fn artwork_image_scaled(
+    cache: &Entity<ArtworkCache>,
+    url: Option<&str>,
+    display_edge_px: f32,
+    scale: f32,
+    cx: &mut App,
+) -> Option<(Arc<RenderImage>, f32)> {
+    let max_edge = retained_edge(display_edge_px, scale);
+    url.map(str::trim)
+        .filter(|url| !url.is_empty())
+        .and_then(|url| cache.update(cx, |cache, cx| cache.get_or_load_faded(url, max_edge, cx)))
+}
+
 fn artwork_tile_decoded(
     cache: &Entity<ArtworkCache>,
     url: Option<&str>,

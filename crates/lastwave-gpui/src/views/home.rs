@@ -26,9 +26,9 @@ use lastwave_core::{
 
 use crate::{
     components::{
-        artwork::{artwork_tile_scaled, ArtworkCache},
+        artwork::{artwork_image_scaled, artwork_tile_scaled, ArtworkCache},
         motion::pulse,
-        painter::{font_with, rail_caption, tracked_text},
+        painter::{font_with, rail_artwork_caption, rail_caption, tracked_text},
     },
     state::{non_empty_opt, AppHandle, PlaylistSource, ToastSeverity, TrackSummary},
     theme::{icon_box, icon_box_px, with_alpha, AppTheme, IconSize, WaveIcon},
@@ -1795,14 +1795,10 @@ impl HomeView {
                 if !visible.visible.contains(&c_idx) {
                     continue;
                 }
-                let art = artwork_tile_scaled(
+                let cached_art = artwork_image_scaled(
                     &self.artwork,
                     track.artwork_url.as_deref(),
-                    &track.title,
                     152.0,
-                    152.0,
-                    12.0,
-                    theme,
                     self.display_scale,
                     cx,
                 );
@@ -1811,37 +1807,85 @@ impl HomeView {
                 // Hover-revealed play button over the cover, like YtShelfCards.
                 let hover_group = SharedString::from(format!("{prefix}-tc-group-{c_idx}"));
                 let overlay_group = hover_group.clone();
-                let art_box = div()
-                    .relative()
-                    .w_full()
-                    .rounded(px(12.0))
-                    .overflow_hidden()
-                    .child(art)
-                    .child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .bg(with_alpha(gpui::rgb(0x000000).into(), 0.45))
-                            .opacity(0.0)
-                            .group_hover(overlay_group, |s| s.opacity(1.0))
-                            .child(
-                                div()
-                                    .size(px(44.0))
-                                    .rounded_full()
-                                    .bg(theme.accent)
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(icon_box(
-                                        theme.icon(WaveIcon::Play),
-                                        IconSize::Sm,
-                                        theme.on_accent,
-                                    )),
-                            ),
+                let make_overlay = || {
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(152.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(with_alpha(gpui::rgb(0x000000).into(), 0.45))
+                        .opacity(0.0)
+                        .group_hover(overlay_group.clone(), |s| s.opacity(1.0))
+                        .child(
+                            div()
+                                .size(px(44.0))
+                                .rounded_full()
+                                .bg(theme.accent)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(icon_box(
+                                    theme.icon(WaveIcon::Play),
+                                    IconSize::Sm,
+                                    theme.on_accent,
+                                )),
+                        )
+                };
+                let visual = if let Some((image, opacity)) = cached_art {
+                    div()
+                        .relative()
+                        .w_full()
+                        .child(rail_artwork_caption(
+                            image,
+                            opacity,
+                            152.0,
+                            152.0,
+                            12.0,
+                            track.title.clone(),
+                            Some(track.artist.clone().into()),
+                            theme.text_primary,
+                            theme.text_secondary,
+                            theme.surface_overlay,
+                            false,
+                        ))
+                        .child(make_overlay())
+                        .into_any_element()
+                } else {
+                    let art = artwork_tile_scaled(
+                        &self.artwork,
+                        track.artwork_url.as_deref(),
+                        &track.title,
+                        152.0,
+                        152.0,
+                        12.0,
+                        theme,
+                        self.display_scale,
+                        cx,
                     );
+                    let art_box = div()
+                        .relative()
+                        .w_full()
+                        .rounded(px(12.0))
+                        .overflow_hidden()
+                        .child(art)
+                        .child(make_overlay());
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(art_box)
+                        .child(rail_caption(
+                            track.title.clone(),
+                            Some(track.artist.clone().into()),
+                            theme.text_primary,
+                            theme.text_secondary,
+                            false,
+                        ))
+                        .into_any_element()
+                };
                 rail = rail.child(
                     div()
                         .id(SharedString::from(format!("{prefix}-tc-{c_idx}")))
@@ -1869,14 +1913,7 @@ impl HomeView {
                                     .open_context_menu(t_ctx.clone(), ev.position, cx);
                             }),
                         )
-                        .child(art_box)
-                        .child(rail_caption(
-                            track.title.clone(),
-                            Some(track.artist.clone().into()),
-                            theme.text_primary,
-                            theme.text_secondary,
-                            false,
-                        )),
+                        .child(visual),
                 );
             }
 
@@ -1885,14 +1922,12 @@ impl HomeView {
                     continue;
                 }
                 let is_artist = entity.kind == YouTubeEntityKind::Artist;
-                let art = artwork_tile_scaled(
+                let art_size = if is_artist { 128.0 } else { 152.0 };
+                let radius = if is_artist { 64.0 } else { 12.0 };
+                let cached_art = artwork_image_scaled(
                     &self.artwork,
                     non_empty_opt(&entity.artwork_url).as_deref(),
-                    &entity.name,
-                    if is_artist { 128.0 } else { 152.0 },
-                    if is_artist { 128.0 } else { 152.0 },
-                    if is_artist { 64.0 } else { 12.0 },
-                    theme,
+                    art_size,
                     self.display_scale,
                     cx,
                 );
@@ -1905,6 +1940,55 @@ impl HomeView {
                     "Artist".to_string()
                 } else {
                     String::new()
+                };
+                let visual = if let Some((image, opacity)) = cached_art {
+                    rail_artwork_caption(
+                        image,
+                        opacity,
+                        art_size,
+                        art_size,
+                        radius,
+                        entity.name.clone(),
+                        (!subtitle.is_empty()).then(|| subtitle.clone().into()),
+                        theme.text_primary,
+                        if is_artist {
+                            theme.text_tertiary
+                        } else {
+                            theme.text_secondary
+                        },
+                        theme.surface_overlay,
+                        is_artist,
+                    )
+                    .into_any_element()
+                } else {
+                    let art = artwork_tile_scaled(
+                        &self.artwork,
+                        non_empty_opt(&entity.artwork_url).as_deref(),
+                        &entity.name,
+                        art_size,
+                        art_size,
+                        radius,
+                        theme,
+                        self.display_scale,
+                        cx,
+                    );
+                    div()
+                        .flex()
+                        .flex_col()
+                        .when(is_artist, |el| el.items_center())
+                        .child(art)
+                        .child(rail_caption(
+                            entity.name.clone(),
+                            (!subtitle.is_empty()).then(|| subtitle.into()),
+                            theme.text_primary,
+                            if is_artist {
+                                theme.text_tertiary
+                            } else {
+                                theme.text_secondary
+                            },
+                            is_artist,
+                        ))
+                        .into_any_element()
                 };
 
                 let card = div()
@@ -1925,18 +2009,7 @@ impl HomeView {
                             this.open_yt_entity(&ent_click, cx);
                         }),
                     )
-                    .child(art)
-                    .child(rail_caption(
-                        entity.name.clone(),
-                        (!subtitle.is_empty()).then(|| subtitle.into()),
-                        theme.text_primary,
-                        if is_artist {
-                            theme.text_tertiary
-                        } else {
-                            theme.text_secondary
-                        },
-                        is_artist,
-                    ));
+                    .child(visual);
 
                 rail = rail.child(card);
             }

@@ -3,7 +3,11 @@
 //! All of them draw in the paint phase through `canvas`, so there is no layout
 //! thrash and no per-frame timer.
 
-use std::sync::Arc;
+use std::{
+    collections::HashMap,
+    hash::{Hash, Hasher},
+    sync::Arc,
+};
 
 use gpui::{
     canvas, div, point, prelude::*, px, Bounds, Corners, Font, RenderImage, Rgba, ShapedLine,
@@ -210,7 +214,280 @@ impl gpui::RenderOnce for RailCaption {
     }
 }
 
+/// A fixed-geometry shelf card body. Its artwork, title and subtitle share one
+/// canvas, leaving the containing card responsible only for interaction.
+#[derive(IntoElement)]
+pub struct RailArtworkCaption {
+    image: Arc<RenderImage>,
+    image_opacity: f32,
+    art_width: f32,
+    art_height: f32,
+    radius: f32,
+    title: SharedString,
+    subtitle: Option<SharedString>,
+    title_color: Rgba,
+    subtitle_color: Rgba,
+    surface: Rgba,
+    centered: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn rail_artwork_caption(
+    image: Arc<RenderImage>,
+    image_opacity: f32,
+    art_width: f32,
+    art_height: f32,
+    radius: f32,
+    title: impl Into<SharedString>,
+    subtitle: Option<SharedString>,
+    title_color: Rgba,
+    subtitle_color: Rgba,
+    surface: Rgba,
+    centered: bool,
+) -> RailArtworkCaption {
+    RailArtworkCaption {
+        image,
+        image_opacity,
+        art_width,
+        art_height,
+        radius,
+        title: title.into(),
+        subtitle,
+        title_color,
+        subtitle_color,
+        surface,
+        centered,
+    }
+}
+
+impl gpui::RenderOnce for RailArtworkCaption {
+    fn render(self, window: &mut gpui::Window, _: &mut gpui::App) -> impl IntoElement {
+        let mut title_style = window.text_style();
+        title_style.font_size = px(13.0).into();
+        title_style.font_weight = gpui::FontWeight::SEMIBOLD;
+        title_style.color = self.title_color.into();
+        let mut subtitle_style = window.text_style();
+        subtitle_style.font_size = gpui::rems(0.75).into();
+        subtitle_style.color = self.subtitle_color.into();
+        let rem_size = window.rem_size();
+        let title_height = title_style
+            .line_height
+            .to_pixels(title_style.font_size, rem_size);
+        let subtitle_height = if self.subtitle.as_ref().is_some_and(|text| !text.is_empty()) {
+            subtitle_style
+                .line_height
+                .to_pixels(subtitle_style.font_size, rem_size)
+        } else {
+            px(0.0)
+        };
+        let caption_height = title_height
+            + if self.subtitle.is_some() {
+                subtitle_height
+            } else {
+                px(0.0)
+            };
+        let total_height = px(self.art_height) + px(8.0) + caption_height;
+        let title = self.title;
+        let subtitle = self.subtitle;
+        let image = self.image;
+        let image_opacity = self.image_opacity.clamp(0.0, 1.0);
+        let art_width = self.art_width;
+        let art_height = self.art_height;
+        let radius = self.radius.max(0.0).min(art_width.min(art_height) / 2.0);
+        let surface = self.surface;
+        let centered = self.centered;
+
+        canvas(
+            move |bounds, window, cx| {
+                let title_line =
+                    shape_caption(title, &title_style, bounds.size.width, rem_size, window, cx);
+                let subtitle_line = subtitle.map(|subtitle| {
+                    shape_caption(
+                        subtitle,
+                        &subtitle_style,
+                        bounds.size.width,
+                        rem_size,
+                        window,
+                        cx,
+                    )
+                });
+                (title_line, subtitle_line)
+            },
+            move |bounds, (title_line, subtitle_line), window, cx| {
+                window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+                    let width = f32::from(bounds.size.width).min(art_width);
+                    let origin_x =
+                        bounds.origin.x + px((f32::from(bounds.size.width) - width).max(0.0) / 2.0);
+                    let art_bounds = Bounds::new(
+                        point(origin_x, bounds.origin.y),
+                        gpui::size(px(width), px(art_height)),
+                    );
+                    let corners = Corners::all(px(radius));
+                    window.paint_quad(gpui::fill(art_bounds, surface).corner_radii(corners));
+                    let _ = window.paint_image(art_bounds, corners, image, 0, false);
+                    if image_opacity < 1.0 {
+                        let fade = Rgba {
+                            a: surface.a * (1.0 - image_opacity),
+                            ..surface
+                        };
+                        window.paint_quad(gpui::fill(art_bounds, fade).corner_radii(corners));
+                    }
+
+                    let mut origin = bounds.origin + point(px(0.0), px(art_height + 8.0));
+                    let title_x = if centered {
+                        (bounds.size.width - title_line.width).max(px(0.0)) / 2.0
+                    } else {
+                        px(0.0)
+                    };
+                    let _ = title_line.paint(
+                        origin + point(title_x, px(0.0)),
+                        title_height,
+                        window,
+                        cx,
+                    );
+                    origin.y += title_height;
+                    if let Some(line) = subtitle_line.filter(|_| subtitle_height > px(0.0)) {
+                        let subtitle_x = if centered {
+                            (bounds.size.width - line.width).max(px(0.0)) / 2.0
+                        } else {
+                            px(0.0)
+                        };
+                        let _ = line.paint(
+                            origin + point(subtitle_x, px(0.0)),
+                            subtitle_height,
+                            window,
+                            cx,
+                        );
+                    }
+                });
+            },
+        )
+        .w_full()
+        .h(total_height)
+    }
+}
+
+// Cache the completed, decorated line, including truncation. GPUI's shaping
+// cache alone still requires walking/measuring the original text on every draw.
+const CAPTION_CACHE_ENTRIES: usize = 512;
+const CAPTION_CACHE_TEXT_BYTES: usize = 256 * 1024;
+const CAPTION_CACHE_GLYPHS: usize = 64 * 1024;
+
+#[derive(Clone, PartialEq, Eq)]
+struct CaptionKey {
+    window: gpui::WindowId,
+    text: SharedString,
+    run: TextRun,
+    font_size: u32,
+    width: u32,
+    scale: u32,
+}
+
+impl Hash for CaptionKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.window.hash(state);
+        self.text.hash(state);
+        self.run.font.hash(state);
+        self.font_size.hash(state);
+        self.width.hash(state);
+        self.scale.hash(state);
+        // Decorations participate in equality; no lossy hash-only lookup.
+    }
+}
+
+struct CachedCaption {
+    line: Arc<ShapedLine>,
+    last_used: u64,
+    text_bytes: usize,
+    glyphs: usize,
+}
+
+#[derive(Default)]
+struct CaptionCache {
+    entries: HashMap<CaptionKey, CachedCaption>,
+    clock: u64,
+    text_bytes: usize,
+    glyphs: usize,
+}
+
+impl gpui::Global for CaptionCache {}
+
+impl CaptionCache {
+    fn get(&mut self, key: &CaptionKey) -> Option<Arc<ShapedLine>> {
+        let entry = self.entries.get_mut(key)?;
+        self.clock += 1;
+        entry.last_used = self.clock;
+        Some(entry.line.clone())
+    }
+
+    fn insert(&mut self, key: CaptionKey, line: Arc<ShapedLine>) {
+        let text_bytes = key.text.len() + line.text.len();
+        let glyphs = line.runs.iter().map(|run| run.glyphs.len()).sum::<usize>();
+        // A single pathological label must not flush the working set.
+        if text_bytes > CAPTION_CACHE_TEXT_BYTES / 8 || glyphs > CAPTION_CACHE_GLYPHS / 8 {
+            return;
+        }
+        while self.entries.len() >= CAPTION_CACHE_ENTRIES
+            || self.text_bytes + text_bytes > CAPTION_CACHE_TEXT_BYTES
+            || self.glyphs + glyphs > CAPTION_CACHE_GLYPHS
+        {
+            let Some(oldest) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, e)| e.last_used)
+                .map(|(key, _)| key.clone())
+            else {
+                break;
+            };
+            let old = self.entries.remove(&oldest).unwrap();
+            self.text_bytes -= old.text_bytes;
+            self.glyphs -= old.glyphs;
+        }
+        self.clock += 1;
+        self.text_bytes += text_bytes;
+        self.glyphs += glyphs;
+        self.entries.insert(
+            key,
+            CachedCaption {
+                line,
+                last_used: self.clock,
+                text_bytes,
+                glyphs,
+            },
+        );
+    }
+}
+
 fn shape_caption(
+    text: SharedString,
+    style: &gpui::TextStyle,
+    width: gpui::Pixels,
+    rem_size: gpui::Pixels,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+) -> Arc<ShapedLine> {
+    // Keep the exact layout width: rounding upward can change truncation at a
+    // glyph boundary. Scroll translation is deliberately absent from the key.
+    let key = CaptionKey {
+        window: window.window_handle().window_id(),
+        text: text.clone(),
+        run: style.to_run(text.len()),
+        font_size: f32::from(style.font_size.to_pixels(rem_size)).to_bits(),
+        width: f32::from(width).to_bits(),
+        scale: window.scale_factor().to_bits(),
+    };
+    if let Some(line) = cx.default_global::<CaptionCache>().get(&key) {
+        return line;
+    }
+    let line = Arc::new(shape_caption_uncached(
+        text, style, width, rem_size, window, cx,
+    ));
+    cx.default_global::<CaptionCache>()
+        .insert(key, line.clone());
+    line
+}
+
+fn shape_caption_uncached(
     text: SharedString,
     style: &gpui::TextStyle,
     width: gpui::Pixels,
@@ -241,11 +518,100 @@ mod caption_tests {
     use std::{cell::Cell, rc::Rc};
 
     #[gpui::test]
+    fn caption_cache_reuses_lines_and_invalidates_layout_inputs(cx: &mut gpui::TestAppContext) {
+        let cx = cx.add_empty_window();
+        cx.update(|window, cx| {
+            let style = window.text_style();
+            let text: SharedString = "A multilingual 日本語 संगीत caption".into();
+            let rem = window.rem_size();
+            let first = shape_caption(text.clone(), &style, px(80.0), rem, window, cx);
+            let again = shape_caption(text.clone(), &style, px(80.0), rem, window, cx);
+            assert!(Arc::ptr_eq(&first, &again));
+            let key = cx
+                .global::<CaptionCache>()
+                .entries
+                .keys()
+                .next()
+                .unwrap()
+                .clone();
+            for changed in [
+                CaptionKey {
+                    scale: (f32::from_bits(key.scale) + 1.0).to_bits(),
+                    ..key.clone()
+                },
+                CaptionKey {
+                    window: (key.window.as_u64() + 1).into(),
+                    ..key.clone()
+                },
+                CaptionKey {
+                    width: 80.25f32.to_bits(),
+                    ..key.clone()
+                },
+            ] {
+                assert!(cx.default_global::<CaptionCache>().get(&changed).is_none());
+            }
+            let wide = shape_caption(text.clone(), &style, px(800.0), rem, window, cx);
+            assert_eq!(wide.text, text);
+            assert!(!Arc::ptr_eq(&first, &wide));
+            let mut changed = style.clone();
+            changed.color = gpui::rgb(0xff0000).into();
+            assert!(!Arc::ptr_eq(
+                &first,
+                &shape_caption(text.clone(), &changed, px(80.0), rem, window, cx)
+            ));
+            changed = style.clone();
+            changed.font_weight = gpui::FontWeight::BOLD;
+            assert!(!Arc::ptr_eq(
+                &first,
+                &shape_caption(text.clone(), &changed, px(80.0), rem, window, cx)
+            ));
+            changed = style.clone();
+            changed.font_size = px(22.0).into();
+            assert!(!Arc::ptr_eq(
+                &first,
+                &shape_caption(text.clone(), &changed, px(80.0), rem, window, cx)
+            ));
+            // Exercise real eviction, then return to the original caption.
+            for i in 0..CAPTION_CACHE_ENTRIES + 20 {
+                shape_caption(
+                    format!("Caption {i}").into(),
+                    &style,
+                    px(80.0),
+                    rem,
+                    window,
+                    cx,
+                );
+            }
+            let cache = cx.global::<CaptionCache>();
+            assert!(cache.entries.len() <= CAPTION_CACHE_ENTRIES);
+            assert!(cache.text_bytes <= CAPTION_CACHE_TEXT_BYTES);
+            assert!(cache.glyphs <= CAPTION_CACHE_GLYPHS);
+            // Oversized source labels are rendered but never retained, even
+            // when truncation makes their shaped result small.
+            let before = cache.entries.len();
+            shape_caption(
+                "X".repeat(CAPTION_CACHE_TEXT_BYTES).into(),
+                &style,
+                px(80.0),
+                rem,
+                window,
+                cx,
+            );
+            assert_eq!(cx.global::<CaptionCache>().entries.len(), before);
+            let returned = shape_caption(text, &style, px(80.0), rem, window, cx);
+            assert_eq!(returned.text, first.text);
+            assert!(!Arc::ptr_eq(&first, &returned));
+        });
+    }
+
+    #[gpui::test]
     fn rail_caption_matches_text_geometry_and_preserves_scroll_clicks(
         cx: &mut gpui::TestAppContext,
     ) {
         struct Page {
             legacy: bool,
+            direct_art: bool,
+            image: Arc<RenderImage>,
             scroll: ScrollHandle,
             clicked: Rc<Cell<bool>>,
         }
@@ -256,6 +622,7 @@ mod caption_tests {
                 _: &mut gpui::Context<Self>,
             ) -> impl IntoElement {
                 let clicked = self.clicked.clone();
+                let image = self.image.clone();
                 let label = if self.legacy {
                     div()
                         .w_full()
@@ -282,6 +649,34 @@ mod caption_tests {
                     )
                     .into_any_element()
                 };
+                let body = if self.direct_art {
+                    rail_artwork_caption(
+                        image,
+                        0.8,
+                        152.0,
+                        152.0,
+                        12.0,
+                        "A long title with 日本語 and संगीत",
+                        Some("Artist name".into()),
+                        gpui::rgb(0xffffff),
+                        gpui::rgb(0xaaaaaa),
+                        gpui::rgb(0x303030),
+                        true,
+                    )
+                    .into_any_element()
+                } else {
+                    div().h(px(152.0)).flex_shrink_0().into_any_element()
+                };
+                let body = if self.direct_art {
+                    body
+                } else {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(body)
+                        .child(label)
+                        .into_any_element()
+                };
                 div()
                     .id("caption-scroll")
                     .size_full()
@@ -296,8 +691,7 @@ mod caption_tests {
                             .flex()
                             .flex_col()
                             .on_mouse_down(MouseButton::Left, move |_, _, _| clicked.set(true))
-                            .child(div().h(px(152.0)).flex_shrink_0())
-                            .child(label),
+                            .child(body),
                     )
                     .child(div().h(px(500.0)).flex_shrink_0())
             }
@@ -305,14 +699,22 @@ mod caption_tests {
         let cx = cx.add_empty_window();
         let clicked = Rc::new(Cell::new(false));
         let scroll = ScrollHandle::new();
+        let image = Arc::new(RenderImage::new(vec![image::Frame::new(
+            image::RgbaImage::from_pixel(2, 2, image::Rgba([90, 120, 180, 255])),
+        )]));
         let page = cx.new(|_| Page {
             legacy: true,
+            direct_art: false,
+            image,
             scroll: scroll.clone(),
             clicked: clicked.clone(),
         });
         for width in [160.0, 148.0, 96.0, 320.0] {
             scroll.set_offset(point(px(0.0), px(0.0)));
-            page.update(cx, |p, _| p.legacy = true);
+            page.update(cx, |p, _| {
+                p.legacy = true;
+                p.direct_art = false;
+            });
             cx.draw(
                 point(px(0.0), px(0.0)),
                 size(px(width), px(250.0)),
@@ -321,6 +723,14 @@ mod caption_tests {
             let legacy = cx.debug_bounds("caption-card").unwrap();
             let max_scroll = scroll.max_offset();
             page.update(cx, |p, _| p.legacy = false);
+            cx.draw(
+                point(px(0.0), px(0.0)),
+                size(px(width), px(250.0)),
+                |_, _| page.clone(),
+            );
+            assert_eq!(cx.debug_bounds("caption-card").unwrap(), legacy);
+            assert_eq!(scroll.max_offset(), max_scroll);
+            page.update(cx, |p, _| p.direct_art = true);
             cx.draw(
                 point(px(0.0), px(0.0)),
                 size(px(width), px(250.0)),
