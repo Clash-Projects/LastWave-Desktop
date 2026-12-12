@@ -8,6 +8,7 @@ mod components;
 mod dock;
 mod features;
 mod l10n;
+mod shutdown;
 mod state;
 mod theme;
 mod tray;
@@ -1707,6 +1708,7 @@ fn run_app() {
         .run(move |cx: &mut App| {
         gpui_component::init(cx);
         initial_theme.sync_gpui_component_theme(cx);
+        shutdown::install(Arc::clone(&app_state), cx);
 
         // Restore the previous window state; fresh installs open maximized.
         let window_bounds = initial_window_bounds(&app_state, cx);
