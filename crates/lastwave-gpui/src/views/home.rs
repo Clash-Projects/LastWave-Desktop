@@ -27,7 +27,7 @@ use lastwave_core::{
 use crate::{
     components::{
         artwork::{artwork_image_scaled, artwork_tile_scaled, ArtworkCache},
-        motion::pulse,
+        motion::{hover_fade, lerp_rgba, pulse},
         painter::{font_with, rail_artwork_caption, rail_caption, tracked_text},
     },
     state::{non_empty_opt, AppHandle, PlaylistSource, ToastSeverity, TrackSummary},
@@ -790,6 +790,7 @@ impl HomeView {
         hero_pool: &[TrackSummary],
         kicker: &str,
         viewport_w: f32,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = &self.theme;
@@ -930,7 +931,16 @@ impl HomeView {
                                         .items_center()
                                         .gap_2()
                                         .cursor_pointer()
-                                        .hover(|s| s.opacity(0.92))
+                                        .map(|el| {
+                                            hover_fade(
+                                                el,
+                                                "hf:home-spotlight-play",
+                                                theme.accent,
+                                                lerp_rgba(theme.accent, theme.bg_elevated, 0.08),
+                                                window,
+                                                cx,
+                                            )
+                                        })
                                         .active(|s| s.opacity(0.82))
                                         .on_mouse_down(
                                             MouseButton::Left,
@@ -965,7 +975,16 @@ impl HomeView {
                                         .items_center()
                                         .gap_2()
                                         .cursor_pointer()
-                                        .hover(move |s| s.bg(hover_bg))
+                                        .map(|el| {
+                                            hover_fade(
+                                                el,
+                                                "hf:home-spotlight-radio",
+                                                with_alpha(hover_bg, 0.0),
+                                                hover_bg,
+                                                window,
+                                                cx,
+                                            )
+                                        })
                                         .active(|s| s.opacity(0.82))
                                         .on_mouse_down(
                                             MouseButton::Left,
@@ -1039,7 +1058,18 @@ impl HomeView {
                                     .items_center()
                                     .gap(px(12.0))
                                     .cursor_pointer()
-                                    .hover(move |s| s.bg(hover_bg))
+                                    .map(|el| {
+                                        hover_fade(
+                                            el,
+                                            SharedString::from(format!(
+                                                "hf:home-spotlight-comp-{idx}"
+                                            )),
+                                            with_alpha(hover_bg, 0.0),
+                                            hover_bg,
+                                            window,
+                                            cx,
+                                        )
+                                    })
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(move |this, _, _, cx| {
@@ -1168,7 +1198,16 @@ impl HomeView {
                             .items_center()
                             .gap_2()
                             .cursor_pointer()
-                            .hover(|s| s.opacity(0.9))
+                            .map(|el| {
+                                hover_fade(
+                                    el,
+                                    "hf:home-spotlight-find-music",
+                                    theme.accent,
+                                    lerp_rgba(theme.accent, theme.bg_elevated, 0.1),
+                                    window,
+                                    cx,
+                                )
+                            })
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, _, _, cx| {
@@ -1199,7 +1238,16 @@ impl HomeView {
                             .items_center()
                             .gap_2()
                             .cursor_pointer()
-                            .hover(move |s| s.bg(hover_bg))
+                            .map(|el| {
+                                hover_fade(
+                                    el,
+                                    "hf:home-spotlight-add-folder",
+                                    theme.surface_overlay,
+                                    hover_bg,
+                                    window,
+                                    cx,
+                                )
+                            })
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, _, _, cx| {
@@ -1217,7 +1265,12 @@ impl HomeView {
             .into_any_element()
     }
 
-    fn render_discover_banner(&self, yt_connected: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_discover_banner(
+        &self,
+        yt_connected: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = &self.theme;
         // <section rounded-[14px] border outline-soft bg surface p-5>
         let radius = 14.0;
@@ -1286,7 +1339,16 @@ impl HomeView {
                             .items_center()
                             .gap_1p5()
                             .cursor_pointer()
-                            .hover(move |s| s.bg(hover_bg))
+                            .map(|el| {
+                                hover_fade(
+                                    el,
+                                    "hf:home-discover-refresh",
+                                    theme.surface_raised,
+                                    hover_bg,
+                                    window,
+                                    cx,
+                                )
+                            })
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, _, _, cx| {
@@ -1320,7 +1382,16 @@ impl HomeView {
                                 .items_center()
                                 .gap_1p5()
                                 .cursor_pointer()
-                                .hover(|s| s.opacity(0.9))
+                                .map(|el| {
+                                    hover_fade(
+                                        el,
+                                        "hf:home-discover-connect-account",
+                                        theme.accent,
+                                        lerp_rgba(theme.accent, theme.bg_elevated, 0.1),
+                                        window,
+                                        cx,
+                                    )
+                                })
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(|this, _, _, cx| {
@@ -1346,6 +1417,7 @@ impl HomeView {
         eyebrow: Option<&str>,
         tracks: &[TrackSummary],
         viewport_w: f32,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = &self.theme;
@@ -1436,7 +1508,20 @@ impl HomeView {
                     } else {
                         gpui::rgba(0x00000000)
                     })
-                    .hover(move |s| s.bg(hover_bg))
+                    .map(|el| {
+                        hover_fade(
+                            el,
+                            SharedString::from(format!("hf:home-{id_prefix}-qp-{idx}")),
+                            if is_playing_here {
+                                theme.accent_soft
+                            } else {
+                                with_alpha(hover_bg, 0.0)
+                            },
+                            hover_bg,
+                            window,
+                            cx,
+                        )
+                    })
                     .cursor_pointer()
                     .flex()
                     .items_center()
@@ -1506,6 +1591,7 @@ impl HomeView {
                 eyebrow,
                 Some(("Play all", all_for_play)),
                 None,
+                window,
                 cx,
             ))
             .child(grid)
@@ -1515,7 +1601,12 @@ impl HomeView {
     /// Left/right buttons that scroll a horizontal shelf rail. Desktop mouse
     /// users get the same affordance as the reference carousels; Shift+Wheel
     /// and trackpads work natively through GPUI's scroll handling.
-    fn rail_arrows(&self, rail_id: &str, cx: &mut Context<Self>) -> AnyElement {
+    fn rail_arrows(
+        &self,
+        rail_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = &self.theme;
         let hover_bg = theme.surface_hover;
         let fg = theme.text_secondary;
@@ -1534,7 +1625,16 @@ impl HomeView {
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .hover(move |s| s.bg(hover_bg))
+            .map(|el| {
+                hover_fade(
+                    el,
+                    SharedString::from(format!("hf:home-{rail_id}-arrow-left")),
+                    theme.bg_elevated,
+                    hover_bg,
+                    window,
+                    cx,
+                )
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |_, _, window, cx| {
@@ -1564,7 +1664,16 @@ impl HomeView {
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .hover(move |s| s.bg(hover_bg))
+            .map(|el| {
+                hover_fade(
+                    el,
+                    SharedString::from(format!("hf:home-{rail_id}-arrow-right")),
+                    theme.bg_elevated,
+                    hover_bg,
+                    window,
+                    cx,
+                )
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |_, _, window, cx| {
@@ -1596,6 +1705,7 @@ impl HomeView {
         eyebrow: Option<&str>,
         play_all: Option<(&str, Arc<Vec<TrackSummary>>)>,
         see_all: Option<(&str, Route)>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = &self.theme;
@@ -1651,7 +1761,18 @@ impl HomeView {
                                     .text_size(px(12.0))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(accent)
-                                    .hover(|s| s.underline())
+                                    .map(|el| {
+                                        hover_fade(
+                                            el,
+                                            SharedString::from(format!(
+                                                "hf:home-{id_prefix}-play-all"
+                                            )),
+                                            with_alpha(theme.surface_hover, 0.0),
+                                            theme.surface_hover,
+                                            window,
+                                            cx,
+                                        )
+                                    })
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(move |this, _, _, cx| {
@@ -1679,7 +1800,16 @@ impl HomeView {
                                 .text_size(px(12.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(accent)
-                                .hover(|s| s.underline())
+                                .map(|el| {
+                                    hover_fade(
+                                        el,
+                                        SharedString::from(format!("hf:home-{id_prefix}-see-all")),
+                                        with_alpha(theme.surface_hover, 0.0),
+                                        theme.surface_hover,
+                                        window,
+                                        cx,
+                                    )
+                                })
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(move |this, _, _, cx| {
@@ -1699,6 +1829,7 @@ impl HomeView {
         idx: usize,
         shelf: &YtHomeShelf,
         viewport_w: f32,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let prefix = format!("yt-shelf-{idx}");
@@ -1727,6 +1858,7 @@ impl HomeView {
                 Some(shelf.subtitle.as_str()),
                 &track_summaries,
                 viewport_w,
+                window,
                 cx,
             ));
         } else {
@@ -1746,9 +1878,10 @@ impl HomeView {
                             None
                         },
                         None,
+                        window,
                         cx,
                     ))
-                    .child(self.rail_arrows(&rail_id, cx)),
+                    .child(self.rail_arrows(&rail_id, window, cx)),
             );
         }
 
@@ -1814,6 +1947,8 @@ impl HomeView {
                         .left_0()
                         .right_0()
                         .h(px(152.0))
+                        .rounded(px(12.0))
+                        .overflow_hidden()
                         .flex()
                         .items_center()
                         .justify_center()
@@ -1895,7 +2030,16 @@ impl HomeView {
                         .p_1()
                         .rounded(px(12.0))
                         .cursor_pointer()
-                        .hover(move |s| s.bg(hover_bg))
+                        .map(|el| {
+                            hover_fade(
+                                el,
+                                SharedString::from(format!("hf:home-{prefix}-tc-{c_idx}")),
+                                with_alpha(hover_bg, 0.0),
+                                hover_bg,
+                                window,
+                                cx,
+                            )
+                        })
                         .flex()
                         .flex_col()
                         .on_mouse_down(
@@ -1998,7 +2142,16 @@ impl HomeView {
                     .p_1()
                     .rounded(px(12.0))
                     .cursor_pointer()
-                    .hover(move |s| s.bg(hover_bg))
+                    .map(|el| {
+                        hover_fade(
+                            el,
+                            SharedString::from(format!("hf:home-{prefix}-ent-{e_idx}")),
+                            with_alpha(hover_bg, 0.0),
+                            hover_bg,
+                            window,
+                            cx,
+                        )
+                    })
                     .flex()
                     .flex_col()
                     .when(is_artist, |el| el.items_center())
@@ -2023,7 +2176,11 @@ impl HomeView {
         section.into_any_element()
     }
 
-    fn render_albums_shelf(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_albums_shelf(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if self.new_albums.is_empty() {
             return None;
         }
@@ -2073,7 +2230,16 @@ impl HomeView {
                     .p_1()
                     .rounded(px(12.0))
                     .cursor_pointer()
-                    .hover(move |s| s.bg(hover_bg))
+                    .map(|el| {
+                        hover_fade(
+                            el,
+                            SharedString::from(format!("hf:home-fb-album-{idx}")),
+                            with_alpha(hover_bg, 0.0),
+                            hover_bg,
+                            window,
+                            cx,
+                        )
+                    })
                     .flex()
                     .flex_col()
                     .on_mouse_down(
@@ -2166,16 +2332,21 @@ impl HomeView {
                             Some("Rotation"),
                             None,
                             Some(("See all", Route::Collections)),
+                            window,
                             cx,
                         ))
-                        .child(self.rail_arrows("fallback-albums-rail", cx)),
+                        .child(self.rail_arrows("fallback-albums-rail", window, cx)),
                 )
                 .child(rail)
                 .into_any_element(),
         )
     }
 
-    fn render_artists_or_mix_shelf(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_artists_or_mix_shelf(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let theme = &self.theme;
         let hover_bg = theme.surface_hover;
 
@@ -2223,7 +2394,16 @@ impl HomeView {
                             .p_1()
                             .rounded(px(12.0))
                             .cursor_pointer()
-                            .hover(move |s| s.bg(hover_bg))
+                            .map(|el| {
+                                hover_fade(
+                                    el,
+                                    SharedString::from(format!("hf:home-fb-mix-item-{idx}")),
+                                    with_alpha(hover_bg, 0.0),
+                                    hover_bg,
+                                    window,
+                                    cx,
+                                )
+                            })
                             .flex()
                             .flex_col()
                             .on_mouse_down(
@@ -2285,9 +2465,10 @@ impl HomeView {
                                     Some(subtitle.as_str()),
                                     Some(("Play all", Arc::new(tracks))),
                                     None,
+                                    window,
                                     cx,
                                 ))
-                                .child(self.rail_arrows("fb-mix-rail", cx)),
+                                .child(self.rail_arrows("fb-mix-rail", window, cx)),
                         )
                         .child(rail)
                         .into_any_element(),
@@ -2340,7 +2521,16 @@ impl HomeView {
                     .p_1p5()
                     .rounded(px(12.0))
                     .cursor_pointer()
-                    .hover(move |s| s.bg(hover_bg))
+                    .map(|el| {
+                        hover_fade(
+                            el,
+                            SharedString::from(format!("hf:home-fb-artist-{idx}")),
+                            with_alpha(hover_bg, 0.0),
+                            hover_bg,
+                            window,
+                            cx,
+                        )
+                    })
                     .flex()
                     .flex_col()
                     .items_center()
@@ -2400,16 +2590,21 @@ impl HomeView {
                             None,
                             None,
                             Some(("See all", Route::Collections)),
+                            window,
                             cx,
                         ))
-                        .child(self.rail_arrows("fb-artists-rail", cx)),
+                        .child(self.rail_arrows("fb-artists-rail", window, cx)),
                 )
                 .child(rail)
                 .into_any_element(),
         )
     }
 
-    fn render_charts_section(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_charts_section(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let charts: Vec<TrackSummary> = if !self.feed_data.charts.is_empty() {
             self.feed_data
                 .charts
@@ -2440,6 +2635,7 @@ impl HomeView {
                     Some("CHARTS"),
                     Some(("Play all", Arc::new(all_charts))),
                     None,
+                    window,
                     cx,
                 ))
                 .child(div().flex().flex_col().gap_0p5().children(
@@ -2470,7 +2666,16 @@ impl HomeView {
                             .w_full()
                             .px_2()
                             .rounded(px(10.0))
-                            .hover(move |s| s.bg(hover_bg))
+                            .map(|el| {
+                                hover_fade(
+                                    el,
+                                    SharedString::from(format!("hf:home-chart-row-{i}")),
+                                    with_alpha(hover_bg, 0.0),
+                                    hover_bg,
+                                    window,
+                                    cx,
+                                )
+                            })
                             .cursor_pointer()
                             .flex()
                             .items_center()
@@ -2551,6 +2756,7 @@ impl HomeView {
         hero_pool: &[TrackSummary],
         kicker: &str,
         viewport_w: f32,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = &self.theme;
@@ -2593,13 +2799,18 @@ impl HomeView {
             return self.render_skeleton();
         }
         if featured.is_some() {
-            self.render_spotlight(featured, hero_pool, kicker, viewport_w, cx)
+            self.render_spotlight(featured, hero_pool, kicker, viewport_w, window, cx)
         } else {
             div().into_any_element()
         }
     }
 
-    fn render_spotify_section(&self, s_idx: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn render_spotify_section(
+        &self,
+        s_idx: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = &self.theme;
         let hover_bg = theme.surface_hover;
         let Some(section) = self
@@ -2662,7 +2873,16 @@ impl HomeView {
                     .p_1()
                     .rounded(px(12.0))
                     .cursor_pointer()
-                    .hover(move |s| s.bg(hover_bg))
+                    .map(|el| {
+                        hover_fade(
+                            el,
+                            SharedString::from(format!("hf:home-sp-home-{s_idx}-{i_idx}")),
+                            with_alpha(hover_bg, 0.0),
+                            hover_bg,
+                            window,
+                            cx,
+                        )
+                    })
                     .flex()
                     .flex_col()
                     .when(is_artist, |el| el.items_center())
@@ -2716,9 +2936,10 @@ impl HomeView {
                         None,
                         None,
                         None,
+                        window,
                         cx,
                     ))
-                    .child(self.rail_arrows(&format!("sp-home-rail-{s_idx}"), cx)),
+                    .child(self.rail_arrows(&format!("sp-home-rail-{s_idx}"), window, cx)),
             )
             .child(rail)
             .into_any_element()
@@ -2726,7 +2947,12 @@ impl HomeView {
 }
 
 impl HomeView {
-    fn render_feed_header(&self, viewport_w: f32, cx: &mut Context<Self>) -> AnyElement {
+    fn render_feed_header(
+        &self,
+        viewport_w: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = &self.theme;
         let conn = self.app_state.tube.connection();
         let yt_connected = conn.connected;
@@ -2833,6 +3059,7 @@ impl HomeView {
                 &hero_pool,
                 kicker,
                 viewport_w,
+                window,
                 cx,
             ));
             return content.into_any_element();
@@ -2848,6 +3075,7 @@ impl HomeView {
             &hero_pool,
             kicker,
             viewport_w,
+            window,
             cx,
         ));
 
@@ -2856,7 +3084,7 @@ impl HomeView {
             && self.new_albums.is_empty()
             && self.fallback_artists.is_empty()
         {
-            content = content.child(self.render_discover_banner(yt_connected, cx));
+            content = content.child(self.render_discover_banner(yt_connected, window, cx));
         }
 
         content.into_any_element()
@@ -2867,11 +3095,12 @@ impl HomeView {
         idx: usize,
         entry: HomeRenderEntry,
         viewport_w: f32,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let shelf = match entry {
             HomeRenderEntry::Yt(shelf_idx) => {
-                Some(self.render_yt_shelf(idx, &self.yt_shelves[shelf_idx], viewport_w, cx))
+                Some(self.render_yt_shelf(idx, &self.yt_shelves[shelf_idx], viewport_w, window, cx))
             }
             HomeRenderEntry::Fallback(FallbackShelfId::QuickPicks) => {
                 (!self.quick_picks.is_empty()).then(|| {
@@ -2881,16 +3110,19 @@ impl HomeView {
                         None,
                         &self.quick_picks,
                         viewport_w,
+                        window,
                         cx,
                     )
                 })
             }
-            HomeRenderEntry::Fallback(FallbackShelfId::Albums) => self.render_albums_shelf(cx),
+            HomeRenderEntry::Fallback(FallbackShelfId::Albums) => {
+                self.render_albums_shelf(window, cx)
+            }
             HomeRenderEntry::Fallback(FallbackShelfId::PersonalMix) => {
-                self.render_artists_or_mix_shelf(cx)
+                self.render_artists_or_mix_shelf(window, cx)
             }
             HomeRenderEntry::Fallback(FallbackShelfId::RecentPlays) => {
-                self.render_charts_section(cx)
+                self.render_charts_section(window, cx)
             }
             HomeRenderEntry::Spotify => None,
         };
@@ -2948,24 +3180,25 @@ impl Render for HomeView {
                 crate::components::scroll::cancel_scroll("home-feed");
             })
             .child(crate::components::scroll::smooth_list(
-                list(self.feed_list.clone(), move |row, _, cx| {
+                list(self.feed_list.clone(), move |row, window, cx| {
                     let element = view
                         .update(cx, |this, cx| {
                             if row == 0 {
-                                this.render_feed_header(viewport_w, cx)
+                                this.render_feed_header(viewport_w, window, cx)
                             } else if spotify_mode {
                                 let side_pad = (viewport_w * 0.025).clamp(18.0, 32.0).round();
                                 div()
                                     .w_full()
                                     .px(px(side_pad))
                                     .pb(px(24.0))
-                                    .child(this.render_spotify_section(row - 1, cx))
+                                    .child(this.render_spotify_section(row - 1, window, cx))
                                     .into_any_element()
                             } else {
                                 this.render_feed_shelf(
                                     row - 1,
                                     ordered_entries[row - 1],
                                     viewport_w,
+                                    window,
                                     cx,
                                 )
                             }
