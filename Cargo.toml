@@ -5,7 +5,7 @@ members = [
     "crates/lastwave-core",
     "crates/lastwave-gpui",
 ]
-exclude = ["vendor/xattr", "vendor/gpui", "vendor/gpui-component"]
+exclude = ["vendor/xattr", "vendor/gpui", "vendor/gpui-component", "vendor/ksni"]
 
 [profile.release]
 lto = "thin"
@@ -22,6 +22,8 @@ gpui-component = { path = "vendor/gpui-component" }
 # Avoid idle presentations after input and retain bounded text layouts across
 # frames so virtualized content does not repeat expensive shaping on scroll.
 gpui = { path = "vendor/gpui" }
+# Create and drive the blocking tray connection on the same runtime thread.
+ksni = { path = "vendor/ksni" }
 
 [profile.dev]
 debug = false

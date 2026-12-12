@@ -300,6 +300,36 @@ mod tests {
     use super::*;
     use lastwave_core::models::stream_models::PlayableTrack;
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires a session bus; run under dbus-run-session"]
+    fn blocking_tray_shuts_down_when_created_inside_tokio() {
+        use ksni::blocking::TrayMethods;
+        struct TestTray;
+        impl ksni::Tray for TestTray {
+            fn id(&self) -> String {
+                "lastwave-runtime-regression".into()
+            }
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let _guard = rt.enter();
+            for _ in 0..2 {
+                let handle = TestTray
+                    .disable_dbus_name(true)
+                    .assume_sni_available(true)
+                    .spawn()
+                    .unwrap();
+                assert!(handle.update(|_| ()).is_some());
+                handle.shutdown().wait();
+            }
+            tx.send(()).unwrap();
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(10))
+            .expect("tray initialization or shutdown stalled");
+    }
+
     #[test]
     fn menu_tracks_playback_modes_and_escapes_track_mnemonics() {
         let mut snap = PlayerSnapshot::default();
