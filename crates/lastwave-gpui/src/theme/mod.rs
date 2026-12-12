@@ -94,6 +94,20 @@ pub struct ThemeData {
 mod snapshot_tests {
     use super::*;
 
+    #[gpui::test]
+    fn window_frame_follows_app_background(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(Theme::default());
+            // A light system theme must not leave a pale frame on the dark app.
+            for app_theme in [AppTheme::pearl(), AppTheme::midnight(), AppTheme::pearl()] {
+                app_theme.sync_gpui_component_theme(cx);
+                let theme = Theme::global(cx);
+                assert_eq!(theme.window_border, Hsla::from(app_theme.bg_base));
+                assert_eq!(theme.window_border, theme.background);
+            }
+        });
+    }
+
     #[test]
     fn theme_edits_leave_existing_component_snapshots_unchanged() {
         let original = AppTheme::midnight();
@@ -792,6 +806,8 @@ impl AppTheme {
         c.accent = accent_soft;
         c.accent_foreground = fg;
         c.background = bg;
+        // Blend the client-side window frame into the app background.
+        c.window_border = bg;
         c.foreground = fg;
         c.border = border;
         c.input = border;
