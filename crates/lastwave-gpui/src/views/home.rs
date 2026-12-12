@@ -2971,9 +2971,9 @@ impl HomeView {
             format!("{greeting}, {username}")
         };
         let subheading = if username.is_empty() {
-            format!("{date_label} Â· picked for you")
+            format!("{date_label} · picked for you")
         } else {
-            format!("For {username} Â· {date_label} Â· picked from your taste")
+            format!("For {username} · {date_label} · picked from your taste")
         };
 
         let spotify_mode =
@@ -3010,9 +3010,9 @@ impl HomeView {
         };
         let featured = hero_pool.first().cloned();
         let kicker = if yt_connected {
-            "FOR YOU Â· YOUTUBE MUSIC MIX"
+            "FOR YOU · YOUTUBE MUSIC MIX"
         } else {
-            "FOR YOU Â· FEATURED MIX"
+            "FOR YOU · FEATURED MIX"
         };
 
         // .home-page { gap:22px; padding:20px clamp(18px,2.5vw,32px) 44px }
