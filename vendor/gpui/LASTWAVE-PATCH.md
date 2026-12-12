@@ -23,3 +23,10 @@ kinetic scrolling uses this to undo GPUI's immediate native wheel delta with
 the same metrics. During event dispatch, `Window::line_height()` lacks the
 surface's inherited text style and can otherwise leave a residual offset
 that cancels wheel animations; pixel-based touchpad deltas were unaffected.
+
+Local change in `src/platform/blade/shaders.wgsl`: clamp polychrome sprite
+sampling to the first/last texel centers of its atlas tile. Tiles have no
+padding, so linear filtering previously sampled adjacent artwork at texture
+edges, producing thin lines around enlarged transparent effects such as the
+Home spotlight glow. Clamping in the fragment shader preserves the image's
+interior sampling and prevents neighboring tiles from bleeding into it.

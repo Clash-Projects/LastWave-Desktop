@@ -1227,13 +1227,19 @@ fn vs_poly_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
 
 @fragment
 fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
-    let sample = textureSample(t_sprite, s_sprite, input.tile_position);
+    // Atlas tiles have no padding. Linear filtering at an image's edge must
+    // not blend in pixels from an adjacent tile (visible as thin seams).
+    let sprite = b_poly_sprites[input.sprite_id];
+    let atlas_size = vec2<f32>(textureDimensions(t_sprite, 0));
+    let tile_min = (vec2<f32>(sprite.tile.bounds.origin) + vec2<f32>(0.5)) / atlas_size;
+    let tile_max = (vec2<f32>(sprite.tile.bounds.origin + sprite.tile.bounds.size) - vec2<f32>(0.5)) / atlas_size;
+    let sample_position = clamp(input.tile_position, tile_min, tile_max);
+    let sample = textureSample(t_sprite, s_sprite, sample_position);
     // Alpha clip after using the derivatives.
     if (any(input.clip_distances < vec4<f32>(0.0))) {
         return vec4<f32>(0.0);
     }
 
-    let sprite = b_poly_sprites[input.sprite_id];
     let distance = quad_sdf(input.position.xy, sprite.bounds, sprite.corner_radii);
 
     var color = sample;
