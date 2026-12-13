@@ -126,7 +126,7 @@ pub struct HomeView {
     pub app_state: Arc<AppState>,
     pub app_handle: AppHandle,
     pub artwork: Entity<ArtworkCache>,
-    pub quick_picks: Vec<TrackSummary>,
+    quick_picks: Arc<Vec<TrackSummary>>,
     pub loading: bool,
     yt_shelves: Vec<YtHomeShelf>,
     yt_tracks: Vec<(Arc<Vec<TrackSummary>>, Arc<Vec<TrackSummary>>)>,
@@ -134,7 +134,7 @@ pub struct HomeView {
     new_albums: Vec<HomeAlbumCard>,
     personal_mix: Option<PersonalMixData>,
     fallback_artists: Vec<HomeArtistCard>,
-    local_fallback_tracks: Vec<TrackSummary>,
+    local_fallback_tracks: Arc<Vec<TrackSummary>>,
     spotify_sections: Option<Vec<SpotifyHomeSection>>,
     spotify_connected: bool,
     spotify_failed: bool,
@@ -162,7 +162,7 @@ impl HomeView {
             app_state,
             app_handle,
             artwork,
-            quick_picks: Vec::new(),
+            quick_picks: Arc::default(),
             loading: false,
             yt_shelves: Vec::new(),
             yt_tracks: Vec::new(),
@@ -170,7 +170,7 @@ impl HomeView {
             new_albums: Vec::new(),
             personal_mix: None,
             fallback_artists: Vec::new(),
-            local_fallback_tracks: Vec::new(),
+            local_fallback_tracks: Arc::default(),
             spotify_sections: None,
             spotify_connected: false,
             spotify_failed: false,
@@ -235,7 +235,7 @@ impl HomeView {
                     view.spotify_failed = filtered.is_empty();
                     view.spotify_sections = Some(filtered);
                     view.feed_data = feed;
-                    view.quick_picks = quick_picks;
+                    view.quick_picks = Arc::new(quick_picks);
                     view.loading = false;
                     cx.notify();
                 });
@@ -284,7 +284,7 @@ impl HomeView {
                         view.yt_shelves = cached_shelves;
                         view.prepare_yt_tracks();
                         if !cached_picks.is_empty() {
-                            view.quick_picks = cached_picks;
+                            view.quick_picks = Arc::new(cached_picks);
                         }
                         if !cached_albums.is_empty() {
                             view.new_albums = cached_albums;
@@ -292,7 +292,7 @@ impl HomeView {
                         if !cached_artists.is_empty() {
                             view.fallback_artists = cached_artists;
                         }
-                        view.local_fallback_tracks = local_tracks.clone();
+                        view.local_fallback_tracks = Arc::new(local_tracks.clone());
                         cx.notify();
                     });
                 }
@@ -433,7 +433,7 @@ impl HomeView {
                     view.feed_data = feed;
                 }
                 if !picks.is_empty() {
-                    view.quick_picks = picks;
+                    view.quick_picks = Arc::new(picks);
                 }
                 if !new_albums.is_empty() {
                     view.new_albums = new_albums;
@@ -445,7 +445,7 @@ impl HomeView {
                     view.fallback_artists = fallback_artists;
                 }
                 if !local_tracks.is_empty() {
-                    view.local_fallback_tracks = local_tracks;
+                    view.local_fallback_tracks = Arc::new(local_tracks);
                 }
                 // Only surface an error when the screen is genuinely empty
                 // after merging the live result with the cached one.
@@ -787,7 +787,7 @@ impl HomeView {
     fn render_spotlight(
         &self,
         featured: Option<&TrackSummary>,
-        hero_pool: &[TrackSummary],
+        hero_pool: &Arc<Vec<TrackSummary>>,
         kicker: &str,
         viewport_w: f32,
         window: &mut Window,
@@ -842,7 +842,7 @@ impl HomeView {
                 .child(art);
 
             let t_play = track.clone();
-            let pool_play = hero_pool.to_vec();
+            let pool_play = Arc::clone(hero_pool);
             let t_radio = track.clone();
             let t_ctx = track.clone();
 
@@ -948,7 +948,7 @@ impl HomeView {
                                                 cx.stop_propagation();
                                                 this.play_track_now(
                                                     t_play.clone(),
-                                                    pool_play.clone(),
+                                                    pool_play.as_ref().clone(),
                                                 );
                                                 cx.notify();
                                             }),
@@ -1415,7 +1415,7 @@ impl HomeView {
         id_prefix: &str,
         title: &str,
         eyebrow: Option<&str>,
-        tracks: &[TrackSummary],
+        tracks: &Arc<Vec<TrackSummary>>,
         viewport_w: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1431,7 +1431,7 @@ impl HomeView {
             tracks.len()
         };
         let visible_tracks = &tracks[..grid_count];
-        let all_for_play = Arc::new(tracks.to_vec());
+        let all_for_play = Arc::clone(tracks);
         let hover_bg = theme.surface_hover;
 
         // .quick-picks-grid { grid-template-columns: repeat(3, minmax(0,1fr)); gap: 4px 10px }
@@ -1457,38 +1457,14 @@ impl HomeView {
                 self.display_scale,
                 cx,
             );
-            let hover_group = SharedString::from(format!("{id_prefix}-qp-group-{idx}"));
             let art_box = div()
-                .relative()
-                .size(px(44.0))
+                .size(px(44.))
                 .flex_shrink_0()
-                .rounded(px(8.0))
+                .rounded(px(8.))
                 .overflow_hidden()
-                .child(art)
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .bg(with_alpha(gpui::rgb(0x000000).into(), 0.55))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_xs()
-                        .text_color(theme.text_primary)
-                        .opacity(if is_playing_here { 1.0 } else { 0.0 })
-                        .group_hover(hover_group.clone(), |s| s.opacity(1.0))
-                        .child(icon_box_px(
-                            theme.icon(if is_playing_here && active_playing {
-                                WaveIcon::Pause
-                            } else {
-                                WaveIcon::Play
-                            }),
-                            15.0,
-                            theme.text_primary,
-                        )),
-                );
-            let t_click = track.clone();
-            let t_ctx = track.clone();
+                .child(art);
+            let click_pool = Arc::clone(tracks);
+            let context_pool = Arc::clone(tracks);
             let dur = if track.duration_ms > 0 {
                 track.format_duration()
             } else {
@@ -1498,7 +1474,7 @@ impl HomeView {
             grid = grid.child(
                 div()
                     .id(SharedString::from(format!("{id_prefix}-qp-{idx}")))
-                    .group(hover_group)
+                    .relative()
                     .h(px(56.0))
                     .px_1p5()
                     .py_1()
@@ -1530,54 +1506,34 @@ impl HomeView {
                         MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            this.play_track_radio(t_click.clone(), cx);
+                            this.play_track_radio(click_pool[idx].clone(), cx);
                         }),
                     )
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
                             cx.stop_propagation();
-                            this.app_handle
-                                .open_context_menu(t_ctx.clone(), ev.position, cx);
+                            this.app_handle.open_context_menu(
+                                context_pool[idx].clone(),
+                                ev.position,
+                                cx,
+                            );
                         }),
                     )
                     .child(art_box)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(13.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(if is_playing_here {
-                                        theme.accent
-                                    } else {
-                                        theme.text_primary
-                                    })
-                                    .child(track.title.clone()),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(11.5))
-                                    .text_color(theme.text_secondary)
-                                    .child(track.artist.clone()),
-                            ),
-                    )
-                    .when(!dur.is_empty(), |el| {
-                        el.child(
-                            div()
-                                .flex_shrink_0()
-                                .pr(px(8.0))
-                                .text_size(px(11.0))
-                                .text_color(theme.text_tertiary)
-                                .child(dur),
-                        )
-                    }),
+                    .child(crate::components::painter::quick_pick_caption(
+                        track.title.clone().into(),
+                        track.artist.clone().into(),
+                        dur.into(),
+                        if is_playing_here {
+                            theme.accent
+                        } else {
+                            theme.text_primary
+                        },
+                        theme.text_secondary,
+                        theme.text_tertiary,
+                    ))
+                    .child(track_overlay(theme, true, is_playing_here, active_playing)),
             );
         }
 
@@ -1935,60 +1891,23 @@ impl HomeView {
                     self.display_scale,
                     cx,
                 );
-                let t_click = track.clone();
-                let t_ctx = track.clone();
-                // Hover-revealed play button over the cover, like YtShelfCards.
-                let hover_group = SharedString::from(format!("{prefix}-tc-group-{c_idx}"));
-                let overlay_group = hover_group.clone();
-                let make_overlay = || {
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .right_0()
-                        .h(px(152.0))
-                        .rounded(px(12.0))
-                        .overflow_hidden()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(with_alpha(gpui::rgb(0x000000).into(), 0.45))
-                        .opacity(0.0)
-                        .group_hover(overlay_group.clone(), |s| s.opacity(1.0))
-                        .child(
-                            div()
-                                .size(px(44.0))
-                                .rounded_full()
-                                .bg(theme.accent)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(icon_box(
-                                    theme.icon(WaveIcon::Play),
-                                    IconSize::Sm,
-                                    theme.on_accent,
-                                )),
-                        )
-                };
+                let click_pool = Arc::clone(card_summaries);
+                let context_pool = Arc::clone(card_summaries);
                 let visual = if let Some((image, opacity)) = cached_art {
-                    div()
-                        .relative()
-                        .w_full()
-                        .child(rail_artwork_caption(
-                            image,
-                            opacity,
-                            152.0,
-                            152.0,
-                            12.0,
-                            track.title.clone(),
-                            Some(track.artist.clone().into()),
-                            theme.text_primary,
-                            theme.text_secondary,
-                            theme.surface_overlay,
-                            false,
-                        ))
-                        .child(make_overlay())
-                        .into_any_element()
+                    rail_artwork_caption(
+                        image,
+                        opacity,
+                        152.0,
+                        152.0,
+                        12.0,
+                        track.title.clone(),
+                        Some(track.artist.clone().into()),
+                        theme.text_primary,
+                        theme.text_secondary,
+                        theme.surface_overlay,
+                        false,
+                    )
+                    .into_any_element()
                 } else {
                     let art = artwork_tile_scaled(
                         &self.artwork,
@@ -2006,8 +1925,7 @@ impl HomeView {
                         .w_full()
                         .rounded(px(12.0))
                         .overflow_hidden()
-                        .child(art)
-                        .child(make_overlay());
+                        .child(art);
                     div()
                         .flex()
                         .flex_col()
@@ -2024,7 +1942,7 @@ impl HomeView {
                 rail = rail.child(
                     div()
                         .id(SharedString::from(format!("{prefix}-tc-{c_idx}")))
-                        .group(hover_group)
+                        .relative()
                         .w(px(160.0))
                         .flex_shrink_0()
                         .p_1()
@@ -2046,18 +1964,22 @@ impl HomeView {
                             MouseButton::Left,
                             cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
-                                this.play_track_radio(t_click.clone(), cx);
+                                this.play_track_radio(click_pool[c_idx].clone(), cx);
                             }),
                         )
                         .on_mouse_down(
                             MouseButton::Right,
                             cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
                                 cx.stop_propagation();
-                                this.app_handle
-                                    .open_context_menu(t_ctx.clone(), ev.position, cx);
+                                this.app_handle.open_context_menu(
+                                    context_pool[c_idx].clone(),
+                                    ev.position,
+                                    cx,
+                                );
                             }),
                         )
-                        .child(visual),
+                        .child(visual)
+                        .child(track_overlay(theme, false, false, false)),
                 );
             }
 
@@ -2753,7 +2675,7 @@ impl HomeView {
     fn render_spotify_home(
         &self,
         featured: Option<&TrackSummary>,
-        hero_pool: &[TrackSummary],
+        hero_pool: &Arc<Vec<TrackSummary>>,
         kicker: &str,
         viewport_w: f32,
         window: &mut Window,
@@ -2980,34 +2902,26 @@ impl HomeView {
             self.app_state.prefs.recommendation_source() == "spotify" && self.spotify_connected;
 
         let ordered_entries = self.ordered_home_entries();
-        let first_yt_pool: Vec<TrackSummary> = ordered_entries
+        let hero_pool = ordered_entries
             .iter()
-            .find_map(|entry| match entry {
-                HomeRenderEntry::Yt(idx) if !self.yt_shelves[*idx].tracks.is_empty() => Some(
-                    self.yt_shelves[*idx]
-                        .tracks
-                        .iter()
-                        .map(TrackSummary::from)
-                        .collect(),
-                ),
-                HomeRenderEntry::Yt(idx) if !self.yt_shelves[*idx].track_cards.is_empty() => Some(
-                    self.yt_shelves[*idx]
-                        .track_cards
-                        .iter()
-                        .map(TrackSummary::from)
-                        .collect(),
-                ),
-                _ => None,
+            .find_map(|entry| {
+                let HomeRenderEntry::Yt(idx) = entry else {
+                    return None;
+                };
+                let (tracks, cards) = &self.yt_tracks[*idx];
+                if !tracks.is_empty() {
+                    Some(tracks)
+                } else {
+                    (!cards.is_empty()).then_some(cards)
+                }
             })
-            .unwrap_or_default();
-
-        let hero_pool: Vec<TrackSummary> = if !first_yt_pool.is_empty() {
-            first_yt_pool
-        } else if !self.quick_picks.is_empty() {
-            self.quick_picks.clone()
-        } else {
-            self.local_fallback_tracks.clone()
-        };
+            .unwrap_or_else(|| {
+                if self.quick_picks.is_empty() {
+                    &self.local_fallback_tracks
+                } else {
+                    &self.quick_picks
+                }
+            });
         let featured = hero_pool.first().cloned();
         let kicker = if yt_connected {
             "FOR YOU · YOUTUBE MUSIC MIX"
@@ -3056,7 +2970,7 @@ impl HomeView {
         if spotify_mode {
             content = content.child(self.render_spotify_home(
                 featured.as_ref(),
-                &hero_pool,
+                hero_pool,
                 kicker,
                 viewport_w,
                 window,
@@ -3072,7 +2986,7 @@ impl HomeView {
 
         content = content.child(self.render_spotlight(
             featured.as_ref(),
-            &hero_pool,
+            hero_pool,
             kicker,
             viewport_w,
             window,
@@ -3133,6 +3047,100 @@ impl HomeView {
             .when_some(shelf, |el, shelf| el.pb(px(22.0)).child(shelf))
             .into_any_element()
     }
+}
+
+/// The whole card reveals the control, including the caption. Test the live
+/// hitbox again at paint so a stationary pointer follows scrolling cards.
+fn track_overlay(theme: &AppTheme, quick: bool, current: bool, playing: bool) -> impl IntoElement {
+    let theme = theme.clone();
+    gpui::canvas(
+        move |bounds, w, cx| {
+            let hitbox = w.insert_hitbox(bounds, gpui::HitboxBehavior::Normal);
+            let overlay = if current
+                || (bounds.contains(&w.mouse_position())
+                    && w.content_mask().bounds.contains(&w.mouse_position()))
+            {
+                let rem = w.rem_size();
+                let (origin, side, radius, alpha) = if quick {
+                    (
+                        bounds.origin
+                            + gpui::point(rem * 0.375, (bounds.size.height - px(44.)) / 2.),
+                        44.,
+                        8.,
+                        0.55,
+                    )
+                } else {
+                    (
+                        bounds.origin + gpui::point(rem * 0.25, rem * 0.25),
+                        152.,
+                        12.,
+                        0.45,
+                    )
+                };
+                let mut overlay = div()
+                    .debug_selector(|| "track-overlay".into())
+                    .size(px(side))
+                    .rounded(px(radius))
+                    .overflow_hidden()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(with_alpha(gpui::rgb(0x000000).into(), alpha))
+                    .map(|el| {
+                        if quick {
+                            el.child(icon_box_px(
+                                theme.icon(if current && playing {
+                                    WaveIcon::Pause
+                                } else {
+                                    WaveIcon::Play
+                                }),
+                                15.,
+                                theme.text_primary,
+                            ))
+                        } else {
+                            el.child(
+                                div()
+                                    .size(px(44.))
+                                    .rounded_full()
+                                    .bg(theme.accent)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(icon_box(
+                                        theme.icon(WaveIcon::Play),
+                                        IconSize::Sm,
+                                        theme.on_accent,
+                                    )),
+                            )
+                        }
+                    })
+                    .into_any_element();
+                overlay.prepaint_as_root(origin, gpui::size(px(side), px(side)).into(), w, cx);
+                Some(overlay)
+            } else {
+                None
+            };
+            (hitbox, overlay)
+        },
+        move |_, (hitbox, overlay), w, cx| {
+            let hovered = hitbox.is_hovered(w);
+            if current || hovered {
+                if let Some(mut overlay) = overlay {
+                    overlay.paint(w, cx);
+                }
+            }
+            if !current {
+                let owner = w.current_view();
+                w.on_mouse_event(move |_: &gpui::MouseMoveEvent, phase, w, cx| {
+                    if phase == gpui::DispatchPhase::Capture && hitbox.is_hovered(w) != hovered {
+                        cx.notify(owner);
+                    }
+                });
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
 }
 
 impl Render for HomeView {
@@ -3473,6 +3481,88 @@ fn local_calendar_fields() -> (u16, u16, u16, u16) {
 #[cfg(test)]
 mod rail_tests {
     use super::RailWindow;
+
+    #[gpui::test]
+    fn quick_pick_overlay_tracks_hover_and_preserves_card_clicks(cx: &mut gpui::TestAppContext) {
+        use super::*;
+        use gpui::{point, size, MouseMoveEvent, ScrollHandle};
+        use std::{cell::Cell, rc::Rc};
+        struct Page {
+            scroll: ScrollHandle,
+            clicked: Rc<Cell<bool>>,
+            current: bool,
+        }
+        impl Render for Page {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let theme = AppTheme::midnight();
+                let clicked = self.clicked.clone();
+                div()
+                    .id("picks")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(
+                        div()
+                            .id("pick")
+                            .relative()
+                            .w_full()
+                            .h(px(56.))
+                            .flex()
+                            .items_center()
+                            .on_mouse_down(MouseButton::Left, move |_, _, _| clicked.set(true))
+                            .child(div().size(px(44.)).flex_shrink_0())
+                            .child(crate::components::painter::quick_pick_caption(
+                                "A title much wider than this card".into(),
+                                "Artist".into(),
+                                "3:21".into(),
+                                theme.text_primary,
+                                theme.text_secondary,
+                                theme.text_tertiary,
+                            ))
+                            .child(track_overlay(&theme, true, self.current, true)),
+                    )
+                    .child(div().h(px(200.)))
+            }
+        }
+        let scroll = ScrollHandle::new();
+        let clicked = Rc::new(Cell::new(false));
+        let (page, cx) = cx.add_window_view(|_, _| Page {
+            scroll: scroll.clone(),
+            clicked: clicked.clone(),
+            current: false,
+        });
+        // A full window draw recomputes the mouse hit test between prepaint and paint.
+        let draw = |cx: &mut gpui::VisualTestContext, width| {
+            cx.simulate_resize(size(px(width), px(100.)));
+            cx.update(|window, cx| {
+                let _ = window.draw(cx);
+            });
+        };
+        draw(cx, 240.);
+        let position = point(px(120.), px(30.));
+        cx.simulate_event(MouseMoveEvent {
+            position,
+            ..Default::default()
+        });
+        draw(cx, 240.);
+        let overlay = cx.debug_bounds("track-overlay").unwrap();
+        assert_eq!(overlay.size, size(px(44.), px(44.)));
+        cx.simulate_click(position, Default::default());
+        assert!(clicked.replace(false));
+        scroll.set_offset(point(px(0.), px(-40.)));
+        draw(cx, 240.);
+        assert_eq!(scroll.offset().y, px(-40.));
+        cx.simulate_click(position, Default::default());
+        assert!(!clicked.get());
+        page.update(cx, |p, _| p.current = true);
+        draw(cx, 80.);
+        assert_eq!(
+            cx.debug_bounds("track-overlay").unwrap().top(),
+            overlay.top() - px(40.)
+        );
+        cx.simulate_click(point(px(20.), px(8.)), Default::default());
+        assert!(clicked.get());
+    }
 
     #[test]
     fn mixed_card_widths_preserve_full_scroll_extent() {

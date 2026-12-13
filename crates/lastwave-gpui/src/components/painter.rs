@@ -367,6 +367,74 @@ impl gpui::RenderOnce for RailArtworkCaption {
     }
 }
 
+/// Lay out the two labels against the width left by the right-aligned time.
+/// All three lines share the rail caption cache and inherit the theme font.
+pub fn quick_pick_caption(
+    title: SharedString,
+    artist: SharedString,
+    duration: SharedString,
+    title_color: Rgba,
+    artist_color: Rgba,
+    time_color: Rgba,
+) -> impl IntoElement {
+    canvas(
+        move |bounds, w, cx| {
+            let rem = w.rem_size();
+            let mut style = w.text_style();
+            let weight = style.font_weight;
+            let mut line =
+                |text: SharedString, size: f32, color: Rgba, bold: bool, width: gpui::Pixels| {
+                    style.font_size = px(size).into();
+                    style.color = color.into();
+                    style.font_weight = if bold {
+                        gpui::FontWeight::SEMIBOLD
+                    } else {
+                        weight
+                    };
+                    let height = if text.is_empty() {
+                        px(0.)
+                    } else {
+                        style.line_height.to_pixels(style.font_size, rem)
+                    };
+                    (
+                        shape_caption(text, &style, width.max(px(0.)), rem, w, cx),
+                        height,
+                    )
+                };
+            let right = (bounds.size.width - px(8.)).max(px(0.));
+            let time =
+                (!duration.is_empty()).then(|| line(duration, 11., time_color, false, right));
+            let width = time.as_ref().map_or(bounds.size.width, |(t, _)| {
+                (right - t.width - rem * 0.625).max(px(0.))
+            });
+            let title = line(title, 13., title_color, true, width);
+            let artist = line(artist, 11.5, artist_color, false, width);
+            (title, artist, time, width, right)
+        },
+        |bounds, ((title, h1), (artist, h2), time, width, right), w, cx| {
+            let labels = Bounds::new(bounds.origin, gpui::size(width, bounds.size.height));
+            w.with_content_mask(Some(gpui::ContentMask { bounds: labels }), |w| {
+                let origin = bounds.origin + point(px(0.), (bounds.size.height - h1 - h2) / 2.);
+                let _ = title.paint(origin, h1, w, cx);
+                let _ = artist.paint(origin + point(px(0.), h1), h2, w, cx);
+            });
+            if let Some((time, h)) = time {
+                w.with_content_mask(Some(gpui::ContentMask { bounds }), |w| {
+                    let _ = time.paint(
+                        bounds.origin + point(right - time.width, (bounds.size.height - h) / 2.),
+                        h,
+                        w,
+                        cx,
+                    );
+                });
+            }
+        },
+    )
+    .flex_1()
+    .min_w_0()
+    .h_full()
+}
+
 // Cache the completed, decorated line, including truncation. GPUI's shaping
 // cache alone still requires walking/measuring the original text on every draw.
 const CAPTION_CACHE_ENTRIES: usize = 512;
