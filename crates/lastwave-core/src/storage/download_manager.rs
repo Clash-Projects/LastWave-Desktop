@@ -198,13 +198,58 @@ impl DownloadStreamResolver for NoopDownloadStreamResolver {
     }
 }
 
+/// Immutable view of one download list revision. Only completed-file changes
+/// invalidate the library index. Progress updates leave that revision alone.
+#[derive(Clone, Default)]
+pub struct DownloadSnapshot {
+    pub entries: Vec<DownloadEntry>,
+    pub library_revision: u64,
+    active_count: usize,
+}
+
+impl DownloadSnapshot {
+    pub fn has_active(&self) -> bool {
+        self.active_count != 0
+    }
+
+    fn remove(&mut self, index: usize) {
+        match self.entries.remove(index).status {
+            DownloadStatus::Done => self.library_revision += 1,
+            DownloadStatus::Queued | DownloadStatus::Downloading => self.active_count -= 1,
+            DownloadStatus::Error => {}
+        }
+    }
+
+    fn upsert(&mut self, entry: DownloadEntry) {
+        // Consecutive network chunks usually update the first row.
+        if let Some(first) = self.entries.first_mut() {
+            if first.key == entry.key
+                && first.status == entry.status
+                && entry.status != DownloadStatus::Done
+            {
+                *first = entry;
+                return;
+            }
+        }
+        if let Some(i) = self.entries.iter().position(|e| e.key == entry.key) {
+            self.remove(i);
+        }
+        match entry.status {
+            DownloadStatus::Done => self.library_revision += 1,
+            DownloadStatus::Queued | DownloadStatus::Downloading => self.active_count += 1,
+            DownloadStatus::Error => {}
+        }
+        self.entries.insert(0, entry);
+    }
+}
+
 /// Offline download manager.
 pub struct DownloadManager {
     db: Arc<AppDatabase>,
     prefs: Arc<Prefs>,
     client: reqwest::Client,
     app_support_dir: PathBuf,
-    state: RwLock<Vec<DownloadEntry>>,
+    state: RwLock<Arc<DownloadSnapshot>>,
     active: Mutex<HashSet<String>>,
     cancel_generation: Mutex<HashMap<String, u64>>,
     cancel_flags: Mutex<HashMap<String, Arc<AtomicBool>>>,
@@ -228,7 +273,7 @@ impl DownloadManager {
             prefs,
             client,
             app_support_dir: app_support_dir.into(),
-            state: RwLock::new(Vec::new()),
+            state: RwLock::default(),
             active: Mutex::new(HashSet::new()),
             cancel_generation: Mutex::new(HashMap::new()),
             cancel_flags: Mutex::new(HashMap::new()),
@@ -253,7 +298,14 @@ impl DownloadManager {
     }
 
     pub fn all(&self) -> Vec<DownloadEntry> {
-        self.state.read().map(|g| g.clone()).unwrap_or_default()
+        self.snapshot().entries.clone()
+    }
+
+    pub fn snapshot(&self) -> Arc<DownloadSnapshot> {
+        self.state
+            .read()
+            .map(|g| Arc::clone(&g))
+            .unwrap_or_default()
     }
 
     fn load_existing(&self) {
@@ -311,14 +363,23 @@ impl DownloadManager {
         }
         if let Ok(mut s) = self.state.write() {
             self.changed.notify_one();
-            *s = entries;
+            *s = Arc::new(DownloadSnapshot {
+                entries,
+                ..Default::default()
+            });
         }
     }
 
     fn drop_in_progress(&self, key: &str) {
         if let Ok(mut s) = self.state.write() {
             self.changed.notify_one();
-            s.retain(|e| e.key != key || e.status == DownloadStatus::Done);
+            if let Some(i) = s
+                .entries
+                .iter()
+                .position(|e| e.key == key && e.status != DownloadStatus::Done)
+            {
+                Arc::make_mut(&mut s).remove(i);
+            }
         }
     }
 
@@ -346,10 +407,7 @@ impl DownloadManager {
     }
 
     pub fn should_announce(&self, key: &str) -> bool {
-        self.muted
-            .lock()
-            .map(|m| !m.contains(key))
-            .unwrap_or(true)
+        self.muted.lock().map(|m| !m.contains(key)).unwrap_or(true)
     }
 
     pub fn mute_announcement(&self, key: &str) {
@@ -534,8 +592,10 @@ impl DownloadManager {
                 );
             });
             if let Ok(mut s) = self.state.write() {
-            self.changed.notify_one();
-                for entry in s.iter_mut() {
+                self.changed.notify_one();
+                let snapshot = Arc::make_mut(&mut s);
+                snapshot.library_revision += 1;
+                for entry in &mut snapshot.entries {
                     if entry.key == key {
                         entry.file_path = Some(dest_str.clone());
                     }
@@ -549,8 +609,7 @@ impl DownloadManager {
     fn upsert(&self, entry: DownloadEntry) {
         if let Ok(mut s) = self.state.write() {
             self.changed.notify_one();
-            s.retain(|e| e.key != entry.key);
-            s.insert(0, entry);
+            Arc::make_mut(&mut s).upsert(entry);
         }
     }
 
@@ -653,13 +712,10 @@ impl DownloadManager {
         if url.is_empty() {
             return None;
         }
-        let resp = tokio::time::timeout(
-            Duration::from_secs(15),
-            self.client.get(&url).send(),
-        )
-        .await
-        .ok()?
-        .ok()?;
+        let resp = tokio::time::timeout(Duration::from_secs(15), self.client.get(&url).send())
+            .await
+            .ok()?
+            .ok()?;
         let bytes = tokio::time::timeout(Duration::from_secs(15), resp.bytes())
             .await
             .ok()?
@@ -1063,10 +1119,11 @@ impl DownloadManager {
 
     pub fn delete(&self, key: &str) {
         let file_path = self
-            .all()
-            .into_iter()
+            .snapshot()
+            .entries
+            .iter()
             .find(|e| e.key == key)
-            .and_then(|e| e.file_path);
+            .and_then(|e| e.file_path.clone());
         if let Some(p) = file_path {
             let _ = fs::remove_file(&p);
             let _ = fs::remove_file(format!("{p}.lrc"));
@@ -1076,7 +1133,9 @@ impl DownloadManager {
         });
         if let Ok(mut s) = self.state.write() {
             self.changed.notify_one();
-            s.retain(|e| e.key != key);
+            if let Some(i) = s.entries.iter().position(|e| e.key == key) {
+                Arc::make_mut(&mut s).remove(i);
+            }
         }
     }
 }
@@ -1084,6 +1143,40 @@ impl DownloadManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshots_share_progress_and_only_completed_files_change_the_index() {
+        let manager = DownloadManager::new(
+            Arc::new(AppDatabase::in_memory()),
+            Arc::new(Prefs::in_memory()),
+            std::env::temp_dir(),
+        );
+        let entry = |key: &str, status, progress| DownloadEntry {
+            key: key.into(),
+            status,
+            progress,
+            ..Default::default()
+        };
+        manager.upsert(entry("one", DownloadStatus::Queued, 0.));
+        let queued = manager.snapshot();
+        assert!(Arc::ptr_eq(&queued, &manager.snapshot()));
+        manager.upsert(entry("one", DownloadStatus::Downloading, 0.2));
+        manager.upsert(entry("one", DownloadStatus::Downloading, 0.5));
+        manager.upsert(entry("two", DownloadStatus::Downloading, 0.));
+        manager.drop_in_progress("two");
+        let midway = manager.snapshot();
+        assert_eq!(queued.entries[0].status, DownloadStatus::Queued);
+        assert_eq!(midway.entries[0].progress, 0.5);
+        assert_eq!(midway.library_revision, queued.library_revision);
+        assert!(midway.has_active());
+        manager.upsert(entry("one", DownloadStatus::Done, 1.));
+        let done = manager.snapshot();
+        assert!(!done.has_active());
+        assert_ne!(done.library_revision, midway.library_revision);
+        manager.delete("one");
+        assert!(manager.snapshot().entries.is_empty());
+        assert_ne!(done.library_revision, manager.snapshot().library_revision);
+    }
 
     struct FakeLocalResolver {
         source_path: String,
@@ -1157,10 +1250,7 @@ mod tests {
 
     #[tokio::test]
     async fn downloads_local_flac_tags_and_persists_to_sqlite() {
-        let dir = std::env::temp_dir().join(format!(
-            "lastwave_dl_test_{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("lastwave_dl_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
 

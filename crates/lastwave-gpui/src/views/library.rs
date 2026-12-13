@@ -8,14 +8,12 @@ use gpui::{
     div, prelude::*, px, uniform_list, AnyElement, Context, Entity, FontWeight, MouseButton,
     SharedString, Subscription, UniformListScrollHandle, Window,
 };
-use gpui_component::{
-    input::{InputEvent, InputState, TextInput},
-};
+use gpui_component::input::{InputEvent, InputState, TextInput};
 use lastwave_core::{
     models::stream_models::PlayableTrack,
     state::AppState,
     storage::{
-        download_manager::{DownloadEntry, DownloadStatus, DownloadTrackRequest},
+        download_manager::{DownloadSnapshot, DownloadStatus, DownloadTrackRequest},
         library_index::{
             group_library_albums, group_library_artists, merge_library_tracks, LibraryAlbum,
             LibraryArtist,
@@ -97,7 +95,8 @@ pub struct LibraryView {
     albums: Vec<LibraryAlbum<StoredTrack>>,
     artists: Vec<LibraryArtist<StoredTrack>>,
     playlists: Vec<SavedPlaylist>,
-    downloads: Vec<DownloadEntry>,
+    downloads: Arc<DownloadSnapshot>,
+    index_request: u64,
     download_sizes: HashMap<String, u64>,
     folders: Vec<String>,
     loading_index: bool,
@@ -148,7 +147,7 @@ impl LibraryView {
             },
         );
 
-        let downloads = app_state.downloads.all();
+        let downloads = app_state.downloads.snapshot();
         let playlists = app_state.playlists.all();
 
         let view = Self {
@@ -167,6 +166,7 @@ impl LibraryView {
             artists: Vec::new(),
             playlists,
             downloads,
+            index_request: 0,
             download_sizes: HashMap::new(),
             folders: Vec::new(),
             loading_index: true,
@@ -193,21 +193,26 @@ impl LibraryView {
 
     pub fn on_download_progress(
         &mut self,
-        _id: &str,
-        _progress: f32,
-        status: &str,
+        snapshot: Arc<DownloadSnapshot>,
         cx: &mut Context<Self>,
     ) {
-        self.downloads = self.app_state.downloads.all();
-        if status == "done" {
+        if Arc::ptr_eq(&self.downloads, &snapshot) {
+            return;
+        }
+        let reindex = self.downloads.library_revision != snapshot.library_revision;
+        self.downloads = snapshot;
+        if reindex && self.initialized {
             self.refresh_library(cx);
-        } else {
+        }
+        if self.tab == LibraryTab::Downloads {
             cx.notify();
         }
     }
 
     fn refresh_library(&mut self, cx: &mut Context<Self>) {
         self.loading_index = true;
+        self.index_request = self.index_request.wrapping_add(1);
+        let request = self.index_request;
         let state = Arc::clone(&self.app_state);
 
         cx.spawn(async move |this, cx| {
@@ -218,8 +223,9 @@ impl LibraryView {
                     .filter(|p| p.is_local())
                     .flat_map(|p| p.tracks.iter().cloned())
                     .collect();
-                let downloads = state.downloads.all();
-                let merged = merge_library_tracks(&local_tracks, &downloads);
+                let snapshot = state.downloads.snapshot();
+                let downloads = &snapshot.entries;
+                let merged = merge_library_tracks(&local_tracks, downloads);
                 let albums = group_library_albums(&merged);
                 let artists = group_library_artists(&merged);
                 let folders = state.db.local_folders();
@@ -232,7 +238,7 @@ impl LibraryView {
                     .collect();
 
                 let mut dl_sizes = HashMap::new();
-                for d in &downloads {
+                for d in downloads {
                     if d.status == DownloadStatus::Done {
                         if let Some(ref p) = d.file_path {
                             if let Ok(meta) = std::fs::metadata(p) {
@@ -254,27 +260,19 @@ impl LibraryView {
                     })
                     .collect();
 
-                (
-                    summaries,
-                    albums,
-                    artists,
-                    all_playlists,
-                    downloads,
-                    dl_sizes,
-                    folders,
-                )
+                (summaries, albums, artists, all_playlists, dl_sizes, folders)
             })
             .await;
 
-            if let Ok((summaries, albums, artists, playlists, downloads, dl_sizes, folders)) =
-                computed
-            {
+            if let Ok((summaries, albums, artists, playlists, dl_sizes, folders)) = computed {
                 let _ = this.update(cx, |view, cx| {
+                    if view.index_request != request {
+                        return;
+                    }
                     view.tracks = summaries;
                     view.albums = albums;
                     view.artists = artists;
                     view.playlists = playlists;
-                    view.downloads = downloads;
                     view.download_sizes = dl_sizes;
                     view.folders = folders;
                     view.loading_index = false;
@@ -282,6 +280,9 @@ impl LibraryView {
                 });
             } else {
                 let _ = this.update(cx, |view, cx| {
+                    if view.index_request != request {
+                        return;
+                    }
                     view.loading_index = false;
                     cx.notify();
                 });
@@ -897,12 +898,7 @@ impl LibraryView {
                     )
                     .artist(theme)
                     .on_click(move |_, _, cx| {
-                        handle.open_artist(
-                            target_id.clone(),
-                            name.clone(),
-                            art_url.clone(),
-                            cx,
-                        );
+                        handle.open_artist(target_id.clone(), name.clone(), art_url.clone(), cx);
                     }),
                 ),
             );
@@ -1001,15 +997,9 @@ impl LibraryView {
             .into_any_element()
     }
 
-    fn render_downloads_tab(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_downloads_tab(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = &self.theme;
-        let has_active = self.downloads.iter().any(|d| {
-            matches!(
-                d.status,
-                DownloadStatus::Queued | DownloadStatus::Downloading
-            )
-        });
-
+        let has_active = self.downloads.has_active();
         let header = div()
             .flex()
             .items_center()
@@ -1041,13 +1031,13 @@ impl LibraryView {
                         .label("Cancel all")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.app_state.downloads.cancel_active();
-                            this.downloads = this.app_state.downloads.all();
+                            this.on_download_progress(this.app_state.downloads.snapshot(), cx);
                             cx.notify();
                         })),
                 )
             });
 
-        if self.downloads.is_empty() {
+        if self.downloads.entries.is_empty() {
             return div()
                 .flex()
                 .flex_col()
@@ -1077,9 +1067,34 @@ impl LibraryView {
                 .into_any_element();
         }
 
+        let view = cx.weak_entity();
+        let rows = crate::components::virtual_rows::download_rows(
+            window,
+            self.downloads.entries.len(),
+            move |range, _, cx| {
+                view.update(cx, |this, cx| this.render_download_rows(range, cx))
+                    .unwrap_or_default()
+            },
+        );
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(header)
+            .child(rows)
+            .into_any_element()
+    }
+
+    fn render_download_rows(
+        &self,
+        range: std::ops::Range<usize>,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let theme = &self.theme;
         let hover_bg = theme.surface_hover;
-        let mut rows = div().flex().flex_col().gap_2();
-        for (idx, dl) in self.downloads.iter().enumerate() {
+        let mut rows = Vec::with_capacity(range.len());
+        for idx in range {
+            let dl = &self.downloads.entries[idx];
             let active = matches!(
                 dl.status,
                 DownloadStatus::Queued | DownloadStatus::Downloading
@@ -1113,11 +1128,10 @@ impl LibraryView {
 
             let dl_key_cancel = dl.key.clone();
             let dl_key_del = dl.key.clone();
-            let dl_retry = dl.clone();
-            let dl_play = dl.clone();
 
             let mut row = div()
                 .id(SharedString::from(format!("lib-dl-row-{idx}")))
+                .size_full()
                 .p_3()
                 .rounded(px((theme.radius + 2.0).max(10.0)))
                 .bg(theme.bg_elevated)
@@ -1230,6 +1244,7 @@ impl LibraryView {
                 );
 
             if dl.status == DownloadStatus::Done {
+                let dl_play = dl.clone();
                 row = row.child(
                     LwButton::new(SharedString::from(format!("lib-dl-play-{idx}")), theme)
                         .primary()
@@ -1258,6 +1273,7 @@ impl LibraryView {
             }
 
             if dl.status == DownloadStatus::Error {
+                let dl_retry = dl.clone();
                 row = row.child(
                     LwButton::new(SharedString::from(format!("lib-dl-retry-{idx}")), theme)
                         .outline()
@@ -1278,7 +1294,7 @@ impl LibraryView {
                             tokio::spawn(async move {
                                 downloads.download_track(&resolver, req).await;
                             });
-                            this.downloads = this.app_state.downloads.all();
+                            this.on_download_progress(this.app_state.downloads.snapshot(), cx);
                             cx.notify();
                         })),
                 );
@@ -1291,7 +1307,7 @@ impl LibraryView {
                         .label("Cancel")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.app_state.downloads.cancel_download(&dl_key_cancel);
-                            this.downloads = this.app_state.downloads.all();
+                            this.on_download_progress(this.app_state.downloads.snapshot(), cx);
                             cx.notify();
                         })),
                 );
@@ -1308,21 +1324,14 @@ impl LibraryView {
                                 None,
                                 cx,
                             );
-                            this.refresh_library(cx);
+                            this.on_download_progress(this.app_state.downloads.snapshot(), cx);
                         })),
                 );
             }
 
-            rows = rows.child(row);
+            rows.push(row.into_any_element());
         }
-
-        div()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(header)
-            .child(rows)
-            .into_any_element()
+        rows
     }
 
     fn render_folders_tab(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1471,11 +1480,7 @@ impl LibraryView {
 impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport_w = f32::from(window.viewport_size().width);
-        let side_pad = if viewport_w >= 768.0 {
-            32.0
-        } else {
-            24.0
-        };
+        let side_pad = if viewport_w >= 768.0 { 32.0 } else { 24.0 };
         let tabs = [
             (LibraryTab::Songs, "Songs"),
             (LibraryTab::Albums, "Albums"),
@@ -1490,7 +1495,7 @@ impl Render for LibraryView {
             LibraryTab::Albums => self.render_albums_tab(cx),
             LibraryTab::Artists => self.render_artists_tab(cx),
             LibraryTab::Playlists => self.render_playlists_tab(cx),
-            LibraryTab::Downloads => self.render_downloads_tab(cx),
+            LibraryTab::Downloads => self.render_downloads_tab(window, cx),
             LibraryTab::Folders => self.render_folders_tab(cx),
         };
         let theme = &self.theme;
@@ -1560,13 +1565,16 @@ impl Render for LibraryView {
                                         cx.listener(move |this, _, _, cx| {
                                             this.tab = t;
                                             if t == LibraryTab::Downloads {
-                                                this.downloads = this.app_state.downloads.all();
+                                                this.on_download_progress(
+                                                    this.app_state.downloads.snapshot(),
+                                                    cx,
+                                                );
                                             }
                                             cx.notify();
                                         }),
                                     )
                             })),
-                    )
+                    ),
             )
             .child(if songs_owns_scroll {
                 div()
@@ -1583,7 +1591,8 @@ impl Render for LibraryView {
                     .id("library-scroll")
                     .flex_1()
                     .min_h_0()
-                    .min_h_0().scroll_y("scroll:views/library.rs:1547")
+                    .min_h_0()
+                    .scroll_y("scroll:views/library.rs:1547")
                     .px(px(side_pad))
                     .py_4()
                     .pb_10()

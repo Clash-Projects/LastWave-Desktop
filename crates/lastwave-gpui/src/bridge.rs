@@ -18,7 +18,7 @@ use lastwave_core::{
     },
     plugins::ui_schema::UiThemeLayout,
     state::AppState,
-    storage::download_manager::{BoxFuture, DownloadStatus, DownloadStreamResolver},
+    storage::download_manager::{BoxFuture, DownloadEntry, DownloadStatus, DownloadStreamResolver},
     CoreEvent, EventBus,
 };
 
@@ -513,50 +513,50 @@ pub fn attach_core_listeners(app_state: &Arc<AppState>) {
             }));
     }
 
-    // 8. DownloadManager progress polling bridge (350ms when active, 1000ms idle check)
-    {
-        let downloads = Arc::clone(&app_state.downloads);
-        let dl_bus = event_bus;
-        tokio::spawn(async move {
-            let mut last_seen: HashMap<String, (DownloadStatus, i64)> = HashMap::new();
-            loop {
-                let entries = downloads.all();
-                let has_active = entries.iter().any(|e| {
-                    matches!(
-                        e.status,
-                        DownloadStatus::Queued | DownloadStatus::Downloading
-                    )
-                });
-
-                for entry in &entries {
-                    let pct_bucket = (entry.progress * 1000.0).round() as i64;
-                    let changed = last_seen
-                        .get(&entry.key)
-                        .is_none_or(|&(st, p)| st != entry.status || p != pct_bucket);
-                    if changed {
-                        last_seen.insert(entry.key.clone(), (entry.status, pct_bucket));
-                        let status_str = match entry.status {
-                            DownloadStatus::Queued => "queued",
-                            DownloadStatus::Downloading => "downloading",
-                            DownloadStatus::Done => "done",
-                            DownloadStatus::Error => "error",
-                        };
-                        dl_bus.emit(CoreEvent::DownloadProgress {
-                            id: entry.key.clone(),
-                            progress: entry.progress as f32,
-                            status: status_str.to_string(),
-                        });
-                    }
-                }
-
-                last_seen.retain(|k, _| entries.iter().any(|e| &e.key == k));
-                if has_active {
-                    tokio::time::sleep(Duration::from_millis(350)).await;
-                } else {
-                    // Idle: no wakeups until the download list changes.
-                    downloads.changed().await;
-                }
+    // Skip historical completions at startup. Coalesce network chunks and
+    // sleep until a real mutation, even during a stalled transfer.
+    let downloads = Arc::clone(&app_state.downloads);
+    let mut previous = downloads.snapshot();
+    tokio::spawn(async move {
+        loop {
+            downloads.changed().await;
+            let current = downloads.snapshot();
+            if Arc::ptr_eq(&previous, &current) {
+                continue;
             }
+            publish_download_changes(&previous.entries, &current.entries, &event_bus);
+            previous = current;
+            if previous.has_active() {
+                tokio::time::sleep(Duration::from_millis(350)).await;
+            }
+        }
+    });
+}
+
+fn publish_download_changes(previous: &[DownloadEntry], current: &[DownloadEntry], bus: &EventBus) {
+    let mut old: HashMap<_, _> = previous.iter().map(|e| (e.key.as_str(), e)).collect();
+    for entry in current {
+        if old.remove(entry.key.as_str()) == Some(entry) {
+            continue;
+        }
+        let status = match entry.status {
+            DownloadStatus::Queued => "queued",
+            DownloadStatus::Downloading => "downloading",
+            DownloadStatus::Done => "done",
+            DownloadStatus::Error => "error",
+        };
+        bus.emit(CoreEvent::DownloadProgress {
+            id: entry.key.clone(),
+            progress: entry.progress as f32,
+            status: status.into(),
+        });
+    }
+    // Cancellation and deletion can leave no active rows to trigger another event.
+    for key in old.into_keys() {
+        bus.emit(CoreEvent::DownloadProgress {
+            id: key.to_owned(),
+            progress: 0.,
+            status: "removed".into(),
         });
     }
 }
@@ -798,18 +798,12 @@ pub fn spawn_event_bridge(event_bus: EventBus, cx: &mut Context<LastWaveApp>) {
                     cx.defer(move |cx| handle.refresh_playlist_views(cx));
                     cx.notify();
                 }
-                CoreEvent::DownloadProgress {
-                    id,
-                    progress,
-                    status,
-                } => {
-                    let _ = app.library_view.update(cx, |v, cx| {
-                        v.on_download_progress(&id, progress, &status, cx);
-                    });
-                    let _ = app.collections_view.update(cx, |v, cx| {
-                        v.on_download_progress(&id, progress, &status, cx);
-                    });
-                    cx.notify();
+                CoreEvent::DownloadProgress { .. } => {
+                    let snapshot = app.app_state.downloads.snapshot();
+                    app.library_view
+                        .update(cx, |v, cx| v.on_download_progress(snapshot.clone(), cx));
+                    app.collections_view
+                        .update(cx, |v, cx| v.on_download_progress(snapshot, cx));
                 }
             });
 
@@ -819,4 +813,34 @@ pub fn spawn_event_bridge(event_bus: EventBus, cx: &mut Context<LastWaveApp>) {
         }
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn download_events_skip_unchanged_rows_and_report_progress_and_removal() {
+        let bus = EventBus::default();
+        let mut events = bus.subscribe();
+        let entry = |key: &str, progress| DownloadEntry {
+            key: key.to_owned(),
+            status: DownloadStatus::Downloading,
+            progress,
+            ..Default::default()
+        };
+        let before = [entry("moving", 0.25), entry("same", 0.5), entry("gone", 0.)];
+        let after = [entry("same", 0.5), entry("moving", 0.75)];
+        publish_download_changes(&before, &after, &bus);
+        assert!(
+            matches!(events.try_recv(), Ok(CoreEvent::DownloadProgress { id, progress, status })
+            if id == "moving" && progress == 0.75 && status == "downloading")
+        );
+        assert!(
+            matches!(events.try_recv(), Ok(CoreEvent::DownloadProgress { id, status, .. })
+            if id == "gone" && status == "removed")
+        );
+        publish_download_changes(&after, &after, &bus);
+        assert!(events.try_recv().is_err());
+    }
 }

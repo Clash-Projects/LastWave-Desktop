@@ -27,7 +27,7 @@ use lastwave_core::{
     },
     state::AppState,
     storage::{
-        download_manager::{DownloadEntry, DownloadStatus, DownloadTrackRequest},
+        download_manager::{DownloadSnapshot, DownloadStatus, DownloadTrackRequest},
         library_index::{group_library_albums, group_library_artists, merge_library_tracks},
         playlists::{SavedPlaylist, StoredTrack},
     },
@@ -259,7 +259,8 @@ pub struct CollectionsView {
     albums_preparation: std::cell::RefCell<Option<GridPreparation<LibraryAlbumSummary>>>,
     library_artists: Arc<Vec<LibraryArtistSummary>>,
     artists_preparation: std::cell::RefCell<Option<GridPreparation<LibraryArtistSummary>>>,
-    downloads: Vec<DownloadEntry>,
+    downloads: Arc<DownloadSnapshot>,
+    index_request: u64,
     download_sizes: HashMap<String, u64>,
     history_tracks: Vec<TrackSummary>,
     history_loading: bool,
@@ -313,7 +314,7 @@ impl CollectionsView {
             },
         );
 
-        let downloads = app_state.downloads.all();
+        let downloads = app_state.downloads.snapshot();
         let view = Self {
             theme,
             app_state,
@@ -343,6 +344,7 @@ impl CollectionsView {
             library_artists: Arc::new(Vec::new()),
             artists_preparation: Default::default(),
             downloads,
+            index_request: 0,
             download_sizes: HashMap::new(),
             history_tracks: Vec::new(),
             history_loading: false,
@@ -423,21 +425,24 @@ impl CollectionsView {
 
     pub fn on_download_progress(
         &mut self,
-        _id: &str,
-        _progress: f32,
-        status: &str,
+        snapshot: Arc<DownloadSnapshot>,
         cx: &mut Context<Self>,
     ) {
-        self.downloads = self.app_state.downloads.all();
-        if status == "done" {
+        if Arc::ptr_eq(&self.downloads, &snapshot) {
+            return;
+        }
+        let reindex = self.downloads.library_revision != snapshot.library_revision;
+        self.downloads = snapshot;
+        if reindex && self.initialized {
             self.refresh_local_library_index(cx);
-        } else {
+        }
+        if self.tab == CollectionsTab::Downloads && self.detail.is_none() {
             cx.notify();
         }
     }
 
     fn refresh_overview_data(&mut self, cx: &mut Context<Self>) {
-        self.downloads = self.app_state.downloads.all();
+        self.downloads = self.app_state.downloads.snapshot();
         self.refresh_local_library_index(cx);
         self.load_remote_playlists(cx);
         if self.app_state.tube.connection().connected && self.yt_liked_tracks.is_empty() {
@@ -446,6 +451,8 @@ impl CollectionsView {
     }
 
     fn refresh_local_library_index(&mut self, cx: &mut Context<Self>) {
+        self.index_request = self.index_request.wrapping_add(1);
+        let request = self.index_request;
         let state = Arc::clone(&self.app_state);
         cx.spawn(async move |this, cx| {
             let res = tokio::task::spawn_blocking(move || {
@@ -456,8 +463,9 @@ impl CollectionsView {
                     .filter(|p| p.is_local())
                     .flat_map(|p| p.tracks)
                     .collect();
-                let downloads = state.downloads.all();
-                let merged = merge_library_tracks(&local_tracks, &downloads);
+                let snapshot = state.downloads.snapshot();
+                let downloads = &snapshot.entries;
+                let merged = merge_library_tracks(&local_tracks, downloads);
                 let albums: Vec<LibraryAlbumSummary> = group_library_albums(&merged)
                     .into_iter()
                     .map(|a| LibraryAlbumSummary {
@@ -486,7 +494,7 @@ impl CollectionsView {
                     .collect();
 
                 let mut dl_sizes = HashMap::new();
-                for d in &downloads {
+                for d in downloads {
                     if d.status == DownloadStatus::Done {
                         if let Some(ref p) = d.file_path {
                             if let Ok(meta) = std::fs::metadata(p) {
@@ -495,16 +503,18 @@ impl CollectionsView {
                         }
                     }
                 }
-                (albums, artists, downloads, dl_sizes)
+                (albums, artists, dl_sizes)
             })
             .await;
 
-            if let Ok((albums, artists, downloads, dl_sizes)) = res {
+            if let Ok((albums, artists, dl_sizes)) = res {
                 let _ = this.update(cx, |view, cx| {
+                    if view.index_request != request {
+                        return;
+                    }
                     view.preparation_revision = view.preparation_revision.wrapping_add(1);
                     view.library_albums = Arc::new(albums);
                     view.library_artists = Arc::new(artists);
-                    view.downloads = downloads;
                     view.download_sizes = dl_sizes;
                     cx.notify();
                 });
@@ -2525,15 +2535,9 @@ impl CollectionsView {
         cards
     }
 
-    fn render_downloads_overview(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_downloads_overview(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = &self.theme;
-        let has_active = self.downloads.iter().any(|d| {
-            matches!(
-                d.status,
-                DownloadStatus::Queued | DownloadStatus::Downloading
-            )
-        });
-
+        let has_active = self.downloads.has_active();
         let header =
             div()
                 .flex()
@@ -2549,13 +2553,13 @@ impl CollectionsView {
                             .label("Cancel all")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.app_state.downloads.cancel_active();
-                                this.downloads = this.app_state.downloads.all();
+                                this.on_download_progress(this.app_state.downloads.snapshot(), cx);
                                 cx.notify();
                             })),
                     )
                 });
 
-        if self.downloads.is_empty() {
+        if self.downloads.entries.is_empty() {
             return div()
                 .flex()
                 .flex_col()
@@ -2572,9 +2576,34 @@ impl CollectionsView {
                 .into_any_element();
         }
 
+        let view = cx.weak_entity();
+        let rows = crate::components::virtual_rows::download_rows(
+            window,
+            self.downloads.entries.len(),
+            move |range, _, cx| {
+                view.update(cx, |this, cx| this.render_download_rows(range, cx))
+                    .unwrap_or_default()
+            },
+        );
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(header)
+            .child(rows)
+            .into_any_element()
+    }
+
+    fn render_download_rows(
+        &self,
+        range: std::ops::Range<usize>,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let theme = &self.theme;
         let hover_bg = theme.surface_hover;
-        let mut rows = div().flex().flex_col().gap_2();
-        for (idx, dl) in self.downloads.iter().enumerate() {
+        let mut rows = Vec::with_capacity(range.len());
+        for idx in range {
+            let dl = &self.downloads.entries[idx];
             let active = matches!(
                 dl.status,
                 DownloadStatus::Queued | DownloadStatus::Downloading
@@ -2603,11 +2632,11 @@ impl CollectionsView {
 
             let dl_key_cancel = dl.key.clone();
             let dl_key_del = dl.key.clone();
-            let dl_retry = dl.clone();
-            let dl_play = dl.clone();
 
             let mut row = div()
                 .id(SharedString::from(format!("col-dl-row-{idx}")))
+                .debug_selector(|| format!("download-row-{idx}"))
+                .size_full()
                 .p_3()
                 .rounded(px((theme.radius + 2.0).max(10.0)))
                 .bg(theme.bg_elevated)
@@ -2719,6 +2748,7 @@ impl CollectionsView {
                 );
 
             if dl.status == DownloadStatus::Done {
+                let dl_play = dl.clone();
                 row = row.child(
                     LwButton::new(SharedString::from(format!("col-dl-play-{idx}")), theme)
                         .primary()
@@ -2746,6 +2776,7 @@ impl CollectionsView {
                 );
             }
             if dl.status == DownloadStatus::Error {
+                let dl_retry = dl.clone();
                 row = row.child(
                     LwButton::new(SharedString::from(format!("col-dl-retry-{idx}")), theme)
                         .outline()
@@ -2766,7 +2797,7 @@ impl CollectionsView {
                             tokio::spawn(async move {
                                 downloads.download_track(&resolver, req).await;
                             });
-                            this.downloads = this.app_state.downloads.all();
+                            this.on_download_progress(this.app_state.downloads.snapshot(), cx);
                             cx.notify();
                         })),
                 );
@@ -2778,7 +2809,7 @@ impl CollectionsView {
                         .label("Cancel")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.app_state.downloads.cancel_download(&dl_key_cancel);
-                            this.downloads = this.app_state.downloads.all();
+                            this.on_download_progress(this.app_state.downloads.snapshot(), cx);
                             cx.notify();
                         })),
                 );
@@ -2789,21 +2820,14 @@ impl CollectionsView {
                         .label("Delete")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.app_state.downloads.delete(&dl_key_del);
-                            this.refresh_local_library_index(cx);
+                            this.on_download_progress(this.app_state.downloads.snapshot(), cx);
                         })),
                 );
             }
 
-            rows = rows.child(row);
+            rows.push(row.into_any_element());
         }
-
-        div()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(header)
-            .child(rows)
-            .into_any_element()
+        rows
     }
 
     fn render_history_overview(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -4865,7 +4889,7 @@ impl Render for CollectionsView {
             CollectionsTab::LikedSongs => self.render_liked_overview(cx),
             CollectionsTab::Albums => self.render_albums_overview(cx),
             CollectionsTab::Artists => self.render_artists_overview(cx),
-            CollectionsTab::Downloads => self.render_downloads_overview(cx),
+            CollectionsTab::Downloads => self.render_downloads_overview(window, cx),
             CollectionsTab::History => self.render_history_overview(cx),
             CollectionsTab::YtShelf => self.render_yt_shelf_overview(cx),
         };
@@ -4933,7 +4957,10 @@ impl Render for CollectionsView {
                                         this.load_yt_shelf(false, cx);
                                     }
                                     CollectionsTab::Downloads => {
-                                        this.downloads = this.app_state.downloads.all();
+                                        this.on_download_progress(
+                                            this.app_state.downloads.snapshot(),
+                                            cx,
+                                        );
                                     }
                                     CollectionsTab::LikedSongs
                                         if this.liked_source == LikedSource::YouTube
@@ -4967,6 +4994,68 @@ impl Render for CollectionsView {
 #[cfg(test)]
 mod preparation_tests {
     use super::*;
+
+    #[gpui::test]
+    fn downloads_keep_full_extent_and_last_row_actions_after_resize(cx: &mut gpui::TestAppContext) {
+        use lastwave_core::storage::download_manager::DownloadEntry;
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        let root = std::env::temp_dir().join(format!("lw_download_rows_{}", std::process::id()));
+        let state = Arc::new(AppState::new(root.clone()));
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            gpui_component::init(cx);
+            let artwork = cx.new(|_| ArtworkCache::new(reqwest::Client::new(), root.clone()));
+            let mut view = CollectionsView::new(
+                AppTheme::midnight(),
+                state,
+                AppHandle::default(),
+                artwork,
+                window,
+                cx,
+            );
+            view.tab = CollectionsTab::Downloads;
+            Arc::make_mut(&mut view.downloads).entries = (0..500)
+                .map(|index| DownloadEntry {
+                    key: format!("test-{index}"),
+                    title: format!("Track {index}"),
+                    artist: "Test artist".into(),
+                    file_path: Some(format!("track-{index}.opus")),
+                    status: DownloadStatus::Done,
+                    progress: 1.,
+                    ..Default::default()
+                })
+                .collect();
+            view
+        });
+        let scroll = crate::components::persistent_scroll("scroll:views/collections.rs:4597");
+        let draw = |cx: &mut gpui::VisualTestContext, width, height| {
+            cx.simulate_resize(gpui::size(px(width), px(height)));
+            cx.update(|window, cx| {
+                let _ = window.draw(cx);
+            });
+        };
+        draw(cx, 1280., 800.);
+        // The original, fully laid out list measured 50,353 px at this size.
+        assert_eq!(scroll.max_offset().height, px(50_353.));
+        assert!(cx.debug_bounds("download-row-0").is_some());
+        assert!(cx.debug_bounds("download-row-499").is_none());
+        draw(cx, 960., 600.);
+        scroll.set_offset(gpui::point(px(0.), -scroll.max_offset().height));
+        draw(cx, 960., 600.);
+        assert_eq!(scroll.offset().y, -scroll.max_offset().height);
+        let last = cx.debug_bounds("download-row-499").unwrap();
+        assert!(last.bottom() <= scroll.bounds().bottom());
+        // Delete on the last visible row refreshes from the empty test manager.
+        cx.simulate_click(
+            gpui::point(last.right() - px(40.), last.center().y),
+            Default::default(),
+        );
+        assert!(view.read_with(cx, |view, _| view.downloads.entries.is_empty()));
+        draw(cx, 960., 600.);
+        assert_eq!(scroll.max_offset().height, px(0.));
+        assert_eq!(scroll.offset().y, px(0.));
+        let _ = std::fs::remove_dir_all(root);
+    }
 
     #[gpui::test]
     fn playlist_preparation_reuses_indices_and_storage_and_observes_edits(

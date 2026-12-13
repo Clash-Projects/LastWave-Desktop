@@ -94,6 +94,24 @@ impl RenderOnce for VirtualRows {
     }
 }
 
+/// Both download tables use three single-line labels, a 46px cover, two
+/// gap_1 spaces, p_3 and a one-pixel border. Keep fractional metrics all the
+/// way through the extent calculation, including at a non-default rem size.
+pub fn download_rows(
+    window: &Window,
+    count: usize,
+    render: impl FnOnce(Range<usize>, &mut Window, &mut App) -> Vec<AnyElement> + 'static,
+) -> impl IntoElement {
+    let rem = window.rem_size();
+    let line = window.text_style().line_height;
+    let text_height = line.to_pixels(gpui::rems(0.875).into(), rem)
+        + line.to_pixels(gpui::rems(0.75).into(), rem)
+        + line.to_pixels(px(11.).into(), rem)
+        + rem * 0.5;
+    let height = text_height.max(px(46.)) + rem * 1.5 + px(2.);
+    virtual_rows(count, f32::from(height), gpui::rems(0.5), render)
+}
+
 /// Fixed-size cards that wrap at the actual available content width. Measurement
 /// and prepaint use the same column calculation, including after a resize.
 pub fn virtual_grid(
