@@ -331,11 +331,15 @@ class UpdateService {
       throw StateError('No suitable release asset found for this platform.');
     }
 
-    final tempDir = await getTemporaryDirectory();
     final fileName = asset.name.isNotEmpty
         ? asset.name
         : 'lastwave_update_${update.version}.exe';
-    final savePath = p.join(tempDir.path, fileName);
+    final inPlaceAppImagePath = _resolveWritableAppImagePath(fileName);
+    final Directory? tempDir =
+        inPlaceAppImagePath == null ? await getTemporaryDirectory() : null;
+    final savePath = inPlaceAppImagePath != null
+        ? '$inPlaceAppImagePath.tmp'
+        : p.join(tempDir!.path, fileName);
 
     // Delete any stale partially-downloaded file first
     final file = File(savePath);
@@ -345,15 +349,27 @@ class UpdateService {
       } catch (_) {}
     }
 
-    // Stream download with progress callback
-    await _dio.download(
-      asset.downloadUrl,
-      savePath,
-      cancelToken: cancelToken,
-      onReceiveProgress: (received, total) {
-        onProgress(received, total);
-      },
-    );
+    // Stream download with progress callback; clean up partial in-place
+    // temp files next to the running AppImage if the transfer fails/cancels.
+    try {
+      await _dio.download(
+        asset.downloadUrl,
+        savePath,
+        cancelToken: cancelToken,
+        onReceiveProgress: (received, total) {
+          onProgress(received, total);
+        },
+      );
+    } catch (_) {
+      if (inPlaceAppImagePath != null) {
+        try {
+          if (file.existsSync()) {
+            file.deleteSync();
+          }
+        } catch (_) {}
+      }
+      rethrow;
+    }
 
     // Launch the downloaded package / installer
     if (Platform.isWindows) {
@@ -373,10 +389,26 @@ class UpdateService {
         await Process.start('explorer.exe', ['/select,', savePath]);
       }
     } else if (Platform.isLinux) {
-      if (savePath.toLowerCase().endsWith('.appimage')) {
-        Process.runSync('chmod', ['+x', savePath]);
+      if (inPlaceAppImagePath != null ||
+          savePath.toLowerCase().endsWith('.appimage')) {
+        final chmodResult = Process.runSync('chmod', ['+x', savePath]);
+        if (chmodResult.exitCode != 0) {
+          throw ProcessException(
+            'chmod',
+            ['+x', savePath],
+            '${chmodResult.stderr}',
+            chmodResult.exitCode,
+          );
+        }
+        // Replace the running AppImage atomically on the same filesystem so
+        // AppImageLauncher keeps the existing .desktop integration intact.
+        var launchPath = savePath;
+        if (inPlaceAppImagePath != null) {
+          File(savePath).renameSync(inPlaceAppImagePath);
+          launchPath = inPlaceAppImagePath;
+        }
         await _runBeforeExit(beforeExit);
-        await Process.start(savePath, [], mode: ProcessStartMode.detached);
+        await Process.start(launchPath, [], mode: ProcessStartMode.detached);
         await Future<void>.delayed(const Duration(milliseconds: 400));
         exit(0);
       } else if (savePath.toLowerCase().endsWith('.deb') ||
@@ -384,7 +416,7 @@ class UpdateService {
         // Open with default GUI package installer
         await Process.start('xdg-open', [savePath]);
       } else {
-        await Process.start('xdg-open', [tempDir.path]);
+        await Process.start('xdg-open', [tempDir!.path]);
       }
     } else if (Platform.isMacOS) {
       if (savePath.toLowerCase().endsWith('.zip')) {
@@ -394,6 +426,28 @@ class UpdateService {
         await Process.start('open', [savePath]);
       }
     }
+  }
+}
+
+/// Returns the running `APPIMAGE` path when updating an AppImage on Linux
+/// whose parent directory is writable, allowing an atomic in-place replace.
+String? _resolveWritableAppImagePath(String assetName) {
+  if (!Platform.isLinux) return null;
+  if (!assetName.toLowerCase().endsWith('.appimage')) return null;
+
+  final appImagePath = Platform.environment['APPIMAGE'];
+  if (appImagePath == null || appImagePath.trim().isEmpty) return null;
+
+  try {
+    final parent = File(appImagePath).parent;
+    if (!parent.existsSync()) return null;
+
+    final probe = File(p.join(parent.path, '.lastwave_write_probe_$pid'));
+    probe.createSync();
+    probe.deleteSync();
+    return appImagePath;
+  } catch (_) {
+    return null;
   }
 }
 
