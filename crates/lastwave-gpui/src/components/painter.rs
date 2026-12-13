@@ -673,6 +673,86 @@ mod caption_tests {
     }
 
     #[gpui::test]
+    fn scrolling_artwork_keeps_its_first_pixel_row(cx: &mut gpui::TestAppContext) {
+        struct Page {
+            scroll: ScrollHandle,
+            image: Arc<RenderImage>,
+        }
+        impl gpui::Render for Page {
+            fn render(
+                &mut self,
+                _: &mut gpui::Window,
+                _: &mut gpui::Context<Self>,
+            ) -> impl IntoElement {
+                div()
+                    .id("artwork-scroll")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(div().h(px(480.)))
+                    .child(div().w(px(152.)).debug_selector(|| "cover".into()).child(
+                        rail_artwork_caption(
+                            self.image.clone(),
+                            0.8,
+                            152.,
+                            152.,
+                            12.,
+                            "Title",
+                            Some("Artist".into()),
+                            gpui::rgb(0xffffff),
+                            gpui::rgb(0xaaaaaa),
+                            gpui::rgb(0x303030),
+                            false,
+                        ),
+                    ))
+                    .child(div().h(px(900.)))
+            }
+        }
+        let scroll = ScrollHandle::new();
+        let (_, cx) = cx.add_window_view(|_, _| Page {
+            scroll: scroll.clone(),
+            image: Arc::new(RenderImage::new(vec![image::Frame::new(
+                image::RgbaImage::new(2, 2),
+            )])),
+        });
+        for (scale, height) in [(1.25, 800.), (1.5, 720.), (2., 640.)] {
+            cx.simulate_resize(size(px(600.), px(height)));
+            cx.update(|window, _| window.set_test_scale_factor(scale));
+            let draw = |cx: &mut gpui::VisualTestContext| {
+                cx.update(|window, cx| {
+                    let _ = window.draw(cx);
+                    window.debug_image_bounds().next().unwrap()
+                })
+            };
+            scroll.set_offset(point(px(0.), px(0.)));
+            draw(cx);
+            cx.simulate_event(ScrollWheelEvent {
+                position: point(px(40.), px(300.)),
+                delta: ScrollDelta::Pixels(point(px(0.), px(-160.))),
+                ..Default::default()
+            });
+            assert_eq!(scroll.offset().y, px(-160.));
+            // Fractional easing steps and a repeated draw at rest, with the
+            // cover near the middle of the viewport and no ancestor clipping.
+            for offset in [160., 160.2, 160.8, 161.6, 162.4, 163.2, 163.2] {
+                scroll.set_offset(point(px(0.), px(-offset)));
+                let (image, clip) = draw(cx);
+                let top = cx.debug_bounds("cover").unwrap().top().scale(scale);
+                assert!(
+                    image.top() + gpui::ScaledPixels::from(0.5) >= clip.top(),
+                    "first pixel center clipped at {scale}×, offset {offset}: {image:?} {clip:?}"
+                );
+                assert_eq!(image.top(), top.round());
+                assert_eq!(image.size.height, px(152.).scale(scale));
+            }
+            scroll.set_offset(point(px(0.), px(-510.)));
+            let (image, clip) = draw(cx);
+            assert!(image.top() < clip.top());
+            assert_eq!(clip.top(), gpui::ScaledPixels::default());
+        }
+    }
+
+    #[gpui::test]
     fn rail_caption_matches_text_geometry_and_preserves_scroll_clicks(
         cx: &mut gpui::TestAppContext,
     ) {

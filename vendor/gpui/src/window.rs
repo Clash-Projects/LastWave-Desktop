@@ -3180,8 +3180,10 @@ impl Window {
             order: 0,
             pad: 0,
             grayscale,
+            // The clip retains the fractional layout origin. Flooring the sprite
+            // can put its first pixel center outside that clip while scrolling.
             bounds: bounds
-                .map_origin(|origin| origin.floor())
+                .map_origin(|origin| origin.round())
                 .map_size(|size| size.ceil()),
             content_mask,
             corner_radii,
@@ -4636,6 +4638,26 @@ impl Window {
             }
         }
         None
+    }
+
+    /// Image sprite and clip bounds from the last frame, in physical pixels.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn debug_image_bounds(
+        &self,
+    ) -> impl Iterator<Item = (Bounds<ScaledPixels>, Bounds<ScaledPixels>)> + '_ {
+        self.rendered_frame
+            .scene
+            .polychrome_sprites
+            .iter()
+            .map(|sprite| (sprite.bounds, sprite.content_mask.bounds))
+    }
+
+    /// For testing layouts on fractional-scale displays. A resize resets the override.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_test_scale_factor(&mut self, scale: f32) {
+        assert!(scale.is_finite() && scale > 0.0);
+        self.scale_factor = scale;
+        self.refresh();
     }
 
     /// For testing: set the current modifier keys state.

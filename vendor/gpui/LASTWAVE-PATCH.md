@@ -30,3 +30,10 @@ padding, so linear filtering previously sampled adjacent artwork at texture
 edges, producing thin lines around enlarged transparent effects such as the
 Home spotlight glow. Clamping in the fragment shader preserves the image's
 interior sampling and prevents neighboring tiles from bleeding into it.
+
+Local change in `src/window.rs`: round image origins to the nearest physical
+pixel in `Window::paint_image`. Flooring them could place the first row or
+column of pixel centers outside the fractional clip during scrolling. Image
+size, ancestor clips and scroll offsets are unchanged. Test support exposes
+the last frame's sprite and clip bounds and a display scale override for the
+LastWave artwork scrolling regression test.
