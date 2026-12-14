@@ -43,10 +43,13 @@ pub struct ArtworkCache {
     entries: HashMap<String, Arc<RenderImage>>,
     memory_bytes: usize,
     order: VecDeque<String>,
-    in_flight: HashSet<String>,
+    // A cached GPUI view can reuse its placeholder even when the shell redraws.
+    // Track each consumer of a coalesced request until the image is ready.
+    in_flight: HashMap<String, HashSet<gpui::EntityId>>,
     failed: HashSet<String>,
     /// Load time of images still fading in; empty at rest.
     fresh: HashMap<String, Instant>,
+    fading_views: HashSet<gpui::EntityId>,
     fade_ticking: bool,
     /// Baked radial-gradient textures keyed by colour+size (spotlight aura).
     glows: HashMap<u64, Arc<RenderImage>>,
@@ -66,9 +69,10 @@ impl ArtworkCache {
             entries: HashMap::with_capacity(64),
             memory_bytes: 0,
             order: VecDeque::with_capacity(MAX_MEMORY_ENTRIES),
-            in_flight: HashSet::new(),
+            in_flight: HashMap::new(),
             failed: HashSet::new(),
             fresh: HashMap::new(),
+            fading_views: HashSet::new(),
             fade_ticking: false,
             glows: HashMap::new(),
             noise: None,
@@ -227,7 +231,11 @@ impl ArtworkCache {
             let keep = this
                 .update(cx, |cache, cx| {
                     cache.fresh.retain(|_, at| at.elapsed() < FADE_IN);
-                    cx.notify();
+                    // Include the final tick so the cached frame reaches full opacity.
+                    // Only views still painting a fade will register again.
+                    for view in cache.fading_views.drain() {
+                        App::notify(cx, view);
+                    }
                     cache.fade_ticking = !cache.fresh.is_empty();
                     cache.fade_ticking
                 })
@@ -257,11 +265,11 @@ impl ArtworkCache {
             self.touch_lru(&key);
             return Some(hit);
         }
-        if self.failed.contains(&key) || self.in_flight.contains(&key) {
+        if self.failed.contains(&key) || self.in_flight.contains_key(&key) {
             return None;
         }
 
-        self.in_flight.insert(key.clone());
+        self.in_flight.insert(key.clone(), HashSet::new());
 
         let http = self.http.clone();
         let disk = Arc::clone(&self.disk);
@@ -273,7 +281,7 @@ impl ArtworkCache {
             let loaded =
                 load_image_async(http, disk, load_slots, decode_slots, url_owned, max_edge).await;
             let _ = this.update(cx, |cache, cx| {
-                cache.in_flight.remove(&key);
+                let waiting = cache.in_flight.remove(&key).unwrap_or_default();
                 match loaded {
                     Some(image) => {
                         cache.failed.remove(&key);
@@ -287,6 +295,9 @@ impl ArtworkCache {
                         // sprite atlas or RAM keeps growing while scrolling.
                         for old in evicted {
                             cx.drop_image(old, None);
+                        }
+                        for view in waiting {
+                            App::notify(cx, view);
                         }
                     }
                     None => {
@@ -348,6 +359,110 @@ mod decode_tests {
             .write_to(&mut output, image::ImageFormat::Png)
             .unwrap();
         output.into_inner()
+    }
+
+    #[gpui::test]
+    fn cached_views_show_shared_artwork_without_input(cx: &mut gpui::TestAppContext) {
+        struct Tile {
+            cache: Entity<ArtworkCache>,
+            url: String,
+            rail: bool,
+            renders: usize,
+        }
+        impl Render for Tile {
+            fn render(&mut self, _: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
+                self.renders += 1;
+                if self.rail {
+                    if let Some((image, opacity)) =
+                        artwork_image_scaled(&self.cache, Some(&self.url), 64., 1., cx)
+                    {
+                        return img(image).size_full().opacity(opacity).into_any_element();
+                    }
+                }
+                artwork_tile_scaled(
+                    &self.cache,
+                    Some(&self.url),
+                    "Album",
+                    64.,
+                    64.,
+                    8.,
+                    &AppTheme::midnight(),
+                    1.,
+                    cx,
+                )
+            }
+        }
+        struct Shell([Entity<Tile>; 2]);
+        impl Render for Shell {
+            fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().flex().children(self.0.iter().map(|tile| {
+                    gpui::AnyView::from(tile.clone())
+                        .cached(gpui::StyleRefinement::default().size(px(64.)))
+                }))
+            }
+        }
+
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        let path = std::env::temp_dir().join(format!("lw_shared_cover_{}.png", std::process::id()));
+        std::fs::write(&path, encoded_cover(32, 32)).unwrap();
+        // Hold the shared request until both placeholders are cached.
+        let slots = Arc::new(tokio::sync::Semaphore::new(0));
+        let cache = cx.new(|_| {
+            let mut cache = ArtworkCache::new(reqwest::Client::new(), std::env::temp_dir());
+            cache.load_slots = slots.clone();
+            cache
+        });
+        let (shell, cx) = cx.add_window_view(|_, cx| {
+            Shell([false, true].map(|rail| {
+                cx.new(|_| Tile {
+                    cache: cache.clone(),
+                    url: path.to_string_lossy().into_owned(),
+                    rail,
+                    renders: 0,
+                })
+            }))
+        });
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| {
+                let _ = window.draw(cx);
+                let renders = shell
+                    .read(cx)
+                    .0
+                    .each_ref()
+                    .map(|tile| tile.read(cx).renders);
+                (window.debug_image_bounds().count(), renders)
+            })
+        };
+        assert_eq!(draw(cx).0, 0);
+        slots.add_permits(1);
+        let start = Instant::now();
+        while cache.read_with(cx, |cache, _| cache.entries.is_empty()) {
+            assert!(
+                start.elapsed() < Duration::from_secs(3),
+                "cover did not load"
+            );
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        std::fs::remove_file(path).unwrap();
+        let (images, fading) = draw(cx);
+        assert_eq!(images, 2);
+        assert_eq!(draw(cx).1, fading);
+
+        // Expire the wall-clock fade, then advance GPUI's timer to its final tick.
+        cache.update(cx, |cache, _| {
+            for at in cache.fresh.values_mut() {
+                *at = Instant::now() - FADE_IN;
+            }
+        });
+        cx.executor().advance_clock(Duration::from_millis(17));
+        cx.run_until_parked();
+        assert_eq!(draw(cx), (2, fading.map(|count| count + 1)));
+        cache.read_with(cx, |cache, _| {
+            assert!(!cache.fade_ticking);
+            assert!(cache.fading_views.is_empty());
+        });
     }
 
     #[test]
@@ -686,17 +801,23 @@ pub fn artwork_tile_scaled(
 /// Return a cached image and fade value for a tile painted into a larger
 /// canvas. Dense card rails can reuse the async loader and size bucket without
 /// adding a separate image element for every visible card.
-pub fn artwork_image_scaled(
+pub fn artwork_image_scaled<V: 'static>(
     cache: &Entity<ArtworkCache>,
     url: Option<&str>,
     display_edge_px: f32,
     scale: f32,
-    cx: &mut App,
+    cx: &mut Context<V>,
 ) -> Option<(Arc<RenderImage>, f32)> {
     let max_edge = retained_edge(display_edge_px, scale);
-    url.map(str::trim)
-        .filter(|url| !url.is_empty())
-        .and_then(|url| cache.update(cx, |cache, cx| cache.get_or_load_faded(url, max_edge, cx)))
+    let url = url.map(str::trim).filter(|url| !url.is_empty())?;
+    let view = cx.entity_id();
+    cache.update(cx, |cache, cx| {
+        let result = cache.get_or_load_faded(url, max_edge, cx);
+        if matches!(result, Some((_, opacity)) if opacity < 1.0) {
+            cache.fading_views.insert(view);
+        }
+        result
+    })
 }
 
 fn artwork_tile_decoded(
@@ -710,10 +831,9 @@ fn artwork_tile_decoded(
     max_edge: u32,
     cx: &mut App,
 ) -> AnyElement {
-    let maybe_img = url
-        .map(str::trim)
-        .filter(|u| !u.is_empty())
-        .and_then(|u| cache.update(cx, |c, cx| c.get_or_load_faded(u, max_edge, cx)));
+    let url = url.map(str::trim).filter(|u| !u.is_empty());
+    let maybe_img =
+        url.and_then(|u| cache.update(cx, |c, cx| c.get_or_load_faded(u, max_edge, cx)));
 
     // Keep corners sane for every tile shape (square, rounded, circular).
     // `max`/`min` (unlike `clamp`) never panic on NaN or inverted bounds.
@@ -729,6 +849,14 @@ fn artwork_tile_decoded(
             .overflow_hidden()
             .rounded(px(radius))
             .bg(theme.surface_overlay)
+            .when(opacity < 1.0, |tile| {
+                let cache = cache.clone();
+                tile.on_children_prepainted(move |_, window, cx| {
+                    cache.update(cx, |cache, _| {
+                        cache.fading_views.insert(window.current_view());
+                    });
+                })
+            })
             .child(
                 img(image)
                     .size_full()
@@ -786,6 +914,20 @@ fn artwork_tile_decoded(
         .w(px(width_px))
         .h(px(height_px))
         .flex_shrink_0()
+        .when_some(url, |tile, url| {
+            let key = format!("{url}@{max_edge}");
+            if !cache.read(cx).in_flight.contains_key(&key) {
+                return tile;
+            }
+            let cache = cache.clone();
+            tile.on_children_prepainted(move |_, window, cx| {
+                cache.update(cx, |cache, _| {
+                    if let Some(waiting) = cache.in_flight.get_mut(&key) {
+                        waiting.insert(window.current_view());
+                    }
+                });
+            })
+        })
         .overflow_hidden()
         .rounded(px(radius))
         .bg(gpui::linear_gradient(
