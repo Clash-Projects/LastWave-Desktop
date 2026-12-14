@@ -1185,7 +1185,7 @@ impl Prefs {
 
     pub fn ambient_style(&self) -> String {
         self.get_string("lw_ambient_style")
-            .unwrap_or_else(|| "apple".to_string())
+            .unwrap_or_else(|| "off".to_string())
     }
 
     pub fn set_ambient_style(&self, v: &str) {

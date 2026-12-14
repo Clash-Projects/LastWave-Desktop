@@ -1623,9 +1623,12 @@ fn persist_window_state(prefs: &lastwave_core::storage::prefs::Prefs, window: &W
     prefs.set_double(WINDOW_H_KEY, f64::from(h));
 }
 
-fn load_startup_theme(path: &std::path::Path) -> (AppTheme, Option<String>) {
+fn load_startup_theme(
+    path: &std::path::Path,
+    prefs: &lastwave_core::storage::prefs::Prefs,
+) -> (AppTheme, Option<String>) {
     if !path.exists() {
-        return (AppTheme::dark(), None);
+        return (AppTheme::startup_default(prefs), None);
     }
     match std::fs::read_to_string(path) {
         Ok(raw) => match UiThemeLayout::from_json_str(&raw) {
@@ -1685,7 +1688,7 @@ fn run_app() {
     let app_state = Arc::new(AppState::new(app_support_dir));
     // Apply the saved Appearance prefs (glass / haze / performance) on top of
     // the persisted theme JSON, exactly like the reference CSS attributes.
-    let (base_theme, startup_theme_error) = load_startup_theme(&theme_path);
+    let (base_theme, startup_theme_error) = load_startup_theme(&theme_path, &app_state.prefs);
     crate::components::motion::set_speed_key(
         &app_state
             .prefs

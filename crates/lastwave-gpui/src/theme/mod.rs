@@ -94,6 +94,33 @@ pub struct ThemeData {
 mod snapshot_tests {
     use super::*;
 
+    #[test]
+    fn graphite_shell_respects_saved_appearance() {
+        let prefs = lastwave_core::storage::prefs::Prefs::in_memory();
+        assert_eq!(AppTheme::ambient_intensity(&prefs), 0.0);
+        assert_eq!(
+            AppTheme::startup_default(&prefs).accent,
+            AppTheme::dark().accent
+        );
+        prefs.set_accent_color(0xff6b9e6b);
+        let theme = AppTheme::startup_default(&prefs);
+        assert_eq!(theme.bg_base, gpui::rgb(0x0e0e0e));
+        assert_eq!(theme.bg_elevated, gpui::rgb(0x161616));
+        assert_eq!(theme.accent, gpui::rgb(0x6b9e6b));
+        assert_eq!(theme.on_accent, gpui::rgb(0));
+        prefs.set_accent_color(0xff000033);
+        assert_eq!(
+            AppTheme::startup_default(&prefs).on_accent,
+            gpui::rgb(0xffffff)
+        );
+        prefs.set_ambient_style("soft");
+        assert_eq!(AppTheme::ambient_intensity(&prefs), 0.32);
+        prefs.set_ambient_style("apple");
+        assert_eq!(AppTheme::ambient_intensity(&prefs), 0.55);
+        prefs.set_bool("lw_performance_mode", true);
+        assert_eq!(AppTheme::ambient_intensity(&prefs), 0.0);
+    }
+
     #[gpui::test]
     fn window_frame_follows_app_background(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
@@ -470,6 +497,28 @@ impl AppTheme {
             "soft" | "wash" => 0.32,
             _ => 0.55,
         }
+    }
+
+    /// Import the legacy accent only when no GPUI layout has been saved.
+    pub fn startup_default(prefs: &lastwave_core::storage::prefs::Prefs) -> Self {
+        let Some(argb) = prefs
+            .get_int("lw_accent")
+            .filter(|_| prefs.accent_source() == "custom")
+        else {
+            return Self::dark();
+        };
+        let mut schema = UiThemeLayout::default();
+        let hex = format!("#{:06x}", argb & 0xffffff);
+        // Choose the higher contrast of black and white for button labels.
+        schema.theme.on_accent = if relative_luminance(parse_hex(&hex, 0xf5f4f0)) > 0.179 {
+            "#000000"
+        } else {
+            "#ffffff"
+        }
+        .to_string();
+        schema.theme.karaoke_active_word = hex.clone();
+        schema.theme.accent = hex;
+        Self::from_schema(schema)
     }
 
     pub fn dark() -> Self {
