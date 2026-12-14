@@ -37,3 +37,11 @@ column of pixel centers outside the fractional clip during scrolling. Image
 size, ancestor clips and scroll offsets are unchanged. Test support exposes
 the last frame's sprite and clip bounds and a display scale override for the
 LastWave artwork scrolling regression test.
+
+Local change in `src/platform/blade/shaders.wgsl`: classify borderless,
+square-cornered solid fills in the vertex shader so fragments can use the
+prepared color after clipping. For polychrome sprites, compute the atlas
+sampling limits per vertex and pass them, bounds, corner radii, opacity and
+the grayscale flag as flat values. This avoids reading the sprite buffer for
+every pixel of the backdrop and artwork. Keep the half-texel clamp, fractional
+clip and rounded-corner coverage in the fragment shader.

@@ -496,6 +496,7 @@ struct QuadVarying {
     @location(3) @interpolate(flat) background_solid: vec4<f32>,
     @location(4) @interpolate(flat) background_color0: vec4<f32>,
     @location(5) @interpolate(flat) background_color1: vec4<f32>,
+    @location(6) @interpolate(flat) solid_rect: u32,
 }
 
 @vertex
@@ -517,6 +518,12 @@ fn vs_quad(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) insta
     out.background_color1 = gradient.color1;
     out.border_color = hsla_to_rgba(quad.border_color);
     out.quad_id = instance_id;
+    // A solid rectangular fill needs no fragment-stage storage buffer reads.
+    let borders = quad.border_widths;
+    let radii = quad.corner_radii;
+    out.solid_rect = u32(quad.background.tag == 0u &&
+        all(vec4<f32>(borders.top, borders.right, borders.bottom, borders.left) == vec4<f32>(0.0)) &&
+        all(vec4<f32>(radii.top_left, radii.top_right, radii.bottom_right, radii.bottom_left) == vec4<f32>(0.0)));
     out.clip_distances = distance_from_clip_rect(unit_vertex, quad.bounds, quad.content_mask);
     return out;
 }
@@ -528,6 +535,9 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
         return vec4<f32>(0.0);
     }
 
+    if (input.solid_rect != 0u) {
+        return blend_color(input.background_solid, 1.0);
+    }
     let quad = b_quads[input.quad_id];
 
     let background_color = gradient_color(quad.background, input.position.xy, quad.bounds,
@@ -1208,7 +1218,11 @@ var<storage, read> b_poly_sprites: array<PolychromeSprite>;
 struct PolySpriteVarying {
     @builtin(position) position: vec4<f32>,
     @location(0) tile_position: vec2<f32>,
-    @location(1) @interpolate(flat) sprite_id: u32,
+    @location(1) @interpolate(flat) tile_limits: vec4<f32>,
+    @location(2) @interpolate(flat) bounds: vec4<f32>,
+    @location(4) @interpolate(flat) radii: vec4<f32>,
+    @location(5) @interpolate(flat) opacity: f32,
+    @location(6) @interpolate(flat) grayscale: u32,
     @location(3) clip_distances: vec4<f32>,
 }
 
@@ -1220,7 +1234,17 @@ fn vs_poly_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
     var out = PolySpriteVarying();
     out.position = to_device_position(unit_vertex, sprite.bounds);
     out.tile_position = to_tile_position(unit_vertex, sprite.tile);
-    out.sprite_id = instance_id;
+    // Compute the atlas clamp once per vertex. Pass sprite constants flat to
+    // avoid a storage buffer lookup for every pixel of large images.
+    let atlas_size = vec2<f32>(textureDimensions(t_sprite, 0));
+    let tile_min = (vec2<f32>(sprite.tile.bounds.origin) + vec2<f32>(0.5)) / atlas_size;
+    let tile_max = (vec2<f32>(sprite.tile.bounds.origin + sprite.tile.bounds.size) - vec2<f32>(0.5)) / atlas_size;
+    out.tile_limits = vec4<f32>(tile_min, tile_max);
+    out.bounds = vec4<f32>(sprite.bounds.origin, sprite.bounds.size);
+    let radii = sprite.corner_radii;
+    out.radii = vec4<f32>(radii.top_left, radii.top_right, radii.bottom_right, radii.bottom_left);
+    out.opacity = sprite.opacity;
+    out.grayscale = sprite.grayscale & 0xFFu;
     out.clip_distances = distance_from_clip_rect(unit_vertex, sprite.bounds, sprite.content_mask);
     return out;
 }
@@ -1229,25 +1253,23 @@ fn vs_poly_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
 fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
     // Atlas tiles have no padding. Linear filtering at an image's edge must
     // not blend in pixels from an adjacent tile (visible as thin seams).
-    let sprite = b_poly_sprites[input.sprite_id];
-    let atlas_size = vec2<f32>(textureDimensions(t_sprite, 0));
-    let tile_min = (vec2<f32>(sprite.tile.bounds.origin) + vec2<f32>(0.5)) / atlas_size;
-    let tile_max = (vec2<f32>(sprite.tile.bounds.origin + sprite.tile.bounds.size) - vec2<f32>(0.5)) / atlas_size;
-    let sample_position = clamp(input.tile_position, tile_min, tile_max);
+    let sample_position = clamp(input.tile_position, input.tile_limits.xy, input.tile_limits.zw);
     let sample = textureSample(t_sprite, s_sprite, sample_position);
     // Alpha clip after using the derivatives.
     if (any(input.clip_distances < vec4<f32>(0.0))) {
         return vec4<f32>(0.0);
     }
 
-    let distance = quad_sdf(input.position.xy, sprite.bounds, sprite.corner_radii);
+    let bounds = Bounds(input.bounds.xy, input.bounds.zw);
+    let radii = Corners(input.radii.x, input.radii.y, input.radii.z, input.radii.w);
+    let distance = quad_sdf(input.position.xy, bounds, radii);
 
     var color = sample;
-    if ((sprite.grayscale & 0xFFu) != 0u) {
+    if (input.grayscale != 0u) {
         let grayscale = dot(color.rgb, GRAYSCALE_FACTORS);
         color = vec4<f32>(vec3<f32>(grayscale), sample.a);
     }
-    return blend_color(color, sprite.opacity * saturate(0.5 - distance));
+    return blend_color(color, input.opacity * saturate(0.5 - distance));
 }
 
 // --- surfaces --- //
