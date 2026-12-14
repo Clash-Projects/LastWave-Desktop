@@ -45,3 +45,11 @@ sampling limits per vertex and pass them, bounds, corner radii, opacity and
 the grayscale flag as flat values. This avoids reading the sprite buffer for
 every pixel of the backdrop and artwork. Keep the half-texel clamp, fractional
 clip and rounded-corner coverage in the fragment shader.
+
+Local change in `src/platform/blade/blade_renderer.rs`: allocate the full-window
+path texture and optional multisample target on the first nonempty path batch.
+Reuse them across frames and release them after waiting for the GPU on resize,
+transparency changes and shutdown. Windows drawing only quads and sprites avoid
+these allocations. This reduces memory pressure and first-scroll artwork atlas
+allocation stalls on the tested Linux Vulkan backend. The first path draw now
+pays the setup cost.
