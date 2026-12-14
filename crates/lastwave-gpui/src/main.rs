@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use app_shell::{CommandPalette, TitleBar};
-use components::{ambient_backdrop, ArtworkCache, ContextMenuOverlay, ModalHost, ToastHost};
+use components::{ambient::shell_backdrop, ArtworkCache, ContextMenuOverlay, ModalHost, ToastHost};
 use dock::player_dock::PlayerDock;
 use features::{EqualizerPanel, OutputPathSheet};
 use gpui::{
@@ -1242,16 +1242,7 @@ impl LastWaveApp {
             return None;
         }
         let intensity = AppTheme::ambient_intensity(&self.app_state.prefs);
-        (intensity > 0.0).then(|| {
-            ambient_backdrop(
-                &self.theme,
-                self.theme.accent,
-                self.theme.karaoke_active_word,
-                self.theme.surface_overlay,
-                intensity,
-                0.0,
-            )
-        })
+        (intensity > 0.0).then(|| shell_backdrop(&self.theme, intensity))
     }
 }
 
