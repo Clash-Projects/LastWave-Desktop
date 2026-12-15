@@ -673,6 +673,20 @@ class PluginManager {
     // (syncPluginScripts skips ids that already have a cleanup registered).
     this.stopPluginScript(manifest.id);
     this.plugins = [record, ...this.plugins.filter((p) => p.manifest.id !== manifest.id)];
+    // Re-published under another type (e.g. a theme that became a palette): clear the old slot,
+    // or its CSS stays applied there next to the new one.
+    if (previous && previous.manifest.type !== manifest.type) {
+      if (this.activeThemeId === manifest.id) {
+        this.activeThemeId = null;
+        applyThemeCss(null);
+        this.syncThemeVariant();
+      }
+      if (this.activePaletteId === manifest.id) {
+        this.activePaletteId = null;
+        applyPaletteCss(null);
+      }
+      if (previous.manifest.type === 'snippet') this.syncSnippets();
+    }
     if (manifest.type === 'palette') {
       if (enabled) this.activatePalette(manifest.id);
     } else if (manifest.type === 'theme') {
