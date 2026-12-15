@@ -99,6 +99,9 @@
 
 <div
   data-lw="mini-player"
+  data-mini-style={style}
+  data-themed={settingsStore.miniPlayerThemed}
+  class:mini-isolated={!settingsStore.miniPlayerThemed}
   role="region"
   aria-label="Mini Player"
   onmouseenter={() => (hover = true)}
@@ -300,6 +303,13 @@
 </div>
 
 <style>
+  /* App look: above anything a theme's code adds to the page (its stylesheet is off here). */
+  .mini-isolated {
+    position: fixed;
+    inset: 0;
+    z-index: 2147483000;
+  }
+
   .mini-ambient-shade {
     background: linear-gradient(110deg, rgb(0 0 0 / 48%), rgb(0 0 0 / 26%)),
       linear-gradient(to top, rgb(0 0 0 / 30%), transparent 75%);

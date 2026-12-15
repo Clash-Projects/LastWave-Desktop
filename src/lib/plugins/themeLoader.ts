@@ -14,6 +14,16 @@ function setStyleTag(id: string, css: string | null) {
     document.head.appendChild(el);
   }
   el.textContent = css;
+  if (id === THEME_STYLE_ID) el.media = themeCssSuspended ? 'not all' : '';
+}
+
+let themeCssSuspended = false;
+
+/** Turns the plugin theme stylesheet off without unloading it (mini player kept in the app's look). */
+export function setThemeCssSuspended(suspended: boolean) {
+  themeCssSuspended = suspended;
+  const el = document.getElementById(THEME_STYLE_ID) as HTMLStyleElement | null;
+  if (el) el.media = suspended ? 'not all' : '';
 }
 
 export function parsePaletteTokens(raw: string | null | undefined): Record<string, string> {
