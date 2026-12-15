@@ -166,6 +166,7 @@ pub fn prefs_get_all_settings(state: State<'_, AppState>) -> Value {
     m.insert("dynamicNowPlaying".into(), Value::Bool(p.dynamic_now_playing()));
     m.insert("closeToTray".into(), Value::Bool(p.close_to_tray()));
     m.insert("miniPlayerStyle".into(), Value::String(p.mini_player_style()));
+    m.insert("miniPlayerThemed".into(), Value::Bool(p.mini_player_themed()));
     m.insert("preferLossless".into(), Value::Bool(p.prefer_lossless()));
     m.insert("jiosaavnEnabled".into(), Value::Bool(p.jiosaavn_enabled()));
     m.insert("losslessQuality".into(), Value::from(p.lossless_quality()));
