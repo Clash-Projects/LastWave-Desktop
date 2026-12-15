@@ -136,6 +136,9 @@ export function installLastWaveApi(): LastWaveAPI {
     window: Object.freeze({
       toggleRail: () => windowState.toggleRail(),
       toggleMiniPlayer: () => windowState.toggleMiniPlayer(),
+      isMiniPlayer: () => windowState.isMiniPlayer,
+      getMiniPlayerStyle: () => settingsStore.miniPlayerStyle,
+      isMiniPlayerThemed: () => settingsStore.miniPlayerThemed,
       toggleRightPanel: (panel: 'queue' | 'eq' | 'output' | string) => {
         if (panel === 'lyrics') {
           router.navigate('/now-playing');
