@@ -92,6 +92,27 @@ fn has_term(text: &str, term: &str) -> bool {
     format!(" {text} ").contains(&format!(" {} ", norm(term)))
 }
 
+/// Mirrors Native's `core()`: strips bracketed context, " - From ..." suffixes and
+/// `feat.`/`ft.` credits so the same recording can still compare equal.
+///
+/// Only recognized metadata suffixes are removed. Any other " - ..." text is part of
+/// the title ("Song - Part 1" must not collapse to "Song" and match "Song - Part 2").
+fn core(raw: &str) -> String {
+    static BRACKETS: OnceLock<regex::Regex> = OnceLock::new();
+    let brackets =
+        BRACKETS.get_or_init(|| regex::Regex::new(r"\([^)]*\)|\[[^\]]*\]").expect("title regex"));
+    static FROM: OnceLock<regex::Regex> = OnceLock::new();
+    let from = FROM
+        .get_or_init(|| regex::Regex::new(r"(?i)\s+-\s+from\b.*$").expect("from suffix regex"));
+    static FEAT: OnceLock<regex::Regex> = OnceLock::new();
+    let feat = FEAT.get_or_init(|| {
+        regex::Regex::new(r"(?i)\s(?:feat|ft)\.?\s.*$").expect("feat regex")
+    });
+    let stripped = brackets.replace_all(raw, " ");
+    let without_from = from.replace(stripped.as_ref(), "");
+    norm(feat.replace(without_from.as_ref(), "").as_ref())
+}
+
 /// Same scoring as Native's `scoreJioSaavnMatch`; `None` = reject.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn score_match(
@@ -151,8 +172,30 @@ pub(crate) fn score_match(
     {
         return None;
     }
-    // Saavn credits/albums/durations often differ from YouTube's; title relevance leads.
-    if coverage < 0.40 || title_cov < 0.25 || artist_cov < 0.05 {
+    // The reverse too: a requested "(Live)" must not fall back to the studio cut.
+    let wanted_title_norm = norm(wanted_title);
+    if VERSION_TERMS
+        .iter()
+        .any(|t| has_term(&wanted_title_norm, t) && !has_term(&candidate, t))
+    {
+        return None;
+    }
+    // Correct song or nothing: a miss only means YouTube plays instead, while word
+    // coverage alone let "Tum Ho" stand in for "Tum Hi Ho" by the same artist.
+    let wanted_core = core(wanted_title);
+    let same_title = (!wanted_core.is_empty() && wanted_core == core(cand_title))
+        || (!wanted_title_norm.is_empty() && wanted_title_norm == norm(cand_title));
+    static ARTIST_SPLIT: OnceLock<regex::Regex> = OnceLock::new();
+    let artist_split = ARTIST_SPLIT.get_or_init(|| {
+        regex::Regex::new(r"(?i)\s*(?:,|&|/|\bx\b|\band\b|\bfeat\.?|\bft\.?|\bwith\b)\s*")
+            .expect("artist separator regex")
+    });
+    let same_artist = artist_split.split(wanted_artist).any(|name| {
+        let normalized = norm(name);
+        let name_words = words(&normalized);
+        !name_words.is_empty() && name_words.iter().all(|w| artist_words.contains(*w))
+    });
+    if !same_title || !same_artist {
         return None;
     }
 
@@ -176,8 +219,7 @@ pub(crate) fn score_match(
             match (e - c).abs() {
                 d if d <= 5 => score += 10.0,
                 d if d <= 12 => score += 4.0,
-                d if d > 60 => return None,
-                d if d > 25 => score -= 12.0,
+                d if d > 15 => return None, // a different edit or recording, not this song
                 _ => score -= 5.0,
             }
         }
@@ -563,6 +605,163 @@ mod tests {
             "",
             Some(268),
             Some(400)
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn strict_matching_mirrors_native() {
+        // Same title but a different artist is not this song.
+        assert!(score_match(
+            "Blinding Lights",
+            "The Weeknd",
+            "Blinding Lights",
+            "A Different Artist",
+            "After Hours",
+            "After Hours",
+            Some(200),
+            Some(201)
+        )
+        .is_none());
+        // A shared surname alone is not the artist.
+        assert!(score_match(
+            "Kesariya",
+            "Arijit Singh",
+            "Kesariya",
+            "Sukhwinder Singh",
+            "",
+            "",
+            Some(262),
+            Some(262)
+        )
+        .is_none());
+        // A different song that shares words and artist is rejected ("Tum Ho" != "Tum Hi Ho").
+        assert!(score_match(
+            "Tum Hi Ho",
+            "Arijit Singh",
+            "Tum Ho",
+            "Arijit Singh",
+            "",
+            "",
+            Some(262),
+            Some(262)
+        )
+        .is_none());
+        // A duration gap over 15 s is a different edit, not this song.
+        assert!(score_match(
+            "Kesariya",
+            "Arijit Singh",
+            "Kesariya",
+            "Arijit Singh",
+            "",
+            "",
+            Some(262),
+            Some(280)
+        )
+        .is_none());
+        // A requested version never falls back to the studio cut.
+        assert!(score_match(
+            "Kesariya (Live)",
+            "Arijit Singh",
+            "Kesariya",
+            "Arijit Singh",
+            "",
+            "",
+            None,
+            None
+        )
+        .is_none());
+        // Bracketed/" - From"/feat. context and artist lists still match.
+        assert!(score_match(
+            "Tere Ishq Mein",
+            "Arijit Singh",
+            "Tere Ishq Mein (From the Original Motion Picture)",
+            "Arijit Singh",
+            "Tere Ishq Mein (Original Motion Picture Soundtrack)",
+            "Tere Ishq Mein",
+            Some(204),
+            Some(205)
+        )
+        .is_some());
+        assert!(score_match(
+            "Kesariya - From \"Brahmastra\"",
+            "Arijit Singh",
+            "Kesariya",
+            "Arijit Singh",
+            "",
+            "",
+            None,
+            None
+        )
+        .is_some());
+        assert!(score_match(
+            "Kesariya feat. Amitabh Bhattacharya",
+            "Arijit Singh",
+            "Kesariya",
+            "Arijit Singh",
+            "",
+            "",
+            None,
+            None
+        )
+        .is_some());
+        // A non-metadata " - ..." suffix is title text: different parts are not the same song.
+        assert!(score_match(
+            "Song - Part 1",
+            "Some Artist",
+            "Song - Part 2",
+            "Some Artist",
+            "",
+            "",
+            Some(200),
+            Some(202)
+        )
+        .is_none());
+        assert!(score_match(
+            "Kesariya",
+            "Pritam, Arijit Singh",
+            "Kesariya",
+            "Arijit Singh, Amitabh Bhattacharya",
+            "",
+            "",
+            None,
+            None
+        )
+        .is_some());
+        // Small metadata and duration drift is tolerated.
+        assert!(score_match(
+            "Unforgettable",
+            "French Montana Swae Lee",
+            "Unforgettable",
+            "French Montana, Swae Lee",
+            "Jungle Rules (Deluxe)",
+            "Jungle Rules",
+            Some(233),
+            Some(240)
+        )
+        .is_some());
+        // Artist separators respect word boundaries: "x" inside "Alex" does not split.
+        assert!(score_match(
+            "Song",
+            "Alex Warren",
+            "Song",
+            "Alex Warren",
+            "",
+            "",
+            None,
+            None
+        )
+        .is_some());
+        // One-letter titles are not interchangeable.
+        assert!(score_match(
+            "i",
+            "Kendrick Lamar",
+            "u",
+            "Kendrick Lamar",
+            "",
+            "",
+            None,
+            None
         )
         .is_none());
     }
