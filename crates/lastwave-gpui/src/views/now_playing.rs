@@ -811,6 +811,8 @@ impl NowPlayingView {
             .justify_center()
             .child(
                 div()
+                    .id("np-immersive-dock")
+                    .occlude()
                     .w_full()
                     .max_w(px(760.0))
                     .flex()
@@ -824,6 +826,20 @@ impl NowPlayingView {
                     .border_color(glass.border)
                     .shadow_xl()
                     .text_color(stage_ink)
+                    .on_mouse_move(cx.listener(|this, _, window, cx| {
+                        this.ping_controls(window, cx);
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.ping_controls(window, cx);
+                            if this.overflow_open {
+                                this.overflow_open = false;
+                                cx.notify();
+                            }
+                        }),
+                    )
                     .when(!narrow, |el| {
                         el.child(
                             div()
@@ -1569,6 +1585,7 @@ impl NowPlayingView {
                 .child(
                     div()
                         .id("np-submenu")
+                        .occlude()
                         .max_h(px(352.0))
                         .scroll_y("np-submenu")
                         .p(px(4.0))
@@ -1965,6 +1982,7 @@ impl NowPlayingView {
 
         let menu = div()
             .id("np-overflow-popover")
+            .occlude()
             .absolute()
             .top(px(40.0))
             .right_0()

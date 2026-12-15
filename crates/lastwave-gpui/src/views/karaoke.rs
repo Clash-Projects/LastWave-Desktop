@@ -4215,6 +4215,7 @@ impl Render for KaraokeView {
             stage = stage.child(
                 div()
                     .id("karaoke-return-pill")
+                    .occlude()
                     .absolute()
                     .right_4()
                     .bottom_4()

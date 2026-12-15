@@ -2055,6 +2055,7 @@ impl Render for ModalHost {
         div()
             // dialog::backdrop { background: rgba(0, 0, 0, 0.56) }
             .id("modal-backdrop")
+            .occlude()
             .absolute()
             .inset_0()
             .bg(crate::theme::with_alpha(
@@ -2141,4 +2142,109 @@ fn hsv_to_hex(h: f32, s: f32, v: f32) -> String {
     };
     let to_byte = |n: f32| ((n + m).clamp(0.0, 1.0) * 255.0).round() as u8;
     format!("#{:02X}{:02X}{:02X}", to_byte(r), to_byte(g), to_byte(b))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    #[gpui::test]
+    fn open_modal_blocks_hover_and_clicks_behind_it(cx: &mut gpui::TestAppContext) {
+        struct Shell {
+            modal_host: Entity<ModalHost>,
+            behind_hovered: Rc<Cell<bool>>,
+            behind_clicks: Rc<Cell<usize>>,
+        }
+
+        impl Render for Shell {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let behind_hovered = self.behind_hovered.clone();
+                let behind_clicks = self.behind_clicks.clone();
+                div()
+                    .relative()
+                    .size_full()
+                    .child(
+                        div()
+                            .id("behind-modal-target")
+                            .size_full()
+                            .on_hover(move |hovered, _, _| behind_hovered.set(*hovered))
+                            .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                                behind_clicks.set(behind_clicks.get() + 1);
+                            }),
+                    )
+                    .child(self.modal_host.clone())
+            }
+        }
+
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        let root = std::env::temp_dir().join(format!(
+            "lw_modal_occlude_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let behind_hovered = Rc::new(Cell::new(false));
+        let behind_clicks = Rc::new(Cell::new(0));
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            gpui_component::init(cx);
+            let state = Arc::new(AppState::new(root.clone()));
+            let artwork = cx.new(|_| ArtworkCache::new(reqwest::Client::new(), root.clone()));
+            let modal_host = cx.new(|cx| {
+                ModalHost::new(
+                    AppTheme::midnight(),
+                    state,
+                    AppHandle::default(),
+                    artwork,
+                    window,
+                    cx,
+                )
+            });
+            let shell = cx.new(|_| Shell {
+                modal_host,
+                behind_hovered: behind_hovered.clone(),
+                behind_clicks: behind_clicks.clone(),
+            });
+            gpui_component::Root::new(shell.into(), window, cx)
+        });
+        let shell = shell.read_with(cx, |root, _| {
+            root.view().clone().downcast::<Shell>().unwrap()
+        });
+        cx.simulate_resize(gpui::size(px(900.0), px(600.0)));
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+
+        let center = gpui::point(px(450.0), px(300.0));
+        cx.simulate_mouse_move(center, None, Default::default());
+        assert!(behind_hovered.get());
+        cx.simulate_click(center, Default::default());
+        assert_eq!(behind_clicks.get(), 1);
+
+        let modal_host = shell.read_with(cx, |s, _| s.modal_host.clone());
+        modal_host.update(cx, |mh, cx| {
+            mh.open(ModalKind::CustomSleepTimer, cx);
+        });
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+
+        // Hovering over the modal card or backdrop must not hover or click behind.
+        cx.simulate_mouse_move(gpui::point(px(452.0), px(300.0)), None, Default::default());
+        assert!(!behind_hovered.get());
+        cx.simulate_click(center, Default::default());
+        assert_eq!(behind_clicks.get(), 1);
+        assert!(modal_host.read_with(cx, |mh, _| mh.active_modal.is_some()));
+
+        // Clicking the backdrop closes the modal without clicking the background.
+        cx.simulate_click(gpui::point(px(20.0), px(20.0)), Default::default());
+        assert_eq!(behind_clicks.get(), 1);
+        assert!(modal_host.read_with(cx, |mh, _| mh.active_modal.is_none()));
+
+        let _ = std::fs::remove_dir_all(root);
+    }
 }

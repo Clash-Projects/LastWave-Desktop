@@ -220,6 +220,7 @@ impl Render for ContextMenuOverlay {
         // .lw-flyout-surface: 264px wide, 4px padding, 14px radius, acrylic edge.
         let mut panel = div()
             .id("context-menu-panel")
+            .occlude()
             .absolute()
             .left(left)
             .top(top)
@@ -694,6 +695,7 @@ impl Render for ContextMenuOverlay {
 
         div()
             .id("context-menu-backdrop")
+            .occlude()
             .absolute()
             .inset_0()
             .on_mouse_down(
@@ -727,4 +729,115 @@ pub fn menu_enter(
             move |el, t| el.opacity(t).top(top - px(6.0 * (1.0 - t))),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::TrackSummary;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    #[gpui::test]
+    fn open_context_menu_blocks_hover_and_clicks_behind_it(cx: &mut gpui::TestAppContext) {
+        struct Shell {
+            menu: Entity<ContextMenuOverlay>,
+            behind_hovered: Rc<Cell<bool>>,
+            behind_clicks: Rc<Cell<usize>>,
+        }
+
+        impl Render for Shell {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let behind_hovered = self.behind_hovered.clone();
+                let behind_clicks = self.behind_clicks.clone();
+                div()
+                    .relative()
+                    .size_full()
+                    .child(
+                        div()
+                            .id("behind-ctx-target")
+                            .size_full()
+                            .on_hover(move |hovered, _, _| behind_hovered.set(*hovered))
+                            .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                                behind_clicks.set(behind_clicks.get() + 1);
+                            }),
+                    )
+                    .child(self.menu.clone())
+            }
+        }
+
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        let root = std::env::temp_dir().join(format!(
+            "lw_ctx_occlude_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let behind_hovered = Rc::new(Cell::new(false));
+        let behind_clicks = Rc::new(Cell::new(0));
+        let (shell, cx) = cx.add_window_view(|_, cx| {
+            gpui_component::init(cx);
+            let state = Arc::new(AppState::new(root.clone()));
+            let artwork = cx.new(|_| ArtworkCache::new(reqwest::Client::new(), root.clone()));
+            let menu = cx.new(|cx| {
+                ContextMenuOverlay::new(
+                    AppTheme::midnight(),
+                    state,
+                    AppHandle::default(),
+                    artwork,
+                    cx,
+                )
+            });
+            Shell {
+                menu,
+                behind_hovered: behind_hovered.clone(),
+                behind_clicks: behind_clicks.clone(),
+            }
+        });
+        cx.simulate_resize(gpui::size(px(900.0), px(600.0)));
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+
+        let menu_pos = gpui::point(px(120.0), px(120.0));
+        cx.simulate_mouse_move(menu_pos, None, Default::default());
+        assert!(behind_hovered.get());
+
+        let menu = shell.read_with(cx, |s, _| s.menu.clone());
+        menu.update(cx, |m, cx| {
+            m.open(
+                ContextMenuState {
+                    track: TrackSummary {
+                        id: "k1".into(),
+                        video_id: "v1".into(),
+                        title: "Song".into(),
+                        artist: "Artist".into(),
+                        ..Default::default()
+                    },
+                    position: menu_pos,
+                    origin: ContextMenuOrigin::General,
+                },
+                cx,
+            );
+        });
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+
+        // Hovering or clicking inside the context menu panel must not reach behind.
+        cx.simulate_mouse_move(gpui::point(px(140.0), px(130.0)), None, Default::default());
+        assert!(!behind_hovered.get());
+        cx.simulate_click(gpui::point(px(124.0), px(124.0)), Default::default());
+        assert_eq!(behind_clicks.get(), 0);
+
+        // Clicking outside on the backdrop dismisses the menu without clicking behind.
+        cx.simulate_click(gpui::point(px(800.0), px(500.0)), Default::default());
+        assert_eq!(behind_clicks.get(), 0);
+        assert!(menu.read_with(cx, |m, _| m.state.is_none()));
+
+        let _ = std::fs::remove_dir_all(root);
+    }
 }

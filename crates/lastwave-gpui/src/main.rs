@@ -1355,26 +1355,17 @@ impl Render for LastWaveApp {
                 div().flex_1().min_w_0().overflow_hidden().child(page)
             })
             .when_some(right_drawer, |el, panel_view| {
-                el.child(
-                    // Overlay drawer, matching the reference shell-panel:
-                    // min(360px, 100vw), left divider, panel fill, panel shadow.
-                    // Each panel draws its own header (title + close), exactly
-                    // like the reference components.
-                    div()
-                        .absolute()
-                        .right_0()
-                        .top_0()
-                        .bottom_0()
-                        .w(px(drawer_w))
-                        .flex_shrink_0()
-                        .bg(self.theme.panel_translucent)
-                        .border_l_1()
-                        .border_color(self.theme.divider)
-                        .shadow_lg()
-                        .flex()
-                        .flex_col()
-                        .child(div().flex_1().min_h_0().overflow_hidden().child(panel_view)),
-                )
+                let on_mouse_down = cx.listener(|this, _, _, cx| {
+                    let _ = this.title_bar.update(cx, |tb, cx| {
+                        tb.close_popovers(cx);
+                    });
+                });
+                el.child(render_right_drawer_shell(
+                    &self.theme,
+                    drawer_w,
+                    panel_view,
+                    on_mouse_down,
+                ))
             });
 
         let layout = &self.theme.schema.layout;
@@ -1505,6 +1496,35 @@ impl Render for LastWaveApp {
         .child(self.context_menu.clone())
         .into_any_element()
     }
+}
+
+fn render_right_drawer_shell(
+    theme: &AppTheme,
+    drawer_w: f32,
+    panel_view: gpui::AnyElement,
+    on_mouse_down: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> gpui::Stateful<gpui::Div> {
+    // Overlay drawer, matching the reference shell-panel:
+    // min(360px, 100vw), left divider, panel fill, panel shadow.
+    // Each panel draws its own header (title + close), exactly
+    // like the reference components.
+    div()
+        .id("right-drawer")
+        .occlude()
+        .absolute()
+        .right_0()
+        .top_0()
+        .bottom_0()
+        .w(px(drawer_w))
+        .flex_shrink_0()
+        .bg(theme.panel_translucent)
+        .border_l_1()
+        .border_color(theme.divider)
+        .shadow_lg()
+        .flex()
+        .flex_col()
+        .on_mouse_down(MouseButton::Left, on_mouse_down)
+        .child(div().flex_1().min_h_0().overflow_hidden().child(panel_view))
 }
 
 fn resolve_theme_path(app_support_dir: &std::path::Path) -> PathBuf {
@@ -1747,4 +1767,94 @@ fn run_app() {
             eprintln!("failed to open main window: {err}");
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    #[gpui::test]
+    fn right_drawer_blocks_hover_and_clicks_behind_it(cx: &mut gpui::TestAppContext) {
+        struct Shell {
+            drawer_open: bool,
+            behind_hovered: Rc<Cell<bool>>,
+            behind_clicks: Rc<Cell<usize>>,
+            drawer_mouse_downs: Rc<Cell<usize>>,
+        }
+
+        impl Render for Shell {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let behind_hovered = self.behind_hovered.clone();
+                let behind_clicks = self.behind_clicks.clone();
+                let drawer_mouse_downs = self.drawer_mouse_downs.clone();
+                let theme = AppTheme::midnight();
+                div()
+                    .relative()
+                    .size_full()
+                    .child(
+                        div()
+                            .id("behind-target")
+                            .size_full()
+                            .on_hover(move |hovered, _, _| behind_hovered.set(*hovered))
+                            .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                                behind_clicks.set(behind_clicks.get() + 1);
+                            }),
+                    )
+                    .when(self.drawer_open, |el| {
+                        el.child(render_right_drawer_shell(
+                            &theme,
+                            360.0,
+                            div().size_full().into_any_element(),
+                            move |_, _, _| {
+                                drawer_mouse_downs.set(drawer_mouse_downs.get() + 1);
+                            },
+                        ))
+                    })
+            }
+        }
+
+        let behind_hovered = Rc::new(Cell::new(false));
+        let behind_clicks = Rc::new(Cell::new(0));
+        let drawer_mouse_downs = Rc::new(Cell::new(0));
+        let (view, cx) = cx.add_window_view(|_, _| Shell {
+            drawer_open: false,
+            behind_hovered: behind_hovered.clone(),
+            behind_clicks: behind_clicks.clone(),
+            drawer_mouse_downs: drawer_mouse_downs.clone(),
+        });
+        cx.simulate_resize(size(px(900.0), px(600.0)));
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+
+        let covered_point = point(px(760.0), px(300.0));
+        cx.simulate_mouse_move(covered_point, None, Default::default());
+        assert!(behind_hovered.get());
+        cx.simulate_click(covered_point, Default::default());
+        assert_eq!(behind_clicks.get(), 1);
+
+        view.update(cx, |s, cx| {
+            s.drawer_open = true;
+            cx.notify();
+        });
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+
+        // Moving inside the open right drawer clears hover behind it and blocks clicks.
+        cx.simulate_mouse_move(point(px(761.0), px(300.0)), None, Default::default());
+        assert!(!behind_hovered.get());
+        cx.simulate_click(covered_point, Default::default());
+        assert_eq!(behind_clicks.get(), 1);
+        assert_eq!(drawer_mouse_downs.get(), 1);
+
+        // Uncovered area to the left of the 360px drawer remains interactive.
+        let open_point = point(px(200.0), px(300.0));
+        cx.simulate_mouse_move(open_point, None, Default::default());
+        assert!(behind_hovered.get());
+        cx.simulate_click(open_point, Default::default());
+        assert_eq!(behind_clicks.get(), 2);
+    }
 }

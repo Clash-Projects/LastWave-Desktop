@@ -1135,6 +1135,7 @@ impl Render for TitleBar {
                 el.child(
                     deferred(div()
                         .id("titlebar-search-dropdown")
+                        .occlude()
                         .absolute()
                         .top(px(34.0))
                         .left_0()
@@ -1453,6 +1454,7 @@ impl Render for TitleBar {
                     deferred(
                         div()
                             .id("titlebar-profile-popover")
+                            .occlude()
                             .absolute()
                             .top(px(36.0))
                             .right_0()
@@ -1565,6 +1567,8 @@ impl Render for TitleBar {
                     deferred(
                         div()
                             .id("titlebar-app-menu-popover")
+                            .debug_selector(|| "titlebar-app-menu-popover".into())
+                            .occlude()
                             .absolute()
                             .top(px(36.0))
                             .right_0()
@@ -2550,6 +2554,7 @@ impl Render for CommandPalette {
 
         div()
             .id("command-palette-backdrop")
+            .occlude()
             .absolute()
             .inset_0()
             .bg(with_alpha(gpui::rgb(0x000000).into(), 0.56))
@@ -2625,5 +2630,141 @@ impl Render for CommandPalette {
                 |el, t| el.opacity(t),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    #[gpui::test]
+    fn titlebar_popover_and_command_palette_occlude_behind(cx: &mut gpui::TestAppContext) {
+        struct Shell {
+            title_bar: Entity<TitleBar>,
+            palette: Entity<CommandPalette>,
+            behind_hovered: Rc<Cell<bool>>,
+            behind_clicks: Rc<Cell<usize>>,
+        }
+
+        impl Render for Shell {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let behind_hovered = self.behind_hovered.clone();
+                let behind_clicks = self.behind_clicks.clone();
+                div()
+                    .relative()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .child(self.title_bar.clone())
+                    .child(
+                        div()
+                            .id("behind-shell-target")
+                            .flex_1()
+                            .w_full()
+                            .on_hover(move |hovered, _, _| behind_hovered.set(*hovered))
+                            .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                                behind_clicks.set(behind_clicks.get() + 1);
+                            }),
+                    )
+                    .child(self.palette.clone())
+            }
+        }
+
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        let root = std::env::temp_dir().join(format!(
+            "lw_shell_occlude_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let behind_hovered = Rc::new(Cell::new(false));
+        let behind_clicks = Rc::new(Cell::new(0));
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            gpui_component::init(cx);
+            let state = Arc::new(AppState::new(root.clone()));
+            let artwork = cx.new(|_| ArtworkCache::new(reqwest::Client::new(), root.clone()));
+            let title_bar = cx.new(|cx| {
+                TitleBar::new(
+                    AppTheme::midnight(),
+                    Arc::clone(&state),
+                    AppHandle::default(),
+                    artwork.clone(),
+                    |_, _| {},
+                    |_, _| {},
+                    |_, _, _| {},
+                    window,
+                    cx,
+                )
+            });
+            let palette = cx.new(|cx| {
+                CommandPalette::new(
+                    AppTheme::midnight(),
+                    state,
+                    AppHandle::default(),
+                    artwork,
+                    window,
+                    cx,
+                )
+            });
+            let shell = cx.new(|_| Shell {
+                title_bar,
+                palette,
+                behind_hovered: behind_hovered.clone(),
+                behind_clicks: behind_clicks.clone(),
+            });
+            gpui_component::Root::new(shell.into(), window, cx)
+        });
+        let shell = shell.read_with(cx, |root, _| {
+            root.view().clone().downcast::<Shell>().unwrap()
+        });
+        cx.simulate_resize(gpui::size(px(900.0), px(600.0)));
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+
+        // Open the titlebar app menu popover (216px wide, right-aligned under the bar).
+        let title_bar = shell.read_with(cx, |s, _| s.title_bar.clone());
+        title_bar.update(cx, |tb, cx| {
+            tb.app_menu_open = true;
+            cx.notify();
+        });
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+
+        let under_popover = cx
+            .debug_bounds("titlebar-app-menu-popover")
+            .expect("app menu popover bounds");
+        cx.simulate_mouse_move(under_popover.center(), None, Default::default());
+        assert!(!behind_hovered.get());
+        // Click inside the popover's padding edge so no menu row handles it.
+        cx.simulate_click(
+            under_popover.origin + gpui::point(px(2.0), px(2.0)),
+            Default::default(),
+        );
+        assert_eq!(behind_clicks.get(), 0);
+
+        // Open the command palette and verify its backdrop/dialog block behind it.
+        title_bar.update(cx, |tb, cx| {
+            tb.app_menu_open = false;
+            cx.notify();
+        });
+        let palette = shell.read_with(cx, |s, _| s.palette.clone());
+        palette.update(cx, |cp, cx| cp.open(cx));
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+        cx.simulate_mouse_move(gpui::point(px(200.0), px(200.0)), None, Default::default());
+        assert!(!behind_hovered.get());
+        cx.simulate_click(gpui::point(px(200.0), px(200.0)), Default::default());
+        assert_eq!(behind_clicks.get(), 0);
+        assert!(!palette.read_with(cx, |cp, _| cp.is_open));
+
+        let _ = std::fs::remove_dir_all(root);
     }
 }

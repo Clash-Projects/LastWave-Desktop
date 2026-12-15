@@ -5689,6 +5689,8 @@ impl Render for SettingsView {
 
         if !self.search_query.trim().is_empty() {
             let mut dropdown = div()
+                .id("settings-search-dropdown")
+                .occlude()
                 .absolute()
                 .top(px(40.0))
                 .left_0()
@@ -5700,7 +5702,8 @@ impl Render for SettingsView {
                 .shadow_lg()
                 .p(px(4.0))
                 .flex()
-                .flex_col();
+                .flex_col()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
             if hits.is_empty() {
                 dropdown = dropdown.child(
                     div()

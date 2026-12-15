@@ -134,6 +134,8 @@ impl Render for ToastHost {
                 let has_more = err_msg.len() > first_line.len() || err_msg.contains('\n');
                 el.child(
                     div()
+                        .id("playback-err-banner")
+                        .occlude()
                         .w_full()
                         .p_3()
                         .rounded(px(theme.radius))
@@ -144,6 +146,7 @@ impl Render for ToastHost {
                         .flex()
                         .flex_col()
                         .gap_1p5()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(
                             div()
                                 .flex()
@@ -251,6 +254,7 @@ impl Render for ToastHost {
                 // outline hairline and flyout shadow.
                 div()
                     .id(("toast-item", toast_id))
+                    .occlude()
                     .w_full()
                     .pt(px(9.0))
                     .pr(px(8.0))
@@ -265,6 +269,7 @@ impl Render for ToastHost {
                     .items_center()
                     .justify_between()
                     .gap(px(10.0))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
                         div()
                             .flex_1()
