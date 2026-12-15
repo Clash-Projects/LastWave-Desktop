@@ -7309,6 +7309,21 @@ impl InnerTubeMusicApi {
             )
             .await;
 
+            // VISIONOS serves full-file ranges (Native skips its probe too); everyone else must
+            // prove the URL plays past the 1 MiB cut-off, or mpv stalls on it ("pauses").
+            let res = match res {
+                Ok(Ok(candidate)) if client.name != FAST_PREFERRED_CLIENT => {
+                    if self.probe_playback_url(&candidate.stream).await {
+                        Ok(Ok(candidate))
+                    } else {
+                        Ok(Err(InnerTubeError::InvalidState(format!(
+                            "{} url failed playback probe",
+                            client.key()
+                        ))))
+                    }
+                }
+                other => other,
+            };
             match res {
                 Ok(Ok(candidate)) if candidate.is_audio_only => {
                     chosen = Some((client, candidate));
@@ -9341,6 +9356,71 @@ impl InnerTubeMusicApi {
             Some(e) if e < Utc::now() => "expired",
             Some(_) => "fresh",
         }
+    }
+
+    /// Native's playback probe: read 16 KiB just past the 1 MiB mark (when `clen` reaches it).
+    /// URLs that serve only the first MiB used to pass a 2-byte probe, then stall about a
+    /// minute in; reading where that cut-off bites rejects them before mpv gets them.
+    async fn probe_playback_url(&self, stream: &ResolvedStream) -> bool {
+        const BOUNDARY: u64 = 1024 * 1024;
+        const READ: u64 = 16 * 1024;
+        let clen = Url::parse(&stream.url).ok().and_then(|u| {
+            u.query_pairs()
+                .find(|(k, _)| k == "clen")
+                .and_then(|(_, v)| v.parse::<u64>().ok())
+        });
+        let start = match clen {
+            Some(len) if len > BOUNDARY + READ => BOUNDARY,
+            _ => 0,
+        };
+        let end = match clen {
+            Some(len) if len > 0 => (start + READ - 1).min(len - 1),
+            _ => start + READ - 1,
+        };
+        let mut req = self
+            .client
+            .get(&stream.url)
+            .header("Accept-Encoding", "identity")
+            .header("Range", format!("bytes={start}-{end}"));
+        for (k, v) in &stream.request_headers {
+            req = req.header(k.as_str(), v.as_str());
+        }
+        let ok = tokio::time::timeout(Duration::from_secs(6), async {
+            let res = req.send().await.ok()?;
+            let status = res.status().as_u16();
+            let ct = res
+                .headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_lowercase();
+            if !(status == 200 || status == 206)
+                || ct.contains("text/html")
+                || ct.contains("application/json")
+                || ct.contains("text/plain")
+            {
+                return Some(false);
+            }
+            // A 200 (range ignored) would download the whole file: one chunk proves the body flows.
+            let mut res = res;
+            Some(res.chunk().await.ok().flatten().is_some_and(|b| !b.is_empty()))
+        })
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(false);
+        log_stream(
+            "playback-probe",
+            "",
+            "",
+            -1,
+            &stream.mime_type,
+            Self::expiry_state(stream.expires_at),
+            0,
+            0,
+            &format!("valid={ok} range={start}-{end}"),
+        );
+        ok
     }
 
     async fn probe_stream(&self, stream: &ResolvedStream, stage: &str, adaptive: bool) -> bool {
