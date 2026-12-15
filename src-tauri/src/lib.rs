@@ -386,7 +386,15 @@ fn media_controls_host_hwnd() -> isize {
     }
 }
 
+/// Spectrum frames only flow while the main window can show them (see `set_view_visible`).
+fn app_spectrum_visible(app: &tauri::AppHandle, visible: bool) {
+    if let Some(state) = app.try_state::<AppState>() {
+        state.spectrum.set_view_visible(visible);
+    }
+}
+
 fn show_or_recreate_main_window(app: &tauri::AppHandle) {
+    app_spectrum_visible(app, true);
     if let Some(win) = app.get_webview_window("main") {
         crate::audio::windows_memory::suspend_webview(&win, false);
         crate::audio::windows_memory::set_webview_memory_usage_low(&win, false);
@@ -987,7 +995,11 @@ pub fn run() {
                     }
                 }
                 tauri::WindowEvent::Resized(_) => {
-                    if window.is_minimized().unwrap_or(false) {
+                    let minimized = window.is_minimized().unwrap_or(false);
+                    if window.label() == "main" {
+                        app_spectrum_visible(window.app_handle(), !minimized);
+                    }
+                    if minimized {
                         apply_low_memory_mode(window, true);
                     }
                 }
@@ -998,6 +1010,9 @@ pub fn run() {
                 }
                 tauri::WindowEvent::Focused(true) => {
                     if !window.is_minimized().unwrap_or(false) {
+                        if window.label() == "main" {
+                            app_spectrum_visible(window.app_handle(), true);
+                        }
                         if let Some(wv) = window.app_handle().get_webview_window("main") {
                             crate::audio::windows_memory::suspend_webview(&wv, false);
                             crate::audio::windows_memory::set_webview_memory_usage_low(&wv, false);
@@ -1017,6 +1032,7 @@ pub fn run() {
             commands::player::player_snapshot,
             commands::player::spectrum_subscribe,
             commands::player::spectrum_unsubscribe,
+            commands::player::spectrum_latest,
             commands::player::player_play,
             commands::player::player_play_queue,
             commands::player::player_play_next,

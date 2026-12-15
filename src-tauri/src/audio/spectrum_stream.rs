@@ -193,7 +193,20 @@ pub struct SpectrumStreamController {
     /// visualizer subscribers).
     clarity_live: AtomicBool,
     clarity_sink: Mutex<Option<LiveClaritySink>>,
+    /// False while the main window is minimized/hidden: nobody can see frames then, so the
+    /// second decode stops too.
+    view_visible: AtomicBool,
+    /// Newest frame and its sequence number, pulled by `spectrum_latest`. Pushing over a
+    /// `Channel` ran one `webview.eval` per frame (payload < 8 KiB): ~30 freshly compiled
+    /// scripts a second in WebView2 for as long as a spectrum theme was loaded, which is
+    /// what made its memory climb.
+    latest: Mutex<(u32, SpectrumFrame)>,
+    /// When the page last pulled a frame; the worker stops `POLL_TTL` after the last pull
+    /// (theme removed, page reloaded, WebView suspended).
+    last_poll: Mutex<Option<Instant>>,
 }
+
+const POLL_TTL: Duration = Duration::from_millis(1500);
 
 impl Default for SpectrumStreamController {
     fn default() -> Self {
@@ -213,7 +226,64 @@ impl SpectrumStreamController {
             clock: Mutex::new(PlaybackClock::default()),
             clarity_live: AtomicBool::new(false),
             clarity_sink: Mutex::new(None),
+            view_visible: AtomicBool::new(true),
+            latest: Mutex::new((0, SpectrumFrame::silence())),
+            last_poll: Mutex::new(None),
         }
+    }
+
+    fn polled_recently(&self) -> bool {
+        self.last_poll
+            .lock()
+            .ok()
+            .and_then(|g| *g)
+            .is_some_and(|t| t.elapsed() < POLL_TTL)
+    }
+
+    /// Latest frame as raw little-endian bytes: `seq: u32 | rms: f32 | bins: f32 × N`.
+    /// Returned through invoke (IPC protocol, ArrayBuffer), never through `eval`.
+    pub fn poll_latest(self: &Arc<Self>) -> Vec<u8> {
+        let was_live = self.polled_recently();
+        if let Ok(mut g) = self.last_poll.lock() {
+            *g = Some(Instant::now());
+        }
+        if !was_live {
+            self.reconcile_worker();
+        }
+        let (seq, frame) = self
+            .latest
+            .lock()
+            .map(|g| (g.0, g.1.clone()))
+            .unwrap_or_else(|_| (0, SpectrumFrame::silence()));
+        let mut out = Vec::with_capacity(8 + frame.bins.len() * 4);
+        out.extend_from_slice(&seq.to_le_bytes());
+        out.extend_from_slice(&frame.rms.to_le_bytes());
+        for b in &frame.bins {
+            out.extend_from_slice(&b.to_le_bytes());
+        }
+        out
+    }
+
+    /// Stores the frame for pullers and pushes it to any `Channel` subscribers.
+    fn publish(&self, frame: SpectrumFrame) {
+        if self.has_subscribers() {
+            self.broadcast(frame.clone());
+        }
+        if let Ok(mut g) = self.latest.lock() {
+            g.0 = g.0.wrapping_add(1);
+            g.1 = frame;
+        }
+    }
+
+    /// Main window shown (true) or minimized/hidden (false).
+    pub fn set_view_visible(self: &Arc<Self>, visible: bool) {
+        if self.view_visible.swap(visible, Ordering::SeqCst) != visible {
+            self.reconcile_worker();
+        }
+    }
+
+    fn wants_frames(&self) -> bool {
+        self.view_visible.load(Ordering::SeqCst) && (self.polled_recently() || self.has_subscribers())
     }
 
     pub fn set_clarity_sink(&self, sink: LiveClaritySink) {
@@ -230,7 +300,7 @@ impl SpectrumStreamController {
     }
 
     fn wants_worker(&self) -> bool {
-        self.has_subscribers() || self.clarity_live.load(Ordering::SeqCst)
+        self.wants_frames() || self.clarity_live.load(Ordering::SeqCst)
     }
 
     pub fn subscribe(self: &Arc<Self>, channel: Channel<SpectrumFrame>) -> u64 {
@@ -299,7 +369,7 @@ impl SpectrumStreamController {
         let was_playing = self.is_playing.swap(playing, Ordering::SeqCst);
         if was_playing && !playing {
             self.stop_worker();
-            self.broadcast(SpectrumFrame::silence());
+            self.publish(SpectrumFrame::silence());
         } else if playing {
             self.reconcile_worker();
         }
@@ -446,9 +516,9 @@ impl SpectrumStreamController {
                 }
             }
 
-            if self.has_subscribers() {
+            if self.wants_frames() {
                 let frame = compute_spectrum_frame(&fft_window, sr, &mut prev_bins);
-                self.broadcast(frame);
+                self.publish(frame);
             }
 
             let elapsed = tick_start.elapsed();
@@ -1775,6 +1845,20 @@ impl SpectrumTap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn poll_latest_layout_matches_frontend_decoder() {
+        let ctrl = Arc::new(SpectrumStreamController::new());
+        let mut frame = SpectrumFrame::silence();
+        frame.rms = 0.5;
+        frame.bins[3] = 0.25;
+        ctrl.publish(frame);
+        let raw = ctrl.poll_latest();
+        assert_eq!(raw.len(), 8 + SPECTRUM_BANDS * 4);
+        assert_eq!(u32::from_le_bytes(raw[0..4].try_into().unwrap()), 1);
+        assert_eq!(f32::from_le_bytes(raw[4..8].try_into().unwrap()), 0.5);
+        assert_eq!(f32::from_le_bytes(raw[20..24].try_into().unwrap()), 0.25);
+    }
 
     fn sine_wave(freq_hz: f64, sr: u32, len: usize) -> Vec<f32> {
         (0..len)
