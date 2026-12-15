@@ -573,33 +573,6 @@
               }}
             />
           </div>
-
-          <div class="settings-behaviour-row">
-            <div class="min-w-0 flex-1">
-              <div class="text-[13.5px] font-semibold">Miniplayer style</div>
-              <div class="text-[12px] text-[var(--lw-text-secondary)]">
-                {miniPlayerSubtitle(settingsStore.miniPlayerStyle)}
-              </div>
-            </div>
-            <div class="w-[220px] shrink-0">
-              <Select
-                expanded
-                label="Miniplayer style"
-                value={settingsStore.miniPlayerStyle}
-                options={[
-                  { value: 'classic', label: 'Classic bar' },
-                  { value: 'compact', label: 'Compact strip' },
-                  { value: 'card', label: 'Artwork card' },
-                  { value: 'ambient', label: 'Ambient wide' },
-                  { value: 'lyrics', label: 'Ambient + lyrics' },
-                ]}
-                onchange={(v) => {
-                  settingsStore.miniPlayerStyle = v as MiniPlayerStyle;
-                  settingsStore.saveStringPref('lw_mini_player_style', v);
-                }}
-              />
-            </div>
-          </div>
         </div>
       </div>
 
@@ -1726,6 +1699,62 @@
                 {sec === 0 ? 'Off' : `${sec} sec`}
               </Buttons>
             {/each}
+          </div>
+        </div>
+      </div>
+
+      <!-- Mini player: layout + whether the plugin theme may restyle it -->
+      <div id="settings-group-appearance.mini_player" class="lw-settings-group" data-spotlight={highlightId === 'appearance.mini_player'}>
+        {@render groupHeader('Mini player', 'Layout of the compact player window')}
+        <div class="lw-settings-group-body space-y-3">
+          <div class="settings-behaviour-row">
+            <div class="min-w-0 flex-1">
+              <div class="text-[13.5px] font-semibold">Miniplayer style</div>
+              <div class="text-[12px] text-[var(--lw-text-secondary)]">
+                {miniPlayerSubtitle(settingsStore.miniPlayerStyle)}
+              </div>
+            </div>
+            <div class="w-[220px] shrink-0">
+              <Select
+                expanded
+                label="Miniplayer style"
+                value={settingsStore.miniPlayerStyle}
+                options={[
+                  { value: 'classic', label: 'Classic bar' },
+                  { value: 'compact', label: 'Compact strip' },
+                  { value: 'card', label: 'Artwork card' },
+                  { value: 'ambient', label: 'Ambient wide' },
+                  { value: 'lyrics', label: 'Ambient + lyrics' },
+                ]}
+                onchange={(v) => {
+                  settingsStore.miniPlayerStyle = v as MiniPlayerStyle;
+                  settingsStore.saveStringPref('lw_mini_player_style', v);
+                }}
+              />
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between gap-3 py-1">
+            <div class="min-w-0 flex-1">
+              <div class="text-[13.5px] font-semibold">Use theme for mini player</div>
+              <div class="text-[12px] text-[var(--lw-text-secondary)]">
+                {#if activePluginTheme}
+                  {settingsStore.miniPlayerThemed
+                    ? `${activePluginTheme.manifest.name} styles the mini player with its own look`
+                    : `Keeps the app's mini player; ${activePluginTheme.manifest.name} stays in the main window`}
+                {:else}
+                  Lets an installed theme restyle the mini player · no theme active
+                {/if}
+              </div>
+            </div>
+            <Switch
+              label="Use theme for mini player"
+              checked={settingsStore.miniPlayerThemed}
+              onchange={(v) => {
+                settingsStore.miniPlayerThemed = v;
+                settingsStore.saveBoolPref('lw_mini_player_themed', v);
+              }}
+            />
           </div>
         </div>
       </div>

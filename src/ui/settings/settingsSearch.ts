@@ -17,8 +17,15 @@ export function getSettingsSearchIndex(platform: HostPlatform = 'windows'): Sett
       section: 'general',
       title: 'Behaviour',
       subtitle: 'Startup and window defaults',
+      keywords: 'close button minimize tray background window startup',
+    },
+    {
+      id: 'appearance.mini_player',
+      section: 'appearance',
+      title: 'Mini player',
+      subtitle: 'Layout, and whether the theme restyles it',
       keywords:
-        'close button minimize tray background window startup miniplayer mini player style compact card ambient classic lyrics',
+        'miniplayer mini player style compact card ambient classic lyrics theme plugin custom look restyle',
     },
     {
       id: 'general.language',
