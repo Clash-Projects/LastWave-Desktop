@@ -8613,6 +8613,11 @@ impl InnerTubeMusicApi {
                 order.push(c);
             }
         }
+        // A failed prefetch cools every client for 60s, which made the real play fail
+        // instantly; cooldown only reorders, it must never leave nothing to try.
+        if order.is_empty() {
+            order.extend(PLAYER_CLIENTS.iter());
+        }
         order
     }
 
