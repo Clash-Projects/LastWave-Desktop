@@ -167,6 +167,13 @@ pub fn prefs_get_all_settings(state: State<'_, AppState>) -> Value {
     m.insert("closeToTray".into(), Value::Bool(p.close_to_tray()));
     m.insert("miniPlayerStyle".into(), Value::String(p.mini_player_style()));
     m.insert("miniPlayerThemed".into(), Value::Bool(p.mini_player_themed()));
+    m.insert(
+        "tilingWindowManager".into(),
+        Value::Bool(
+            cfg!(target_os = "linux")
+                && is_tiling_desktop(std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref()),
+        ),
+    );
     m.insert("preferLossless".into(), Value::Bool(p.prefer_lossless()));
     m.insert("jiosaavnEnabled".into(), Value::Bool(p.jiosaavn_enabled()));
     m.insert("losslessQuality".into(), Value::from(p.lossless_quality()));
@@ -503,6 +510,17 @@ enum PickerAttempt {
     TryNext,
 }
 
+/// Tiling compositors (Niri, Sway, Hyprland…) place and close windows themselves and ask apps
+/// not to draw window controls, so the title bar hides minimize/maximize/close there (#261).
+fn is_tiling_desktop(xdg_current_desktop: Option<&str>) -> bool {
+    const TILING: [&str; 7] = ["niri", "sway", "hyprland", "river", "i3", "qtile", "dwl"];
+    xdg_current_desktop.is_some_and(|value| {
+        value
+            .split(':')
+            .any(|desktop| TILING.contains(&desktop.trim().to_ascii_lowercase().as_str()))
+    })
+}
+
 #[cfg(any(test, not(any(windows, target_os = "macos"))))]
 fn linux_folder_picker_order(
     xdg_current_desktop: Option<&str>,
@@ -638,6 +656,17 @@ fn pick_folder_blocking(title: &str) -> Option<String> {
 
 #[cfg(test)]
 mod folder_picker_tests {
+    #[test]
+    fn tiling_desktops_are_detected() {
+        assert!(super::is_tiling_desktop(Some("niri")));
+        assert!(super::is_tiling_desktop(Some("Hyprland")));
+        assert!(super::is_tiling_desktop(Some("sway:wlroots")));
+        assert!(!super::is_tiling_desktop(Some("KDE")));
+        assert!(!super::is_tiling_desktop(Some("ubuntu:GNOME")));
+        assert!(!super::is_tiling_desktop(Some("swaybar")));
+        assert!(!super::is_tiling_desktop(None));
+    }
+
     use super::*;
 
     #[test]

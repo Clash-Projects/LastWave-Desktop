@@ -67,6 +67,8 @@ class SettingsStore {
   miniPlayerStyle = $state<MiniPlayerStyle>('classic');
   /** Plugin theme may restyle the mini player; off keeps the app's own mini player look. */
   miniPlayerThemed = $state(false);
+  /** Linux tiling compositor (Niri, Sway…): it manages windows, so no min/max/close buttons. */
+  tilingWindowManager = $state(false);
   closeToTray = $state(true);
   appFont = $state('');
   uiScale = $state(1.0);
@@ -269,6 +271,7 @@ class SettingsStore {
         this.nowPlayingAutoHideSec = all.nowPlayingAutoHideSec;
       }
       if (typeof all.miniPlayerThemed === 'boolean') this.miniPlayerThemed = all.miniPlayerThemed;
+      if (typeof all.tilingWindowManager === 'boolean') this.tilingWindowManager = all.tilingWindowManager;
       if (typeof all.miniPlayerStyle === 'string') {
         const ms = all.miniPlayerStyle as MiniPlayerStyle;
         if (ms === 'classic' || ms === 'compact' || ms === 'card' || ms === 'ambient' || ms === 'lyrics') {

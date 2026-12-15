@@ -633,7 +633,7 @@
         </div>
       </div>
 
-      {#if appWindow && !isMac}
+      {#if appWindow && !isMac && !settingsStore.tilingWindowManager}
         <div class="flex h-full items-center pl-0.5">
           <button
             type="button"
