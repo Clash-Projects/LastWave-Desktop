@@ -2608,6 +2608,11 @@ impl InnerTubeMusicApi {
             self.client
                 .get(format!("{MUSIC_ORIGIN}/"))
                 .header(USER_AGENT, WEB_USER_AGENT)
+                // Without consent the page is a consent wall with no VISITOR_DATA (Native sends the same).
+                .header(
+                    COOKIE,
+                    "CONSENT=YES+cb.20210328-17-p0.en+FX+100; SOCS=CAISEwgDEgk0ODE3Nzk3MjQaAmVuIAEaBgiA_LyaBg",
+                )
                 .send(),
         )
         .await;
