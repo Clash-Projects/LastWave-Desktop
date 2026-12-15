@@ -971,58 +971,10 @@
     }
   }
 
-  @keyframes lw-entrance {
-    from {
-      opacity: 0;
-      transform: translate3d(0, calc(var(--lw-rise, 10px) * var(--lw-motion-factor, 1)), 0);
-    }
-    to {
-      opacity: 1;
-      transform: none;
-    }
-  }
-
-  .lw-enter {
-    animation: lw-entrance var(--lw-motion-normal) var(--ease-wave) backwards;
-    animation-delay: var(--lw-delay, 0ms);
-  }
-
-  @keyframes lw-route-in {
-    from {
-      opacity: 0;
-      transform: translate3d(0, calc(12px * var(--lw-motion-factor, 1)), 0);
-    }
-    to {
-      opacity: 1;
-      transform: none;
-    }
-  }
-
-  @keyframes lw-player-in {
-    from {
-      opacity: 0;
-      transform: translate3d(0, calc(16px * var(--lw-motion-factor, 1)), 0) scale(0.992);
-    }
-    to {
-      opacity: 1;
-      transform: none;
-    }
-  }
-
-  /* Fill mode backwards tears down the temporary compositor layer immediately on completion
-     so fractional DPI scaling (125%/150%) settles back onto crisp pixel alignment. */
-  .lw-route-enter {
-    animation: lw-route-in var(--lw-motion-slow) var(--ease-wave) backwards;
-  }
-
-  .lw-player-enter {
-    animation: lw-player-in var(--lw-motion-slow) var(--ease-wave) backwards;
-  }
-
-  .lw-row-enter {
-    animation: lw-entrance 200ms var(--ease-wave) backwards;
-    animation-delay: var(--lw-delay, 0ms);
-  }
+  /* .lw-route-enter / .lw-player-enter / .lw-enter / .lw-row-enter deliberately don't animate:
+     the fade/slide lifted the whole page into a temporary GPU layer, and at 125%/150% scaling it
+     was sometimes merged back 2px off, leaving the page jumping until the next page switch
+     (e67cbf8; re-added in bae402a and the jitter came back on Settings, Artist, Search…). */
 
   .lw-player-controls {
     transition: opacity var(--lw-motion-normal) var(--ease-wave);
