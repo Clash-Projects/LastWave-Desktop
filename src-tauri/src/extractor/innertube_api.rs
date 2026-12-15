@@ -2822,7 +2822,14 @@ impl InnerTubeMusicApi {
         let hl = self.hl();
 
         let mut last_err = InnerTubeError::Http(0);
-        for attempt in 1..=attempts {
+        // Set after a 400 (stale visitor id or a locale InnerTube rejects): resend once, free,
+        // with a clean en/US context and no visitor id, like Native's post().
+        let mut clean_context_retry = false;
+        let mut visitor_data = visitor_data;
+        let mut hl = hl;
+        let mut attempt = 0;
+        while attempt < attempts {
+            attempt += 1;
             if authenticated && !self.is_current_session(&conn) {
                 return Err(InnerTubeError::InvalidState("account session changed".to_string()));
             }
@@ -2905,6 +2912,21 @@ impl InnerTubeMusicApi {
 
                     if matches!(status, 400 | 403 | 429) {
                         self.clear_web_config();
+                    }
+                    if status == 400 && !clean_context_retry {
+                        clean_context_retry = true;
+                        attempt -= 1;
+                        visitor_data = None;
+                        hl = "en".to_string();
+                        if let Some(client) = body
+                            .pointer_mut("/context/client")
+                            .and_then(Value::as_object_mut)
+                        {
+                            client.remove("visitorData");
+                            client.insert("hl".to_string(), json!("en"));
+                            client.insert("gl".to_string(), json!("US"));
+                        }
+                        continue;
                     }
                     let transient = status == 408 || status == 429 || status >= 500;
                     if attempt >= attempts || !transient {
