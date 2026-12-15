@@ -251,6 +251,13 @@ export function getSettingsSearchIndex(platform: HostPlatform = 'windows'): Sett
       keywords: 'lastfm last.fm api key secret listenbrainz libre.fm librefm gnu fm maloja koito scrobble token',
     },
     {
+      id: 'sources.jiosaavn',
+      section: 'sources',
+      title: 'JioSaavn',
+      subtitle: 'Play from JioSaavn at 320 kbps before YouTube',
+      keywords: 'jiosaavn saavn 320 kbps source playback india bollywood enable disable toggle on off',
+    },
+    {
       id: 'sources.addons',
       section: 'sources',
       title: 'Addon sources',
