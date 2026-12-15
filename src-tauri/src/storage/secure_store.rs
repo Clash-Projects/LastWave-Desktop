@@ -18,6 +18,13 @@ pub const SPOTIFY_SP_DC: &str = "lastwave.spotify_sp_dc";
 /// were gone after a restart. DPAPI-encrypted (current user) on Windows.
 const FALLBACK_FILE: &str = "secure_store_fallback.dat";
 
+/// Key for `FALLBACK_FILE` when the OS keyring can't hold it (Linux without a working Secret
+/// Service: KWallet with its Secret Service integration off, bare tiling-WM sessions). Without
+/// it nothing could be saved and YouTube Music signed out on every restart (#258). Owner-only
+/// (0600) beside the data, which is the same protection Chromium gives on such systems.
+#[cfg(not(target_os = "windows"))]
+const FALLBACK_KEY_FILE: &str = "secure_store.key";
+
 const KNOWN_KEYS: [&str; 6] = [
     SESSION_KEY,
     YT_COOKIES,
@@ -100,7 +107,7 @@ fn load_flutter_secure_storage_dat(_app_support_dir: &Path) -> HashMap<String, S
 }
 
 #[cfg(target_os = "windows")]
-fn protect(plain: &[u8]) -> Option<Vec<u8>> {
+fn protect(plain: &[u8], _dir: &Path) -> Option<Vec<u8>> {
     use windows::Win32::Foundation::{LocalFree, HLOCAL};
     use windows::Win32::Security::Cryptography::{CryptProtectData, CRYPT_INTEGER_BLOB};
 
@@ -125,7 +132,7 @@ fn protect(plain: &[u8]) -> Option<Vec<u8>> {
 }
 
 #[cfg(target_os = "windows")]
-fn unprotect(sealed: &[u8]) -> Option<Vec<u8>> {
+fn unprotect(sealed: &[u8], _dir: &Path) -> Option<Vec<u8>> {
     use windows::Win32::Foundation::{LocalFree, HLOCAL};
     use windows::Win32::Security::Cryptography::{CryptUnprotectData, CRYPT_INTEGER_BLOB};
 
@@ -150,35 +157,45 @@ fn unprotect(sealed: &[u8]) -> Option<Vec<u8>> {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn protect(plain: &[u8]) -> Option<Vec<u8>> {
-    seal_fallback(plain, &fallback_key(true)?)
+fn protect(plain: &[u8], dir: &Path) -> Option<Vec<u8>> {
+    seal_fallback(plain, &fallback_key(true, dir)?)
 }
 
 #[cfg(not(target_os = "windows"))]
-fn unprotect(sealed: &[u8]) -> Option<Vec<u8>> {
+fn unprotect(sealed: &[u8], dir: &Path) -> Option<Vec<u8>> {
     if sealed.starts_with(b"LWSEC1") {
-        open_fallback(sealed, &fallback_key(false)?)
+        open_fallback(sealed, &fallback_key(false, dir)?)
     } else {
         Some(sealed.to_vec())
     }
 }
 
 #[cfg(not(target_os = "windows"))]
-fn fallback_key(create: bool) -> Option<Vec<u8>> {
+fn fallback_key(create: bool, dir: &Path) -> Option<Vec<u8>> {
     use rand::RngCore;
     static KEY_LOCK: Mutex<()> = Mutex::new(());
     let _guard = KEY_LOCK.lock().ok()?;
-    let entry = keyring::Entry::new(KEYRING_SERVICE, "lastwave.fallback_key.v1").ok()?;
-    match entry.get_password() {
-        Ok(value) => hex::decode(value).ok().filter(|key| key.len() == 64),
-        Err(keyring::Error::NoEntry) if create => {
-            let mut key = vec![0; 64];
-            rand::thread_rng().fill_bytes(&mut key);
-            entry.set_password(&hex::encode(&key)).ok()?;
-            Some(key)
-        }
-        _ => None,
+    let key_file = dir.join(FALLBACK_KEY_FILE);
+    // Once a file key exists it stays the key, or the data sealed with it becomes unreadable.
+    if let Ok(text) = std::fs::read_to_string(&key_file) {
+        return hex::decode(text.trim()).ok().filter(|key| key.len() == 64);
     }
+    let entry = keyring::Entry::new(KEYRING_SERVICE, "lastwave.fallback_key.v1").ok();
+    match entry.as_ref().map(keyring::Entry::get_password) {
+        Some(Ok(value)) => return hex::decode(value).ok().filter(|key| key.len() == 64),
+        _ if !create => return None,
+        // No key yet, or no usable keyring: make one below.
+        _ => {}
+    }
+    let mut key = vec![0; 64];
+    rand::thread_rng().fill_bytes(&mut key);
+    let encoded = hex::encode(&key);
+    if entry.is_some_and(|entry| entry.set_password(&encoded).is_ok()) {
+        return Some(key);
+    }
+    write_sealed_fallback(&key_file, encoded.as_bytes());
+    // Only hand out a key that is really on disk, or the next start couldn't open the data.
+    (std::fs::read_to_string(&key_file).ok()?.trim() == encoded).then_some(key)
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -228,7 +245,7 @@ fn load_fallback(path: &Path) -> Option<HashMap<String, String>> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(HashMap::new()),
         Err(_) => return None,
     };
-    let plain = unprotect(&bytes)?;
+    let plain = unprotect(&bytes, path.parent()?)?;
     let values = serde_json::from_slice(&plain).ok()?;
     #[cfg(not(target_os = "windows"))]
     if !bytes.starts_with(b"LWSEC1") {
@@ -246,7 +263,10 @@ fn save_fallback(path: &Path, map: &HashMap<String, String>) {
     let Ok(json) = serde_json::to_vec(map) else {
         return;
     };
-    let Some(sealed) = protect(&json) else {
+    let Some(dir) = path.parent() else {
+        return;
+    };
+    let Some(sealed) = protect(&json, dir) else {
         return;
     };
     write_sealed_fallback(path, &sealed);
@@ -599,6 +619,23 @@ mod tests {
             std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o600
         );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn file_key_lets_the_fallback_survive_a_restart_without_a_keyring() {
+        // A key file present means no keyring call at all, so this never touches the real one.
+        let dir = std::env::temp_dir().join(format!("lw-filekey-{}", uuid::Uuid::new_v4()));
+        let path = dir.join(FALLBACK_FILE);
+        write_sealed_fallback(&dir.join(FALLBACK_KEY_FILE), hex::encode([7u8; 64]).as_bytes());
+        save_fallback(&path, &HashMap::from([(YT_COOKIES.to_string(), "synthetic-secret".to_string())]));
+        assert!(std::fs::read(&path).unwrap().starts_with(b"LWSEC1"));
+        let reloaded = load_fallback(&path).unwrap();
+        assert_eq!(reloaded.get(YT_COOKIES).map(String::as_str), Some("synthetic-secret"));
+        write_sealed_fallback(&dir.join(FALLBACK_KEY_FILE), b"not-a-64-byte-key");
+        assert!(fallback_key(false, &dir).is_none());
+        assert!(load_fallback(&path).is_none());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
