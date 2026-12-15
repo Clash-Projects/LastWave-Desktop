@@ -6,17 +6,18 @@ release = json.load(sys.stdin)
 version = release['tag_name'].lstrip('vV')
 assets = {a['name']: a for a in release['assets']}
 platforms = {}
-for arch, deb_arch, rpm_arch in [('x86_64', 'amd64', 'x86_64'), ('aarch64', 'arm64', 'aarch64')]:
-    win_arch = 'x64' if arch == 'x86_64' else 'arm64'
+# ARM assets are renamed by CI to sort after the x64 ones (old updaters take the first match).
+for arch in ['x86_64', 'aarch64']:
+    arm = arch == 'aarch64'
     expected = {
         f'linux-{arch}': {
-            'deb': f'LastWave_{version}_{deb_arch}.deb',
-            'rpm': f'LastWave-{version}-1.{rpm_arch}.rpm',
-            'appimage': f'LastWave_{version}_{rpm_arch if arch == "aarch64" else "amd64"}.AppImage',
+            'deb': f'LastWave_{version}_{"arm64" if arm else "amd64"}.deb',
+            'rpm': f'LastWave-arm64-{version}-1.aarch64.rpm' if arm else f'LastWave-{version}-1.x86_64.rpm',
+            'appimage': f'LastWave_arm64_{version}.AppImage' if arm else f'LastWave_{version}_amd64.AppImage',
         },
         f'windows-{arch}': {
-            'setup': f'LastWave_{version}_{win_arch}-setup.exe',
-            'portable': f'LastWave_{version}_{win_arch}-portable.zip',
+            'setup': f'LastWave_arm64_{version}-setup.exe' if arm else f'LastWave_{version}_x64-setup.exe',
+            'portable': f'LastWave_arm64_{version}-portable.zip' if arm else f'LastWave_{version}_x64-portable.zip',
         },
         f'macos-{arch}': {'archive': f'LastWave_{version}_universal.dmg'},
     }

@@ -522,5 +522,23 @@ jobs:
           # Resolve drafts through gh before fetching the full REST asset metadata.
           RELEASE_ID=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json databaseId --jq '.databaseId')
           gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" > release.json
+          # Updaters up to v3.0.0 take the FIRST "*setup*.exe" / "*portable*.zip" / ".rpm" /
+          # ".AppImage" in GitHub's asset list, which is sorted by name: "…_arm64-…" came before
+          # "…_x64-…", so x64 users were updated to the ARM build. "LastWave_arm64_<ver>…" sorts
+          # after "LastWave_<ver>…" ('a' > digit), so every old picker finds x64 first.
+          v="${TAG#[vV]}"
+          declare -A arm=(
+            ["LastWave_${v}_arm64-setup.exe"]="LastWave_arm64_${v}-setup.exe"
+            ["LastWave_${v}_arm64-portable.zip"]="LastWave_arm64_${v}-portable.zip"
+            ["LastWave-${v}-1.aarch64.rpm"]="LastWave-arm64-${v}-1.aarch64.rpm"
+            ["LastWave_${v}_aarch64.AppImage"]="LastWave_arm64_${v}.AppImage"
+          )
+          for old in "${!arm[@]}"; do
+            id=$(jq -r --arg n "$old" '.assets[] | select(.name == $n) | .id' release.json)
+            if [ -n "$id" ]; then
+              gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/assets/${id}" -f name="${arm[$old]}" > /dev/null
+            fi
+          done
+          gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" > release.json
           python3 scripts/generate-update-manifest.py < release.json > latest.json
           gh release upload "$TAG" latest.json --repo "$GITHUB_REPOSITORY" --clobber
