@@ -534,7 +534,12 @@
           variant="ghost"
           size="sm"
           disabled={pluginManager.marketplaceLoading}
-          onclick={() => void pluginManager.fetchMarketplace()}
+          onclick={() => {
+            // Give previews that failed earlier (e.g. a just-published file the CDN hadn't seen yet) another try.
+            coverFallbackUsed = {};
+            coverFailed = {};
+            void pluginManager.fetchMarketplace();
+          }}
           tooltip="Refresh registry"
         >
           <WaveIcon name="refresh" size={14} class={pluginManager.marketplaceLoading ? 'animate-spin' : ''} />
