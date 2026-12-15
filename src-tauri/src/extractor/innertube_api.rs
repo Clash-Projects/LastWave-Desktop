@@ -7216,9 +7216,19 @@ impl InnerTubeMusicApi {
             inflight.insert(request_key.clone(), rx);
         }
 
-        let resolved = self
+        let mut resolved = self
             .resolve_audio_stream_internal(video_id, &auth_scope, prefer_smallest)
             .await;
+        if resolved.is_none() {
+            if let Some(replacement) = self.resolve_replacement_video_id(video_id).await {
+                DiagnosticsLog::info(&format!(
+                    "stream_resolve replacement video_id={video_id} -> {replacement}"
+                ));
+                resolved = self
+                    .resolve_audio_stream_internal(&replacement, &auth_scope, prefer_smallest)
+                    .await;
+            }
+        }
 
         let _ = tx.send(Some(resolved.clone()));
         {
@@ -7521,6 +7531,46 @@ impl InnerTubeMusicApi {
             }
         }
         Vec::new()
+    }
+
+    /// Native's `resolveCanonicalCatalogVideoId`: when a catalogue video ID is dead on every
+    /// client ("This video is not available"), YouTube Music's resolve_url often returns the
+    /// re-released replacement ID.
+    async fn resolve_replacement_video_id(&self, video_id: &str) -> Option<String> {
+        let (api_key, client_ver, visitor) = self.current_web_config();
+        let url = format!("{MUSIC_API}/navigation/resolve_url?key={api_key}&prettyPrint=false");
+        let body = json!({
+            "context": self.web_context(&client_ver, visitor.as_deref()),
+            "url": format!("{MUSIC_ORIGIN}/watch?v={video_id}"),
+        });
+        let root = tokio::time::timeout(
+            Duration::from_secs(6),
+            self.post_json(
+                &url,
+                &body,
+                "WEB_REMIX",
+                &client_ver,
+                WEB_USER_AGENT,
+                false,
+                Some(MUSIC_ORIGIN),
+                Some(&format!("{MUSIC_ORIGIN}/")),
+                visitor.as_deref(),
+                1,
+                None,
+                None,
+            ),
+        )
+        .await
+        .ok()?
+        .ok()?;
+        root.pointer("/endpoint/watchEndpoint/videoId")
+            .and_then(Value::as_str)
+            .filter(|id| {
+                *id != video_id
+                    && id.len() == 11
+                    && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            })
+            .map(str::to_string)
     }
 
     async fn fetch_music_video_type(&self, video_id: &str) -> Option<String> {
