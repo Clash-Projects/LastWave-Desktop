@@ -369,7 +369,7 @@ class PluginManager {
     try {
       for (const { marketEntry } of updates) {
         try {
-          await this.installFromRegistry(marketEntry);
+          await this.installFromRegistry(marketEntry, silent);
           updated++;
         } catch {
           // Continue updating remaining plugins
@@ -860,9 +860,9 @@ class PluginManager {
     }
   }
 
-  async installFromRegistry(entry: MarketplacePluginEntry) {
+  async installFromRegistry(entry: MarketplacePluginEntry, silent = false) {
     if (entry.apiVersion !== SUPPORTED_API_VERSION) {
-      featuresStore.showToast({
+      if (!silent) featuresStore.showToast({
         title: 'Incompatible plugin',
         subtitle: `${entry.name} requires apiVersion ${entry.apiVersion}`,
         severity: 'warning',
@@ -871,7 +871,7 @@ class PluginManager {
     }
     // Don't install something that would only be switched straight off again.
     if (entry.minAppVersion && !isVersionAtLeast(APP_VERSION, entry.minAppVersion)) {
-      featuresStore.showToast({
+      if (!silent) featuresStore.showToast({
         title: 'Update LastWave to use this plugin',
         subtitle: `${entry.name} needs LastWave ${entry.minAppVersion} or newer (this is ${APP_VERSION})`,
         severity: 'warning',
@@ -902,6 +902,10 @@ class PluginManager {
       tags: rawManifest.tags?.length ? rawManifest.tags : entry.tags,
       previews: normalizedPreviews,
       updatedAt: rawManifest.updatedAt ?? entry.updatedAt,
+      // Updates are detected against the registry's version; keeping the plugin's own
+      // manifest.json version here meant any mismatch counted as "outdated" forever, so it
+      // was reinstalled (with an "Installed …" toast) on every launch.
+      version: entry.version || rawManifest.version,
       source: entry.source,
       path: entry.path,
       repo: entry.repo,
@@ -920,11 +924,13 @@ class PluginManager {
         ? { sourceCode: entryText, scriptCode: scriptText }
         : { cssCode: entryText, scriptCode: scriptText }
     );
-    featuresStore.showToast({
-      title: `Installed ${manifest.name}`,
-      subtitle: `v${manifest.version} activated`,
-      severity: 'success',
-    });
+    if (!silent) {
+      featuresStore.showToast({
+        title: `Installed ${manifest.name}`,
+        subtitle: `v${manifest.version} activated`,
+        severity: 'success',
+      });
+    }
   }
 
   private async resolveLatestCommitSha(owner: string, repo: string): Promise<string> {
