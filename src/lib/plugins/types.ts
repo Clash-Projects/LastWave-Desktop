@@ -71,6 +71,8 @@ export interface MarketplacePluginEntry {
   updatedAt: string;
   featured?: boolean;
   staffPick?: boolean;
+  /** Registry-set Discover order: 1 is shown first, ahead of every unpinned plugin. */
+  pin?: number;
   stars?: number;
   path?: string;
   entry?: string;

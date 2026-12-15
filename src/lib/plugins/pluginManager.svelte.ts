@@ -133,6 +133,7 @@ function normalizeMarketplaceEntry(raw: Partial<MarketplacePluginEntry> & Record
     updatedAt: typeof raw.updatedAt === 'string' && raw.updatedAt ? raw.updatedAt : '2026-11-27',
     featured: Boolean(raw.featured),
     staffPick: Boolean(raw.staffPick),
+    pin: typeof raw.pin === 'number' && raw.pin >= 1 ? Math.floor(raw.pin) : undefined,
     stars: typeof raw.stars === 'number' && Number.isFinite(raw.stars) ? Math.max(0, Math.floor(raw.stars)) : 0,
     path: typeof raw.path === 'string' ? raw.path : undefined,
     entry: typeof raw.entry === 'string' ? raw.entry : undefined,
@@ -1153,9 +1154,11 @@ class PluginManager {
 }
 
 export function computePluginRank(
-  plugin: Pick<MarketplacePluginEntry, 'staffPick' | 'updatedAt' | 'source' | 'previews' | 'stars'>
+  plugin: Pick<MarketplacePluginEntry, 'staffPick' | 'updatedAt' | 'source' | 'previews' | 'stars'> & { pin?: number }
 ): number {
   let score = 0;
+  // Pinned entries come first in registry order: each pin step (1000) outweighs any organic score (max ~123).
+  if (plugin.pin) score += (100 - Math.min(plugin.pin, 99)) * 1000;
   if (plugin.staffPick) score += 50;
   if (plugin.updatedAt) {
     const parsed = Date.parse(plugin.updatedAt);
