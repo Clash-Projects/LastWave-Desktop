@@ -50,6 +50,12 @@ const VERSION_TERMS: &[&str] = &[
     "remastered",
     "radio edit",
     "extended",
+    "unplugged",
+    "reprise",
+    "recreated",
+    "rendition",
+    "bass boosted",
+    "lyrical",
 ];
 
 fn headers() -> HashMap<String, String> {
