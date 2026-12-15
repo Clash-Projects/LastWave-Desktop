@@ -907,7 +907,7 @@ class PluginManager {
     const rawManifest = JSON.parse(manifestText) as Partial<PluginManifest>;
     const manifestUrl = resolvePluginAssetUrl(ref, 'manifest.json') ?? undefined;
     const normalizedPreviews = normalizePreviews({
-      previews: rawManifest.previews ?? entry.previews,
+      previews: rawManifest.previews?.length ? rawManifest.previews : entry.previews,
       preview: rawManifest.preview,
     });
 
