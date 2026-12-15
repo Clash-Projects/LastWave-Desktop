@@ -1,5 +1,6 @@
 """Generate explicit updater entries from the completed release's expected assets."""
 import json
+import re
 import sys
 
 release = json.load(sys.stdin)
@@ -32,9 +33,9 @@ for arch in ['x86_64', 'aarch64']:
             asset = assets[name]
             if not asset['browser_download_url'].startswith('https://') or asset['size'] <= 0:
                 raise SystemExit(f"Invalid updater asset URL or size: {name}")
-            platforms[platform][package] = {
-                'name': name, 'downloadUrl': asset['browser_download_url'], 'size': asset['size']
-            }
+            # A draft's URLs use a temporary "untagged-…" segment that 404s once it is published.
+            url = re.sub(r'/releases/download/[^/]+/', f"/releases/download/{release['tag_name']}/", asset['browser_download_url'])
+            platforms[platform][package] = {'name': name, 'downloadUrl': url, 'size': asset['size']}
 json.dump({'version': version, 'platforms': platforms}, sys.stdout, indent=2)
 
 sys.stdout.write('\n')
