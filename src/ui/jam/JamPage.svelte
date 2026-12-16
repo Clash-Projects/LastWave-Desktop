@@ -594,8 +594,8 @@
           {#if sharedQueue.length === 0}
             <p class="mt-2.5 text-[12px] text-[var(--lw-text-secondary)]">Nothing queued.</p>
           {:else}
-            <div class="mt-2.5 space-y-1.5">
-              {#each sharedQueue.slice(0, 5) as qt, i (`${qt.id}-${i}`)}
+            <div class="lw-scroll mt-2.5 max-h-[240px] space-y-1.5 overflow-y-auto pr-1">
+              {#each sharedQueue as qt, i (`${qt.id}-${i}`)}
                 <div class="flex items-center text-[13px]">
                   <span class="w-[22px] shrink-0 text-[12px] text-[var(--lw-text-secondary)] tabular-nums">
                     {i + 1}
@@ -605,11 +605,6 @@
                   </span>
                 </div>
               {/each}
-              {#if sharedQueue.length > 5}
-                <div class="pt-1 text-[12px] text-[var(--lw-text-secondary)]">
-                  +{sharedQueue.length - 5} more
-                </div>
-              {/if}
             </div>
           {/if}
         </div>

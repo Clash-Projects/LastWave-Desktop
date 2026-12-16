@@ -16,6 +16,7 @@ use crate::models::stream_models::PlayableTrack;
 
 use super::jam_client::{
     JamController, JamPhase, JamRemote, JamSnapshot, JamTrack, JAM_MODE_COLLABORATIVE,
+    MAX_SHARED_QUEUE,
 };
 
 static YT_VIDEO_ID_RE: LazyLock<Regex> =
@@ -67,6 +68,17 @@ fn track_key(track: &PlayableTrack) -> String {
     } else {
         track.title.clone()
     }
+}
+
+fn cap_shared_queue(queue: Vec<JamTrack>) -> Vec<JamTrack> {
+    queue.into_iter().take(MAX_SHARED_QUEUE).collect()
+}
+
+fn queue_key(tracks: &[JamTrack]) -> String {
+    format!(
+        "{:?}",
+        tracks.iter().map(|track| &track.id).collect::<Vec<_>>()
+    )
 }
 
 pub struct JamSyncBridge {
@@ -477,23 +489,20 @@ impl JamSyncBridge {
         } else {
             &[]
         };
-        let tracks: Vec<JamTrack> = upcoming
-            .iter()
-            .take(5)
-            .map(|t| JamTrack {
-                id: track_key(t),
-                title: t.title.clone(),
-                artist: t.artist.clone(),
-                album: Some(t.album.clone()),
-                artwork_url: Some(t.artwork_url.clone()),
-                duration_ms: Some(t.duration_ms),
-            })
-            .collect();
-        let key: String = tracks
-            .iter()
-            .map(|t| t.id.as_str())
-            .collect::<Vec<_>>()
-            .join("|");
+        let tracks = cap_shared_queue(
+            upcoming
+                .iter()
+                .map(|t| JamTrack {
+                    id: track_key(t),
+                    title: t.title.clone(),
+                    artist: t.artist.clone(),
+                    album: Some(t.album.clone()),
+                    artwork_url: Some(t.artwork_url.clone()),
+                    duration_ms: Some(t.duration_ms),
+                })
+                .collect(),
+        );
+        let key = queue_key(&tracks);
 
         let gen = {
             let mut bridge = self.state.lock().await;
@@ -501,8 +510,8 @@ impl JamSyncBridge {
                 return;
             }
             bridge.queue_generation += 1;
+            bridge.last_queue_key = Some(key.clone());
             if immediate {
-                bridge.last_queue_key = Some(key);
                 None
             } else {
                 Some((bridge.queue_generation, key))
@@ -513,7 +522,7 @@ impl JamSyncBridge {
             let state_ref = Arc::clone(&self.state);
             let jam = Arc::clone(&self.jam);
             tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(600)).await;
+                tokio::time::sleep(Duration::from_millis(120)).await;
                 {
                     let mut bridge = state_ref.lock().await;
                     if bridge.queue_generation != expected_gen {
@@ -572,5 +581,40 @@ mod tests {
         );
         assert!(!bridge.live_playing);
         assert_eq!(bridge.live_pos, 7000);
+    }
+
+    #[test]
+    fn queue_key_covers_the_full_list() {
+        let mut tracks: Vec<JamTrack> = (0..7)
+            .map(|i| JamTrack {
+                id: format!("track-{i}"),
+                title: String::new(),
+                artist: String::new(),
+                album: None,
+                artwork_url: None,
+                duration_ms: None,
+            })
+            .collect();
+        let initial_key = queue_key(&tracks);
+
+        tracks[6].id = "changed-track".to_string();
+
+        assert_ne!(queue_key(&tracks), initial_key);
+    }
+
+    #[test]
+    fn shared_queue_is_capped_at_200_tracks() {
+        let tracks: Vec<JamTrack> = (0..MAX_SHARED_QUEUE + 1)
+            .map(|i| JamTrack {
+                id: format!("track-{i}"),
+                title: String::new(),
+                artist: String::new(),
+                album: None,
+                artwork_url: None,
+                duration_ms: None,
+            })
+            .collect();
+
+        assert_eq!(cap_shared_queue(tracks).len(), MAX_SHARED_QUEUE);
     }
 }

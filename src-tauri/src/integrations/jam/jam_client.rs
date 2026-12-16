@@ -21,6 +21,7 @@ use crate::storage::prefs::Prefs;
 pub const JAM_DEFAULT_SERVER: &str = "wss://jam.clashgram.org/ws";
 pub const JAM_MODE_COLLABORATIVE: &str = "collaborative";
 pub const JAM_MODE_HOST_ONLY: &str = "host_only";
+pub const MAX_SHARED_QUEUE: usize = 200;
 
 /// "3:42:10 PM" for a wall-clock millisecond timestamp.
 pub fn jam_clock(ms: i64) -> String {
@@ -519,7 +520,7 @@ impl JamController {
         if self.state.read().await.phase != JamPhase::Active {
             return;
         }
-        let shared: Vec<JamTrack> = queue.into_iter().take(5).collect();
+        let shared: Vec<JamTrack> = queue.into_iter().take(MAX_SHARED_QUEUE).collect();
         self.send("queue_update", Some(json!({ "queue": shared })))
             .await;
         let mut st = self.state.write().await;
