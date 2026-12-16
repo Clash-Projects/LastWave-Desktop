@@ -6203,7 +6203,7 @@ impl PlaybackService {
     }
 
     fn defer_if_just_opened(self: &Arc<Self>, what: &str) -> bool {
-        let (opened_recently, key, gen) = {
+        let (opened_recently, key, gen, lossless_addon) = {
             let d = self.data.lock().expect("playback lock poisoned");
             let recent = d
                 .audio_open_done_at
@@ -6216,6 +6216,9 @@ impl PlaybackService {
                     .map(|c| c.queue_key())
                     .unwrap_or_default(),
                 d.resolve_generation,
+                d.snapshot.stream.as_ref().is_some_and(|stream| {
+                    stream.is_lossless && stream.cache_key.starts_with("addon:")
+                }),
             )
         };
         if !opened_recently {
@@ -6225,7 +6228,12 @@ impl PlaybackService {
         let this = Arc::clone(self);
         let what_owned = what.to_string();
         tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_secs(4)).await;
+            // Lossless addon DASH streams need time to download and assemble
+            // their first playable media before mpv advances the position. A
+            // six-second generic stale check can evict the completed file
+            // while mpv is still opening it, then incorrectly fall back to
+            // YouTube.
+            tokio::time::sleep(Duration::from_secs(if lossless_addon { 14 } else { 4 })).await;
             let valid = this.data.lock().is_ok_and(|d| {
                 d.resolve_generation == gen
                     && !d.resolving
