@@ -70,8 +70,8 @@ fn track_key(track: &PlayableTrack) -> String {
     }
 }
 
-fn cap_shared_queue(queue: Vec<JamTrack>) -> Vec<JamTrack> {
-    queue.into_iter().take(MAX_SHARED_QUEUE).collect()
+fn cap_shared_queue<T>(queue: &[T]) -> &[T] {
+    &queue[..queue.len().min(MAX_SHARED_QUEUE)]
 }
 
 fn queue_key(tracks: &[JamTrack]) -> String {
@@ -489,19 +489,17 @@ impl JamSyncBridge {
         } else {
             &[]
         };
-        let tracks = cap_shared_queue(
-            upcoming
-                .iter()
-                .map(|t| JamTrack {
-                    id: track_key(t),
-                    title: t.title.clone(),
-                    artist: t.artist.clone(),
-                    album: Some(t.album.clone()),
-                    artwork_url: Some(t.artwork_url.clone()),
-                    duration_ms: Some(t.duration_ms),
-                })
-                .collect(),
-        );
+        let tracks: Vec<JamTrack> = cap_shared_queue(upcoming)
+            .iter()
+            .map(|t| JamTrack {
+                id: track_key(t),
+                title: t.title.clone(),
+                artist: t.artist.clone(),
+                album: Some(t.album.clone()),
+                artwork_url: Some(t.artwork_url.clone()),
+                duration_ms: Some(t.duration_ms),
+            })
+            .collect();
         let key = queue_key(&tracks);
 
         let gen = {
@@ -615,6 +613,6 @@ mod tests {
             })
             .collect();
 
-        assert_eq!(cap_shared_queue(tracks).len(), MAX_SHARED_QUEUE);
+        assert_eq!(cap_shared_queue(&tracks).len(), MAX_SHARED_QUEUE);
     }
 }
