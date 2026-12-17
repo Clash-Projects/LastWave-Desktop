@@ -43,3 +43,13 @@ pub async fn companion_revoke(state: State<'_, AppState>) -> Result<HostStatus, 
     state.companion.revoke().await?;
     state.companion.status().await
 }
+
+#[tauri::command]
+pub async fn companion_allow_firewall() -> Result<(), String> {
+    #[cfg(windows)]
+    return tauri::async_runtime::spawn_blocking(crate::companion_firewall::allow)
+        .await
+        .map_err(|error| error.to_string())?;
+    #[cfg(not(windows))]
+    Err("Only Windows needs this".into())
+}

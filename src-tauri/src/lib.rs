@@ -1,6 +1,8 @@
 pub mod audio;
 pub mod commands;
 mod companion;
+#[cfg(windows)]
+mod companion_firewall;
 mod companion_library;
 pub mod extractor;
 pub mod integrations;
@@ -600,14 +602,23 @@ pub fn run() {
             start_instance_wake_listener(handle.clone(), wake_port_path.clone());
             let state = app.state::<AppState>();
             state.set_app_handle(handle.clone());
-            if let Some(address) = state.companion.saved_address() {
+            {
                 let companion = Arc::clone(&state.companion);
                 let playback = Arc::clone(&state.playback);
                 let output = Arc::clone(&state.audio_output);
                 let search = Arc::clone(&state.search_repo);
                 tauri::async_runtime::spawn(async move {
-                    if let Err(error) = companion.configure(Some(address), playback, output, search).await {
-                        DiagnosticsLog::info(&format!("LAN companion unavailable: {error}"));
+                    let mut last_error = String::new();
+                    loop {
+                        let resumed = companion
+                            .resume(Arc::clone(&playback), Arc::clone(&output), Arc::clone(&search))
+                            .await;
+                        let error = resumed.err().unwrap_or_default();
+                        if !error.is_empty() && error != last_error {
+                            DiagnosticsLog::info(&format!("LAN companion unavailable: {error}"));
+                        }
+                        last_error = error;
+                        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
                     }
                 });
             }
@@ -1029,6 +1040,7 @@ pub fn run() {
             commands::companion::companion_allow_library_sync,
             commands::companion::companion_pair_code,
             commands::companion::companion_revoke,
+            commands::companion::companion_allow_firewall,
             commands::player::player_snapshot,
             commands::player::spectrum_subscribe,
             commands::player::spectrum_unsubscribe,

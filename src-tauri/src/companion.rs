@@ -2,7 +2,7 @@
 
 use std::{
     collections::VecDeque,
-    net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener},
+    net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, UdpSocket},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -40,22 +40,25 @@ use crate::{
 };
 
 pub const BIND_PREF: &str = "lw_companion_bind_address";
+/// "mask|adapter name" of the address in [`BIND_PREF`].
+pub const BIND_NETWORK_PREF: &str = "lw_companion_bind_network";
 const IDENTITY_KEY: &str = "lastwave.companion_identity";
 const TOKEN_KEY: &str = "lastwave.companion_token_hash";
-const PORT: u16 = 47457;
+pub(crate) const PORT: u16 = 47457;
 const PAIRING_TTL: Duration = Duration::from_secs(120);
 const SEARCH_RESULT_TTL: Duration = Duration::from_secs(10 * 60);
 const MAX_SEARCH_RESULTS: usize = 240;
 type SecretHash = [u8; 32];
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct LanAddress {
     ip: Ipv4Addr,
     mask: Ipv4Addr,
+    name: String,
 }
 
 impl LanAddress {
-    fn contains(self, peer: IpAddr) -> bool {
+    fn contains(&self, peer: IpAddr) -> bool {
         let IpAddr::V4(peer) = peer else { return false };
         let mask = u32::from(self.mask);
         peer.is_private() && (u32::from(peer) & mask) == (u32::from(self.ip) & mask)
@@ -71,6 +74,7 @@ fn lan_addresses() -> Result<Vec<LanAddress>, String> {
                 Some(LanAddress {
                     ip: addr.ip,
                     mask: addr.netmask,
+                    name: interface.name,
                 })
             }
             _ => None,
@@ -79,6 +83,41 @@ fn lan_addresses() -> Result<Vec<LanAddress>, String> {
     addresses.sort_unstable_by_key(|address| address.ip);
     addresses.dedup_by_key(|address| address.ip);
     Ok(addresses)
+}
+
+/// Address this computer reaches other networks from. Virtual adapters
+/// (VirtualBox, WSL, Docker) have no default route, and no phone can reach them.
+fn default_route_address() -> Option<Ipv4Addr> {
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    // Connecting a UDP socket only picks the route: nothing is sent.
+    socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
+    match socket.local_addr().ok()?.ip() {
+        IpAddr::V4(ip) => Some(ip),
+        IpAddr::V6(_) => None,
+    }
+}
+
+/// Where to listen again: the saved address, or the one that replaced it on the
+/// same adapter and subnet. Never another network, such as a VPN whose wider
+/// subnet happens to include the saved address. Without a saved `network` (set by
+/// an older version) only the exact address counts.
+fn resume_address(
+    addresses: &[LanAddress],
+    saved: Ipv4Addr,
+    network: Option<(Ipv4Addr, &str)>,
+) -> Option<Ipv4Addr> {
+    let matches = |address: &&LanAddress| match network {
+        Some((mask, name)) => {
+            address.mask == mask && address.name == name && address.contains(saved.into())
+        }
+        None => address.ip == saved,
+    };
+    addresses
+        .iter()
+        .filter(matches)
+        // Several addresses can share an adapter: prefer the one the user chose.
+        .min_by_key(|address| address.ip != saved)
+        .map(|address| address.ip)
 }
 
 fn bind_listener(address: SocketAddrV4) -> std::io::Result<TcpListener> {
@@ -183,9 +222,17 @@ impl Running {
 }
 
 #[derive(Serialize)]
+pub struct HostAddress {
+    ip: Ipv4Addr,
+    name: String,
+    recommended: bool,
+}
+
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostStatus {
-    addresses: Vec<Ipv4Addr>,
+    addresses: Vec<HostAddress>,
+    can_allow_firewall: bool,
     listening: Option<SocketAddrV4>,
     preferred_address: Option<Ipv4Addr>,
     paired: bool,
@@ -227,8 +274,19 @@ impl CompanionHost {
             .as_ref()
             .filter(|running| running.is_available(&addresses))
             .map(|running| running.address);
+        let route = default_route_address();
+        let mut addresses: Vec<_> = addresses
+            .into_iter()
+            .map(|address| HostAddress {
+                recommended: Some(address.ip) == route,
+                ip: address.ip,
+                name: address.name,
+            })
+            .collect();
+        addresses.sort_by_key(|address| !address.recommended);
         Ok(HostStatus {
-            addresses: addresses.into_iter().map(|address| address.ip).collect(),
+            addresses,
+            can_allow_firewall: cfg!(windows),
             listening,
             preferred_address: self.saved_address(),
             library_sync_enabled: self.prefs.get_bool(LIBRARY_SYNC_PREF).unwrap_or(false),
@@ -256,13 +314,59 @@ impl CompanionHost {
         search: Arc<SearchRepository>,
     ) -> Result<(), String> {
         let mut running = self.running.lock().await;
+        self.configure_locked(&mut running, address, playback, output, search)
+            .await
+    }
+
+    /// Listens again after the network came up late, dropped, or gave this
+    /// computer a new address. Does nothing while the remote is off or running.
+    pub async fn resume(
+        &self,
+        playback: Arc<PlaybackService>,
+        output: Arc<AudioOutputController>,
+        search: Arc<SearchRepository>,
+    ) -> Result<(), String> {
+        // Read under the lock, so a remote being turned off is not turned back on.
+        let mut running = self.running.lock().await;
+        let Some(saved) = self.saved_address() else {
+            return Ok(());
+        };
+        let addresses = lan_addresses()?;
+        if running
+            .as_ref()
+            .is_some_and(|current| current.is_available(&addresses))
+        {
+            return Ok(());
+        }
+        let saved_network = self.prefs.get_string(BIND_NETWORK_PREF);
+        let network = saved_network
+            .as_deref()
+            .and_then(|value| value.split_once('|'))
+            .and_then(|(mask, name)| Some((mask.parse().ok()?, name)));
+        let Some(address) = resume_address(&addresses, saved, network) else {
+            return Ok(());
+        };
+        self.configure_locked(&mut running, Some(address), playback, output, search)
+            .await
+    }
+
+    async fn configure_locked(
+        &self,
+        running: &mut Option<Running>,
+        address: Option<Ipv4Addr>,
+        playback: Arc<PlaybackService>,
+        output: Arc<AudioOutputController>,
+        search: Arc<SearchRepository>,
+    ) -> Result<(), String> {
+        let mut saved_network = String::new();
         let replacement = if let Some(address) = address {
             let addresses = lan_addresses()?;
             let network = addresses
                 .iter()
                 .find(|candidate| candidate.ip == address)
-                .copied()
+                .cloned()
                 .ok_or("Choose an available private IPv4 address")?;
+            saved_network = format!("{}|{}", network.mask, network.name);
             if running.as_ref().is_some_and(|current| {
                 *current.address.ip() == address && current.is_available(&addresses)
             }) {
@@ -327,6 +431,7 @@ impl CompanionHost {
                 task,
             });
         }
+        self.prefs.set_string(BIND_NETWORK_PREF, &saved_network);
         self.prefs.set_string(
             BIND_PREF,
             &address.map(|ip| ip.to_string()).unwrap_or_default(),
@@ -890,10 +995,11 @@ mod tests {
             task: tokio::spawn(std::future::pending()),
         };
         let mask = Ipv4Addr::new(255, 255, 255, 0);
-        assert!(listener.is_available(&[LanAddress { ip: address, mask }]));
+        assert!(listener.is_available(&[LanAddress { ip: address, mask, name: String::new() }]));
         assert!(!listener.is_available(&[LanAddress {
             ip: Ipv4Addr::new(192, 168, 12, 16),
             mask,
+            name: String::new(),
         }]));
         listener.task.abort();
     }
@@ -957,10 +1063,43 @@ mod tests {
     }
 
     #[test]
+    fn resumes_only_on_the_network_the_user_chose() {
+        let mask = Ipv4Addr::new(255, 255, 255, 0);
+        let lan = |name: &str, ip: [u8; 4], mask| LanAddress {
+            ip: ip.into(),
+            mask,
+            name: name.into(),
+        };
+        let saved = Ipv4Addr::new(10, 1, 2, 3);
+        let chosen = Some((mask, "Wi-Fi"));
+        let current = lan("Wi-Fi", [10, 1, 2, 3], mask);
+        let renewed = lan("Wi-Fi", [10, 1, 2, 7], mask);
+        let vpn = lan("VPN", [10, 0, 0, 2], Ipv4Addr::new(255, 0, 0, 0));
+        let others = [
+            vpn,
+            lan("Ethernet", [10, 1, 2, 8], mask),
+            lan("Wi-Fi", [10, 1, 9, 3], mask),
+            lan("Wi-Fi", [10, 1, 2, 9], Ipv4Addr::new(255, 255, 0, 0)),
+        ];
+
+        assert_eq!(resume_address(&others, saved, chosen), None);
+        let mut addresses = others.to_vec();
+        addresses.push(renewed.clone());
+        assert_eq!(resume_address(&addresses, saved, chosen), Some(renewed.ip));
+        addresses.push(current);
+        assert_eq!(resume_address(&addresses, saved, chosen), Some(saved));
+
+        // Saved by an older version: no network to compare a new address with.
+        assert_eq!(resume_address(&[renewed], saved, None), None);
+        assert_eq!(resume_address(&addresses, saved, None), Some(saved));
+    }
+
+    #[test]
     fn checks_the_chosen_interface_subnet() {
         let network = LanAddress {
             ip: Ipv4Addr::new(192, 168, 12, 15),
             mask: Ipv4Addr::new(255, 255, 255, 0),
+            name: String::new(),
         };
         assert!(network.contains("192.168.12.8".parse().unwrap()));
         assert!(!network.contains("192.168.13.8".parse().unwrap()));
