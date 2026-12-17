@@ -4,7 +4,8 @@
   import Switch from '$src/ui/components/Switch.svelte';
 
   type HostStatus = {
-    addresses: string[];
+    addresses: { ip: string; name: string; recommended: boolean }[];
+    canAllowFirewall: boolean;
     listening: string | null;
     preferredAddress: string | null;
     paired: boolean;
@@ -43,6 +44,7 @@
   });
   let busy = $state(false);
   let copied = $state(false);
+  let firewallAllowed = $state(false);
   let error = $state('');
   let expiry: ReturnType<typeof setTimeout> | undefined;
 
@@ -53,10 +55,11 @@
       if (!next || busy) return;
       if (next.listening !== status?.listening) pairing = null;
       status = next;
-      if (!next.addresses.includes(address)) {
+      const available = next.addresses.map((option) => option.ip);
+      if (!available.includes(address)) {
         address = next.listening?.split(':')[0]
-          ?? next.preferredAddress ?? next.addresses[0] ?? '';
-        if (!next.addresses.includes(address)) address = next.addresses[0] ?? '';
+          ?? next.preferredAddress ?? available[0] ?? '';
+        if (!available.includes(address)) address = available[0] ?? '';
       }
     } catch (reason) {
       error = String(reason);
@@ -118,6 +121,19 @@
     }
   }
 
+  async function allowFirewall() {
+    busy = true;
+    error = '';
+    try {
+      await ipcInvokeOrThrow('companion_allow_firewall');
+      firewallAllowed = true;
+    } catch (reason) {
+      error = String(reason);
+    } finally {
+      busy = false;
+    }
+  }
+
   async function copy() {
     try {
       if (!pairing) return;
@@ -152,14 +168,14 @@
     </div>
     <Switch
       label="Allow LAN remote control"
-      checked={!!status?.listening}
-      disabled={busy || !status || (!address && !status?.listening)}
+      checked={!!(status?.listening || status?.preferredAddress)}
+      disabled={busy || !status || (!address && !status.listening && !status.preferredAddress)}
       onchange={configure}
     />
   </div>
   {#if status?.preferredAddress && !status.listening}
     <p class="text-[12px] text-[var(--lw-text-secondary)]">
-      The LAN remote stopped listening. Choose an available network address and turn it back on.
+      Waiting for the network of {status.preferredAddress}. The remote reconnects by itself. To use another network, turn it off and choose another address.
     </p>
   {/if}
   {#if status?.listening}
@@ -183,6 +199,14 @@
         <button class="companion-button" disabled={busy} onclick={revoke}>Revoke pairing</button>
       {/if}
     </div>
+    <p class="text-[12px] text-[var(--lw-text-secondary)]">
+      Phone can't connect? Use the same Wi-Fi without a VPN{#if status.canAllowFirewall}, and let LastWave through Windows Firewall{/if}. If this computer's address changed, pair the phone again.
+    </p>
+    {#if status.canAllowFirewall}
+      <button class="companion-button" disabled={busy || firewallAllowed} onclick={allowFirewall}>
+        {firewallAllowed ? 'Allowed in Windows Firewall' : 'Allow in Windows Firewall'}
+      </button>
+    {/if}
     {#if pairing}
       <p class="text-[12px]">
         On Android, open Settings → Desktop remote → Scan QR code. The code expires in two minutes.
@@ -199,14 +223,14 @@
         </div>
       </details>
     {/if}
-  {:else if status?.addresses.length}
+  {:else if status?.addresses.length && !status.preferredAddress}
     <label class="block text-[12px]" for="companion-bind-address">Network address</label>
     <select class="companion-input" id="companion-bind-address" bind:value={address} disabled={busy}>
-      {#each status.addresses as option (option)}
-        <option value={option}>{option}</option>
+      {#each status.addresses as option (option.ip)}
+        <option value={option.ip}>{option.ip} · {option.name}{option.recommended ? ' (recommended)' : ''}</option>
       {/each}
     </select>
-  {:else if status}
+  {:else if status && !status.preferredAddress}
     <p class="text-[12px] text-[var(--lw-text-secondary)]">Connect this computer to a private IPv4 network to enable the remote.</p>
   {/if}
   {#if status?.paired && !status.listening}
