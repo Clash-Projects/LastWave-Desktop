@@ -17,9 +17,11 @@ use windows::{
 use crate::companion::PORT;
 
 const TIMEOUT_MS: u32 = 60_000;
+const CUSTOM_BLOCK: u32 = 2;
 
-/// Dismissing Windows' own firewall prompt leaves a block rule behind, and block
-/// rules win over allow rules, so LastWave's are removed first.
+/// Dismissing Windows' own firewall prompt leaves "... Query User{...}" block
+/// rules, and block rules win over allow rules, so those are removed. A block rule
+/// someone made on purpose is kept, and nothing is changed.
 fn script(exe: &str) -> String {
     // PowerShell accepts curly quotes as string delimiters too.
     let exe: String = exe
@@ -33,8 +35,11 @@ fn script(exe: &str) -> String {
         "$ErrorActionPreference = 'Stop'\n\
          $exe = '{exe}'\n\
          try {{\n\
-         Get-NetFirewallApplicationFilter -Program $exe -ErrorAction SilentlyContinue | Get-NetFirewallRule | \
-         Where-Object {{ $_.Direction -eq 'Inbound' -and $_.Action -eq 'Block' }} | Remove-NetFirewallRule\n\
+         $blocks = @(Get-NetFirewallApplicationFilter -Program $exe -ErrorAction SilentlyContinue | \
+         Get-NetFirewallRule | Where-Object {{ $_.Direction -eq 'Inbound' -and $_.Action -eq 'Block' }})\n\
+         if ($blocks | Where-Object {{ $_.Enabled -eq 'True' -and $_.Name -notlike '*Query User{{*' }}) \
+         {{ exit {CUSTOM_BLOCK} }}\n\
+         $blocks | Where-Object {{ $_.Name -like '*Query User{{*' }} | Remove-NetFirewallRule\n\
          Remove-NetFirewallRule -Name 'LastWave-Desktop-Remote' -ErrorAction SilentlyContinue\n\
          New-NetFirewallRule -Name 'LastWave-Desktop-Remote' -DisplayName 'LastWave Desktop remote' \
          -Direction Inbound -Action Allow -Protocol TCP -LocalPort {PORT} -RemoteAddress LocalSubnet \
@@ -78,10 +83,12 @@ pub fn allow() -> Result<(), String> {
         let finished = WaitForSingleObject(info.hProcess, TIMEOUT_MS) == WAIT_OBJECT_0
             && GetExitCodeProcess(info.hProcess, &mut exit_code).is_ok();
         let _ = CloseHandle(info.hProcess);
-        if finished && exit_code == 0 {
-            Ok(())
-        } else {
-            Err("Windows did not add the firewall rule.".into())
+        match exit_code {
+            0 if finished => Ok(()),
+            CUSTOM_BLOCK if finished => Err(
+                "A custom Windows Firewall rule blocks LastWave. Change that rule first.".into(),
+            ),
+            _ => Err("Windows did not add the firewall rule.".into()),
         }
     }
 }

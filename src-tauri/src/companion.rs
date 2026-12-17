@@ -40,6 +40,8 @@ use crate::{
 };
 
 pub const BIND_PREF: &str = "lw_companion_bind_address";
+/// "mask|adapter name" of the address in [`BIND_PREF`].
+pub const BIND_NETWORK_PREF: &str = "lw_companion_bind_network";
 const IDENTITY_KEY: &str = "lastwave.companion_identity";
 const TOKEN_KEY: &str = "lastwave.companion_token_hash";
 pub(crate) const PORT: u16 = 47457;
@@ -96,12 +98,25 @@ fn default_route_address() -> Option<Ipv4Addr> {
 }
 
 /// Where to listen again: the saved address, or the one that replaced it on the
-/// same subnet. Never another network, which the user did not choose.
-fn resume_address(addresses: &[LanAddress], saved: Ipv4Addr) -> Option<Ipv4Addr> {
+/// same adapter and subnet. Never another network, such as a VPN whose wider
+/// subnet happens to include the saved address. Without a saved `network` (set by
+/// an older version) only the exact address counts.
+fn resume_address(
+    addresses: &[LanAddress],
+    saved: Ipv4Addr,
+    network: Option<(Ipv4Addr, &str)>,
+) -> Option<Ipv4Addr> {
+    let matches = |address: &&LanAddress| match network {
+        Some((mask, name)) => {
+            address.mask == mask && address.name == name && address.contains(saved.into())
+        }
+        None => address.ip == saved,
+    };
     addresses
         .iter()
-        .find(|address| address.ip == saved)
-        .or_else(|| addresses.iter().find(|address| address.contains(saved.into())))
+        .filter(matches)
+        // Several addresses can share an adapter: prefer the one the user chose.
+        .min_by_key(|address| address.ip != saved)
         .map(|address| address.ip)
 }
 
@@ -323,7 +338,12 @@ impl CompanionHost {
         {
             return Ok(());
         }
-        let Some(address) = resume_address(&addresses, saved) else {
+        let saved_network = self.prefs.get_string(BIND_NETWORK_PREF);
+        let network = saved_network
+            .as_deref()
+            .and_then(|value| value.split_once('|'))
+            .and_then(|(mask, name)| Some((mask.parse().ok()?, name)));
+        let Some(address) = resume_address(&addresses, saved, network) else {
             return Ok(());
         };
         self.configure_locked(&mut running, Some(address), playback, output, search)
@@ -338,6 +358,7 @@ impl CompanionHost {
         output: Arc<AudioOutputController>,
         search: Arc<SearchRepository>,
     ) -> Result<(), String> {
+        let mut saved_network = String::new();
         let replacement = if let Some(address) = address {
             let addresses = lan_addresses()?;
             let network = addresses
@@ -345,6 +366,7 @@ impl CompanionHost {
                 .find(|candidate| candidate.ip == address)
                 .cloned()
                 .ok_or("Choose an available private IPv4 address")?;
+            saved_network = format!("{}|{}", network.mask, network.name);
             if running.as_ref().is_some_and(|current| {
                 *current.address.ip() == address && current.is_available(&addresses)
             }) {
@@ -409,6 +431,7 @@ impl CompanionHost {
                 task,
             });
         }
+        self.prefs.set_string(BIND_NETWORK_PREF, &saved_network);
         self.prefs.set_string(
             BIND_PREF,
             &address.map(|ip| ip.to_string()).unwrap_or_default(),
@@ -1041,22 +1064,34 @@ mod tests {
 
     #[test]
     fn resumes_only_on_the_network_the_user_chose() {
-        let lan = |ip: [u8; 4]| LanAddress {
+        let mask = Ipv4Addr::new(255, 255, 255, 0);
+        let lan = |name: &str, ip: [u8; 4], mask| LanAddress {
             ip: ip.into(),
-            mask: Ipv4Addr::new(255, 255, 255, 0),
-            name: String::new(),
+            mask,
+            name: name.into(),
         };
-        let saved = Ipv4Addr::new(192, 168, 1, 2);
-        let virtual_adapter = lan([192, 168, 56, 1]);
-        let renewed = lan([192, 168, 1, 7]);
+        let saved = Ipv4Addr::new(10, 1, 2, 3);
+        let chosen = Some((mask, "Wi-Fi"));
+        let current = lan("Wi-Fi", [10, 1, 2, 3], mask);
+        let renewed = lan("Wi-Fi", [10, 1, 2, 7], mask);
+        let vpn = lan("VPN", [10, 0, 0, 2], Ipv4Addr::new(255, 0, 0, 0));
+        let others = [
+            vpn,
+            lan("Ethernet", [10, 1, 2, 8], mask),
+            lan("Wi-Fi", [10, 1, 9, 3], mask),
+            lan("Wi-Fi", [10, 1, 2, 9], Ipv4Addr::new(255, 255, 0, 0)),
+        ];
 
-        assert_eq!(resume_address(&[], saved), None);
-        assert_eq!(resume_address(&[virtual_adapter.clone()], saved), None);
-        assert_eq!(
-            resume_address(&[virtual_adapter, renewed.clone()], saved),
-            Some(renewed.ip)
-        );
-        assert_eq!(resume_address(&[renewed, lan(saved.octets())], saved), Some(saved));
+        assert_eq!(resume_address(&others, saved, chosen), None);
+        let mut addresses = others.to_vec();
+        addresses.push(renewed.clone());
+        assert_eq!(resume_address(&addresses, saved, chosen), Some(renewed.ip));
+        addresses.push(current);
+        assert_eq!(resume_address(&addresses, saved, chosen), Some(saved));
+
+        // Saved by an older version: no network to compare a new address with.
+        assert_eq!(resume_address(&[renewed], saved, None), None);
+        assert_eq!(resume_address(&addresses, saved, None), Some(saved));
     }
 
     #[test]
