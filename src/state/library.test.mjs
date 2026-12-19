@@ -34,6 +34,7 @@ function createHarness({ desktop = true, ytConnected = true, onInvoke } = {}) {
     mergeTrackMetadata: (track, known) => (known ? { ...known, ...track } : track),
     prefetchTrackMetadata: () => {},
     trackMetadataCache: new Map(),
+    downloadEntryKey: (title, artist) => `${artist.toLowerCase().trim()}|${title.toLowerCase().trim()}`,
   };
   const exports = new Function(
     '$',
@@ -376,4 +377,49 @@ test('local liked songs works independently when YouTube Music is disconnected',
   assert.deepEqual(libraryStore.likedIds, [ytTrack.id]);
   assert.deepEqual(libraryStore.ytLikedIds, []);
   assert.equal(calls.some((c) => c.command.startsWith('yt_')), false);
+});
+
+test('enqueueDownload sends playlistFolder only for opted-in playlist downloads', async () => {
+  const { libraryStore, calls } = createHarness();
+  const first = makeTrack({ id: 'playlist-1', title: 'Track 1', artist: 'Artist A' });
+  const second = makeTrack({ id: 'playlist-2', title: 'Track 2', artist: 'Artist B' });
+  const third = makeTrack({ id: 'single-3', title: 'Track 3', artist: 'Artist C' });
+
+  assert.equal(libraryStore.enqueueDownload(first, 'Rock Classics'), true);
+  assert.equal(libraryStore.enqueueDownload(second, undefined), true);
+  assert.equal(libraryStore.enqueueDownload(third, '   '), true);
+  assert.equal(libraryStore.enqueueDownload(first, 'Jazz Essentials'), false);
+  await new Promise((r) => setTimeout(r, 0));
+
+  const enqueued = calls
+    .filter((c) => c.command === 'library_downloads_enqueue')
+    .map((c) => c.args.args);
+  assert.equal(enqueued.length, 3);
+  assert.equal(enqueued[0].playlistFolder, 'Rock Classics');
+  assert.equal('playlistFolder' in enqueued[1], false);
+  assert.equal('playlistFolder' in enqueued[2], false);
+  const optimistic = libraryStore.downloads.find((d) => d.trackId === 'playlist-1');
+  assert.equal(optimistic.playlistFolder, 'Rock Classics');
+  const single = libraryStore.downloads.find((d) => d.trackId === 'single-3');
+  assert.equal('playlistFolder' in single, false);
+});
+
+test('retryDownload keeps the playlist folder', async () => {
+  const { libraryStore, calls } = createHarness();
+  const track = makeTrack({ id: 'retry-1', title: 'Retry Me', artist: 'Artist R' });
+  libraryStore.enqueueDownload(track, 'Rock Classics');
+  await new Promise((r) => setTimeout(r, 0));
+  const queued = libraryStore.downloads.find((d) => d.trackId === 'retry-1');
+  assert.equal(queued.playlistFolder, 'Rock Classics');
+  calls.length = 0;
+
+  libraryStore.retryDownload({ ...queued, status: 'failed', error: 'Network timeout' });
+  await new Promise((r) => setTimeout(r, 0));
+  const retried = calls
+    .filter((c) => c.command === 'library_downloads_enqueue')
+    .map((c) => c.args.args);
+  assert.equal(retried.length, 1);
+  assert.equal(retried[0].playlistFolder, 'Rock Classics');
+  const requeued = libraryStore.downloads.find((d) => d.trackId === 'retry-1');
+  assert.equal(requeued.playlistFolder, 'Rock Classics');
 });

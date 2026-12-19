@@ -178,6 +178,7 @@ export interface DownloadItem {
   sizeMb: number;
   format: string;
   localPath: string;
+  playlistFolder?: string;
 }
 
 export interface ToastMessage {
