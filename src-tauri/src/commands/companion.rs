@@ -17,6 +17,12 @@ pub async fn companion_allow_library_sync(state: State<'_, AppState>, allowed: b
 }
 
 #[tauri::command]
+pub async fn companion_set_discovery(state: State<'_, AppState>, enabled: bool) -> Result<HostStatus, String> {
+    state.companion.set_discovery(enabled).await?;
+    state.companion.status().await
+}
+
+#[tauri::command]
 pub async fn companion_configure(
     state: State<'_, AppState>,
     address: Option<Ipv4Addr>,
