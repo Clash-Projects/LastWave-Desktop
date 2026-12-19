@@ -548,14 +548,18 @@ impl PlaylistRepository {
     pub fn toggle_liked(&self, track: StoredTrack) -> bool {
         let liked = self.ensure_liked_songs();
         let key = track.key();
+        let title = track.name.clone();
+        let artist = track.artist.clone();
         let is_liked = liked.tracks.iter().any(|t| t.key() == key);
-        if is_liked {
+        let next_liked = if is_liked {
             self.remove_track(liked.id, &key);
             false
         } else {
             self.add_track(liked.id, track);
             true
-        }
+        };
+        self.db.set_track_behavior_liked(&title, &artist, next_liked, 0);
+        next_liked
     }
 
     /// Insert or replace one playlist row from a backup.
@@ -653,8 +657,13 @@ mod tests {
         };
         assert!(repo.toggle_liked(extra.clone()));
         assert!(repo.liked_keys().contains("song c|artist 3"));
+        let sigs = db.load_track_behavior_signals(10);
+        let key = crate::integrations::feed::hybrid_ranker::normalized_track_key("Song C", "Artist 3");
+        assert!(sigs.get(&key).map(|s| s.liked).unwrap_or(false));
         assert!(!repo.toggle_liked(extra));
         assert!(!repo.liked_keys().contains("song c|artist 3"));
+        let sigs_after = db.load_track_behavior_signals(10);
+        assert!(!sigs_after.get(&key).map(|s| s.liked).unwrap_or(true));
     }
 
     #[test]

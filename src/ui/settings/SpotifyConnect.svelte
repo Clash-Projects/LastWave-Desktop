@@ -125,25 +125,40 @@
     <div class="min-w-0 flex-1">
       <div class="text-[13.5px] font-semibold">Recommendations</div>
       <div class="text-[12px] text-[var(--lw-text-secondary)]">
-        {settingsStore.recommendationSource === 'spotify'
-          ? settingsStore.spotifyConnected
+        {#if settingsStore.recommendationMode === 'hybrid'}
+          Blends Spotify, YouTube Music, Last.fm taste, and local skip/completion signals.
+        {:else if settingsStore.recommendationMode === 'spotify'}
+          {settingsStore.spotifyConnected
             ? "Autoplay and radio use Spotify's own song radio."
-            : 'Spotify is not connected, so YouTube Music is used until you sign in.'
-          : "Autoplay and radio use YouTube Music's related songs."}
+            : 'Spotify is not connected, so YouTube Music is used until you sign in.'}
+        {:else if settingsStore.recommendationMode === 'lastfm'}
+          {settingsStore.lastfmConnected
+            ? 'Recommendations prioritize your Last.fm taste profile.'
+            : 'Last.fm is not connected, so YouTube Music is used until you sign in.'}
+        {:else}
+          Autoplay and radio use YouTube Music's related songs.
+        {/if}
       </div>
     </div>
     <div class="w-[220px] shrink-0">
       <Select
         expanded
         label="Recommendations"
-        value={settingsStore.recommendationSource}
+        value={settingsStore.recommendationMode}
         options={[
+          { value: 'hybrid', label: 'Hybrid (Blended)' },
           { value: 'youtube', label: 'YouTube Music' },
           { value: 'spotify', label: 'Spotify' },
+          { value: 'lastfm', label: 'Last.fm' },
         ]}
         onchange={(v) => {
-          settingsStore.recommendationSource = v as 'youtube' | 'spotify';
-          settingsStore.saveStringPref('lw_reco_source', v);
+          const mode = v as 'hybrid' | 'youtube' | 'spotify' | 'lastfm';
+          settingsStore.recommendationMode = mode;
+          settingsStore.saveStringPref('lw_reco_mode', mode);
+          if (mode === 'spotify' || mode === 'youtube') {
+            settingsStore.recommendationSource = mode;
+            settingsStore.saveStringPref('lw_reco_source', mode);
+          }
         }}
       />
     </div>

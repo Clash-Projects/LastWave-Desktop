@@ -47,9 +47,8 @@
   let heroKicker = $derived(
     settingsStore.ytConnected ? 'FOR YOU · YOUTUBE MUSIC MIX' : 'FOR YOU · FEATURED MIX'
   );
-  // Spotify as the recommendation source replaces the YouTube Music feed with Spotify's own Home
-  // (Flutter parity: the two are never blended).
-  let spotifyHome = $derived(settingsStore.recommendationSource === 'spotify' && settingsStore.spotifyConnected);
+  // Spotify as the recommendation mode replaces the YouTube Music feed with Spotify's own Home.
+  let spotifyHome = $derived(settingsStore.recommendationMode === 'spotify' && settingsStore.spotifyConnected);
   let quickPicks = $derived(libraryStore.tracks.slice(0, 9));
   let charts = $derived(libraryStore.tracks.slice(0, 5));
 </script>
