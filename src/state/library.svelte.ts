@@ -948,9 +948,10 @@ class LibraryStore {
     }
   }
 
-  enqueueDownload(track: Track) {
+  enqueueDownload(track: Track, playlistFolder?: string): boolean {
     const key = downloadEntryKey(track.title, track.artist);
-    if (this.downloads.some((d) => d.trackId === track.id || (d.key && d.key === key))) return;
+    if (this.downloads.some((d) => d.trackId === track.id || (d.key && d.key === key))) return false;
+    const folder = playlistFolder?.trim();
     this.downloads = [
       {
         trackId: track.id,
@@ -968,6 +969,7 @@ class LibraryStore {
           .filter(Boolean)
           .join(' / '),
         localPath: '',
+        ...(folder ? { playlistFolder: folder } : {}),
       },
       ...this.downloads,
     ];
@@ -978,8 +980,10 @@ class LibraryStore {
         album: track.album,
         artworkUrl: track.artworkUrl,
         videoId: track.videoId,
+        ...(folder ? { playlistFolder: folder } : {}),
       },
     }).then(() => this.refreshDownloads());
+    return true;
   }
 
   cancelDownload(itemOrKey: DownloadItem | string) {
@@ -1016,7 +1020,7 @@ class LibraryStore {
       bitrateKbps: 256,
     };
     this.downloads = this.downloads.filter((d) => d.trackId !== item.trackId && (!item.key || d.key !== item.key));
-    this.enqueueDownload(track);
+    this.enqueueDownload(track, item.playlistFolder);
   }
 
   removeDownload(trackIdOrKey: string) {
