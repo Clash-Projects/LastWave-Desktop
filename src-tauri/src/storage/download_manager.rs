@@ -7,6 +7,7 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
+use tokio::sync::{oneshot, Semaphore};
 
 use chrono::Utc;
 use futures_util::StreamExt;
@@ -214,9 +215,15 @@ pub struct DownloadManager {
     app_support_dir: PathBuf,
     state: RwLock<Vec<DownloadEntry>>,
     active: Mutex<HashSet<String>>,
+    download_slots: Semaphore,
     cancel_generation: Mutex<HashMap<String, u64>>,
-    cancel_flags: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    cancellations: Mutex<HashMap<String, DownloadCancellation>>,
     muted: Mutex<HashSet<String>>,
+}
+
+struct DownloadCancellation {
+    flag: Arc<AtomicBool>,
+    wake_queued_download: oneshot::Sender<()>,
 }
 
 impl DownloadManager {
@@ -236,8 +243,9 @@ impl DownloadManager {
             app_support_dir: app_support_dir.into(),
             state: RwLock::new(Vec::new()),
             active: Mutex::new(HashSet::new()),
+            download_slots: Semaphore::new(3),
             cancel_generation: Mutex::new(HashMap::new()),
-            cancel_flags: Mutex::new(HashMap::new()),
+            cancellations: Mutex::new(HashMap::new()),
             muted: Mutex::new(HashSet::new()),
         };
         mgr.load_existing();
@@ -327,9 +335,10 @@ impl DownloadManager {
             let next = gens.get(key).copied().unwrap_or(0) + 1;
             gens.insert(key.to_string(), next);
         }
-        if let Ok(mut flags) = self.cancel_flags.lock() {
-            if let Some(flag) = flags.remove(key) {
-                flag.store(true, Ordering::SeqCst);
+        if let Ok(mut cancellations) = self.cancellations.lock() {
+            if let Some(cancellation) = cancellations.remove(key) {
+                cancellation.flag.store(true, Ordering::SeqCst);
+                let _ = cancellation.wake_queued_download.send(());
             }
         }
     }
@@ -766,20 +775,28 @@ impl DownloadManager {
             }
             active.insert(key.clone());
         }
-        if let Ok(mut flags) = self.cancel_flags.lock() {
-            flags.insert(key.clone(), Arc::clone(&cancel_flag));
+        let (wake_queued_download, cancelled_while_queued) = oneshot::channel();
+        if let Ok(mut cancellations) = self.cancellations.lock() {
+            cancellations.insert(
+                key.clone(),
+                DownloadCancellation {
+                    flag: Arc::clone(&cancel_flag),
+                    wake_queued_download,
+                },
+            );
         }
         if let Ok(mut m) = self.muted.lock() {
             m.remove(&key);
         }
-        self.upsert(DownloadEntry {
+        let mut entry = DownloadEntry {
             key: key.clone(),
             title: req.title.clone(),
             artist: req.artist.clone(),
-            status: DownloadStatus::Downloading,
+            status: DownloadStatus::Queued,
             playlist_folder: playlist_folder.clone(),
             ..Default::default()
-        });
+        };
+        self.upsert(entry.clone());
 
         let mut written_path: Option<PathBuf> = None;
         let mut committed = false;
@@ -788,6 +805,15 @@ impl DownloadManager {
             if self.is_cancelled(&key, generation, &cancel_flag) {
                 return Err("Download cancelled".to_string());
             }
+            let _slot = tokio::select! {
+                _ = cancelled_while_queued => return Err("Download cancelled".to_string()),
+                slot = self.download_slots.acquire() => slot.expect("download slots remain open"),
+            };
+            if self.is_cancelled(&key, generation, &cancel_flag) {
+                return Err("Download cancelled".to_string());
+            }
+            entry.status = DownloadStatus::Downloading;
+            self.upsert(entry);
 
             let mut stream: Option<ResolvedStream> = None;
             let mut badge = String::new();
@@ -1126,11 +1152,11 @@ impl DownloadManager {
             }
         }
 
+        if let Ok(mut cancellations) = self.cancellations.lock() {
+            cancellations.remove(&key);
+        }
         if let Ok(mut active) = self.active.lock() {
             active.remove(&key);
-        }
-        if let Ok(mut flags) = self.cancel_flags.lock() {
-            flags.remove(&key);
         }
     }
 
@@ -1159,6 +1185,7 @@ mod tests {
 
     struct FakeLocalResolver {
         source_path: String,
+        gate: Option<tokio::sync::Notify>,
     }
 
     impl DownloadStreamResolver for FakeLocalResolver {
@@ -1175,6 +1202,9 @@ mod tests {
         ) -> BoxFuture<'a, Option<ResolvedStream>> {
             let url = self.source_path.clone();
             Box::pin(async move {
+                if let Some(gate) = &self.gate {
+                    gate.notified().await;
+                }
                 Some(ResolvedStream {
                     url,
                     is_lossless: true,
@@ -1254,6 +1284,7 @@ mod tests {
         let mgr = DownloadManager::new(Arc::clone(&db), Arc::clone(&prefs), dir.join("support"));
         let resolver = FakeLocalResolver {
             source_path: src_flac.to_string_lossy().into_owned(),
+            gate: None,
         };
 
         mgr.download_track(
@@ -1323,6 +1354,7 @@ mod tests {
             fs::write(&path, flac_fixture(tail)).unwrap();
             FakeLocalResolver {
                 source_path: path.to_string_lossy().into_owned(),
+                gate: None,
             }
         }
     }
@@ -1346,6 +1378,55 @@ mod tests {
             playlist_folder: playlist_folder.map(str::to_string),
             ..Default::default()
         }
+    }
+
+    #[tokio::test]
+    async fn playlist_downloads_wait_for_a_slot_and_can_be_cancelled_while_queued() {
+        use std::task::Poll;
+
+        let fx = PlaylistFixture::new("queued_playlist", "flat");
+        let mut resolver = fx.resolver("source.flac", [0xFF, 0xF8, 0x01, 0]);
+        resolver.gate = Some(tokio::sync::Notify::new());
+        let mut downloads: Vec<_> = ["First", "Second", "Third", "Fourth"]
+            .into_iter()
+            .map(|title| {
+                Box::pin(fx.manager.download_track(
+                    &resolver,
+                    playlist_request(title, "Artist", "Album", Some("Playlist")),
+                ))
+            })
+            .collect();
+
+        std::future::poll_fn(|cx| {
+            for download in &mut downloads {
+                assert!(download.as_mut().poll(cx).is_pending());
+            }
+            Poll::Ready(())
+        })
+        .await;
+
+        let entries = fx.manager.all();
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|entry| entry.status == DownloadStatus::Downloading)
+                .count(),
+            3,
+        );
+        let fourth = entries.iter().find(|entry| entry.title == "Fourth").unwrap();
+        assert_eq!(fourth.status, DownloadStatus::Queued);
+        fx.manager.cancel_download(&fourth.key);
+        tokio::time::timeout(Duration::from_secs(2), downloads.pop().unwrap())
+            .await
+            .expect("cancelling a queued download must not wait for a slot");
+        assert!(fx.manager.all().iter().all(|entry| entry.title != "Fourth"));
+
+        resolver.gate.as_ref().unwrap().notify_waiters();
+        for download in downloads {
+            download.await;
+        }
+        assert!(fx.manager.is_downloaded("First", "Artist"));
+        assert!(!fx.manager.is_downloaded("Fourth", "Artist"));
     }
 
     #[tokio::test]
@@ -1577,6 +1658,7 @@ mod tests {
     async fn failed_playlist_download_keeps_folder_for_retry() {
         let fx = PlaylistFixture::new("retry_folder", "artist_album");
         let missing = FakeLocalResolver {
+            gate: None,
             source_path: fx
                 .root
                 .join("missing.flac")
@@ -1602,6 +1684,7 @@ mod tests {
 
         // A failure without an opt-in folder serializes without the optional field.
         let missing_plain = FakeLocalResolver {
+            gate: None,
             source_path: fx
                 .root
                 .join("missing_plain.flac")

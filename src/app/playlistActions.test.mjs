@@ -103,7 +103,7 @@ test('a playlist whose tracks are all downloaded reports that nothing new was qu
   const result = enqueuePlaylistDownload('Rock Classics', rockTracks, true);
   assert.deepEqual(result, { queued: 0, skipped: 2, folder: 'Rock Classics' });
   assert.equal(calls.filter(([kind]) => kind === 'toast').length, 1);
-  assert.equal(calls.at(-1)[1].title, 'Already saved offline');
+  assert.equal(calls.at(-1)[1].title, 'No new downloads queued');
   assert.equal(calls.at(-1)[1].severity, 'info');
 });
 

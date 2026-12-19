@@ -37,13 +37,13 @@ export function enqueuePlaylistDownload(
   if (queued > 0) {
     featuresStore.showToast({
       title: `Queued ${queued} ${queued === 1 ? 'track' : 'tracks'} for offline playback`,
-      subtitle: folder ? `${label}. Stored in folder "${folder}"` : label,
+      subtitle: label,
       severity: 'success',
     });
   } else {
     featuresStore.showToast({
-      title: 'Already saved offline',
-      subtitle: skipped === 1 ? `${label}. 1 track is already downloaded` : `${label}. All ${skipped} tracks are already downloaded`,
+      title: 'No new downloads queued',
+      subtitle: label,
       severity: 'info',
     });
   }

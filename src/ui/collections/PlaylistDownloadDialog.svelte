@@ -57,14 +57,14 @@
         <h2 id={id + '-title'}>Save playlist offline</h2>
       </header>
       <p class="download-dialog-summary">
-        {count} {count === 1 ? 'track' : 'tracks'} from <strong>{label}</strong>. Audio quality, tags and file names stay the same.
+        {count} {count === 1 ? 'track' : 'tracks'} from <strong>{label}</strong>.
       </p>
       <label class="download-folder-option">
         <input type="checkbox" bind:checked={createFolder} />
         <span>
           <strong>Create a folder for this playlist</strong>
           <small>
-            All tracks go directly inside one folder named after the playlist, instead of the Artist/Album layout.
+            New downloads go directly into one folder named after the playlist.
           </small>
         </span>
       </label>
