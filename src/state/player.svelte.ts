@@ -40,6 +40,7 @@ interface BackendPlayerSnapshot {
   repeatMode?: RepeatMode;
   speed?: number;
   sleepMinutes?: number | null;
+  sourceLabel?: string;
   error?: string | null;
   /** Live ticks: what is actually playing. */
   quality?: BackendStreamQuality | null;
@@ -161,6 +162,7 @@ class PlayerStore {
   private snapAnchorTime = 0;
   private listeners = new Map<PlayerEventType, Set<Listener>>();
   private frontendRadioActive = false;
+  private backendRadioActive = false;
   private radioSeedKeys = new Set<string>();
   private radioGeneration = 0;
   private radioRefillInFlight = false;
@@ -195,6 +197,7 @@ class PlayerStore {
       // so UI actions that already emitted optimistically don't fire twice.
       const prevTrackId = this.currentTrack?.id ?? null;
       const prevPlaying = this.isPlaying;
+      const prevIndex = this.currentIndex;
       let queueChanged = false;
       if (Array.isArray(snap.queue)) {
         const incoming = snap.queue.map(fromPlayableTrack);
@@ -258,6 +261,10 @@ class PlayerStore {
       if (snap.repeatMode === 'off' || snap.repeatMode === 'all' || snap.repeatMode === 'one') {
         this.repeat = snap.repeatMode;
       }
+      if (typeof snap.sourceLabel === 'string') {
+        this.backendRadioActive = snap.sourceLabel === 'Radio';
+        if (this.backendRadioActive) this.frontendRadioActive = false;
+      }
       const quality: BackendStreamQuality | null | undefined =
         snap.quality ??
         (snap.stream
@@ -280,7 +287,11 @@ class PlayerStore {
       if (typeof snap.positionMs === 'number') {
         this.emit('progress', { positionSec: this.positionSec, durationSec: this.durationSec });
       }
-      if (queueChanged || (this.currentTrack?.id ?? null) !== prevTrackId) {
+      if (
+        queueChanged ||
+        (this.currentTrack?.id ?? null) !== prevTrackId ||
+        this.currentIndex !== prevIndex
+      ) {
         this.maybeRefillFrontendRadio();
       }
       syncSmoothTimer?.();
@@ -393,6 +404,7 @@ class PlayerStore {
 
   beginRadioGeneration(): number {
     this.radioGeneration += 1;
+    this.radioRefillInFlight = false;
     return this.radioGeneration;
   }
 
@@ -415,7 +427,9 @@ class PlayerStore {
     const keepCount =
       this.queue.length > 0 ? Math.min(this.queue.length, Math.max(0, this.currentIndex + 1)) : 0;
     this.queue = [...this.queue.slice(0, keepCount), ...tracks];
-    this.frontendRadioActive = true;
+    // If backend endless_radio already owns refills for this playback session, do not run
+    // a second frontend refiller alongside it (both would race and append duplicate tracks).
+    this.frontendRadioActive = !this.backendRadioActive;
     this.radioSeedKeys = new Set([seedKey]);
     const vid = seedTrack.videoId?.trim();
     if (vid) this.radioSeedKeys.add(vid);
@@ -462,6 +476,7 @@ class PlayerStore {
   playTrack(track: Track, list?: Track[]) {
     if (list && list.length > 0) {
       this.clearFrontendRadio();
+      this.backendRadioActive = false;
       this.queue = [...list];
       const idx = this.queue.findIndex((t) => t.id === track.id);
       this.currentIndex = idx >= 0 ? idx : 0;
@@ -480,12 +495,14 @@ class PlayerStore {
       // Already queued: jump to it and keep the queue intact.
       this.currentIndex = idx;
       void ipcInvoke('player_seek_to_queue_item', { index: idx });
+      this.maybeRefillFrontendRadio();
     }
     this.resetPlaybackState(track);
   }
 
   playRadio(track: Track, sourceLabel = 'Radio') {
     this.clearFrontendRadio();
+    this.backendRadioActive = true;
     this.queue = [track];
     this.currentIndex = 0;
     this.emit('queueUpdate', this.queue);
@@ -547,6 +564,7 @@ class PlayerStore {
     }
     this.positionSec = 0;
     this.emit('trackChange', this.currentTrack);
+    this.maybeRefillFrontendRadio();
   }
 
   previous() {
@@ -559,6 +577,7 @@ class PlayerStore {
     this.currentIndex = this.currentIndex > 0 ? this.currentIndex - 1 : this.queue.length - 1;
     this.positionSec = 0;
     this.emit('trackChange', this.currentTrack);
+    this.maybeRefillFrontendRadio();
   }
 
   private volumeTouchedAt = 0;
@@ -637,6 +656,7 @@ class PlayerStore {
     if (this.currentIndex >= this.queue.length) this.currentIndex = Math.max(0, this.queue.length - 1);
     void ipcInvoke('player_remove_at', { index });
     this.emit('queueUpdate', this.queue);
+    this.maybeRefillFrontendRadio();
   }
 
   moveQueueItem(from: number, to: number) {
