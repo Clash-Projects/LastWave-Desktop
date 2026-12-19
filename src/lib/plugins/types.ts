@@ -71,6 +71,8 @@ export interface MarketplacePluginEntry {
   updatedAt: string;
   featured?: boolean;
   staffPick?: boolean;
+  /** Registry-set Discover order: 1 is shown first, ahead of every unpinned plugin. */
+  pin?: number;
   stars?: number;
   path?: string;
   entry?: string;
@@ -193,6 +195,12 @@ export interface LastWaveAPI {
   readonly window: {
     readonly toggleRail: () => void;
     readonly toggleMiniPlayer: () => void;
+    readonly isMiniPlayer: () => boolean;
+    /** 'classic' | 'compact' | 'card' | 'ambient' | 'lyrics' (also `data-mini-style` on the mini player). */
+    readonly getMiniPlayerStyle: () => string;
+    /** True when the user lets the theme restyle the mini player; when false the theme's
+     *  stylesheet is switched off in mini player mode and the app's own mini player shows. */
+    readonly isMiniPlayerThemed: () => boolean;
     readonly toggleRightPanel: (panel: 'queue' | 'eq' | 'output') => void;
     readonly getRightPanel: () => 'none' | 'queue' | 'eq' | 'output';
   };

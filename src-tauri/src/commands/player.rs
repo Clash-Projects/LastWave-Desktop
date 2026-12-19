@@ -31,6 +31,13 @@ pub fn spectrum_subscribe(
     state.spectrum.subscribe(channel)
 }
 
+/// Latest spectrum frame as raw bytes (see `SpectrumStreamController::poll_latest`).
+/// Pulled by the page instead of pushed over a Channel, so no per-frame `eval`.
+#[tauri::command]
+pub fn spectrum_latest(state: State<'_, AppState>) -> tauri::ipc::Response {
+    tauri::ipc::Response::new(state.spectrum.poll_latest())
+}
+
 #[tauri::command]
 pub fn spectrum_unsubscribe(state: State<'_, AppState>, subscription_id: Option<u64>) {
     state.spectrum.unsubscribe(subscription_id);

@@ -2608,6 +2608,11 @@ impl InnerTubeMusicApi {
             self.client
                 .get(format!("{MUSIC_ORIGIN}/"))
                 .header(USER_AGENT, WEB_USER_AGENT)
+                // Without consent the page is a consent wall with no VISITOR_DATA (Native sends the same).
+                .header(
+                    COOKIE,
+                    "CONSENT=YES+cb.20210328-17-p0.en+FX+100; SOCS=CAISEwgDEgk0ODE3Nzk3MjQaAmVuIAEaBgiA_LyaBg",
+                )
                 .send(),
         )
         .await;
@@ -2822,7 +2827,14 @@ impl InnerTubeMusicApi {
         let hl = self.hl();
 
         let mut last_err = InnerTubeError::Http(0);
-        for attempt in 1..=attempts {
+        // Set after a 400 (stale visitor id or a locale InnerTube rejects): resend once, free,
+        // with a clean en/US context and no visitor id, like Native's post().
+        let mut clean_context_retry = false;
+        let mut visitor_data = visitor_data;
+        let mut hl = hl;
+        let mut attempt = 0;
+        while attempt < attempts {
+            attempt += 1;
             if authenticated && !self.is_current_session(&conn) {
                 return Err(InnerTubeError::InvalidState("account session changed".to_string()));
             }
@@ -2905,6 +2917,21 @@ impl InnerTubeMusicApi {
 
                     if matches!(status, 400 | 403 | 429) {
                         self.clear_web_config();
+                    }
+                    if status == 400 && !clean_context_retry {
+                        clean_context_retry = true;
+                        attempt -= 1;
+                        visitor_data = None;
+                        hl = "en".to_string();
+                        if let Some(client) = body
+                            .pointer_mut("/context/client")
+                            .and_then(Value::as_object_mut)
+                        {
+                            client.remove("visitorData");
+                            client.insert("hl".to_string(), json!("en"));
+                            client.insert("gl".to_string(), json!("US"));
+                        }
+                        continue;
                     }
                     let transient = status == 408 || status == 429 || status >= 500;
                     if attempt >= attempts || !transient {
@@ -7189,9 +7216,19 @@ impl InnerTubeMusicApi {
             inflight.insert(request_key.clone(), rx);
         }
 
-        let resolved = self
+        let mut resolved = self
             .resolve_audio_stream_internal(video_id, &auth_scope, prefer_smallest)
             .await;
+        if resolved.is_none() {
+            if let Some(replacement) = self.resolve_replacement_video_id(video_id).await {
+                DiagnosticsLog::info(&format!(
+                    "stream_resolve replacement video_id={video_id} -> {replacement}"
+                ));
+                resolved = self
+                    .resolve_audio_stream_internal(&replacement, &auth_scope, prefer_smallest)
+                    .await;
+            }
+        }
 
         let _ = tx.send(Some(resolved.clone()));
         {
@@ -7282,6 +7319,21 @@ impl InnerTubeMusicApi {
             )
             .await;
 
+            // VISIONOS serves full-file ranges (Native skips its probe too); everyone else must
+            // prove the URL plays past the 1 MiB cut-off, or mpv stalls on it ("pauses").
+            let res = match res {
+                Ok(Ok(candidate)) if client.name != FAST_PREFERRED_CLIENT => {
+                    if self.probe_playback_url(&candidate.stream).await {
+                        Ok(Ok(candidate))
+                    } else {
+                        Ok(Err(InnerTubeError::InvalidState(format!(
+                            "{} url failed playback probe",
+                            client.key()
+                        ))))
+                    }
+                }
+                other => other,
+            };
             match res {
                 Ok(Ok(candidate)) if candidate.is_audio_only => {
                     chosen = Some((client, candidate));
@@ -7479,6 +7531,46 @@ impl InnerTubeMusicApi {
             }
         }
         Vec::new()
+    }
+
+    /// Native's `resolveCanonicalCatalogVideoId`: when a catalogue video ID is dead on every
+    /// client ("This video is not available"), YouTube Music's resolve_url often returns the
+    /// re-released replacement ID.
+    async fn resolve_replacement_video_id(&self, video_id: &str) -> Option<String> {
+        let (api_key, client_ver, visitor) = self.current_web_config();
+        let url = format!("{MUSIC_API}/navigation/resolve_url?key={api_key}&prettyPrint=false");
+        let body = json!({
+            "context": self.web_context(&client_ver, visitor.as_deref()),
+            "url": format!("{MUSIC_ORIGIN}/watch?v={video_id}"),
+        });
+        let root = tokio::time::timeout(
+            Duration::from_secs(6),
+            self.post_json(
+                &url,
+                &body,
+                "WEB_REMIX",
+                &client_ver,
+                WEB_USER_AGENT,
+                false,
+                Some(MUSIC_ORIGIN),
+                Some(&format!("{MUSIC_ORIGIN}/")),
+                visitor.as_deref(),
+                1,
+                None,
+                None,
+            ),
+        )
+        .await
+        .ok()?
+        .ok()?;
+        root.pointer("/endpoint/watchEndpoint/videoId")
+            .and_then(Value::as_str)
+            .filter(|id| {
+                *id != video_id
+                    && id.len() == 11
+                    && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            })
+            .map(str::to_string)
     }
 
     async fn fetch_music_video_type(&self, video_id: &str) -> Option<String> {
@@ -8586,6 +8678,11 @@ impl InnerTubeMusicApi {
                 order.push(c);
             }
         }
+        // A failed prefetch cools every client for 60s, which made the real play fail
+        // instantly; cooldown only reorders, it must never leave nothing to try.
+        if order.is_empty() {
+            order.extend(PLAYER_CLIENTS.iter());
+        }
         order
     }
 
@@ -9309,6 +9406,71 @@ impl InnerTubeMusicApi {
             Some(e) if e < Utc::now() => "expired",
             Some(_) => "fresh",
         }
+    }
+
+    /// Native's playback probe: read 16 KiB just past the 1 MiB mark (when `clen` reaches it).
+    /// URLs that serve only the first MiB used to pass a 2-byte probe, then stall about a
+    /// minute in; reading where that cut-off bites rejects them before mpv gets them.
+    async fn probe_playback_url(&self, stream: &ResolvedStream) -> bool {
+        const BOUNDARY: u64 = 1024 * 1024;
+        const READ: u64 = 16 * 1024;
+        let clen = Url::parse(&stream.url).ok().and_then(|u| {
+            u.query_pairs()
+                .find(|(k, _)| k == "clen")
+                .and_then(|(_, v)| v.parse::<u64>().ok())
+        });
+        let start = match clen {
+            Some(len) if len > BOUNDARY + READ => BOUNDARY,
+            _ => 0,
+        };
+        let end = match clen {
+            Some(len) if len > 0 => (start + READ - 1).min(len - 1),
+            _ => start + READ - 1,
+        };
+        let mut req = self
+            .client
+            .get(&stream.url)
+            .header("Accept-Encoding", "identity")
+            .header("Range", format!("bytes={start}-{end}"));
+        for (k, v) in &stream.request_headers {
+            req = req.header(k.as_str(), v.as_str());
+        }
+        let ok = tokio::time::timeout(Duration::from_secs(6), async {
+            let res = req.send().await.ok()?;
+            let status = res.status().as_u16();
+            let ct = res
+                .headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_lowercase();
+            if !(status == 200 || status == 206)
+                || ct.contains("text/html")
+                || ct.contains("application/json")
+                || ct.contains("text/plain")
+            {
+                return Some(false);
+            }
+            // A 200 (range ignored) would download the whole file: one chunk proves the body flows.
+            let mut res = res;
+            Some(res.chunk().await.ok().flatten().is_some_and(|b| !b.is_empty()))
+        })
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(false);
+        log_stream(
+            "playback-probe",
+            "",
+            "",
+            -1,
+            &stream.mime_type,
+            Self::expiry_state(stream.expires_at),
+            0,
+            0,
+            &format!("valid={ok} range={start}-{end}"),
+        );
+        ok
     }
 
     async fn probe_stream(&self, stream: &ResolvedStream, stage: &str, adaptive: bool) -> bool {

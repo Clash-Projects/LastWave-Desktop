@@ -22,7 +22,7 @@
   import LocalInstallModal from './LocalInstallModal.svelte';
   import PluginDetailModal, { type StoreDetailSelection } from './PluginDetailModal.svelte';
 
-  type CategoryTab = 'discover' | 'palette' | 'theme' | 'snippet' | 'widget' | 'installed';
+  type CategoryTab = 'discover' | 'palette' | 'theme' | 'snippet' | 'widget' | 'installed' | 'active';
   type SortOrder = 'featured' | 'recent' | 'stars' | 'alpha';
 
   interface StoreCardModel {
@@ -180,11 +180,17 @@
 
   let visibleCards = $derived.by(() => {
     const base: StoreCardModel[] =
-      activeTab === 'installed' ? pluginManager.plugins.map(fromInstalled) : allMarketCards;
+      activeTab === 'installed'
+        ? pluginManager.plugins.map(fromInstalled)
+        : activeTab === 'active'
+          ? activeCount === 0
+            ? []
+            : pluginManager.plugins.filter((p) => p.enabled).map(fromInstalled)
+          : allMarketCards;
 
     const q = search.trim().toLowerCase().replace(/^@/, '');
     const filtered = base.filter((card) => {
-      if (activeTab !== 'discover' && activeTab !== 'installed' && card.type !== activeTab) {
+      if (activeTab !== 'discover' && activeTab !== 'installed' && activeTab !== 'active' && card.type !== activeTab) {
         return false;
       }
       if (!q) return true;
@@ -518,6 +524,9 @@
         <Buttons variant="chip" size="sm" active={activeTab === 'installed'} onclick={() => (activeTab = 'installed')}>
           Installed ({pluginManager.plugins.length})
         </Buttons>
+        <Buttons variant="chip" size="sm" active={activeTab === 'active'} onclick={() => (activeTab = 'active')}>
+          Active ({activeCount})
+        </Buttons>
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
@@ -525,7 +534,12 @@
           variant="ghost"
           size="sm"
           disabled={pluginManager.marketplaceLoading}
-          onclick={() => void pluginManager.fetchMarketplace()}
+          onclick={() => {
+            // Give previews that failed earlier (e.g. a just-published file the CDN hadn't seen yet) another try.
+            coverFallbackUsed = {};
+            coverFailed = {};
+            void pluginManager.fetchMarketplace();
+          }}
           tooltip="Refresh registry"
         >
           <WaveIcon name="refresh" size={14} class={pluginManager.marketplaceLoading ? 'animate-spin' : ''} />
@@ -572,7 +586,9 @@
     </div>
   {:else if visibleCards.length === 0}
     <div class="rounded-[10px] border border-[var(--lw-outline-soft)] bg-[var(--lw-surface)] py-12 text-center text-[13px] text-[var(--lw-text-secondary)]">
-      {#if activeTab !== 'installed' && pluginManager.marketplace.length === 0 && !search.trim()}
+      {#if activeTab === 'active' && !search.trim()}
+        Nothing is active. Turn on a palette, theme, snippet or widget and it shows up here.
+      {:else if activeTab !== 'installed' && activeTab !== 'active' && pluginManager.marketplace.length === 0 && !search.trim()}
         No plugins published in the registry yet. Install one from local disk or via GitHub URL above.
       {:else if activeTab === 'installed' && pluginManager.plugins.length === 0 && !search.trim()}
         No plugins installed yet.
@@ -606,7 +622,7 @@
   onClose={() => (detailSelection = null)}
   onSelectTag={(tag) => {
     search = tag;
-    if (activeTab === 'installed') activeTab = 'discover';
+    if (activeTab === 'installed' || activeTab === 'active') activeTab = 'discover';
   }}
 />
 

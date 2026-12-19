@@ -1,4 +1,3 @@
-import { Channel } from '@tauri-apps/api/core';
 import { router } from '$src/app/router.svelte';
 import { toggleTrackLike } from '$src/app/trackActions';
 import { windowState } from '$src/app/window.svelte';
@@ -22,17 +21,30 @@ import { uiSlots } from './uiSlots.svelte';
 import { APP_VERSION } from './version';
 
 let cachedApi: LastWaveAPI | null = null;
+// Frames are pulled with `spectrum_latest` (raw bytes over invoke), not pushed over a Channel:
+// every Channel message under 8 KiB is a `webview.eval`, ~30 freshly compiled scripts a second,
+// which is what made WebView2 memory climb with spectrum themes. The backend stops decoding
+// ~1.5 s after the last pull, so pausing the loop (hidden page, Performance Mode) stops it too.
 const spectrumListeners = new Set<(frame: SpectrumFrame) => void>();
-let spectrumSubId: number | null = null;
-let spectrumSubscribing = false;
-let pendingSpectrumFrame: SpectrumFrame | null = null;
-let spectrumRafId: number | null = null;
+let spectrumLoopId: number | null = null;
+let spectrumInflight = false;
+let spectrumSeq = -1;
+let spectrumLastPollAt = 0;
+let spectrumSamePolls = 0;
 
-function flushSpectrumFrame() {
-  spectrumRafId = null;
-  const frame = pendingSpectrumFrame;
-  pendingSpectrumFrame = null;
-  if (!frame || settingsStore.performanceMode || (typeof document !== 'undefined' && document.hidden)) return;
+function dispatchSpectrum(buf: ArrayBuffer | null) {
+  if (!buf || buf.byteLength < 8 || spectrumListeners.size === 0) return;
+  const view = new DataView(buf);
+  const seq = view.getUint32(0, true);
+  if (seq === spectrumSeq) {
+    spectrumSamePolls++;
+    return;
+  }
+  spectrumSeq = seq;
+  spectrumSamePolls = 0;
+  const bins = new Array<number>((buf.byteLength - 8) >> 2);
+  for (let i = 0; i < bins.length; i++) bins[i] = view.getFloat32(8 + i * 4, true);
+  const frame: SpectrumFrame = { bins, rms: view.getFloat32(4, true) };
   for (const listener of spectrumListeners) {
     try {
       listener(frame);
@@ -42,45 +54,30 @@ function flushSpectrumFrame() {
   }
 }
 
+function spectrumTick(now: number) {
+  spectrumLoopId = requestAnimationFrame(spectrumTick);
+  if (spectrumInflight || settingsStore.performanceMode || document.hidden) return;
+  // ~30 Hz while frames change; 4 Hz once they stop (paused), still inside the backend's
+  // 1.5 s keep-alive so a resume picks up at once.
+  if (now - spectrumLastPollAt < (spectrumSamePolls > 8 ? 250 : 30)) return;
+  spectrumLastPollAt = now;
+  spectrumInflight = true;
+  void ipcInvoke<ArrayBuffer>('spectrum_latest').then((buf) => {
+    spectrumInflight = false;
+    dispatchSpectrum(buf);
+  });
+}
+
 function subscribeSpectrum(fn: (frame: SpectrumFrame) => void): () => void {
   spectrumListeners.add(fn);
-
-  if (isTauriRuntime() && spectrumSubId === null && !spectrumSubscribing) {
-    spectrumSubscribing = true;
-    const channel = new Channel<SpectrumFrame>();
-    channel.onmessage = (frame) => {
-      if (spectrumListeners.size === 0 || settingsStore.performanceMode) return;
-      if (typeof document !== 'undefined' && document.hidden) return;
-      pendingSpectrumFrame = frame;
-      if (spectrumRafId === null) {
-        spectrumRafId = requestAnimationFrame(flushSpectrumFrame);
-      }
-    };
-    void ipcInvoke<number>('spectrum_subscribe', { channel }).then((id) => {
-      spectrumSubscribing = false;
-      if (spectrumListeners.size === 0) {
-        if (typeof id === 'number') {
-          void ipcInvoke('spectrum_unsubscribe', { subscriptionId: id });
-        }
-        return;
-      }
-      spectrumSubId = typeof id === 'number' ? id : null;
-    });
+  if (isTauriRuntime() && spectrumLoopId === null) {
+    spectrumLoopId = requestAnimationFrame(spectrumTick);
   }
-
   return () => {
     spectrumListeners.delete(fn);
-    if (spectrumListeners.size === 0) {
-      pendingSpectrumFrame = null;
-      if (spectrumRafId !== null) {
-        cancelAnimationFrame(spectrumRafId);
-        spectrumRafId = null;
-      }
-      if (spectrumSubId !== null) {
-        const id = spectrumSubId;
-        spectrumSubId = null;
-        void ipcInvoke('spectrum_unsubscribe', { subscriptionId: id });
-      }
+    if (spectrumListeners.size === 0 && spectrumLoopId !== null) {
+      cancelAnimationFrame(spectrumLoopId);
+      spectrumLoopId = null;
     }
   };
 }
@@ -139,6 +136,9 @@ export function installLastWaveApi(): LastWaveAPI {
     window: Object.freeze({
       toggleRail: () => windowState.toggleRail(),
       toggleMiniPlayer: () => windowState.toggleMiniPlayer(),
+      isMiniPlayer: () => windowState.isMiniPlayer,
+      getMiniPlayerStyle: () => settingsStore.miniPlayerStyle,
+      isMiniPlayerThemed: () => settingsStore.miniPlayerThemed,
       toggleRightPanel: (panel: 'queue' | 'eq' | 'output' | string) => {
         if (panel === 'lyrics') {
           router.navigate('/now-playing');

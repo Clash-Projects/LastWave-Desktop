@@ -681,7 +681,7 @@
         </div>
         <div class="h-px bg-[var(--lw-outline)]"></div>
 
-        <div bind:this={chatScrollEl} use:waveSmoothScroll class="lw-scroll flex-1 overflow-y-auto p-4">
+        <div bind:this={chatScrollEl} use:waveSmoothScroll class="lw-scroll min-h-0 flex-1 overflow-y-auto p-4">
           {#if snap.chat.length === 0}
             <div class="flex h-full items-center justify-center text-[12px] text-[var(--lw-text-tertiary)]">
               No messages yet. Say hi.

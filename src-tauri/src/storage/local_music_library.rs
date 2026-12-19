@@ -56,17 +56,56 @@ impl<'a> LocalMusicLibrary<'a> {
         self.db.local_folders()
     }
 
+    pub fn normalize_folder_path(path: &Path) -> PathBuf {
+        let raw = path.to_string_lossy();
+        let trimmed = raw.trim();
+        let cleaned = if let Some(rest) = trimmed.strip_prefix("file://") {
+            url::Url::parse(trimmed)
+                .ok()
+                .and_then(|u| u.to_file_path().ok())
+                .unwrap_or_else(|| PathBuf::from(rest))
+        } else {
+            PathBuf::from(trimmed)
+        };
+        let canonical = fs::canonicalize(&cleaned).unwrap_or(cleaned);
+        #[cfg(windows)]
+        {
+            let s = canonical.to_string_lossy();
+            return PathBuf::from(Self::strip_windows_verbatim_prefix(&s));
+        }
+        canonical
+    }
+
+    #[cfg(any(test, windows))]
+    fn strip_windows_verbatim_prefix(path: &str) -> String {
+        if let Some(rest) = path.strip_prefix(r"\\?\") {
+            if let Some(unc) = rest
+                .strip_prefix(r"UNC\")
+                .or_else(|| rest.strip_prefix(r"unc\"))
+            {
+                return format!(r"\\{unc}");
+            }
+            return rest.to_string();
+        }
+        path.to_string()
+    }
+
     pub fn add_folder_path(&self, path: &Path) -> bool {
-        if !path.is_dir() {
+        let abs = Self::normalize_folder_path(path);
+        if !abs.is_dir() {
             return false;
         }
-        let abs = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         self.db.add_local_folder(&abs.to_string_lossy());
         true
     }
 
     pub fn forget_folder_path(&self, path: &str) {
         self.db.remove_local_folder(path);
+        let normalized = Self::normalize_folder_path(Path::new(path));
+        let normalized_str = normalized.to_string_lossy();
+        if normalized_str != path {
+            self.db.remove_local_folder(&normalized_str);
+        }
     }
 
     pub fn cover_file(&self, source_path: &str, bytes: Option<&[u8]>) -> String {
@@ -299,5 +338,49 @@ mod tests {
         assert_eq!(local.tracks[0].name, "Voyager");
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn normalizes_file_uri_and_forgets_uncanonicalized_folder() {
+        let dir = std::env::temp_dir().join(format!(
+            "lastwave_local_lib_norm_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let music_dir = dir.join("My Music");
+        fs::create_dir_all(&music_dir).unwrap();
+        fs::write(music_dir.join("Boards of Canada - Roygbiv.mp3"), b"\xFF\xFB\x90\x00").unwrap();
+
+        let db = Arc::new(AppDatabase::in_memory());
+        let playlists = PlaylistRepository::new(Arc::clone(&db));
+        let lib = LocalMusicLibrary::new(&db, dir.join("support"));
+
+        let file_uri = url::Url::from_directory_path(&music_dir).unwrap().to_string();
+        let count = lib.add_folder(Path::new(&format!("  {file_uri}  ")), &playlists, |_| {});
+        assert_eq!(count, 1);
+        assert_eq!(lib.folders().len(), 1);
+
+        // Forgetting via the uncanonicalized URI should still remove the canonicalized entry.
+        let remaining = lib.forget_folder(&file_uri, &playlists, |_| {});
+        assert_eq!(remaining, 0);
+        assert!(lib.folders().is_empty());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn strips_windows_verbatim_drive_and_unc_prefixes() {
+        assert_eq!(
+            LocalMusicLibrary::strip_windows_verbatim_prefix(r"\\?\C:\Music"),
+            r"C:\Music"
+        );
+        assert_eq!(
+            LocalMusicLibrary::strip_windows_verbatim_prefix(r"\\?\UNC\server\share\Music"),
+            r"\\server\share\Music"
+        );
+        assert_eq!(
+            LocalMusicLibrary::strip_windows_verbatim_prefix(r"C:\Music"),
+            r"C:\Music"
+        );
     }
 }

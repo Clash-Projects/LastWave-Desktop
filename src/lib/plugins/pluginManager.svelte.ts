@@ -133,6 +133,7 @@ function normalizeMarketplaceEntry(raw: Partial<MarketplacePluginEntry> & Record
     updatedAt: typeof raw.updatedAt === 'string' && raw.updatedAt ? raw.updatedAt : '2026-11-27',
     featured: Boolean(raw.featured),
     staffPick: Boolean(raw.staffPick),
+    pin: typeof raw.pin === 'number' && raw.pin >= 1 ? Math.floor(raw.pin) : undefined,
     stars: typeof raw.stars === 'number' && Number.isFinite(raw.stars) ? Math.max(0, Math.floor(raw.stars)) : 0,
     path: typeof raw.path === 'string' ? raw.path : undefined,
     entry: typeof raw.entry === 'string' ? raw.entry : undefined,
@@ -369,7 +370,7 @@ class PluginManager {
     try {
       for (const { marketEntry } of updates) {
         try {
-          await this.installFromRegistry(marketEntry);
+          await this.installFromRegistry(marketEntry, silent);
           updated++;
         } catch {
           // Continue updating remaining plugins
@@ -673,6 +674,20 @@ class PluginManager {
     // (syncPluginScripts skips ids that already have a cleanup registered).
     this.stopPluginScript(manifest.id);
     this.plugins = [record, ...this.plugins.filter((p) => p.manifest.id !== manifest.id)];
+    // Re-published under another type (e.g. a theme that became a palette): clear the old slot,
+    // or its CSS stays applied there next to the new one.
+    if (previous && previous.manifest.type !== manifest.type) {
+      if (this.activeThemeId === manifest.id) {
+        this.activeThemeId = null;
+        applyThemeCss(null);
+        this.syncThemeVariant();
+      }
+      if (this.activePaletteId === manifest.id) {
+        this.activePaletteId = null;
+        applyPaletteCss(null);
+      }
+      if (previous.manifest.type === 'snippet') this.syncSnippets();
+    }
     if (manifest.type === 'palette') {
       if (enabled) this.activatePalette(manifest.id);
     } else if (manifest.type === 'theme') {
@@ -860,9 +875,9 @@ class PluginManager {
     }
   }
 
-  async installFromRegistry(entry: MarketplacePluginEntry) {
+  async installFromRegistry(entry: MarketplacePluginEntry, silent = false) {
     if (entry.apiVersion !== SUPPORTED_API_VERSION) {
-      featuresStore.showToast({
+      if (!silent) featuresStore.showToast({
         title: 'Incompatible plugin',
         subtitle: `${entry.name} requires apiVersion ${entry.apiVersion}`,
         severity: 'warning',
@@ -871,7 +886,7 @@ class PluginManager {
     }
     // Don't install something that would only be switched straight off again.
     if (entry.minAppVersion && !isVersionAtLeast(APP_VERSION, entry.minAppVersion)) {
-      featuresStore.showToast({
+      if (!silent) featuresStore.showToast({
         title: 'Update LastWave to use this plugin',
         subtitle: `${entry.name} needs LastWave ${entry.minAppVersion} or newer (this is ${APP_VERSION})`,
         severity: 'warning',
@@ -892,7 +907,7 @@ class PluginManager {
     const rawManifest = JSON.parse(manifestText) as Partial<PluginManifest>;
     const manifestUrl = resolvePluginAssetUrl(ref, 'manifest.json') ?? undefined;
     const normalizedPreviews = normalizePreviews({
-      previews: rawManifest.previews ?? entry.previews,
+      previews: rawManifest.previews?.length ? rawManifest.previews : entry.previews,
       preview: rawManifest.preview,
     });
 
@@ -902,6 +917,10 @@ class PluginManager {
       tags: rawManifest.tags?.length ? rawManifest.tags : entry.tags,
       previews: normalizedPreviews,
       updatedAt: rawManifest.updatedAt ?? entry.updatedAt,
+      // Updates are detected against the registry's version; keeping the plugin's own
+      // manifest.json version here meant any mismatch counted as "outdated" forever, so it
+      // was reinstalled (with an "Installed …" toast) on every launch.
+      version: entry.version || rawManifest.version,
       source: entry.source,
       path: entry.path,
       repo: entry.repo,
@@ -920,11 +939,13 @@ class PluginManager {
         ? { sourceCode: entryText, scriptCode: scriptText }
         : { cssCode: entryText, scriptCode: scriptText }
     );
-    featuresStore.showToast({
-      title: `Installed ${manifest.name}`,
-      subtitle: `v${manifest.version} activated`,
-      severity: 'success',
-    });
+    if (!silent) {
+      featuresStore.showToast({
+        title: `Installed ${manifest.name}`,
+        subtitle: `v${manifest.version} activated`,
+        severity: 'success',
+      });
+    }
   }
 
   private async resolveLatestCommitSha(owner: string, repo: string): Promise<string> {
@@ -1133,9 +1154,11 @@ class PluginManager {
 }
 
 export function computePluginRank(
-  plugin: Pick<MarketplacePluginEntry, 'staffPick' | 'updatedAt' | 'source' | 'previews' | 'stars'>
+  plugin: Pick<MarketplacePluginEntry, 'staffPick' | 'updatedAt' | 'source' | 'previews' | 'stars'> & { pin?: number }
 ): number {
   let score = 0;
+  // Pinned entries come first in registry order: each pin step (1000) outweighs any organic score (max ~123).
+  if (plugin.pin) score += (100 - Math.min(plugin.pin, 99)) * 1000;
   if (plugin.staffPick) score += 50;
   if (plugin.updatedAt) {
     const parsed = Date.parse(plugin.updatedAt);

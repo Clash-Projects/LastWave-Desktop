@@ -573,33 +573,6 @@
               }}
             />
           </div>
-
-          <div class="settings-behaviour-row">
-            <div class="min-w-0 flex-1">
-              <div class="text-[13.5px] font-semibold">Miniplayer style</div>
-              <div class="text-[12px] text-[var(--lw-text-secondary)]">
-                {miniPlayerSubtitle(settingsStore.miniPlayerStyle)}
-              </div>
-            </div>
-            <div class="w-[220px] shrink-0">
-              <Select
-                expanded
-                label="Miniplayer style"
-                value={settingsStore.miniPlayerStyle}
-                options={[
-                  { value: 'classic', label: 'Classic bar' },
-                  { value: 'compact', label: 'Compact strip' },
-                  { value: 'card', label: 'Artwork card' },
-                  { value: 'ambient', label: 'Ambient wide' },
-                  { value: 'lyrics', label: 'Ambient + lyrics' },
-                ]}
-                onchange={(v) => {
-                  settingsStore.miniPlayerStyle = v as MiniPlayerStyle;
-                  settingsStore.saveStringPref('lw_mini_player_style', v);
-                }}
-              />
-            </div>
-          </div>
         </div>
       </div>
 
@@ -1143,23 +1116,6 @@
                 settingsStore.preferLossless = v;
                 settingsStore.saveBoolPref('lw_prefer_lossless_streaming', v);
                 void ipcInvoke('player_apply_audio_prefs');
-              }}
-            />
-          </div>
-
-          <div class="flex items-center justify-between gap-3 py-1">
-            <div class="min-w-0 flex-1">
-              <div class="text-[13.5px] font-semibold">JioSaavn</div>
-              <div class="text-[12px] text-[var(--lw-text-secondary)]">
-                Play songs from JioSaavn at 320 kbps before falling back to YouTube
-              </div>
-            </div>
-            <Switch
-              label="JioSaavn"
-              checked={settingsStore.jiosaavnEnabled}
-              onchange={(v) => {
-                settingsStore.jiosaavnEnabled = v;
-                settingsStore.saveBoolPref('lw_jiosaavn_enabled', v);
               }}
             />
           </div>
@@ -1747,6 +1703,62 @@
         </div>
       </div>
 
+      <!-- Mini player: layout + whether the plugin theme may restyle it -->
+      <div id="settings-group-appearance.mini_player" class="lw-settings-group" data-spotlight={highlightId === 'appearance.mini_player'}>
+        {@render groupHeader('Mini player', 'Layout of the compact player window')}
+        <div class="lw-settings-group-body space-y-3">
+          <div class="settings-behaviour-row">
+            <div class="min-w-0 flex-1">
+              <div class="text-[13.5px] font-semibold">Miniplayer style</div>
+              <div class="text-[12px] text-[var(--lw-text-secondary)]">
+                {miniPlayerSubtitle(settingsStore.miniPlayerStyle)}
+              </div>
+            </div>
+            <div class="w-[220px] shrink-0">
+              <Select
+                expanded
+                label="Miniplayer style"
+                value={settingsStore.miniPlayerStyle}
+                options={[
+                  { value: 'classic', label: 'Classic bar' },
+                  { value: 'compact', label: 'Compact strip' },
+                  { value: 'card', label: 'Artwork card' },
+                  { value: 'ambient', label: 'Ambient wide' },
+                  { value: 'lyrics', label: 'Ambient + lyrics' },
+                ]}
+                onchange={(v) => {
+                  settingsStore.miniPlayerStyle = v as MiniPlayerStyle;
+                  settingsStore.saveStringPref('lw_mini_player_style', v);
+                }}
+              />
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between gap-3 py-1">
+            <div class="min-w-0 flex-1">
+              <div class="text-[13.5px] font-semibold">Use theme for mini player</div>
+              <div class="text-[12px] text-[var(--lw-text-secondary)]">
+                {#if activePluginTheme}
+                  {settingsStore.miniPlayerThemed
+                    ? `${activePluginTheme.manifest.name} styles the mini player with its own look`
+                    : `Keeps the app's mini player; ${activePluginTheme.manifest.name} stays in the main window`}
+                {:else}
+                  Lets an installed theme restyle the mini player · no theme active
+                {/if}
+              </div>
+            </div>
+            <Switch
+              label="Use theme for mini player"
+              checked={settingsStore.miniPlayerThemed}
+              onchange={(v) => {
+                settingsStore.miniPlayerThemed = v;
+                settingsStore.saveBoolPref('lw_mini_player_themed', v);
+              }}
+            />
+          </div>
+        </div>
+      </div>
+
       <!-- Haze material (matches Flutter appearance.haze) -->
       <div id="settings-group-appearance.haze" class="lw-settings-group" data-spotlight={highlightId === 'appearance.haze'}>
         {@render groupHeader(
@@ -2046,6 +2058,28 @@
     {@const activeAddonsCount = settingsStore.addonsEnabled
       ? settingsStore.addonUrls.filter((u) => !settingsStore.disabledAddonUrls.includes(u)).length
       : 0}
+    <div id="settings-group-sources.jiosaavn" class="lw-settings-group" data-spotlight={highlightId === 'sources.jiosaavn'}>
+      {@render groupHeader('JioSaavn', 'Strict matching: unsure songs fall back to YouTube')}
+      <div class="lw-settings-group-body">
+        <div class="flex items-center justify-between gap-3 py-1">
+          <div class="min-w-0 flex-1">
+            <div class="text-[13.5px] font-semibold">JioSaavn</div>
+            <div class="text-[12px] text-[var(--lw-text-secondary)]">
+              Play songs from JioSaavn at 320 kbps before falling back to YouTube
+            </div>
+          </div>
+          <Switch
+            label="JioSaavn"
+            checked={settingsStore.jiosaavnEnabled}
+            onchange={(v) => {
+              settingsStore.jiosaavnEnabled = v;
+              settingsStore.saveBoolPref('lw_jiosaavn_enabled', v);
+            }}
+          />
+        </div>
+      </div>
+    </div>
+
     <div id="settings-group-sources.addons" class="lw-settings-group" data-spotlight={highlightId === 'sources.addons'}>
       {@render groupHeader(
         'Addon sources',

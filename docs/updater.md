@@ -14,7 +14,7 @@ revealed for manual extraction. Older manifests without a portable entry offer t
 setup installer instead.
 
 On version tags, both Windows jobs ZIP their prepared portable folders and upload
-`LastWave_VERSION_x64-portable.zip` / `LastWave_VERSION_arm64-portable.zip` to the
+`LastWave_VERSION_x64-portable.zip` / `LastWave_arm64_VERSION-portable.zip` (CI renames ARM assets so they sort after x64: pre-3.1 updaters took the first match) to the
 draft release. Each ZIP contains a `lastwave/` folder with the executable and assets.
 
 CI waits for the Windows x64/ARM64, Linux x64, and macOS build jobs, generates the manifest from the

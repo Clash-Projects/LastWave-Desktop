@@ -585,6 +585,11 @@ impl Prefs {
         Self::clamp_quality(self.get_int("lw_download_quality").unwrap_or(27))
     }
 
+    /// Let the active plugin theme restyle the mini player (off: app's own look).
+    pub fn mini_player_themed(&self) -> bool {
+        self.get_bool("lw_mini_player_themed").unwrap_or(false)
+    }
+
     /// Native JioSaavn 320 kbps source (on by default).
     pub fn jiosaavn_enabled(&self) -> bool {
         self.get_bool("lw_jiosaavn_enabled").unwrap_or(true)
@@ -1614,6 +1619,7 @@ impl Prefs {
                 | "lw_profile_picture_path"
                 | crate::companion::BIND_PREF
                 | crate::companion::DISCOVERY_PREF
+                | crate::companion::BIND_NETWORK_PREF
                 | crate::companion_library::LIBRARY_SYNC_PREF
         )
     }

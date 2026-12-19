@@ -13,6 +13,7 @@
   import OutputPathSheet from '$src/features/audio_output/OutputPathSheet.svelte';
   import EqualizerPanel from '$src/features/equalizer/EqualizerPanel.svelte';
   import { pluginManager } from '$src/lib/plugins/pluginManager.svelte';
+  import { setThemeCssSuspended } from '$src/lib/plugins/themeLoader';
   import { uiSlots } from '$src/lib/plugins/uiSlots.svelte';
   import WidgetSandboxHost from '$src/lib/plugins/WidgetSandboxHost.svelte';
   import { playerStore } from '$src/state/player.svelte';
@@ -138,6 +139,15 @@
   $effect(() => {
     const t = setTimeout(() => void windowState.checkForUpdate(true), 3000);
     return () => clearTimeout(t);
+  });
+
+  // Mini player keeps the app's own look unless the user lets the theme style it: the
+  // theme's sizes/colours otherwise squeeze and recolour it. `data-lw-mini-themed` tells
+  // theme code whether it may draw its own mini player.
+  $effect(() => {
+    const themed = settingsStore.miniPlayerThemed;
+    setThemeCssSuspended(windowState.isMiniPlayer && !themed);
+    document.documentElement.dataset.lwMiniThemed = String(themed);
   });
 
   function onShellContextMenu(e: MouseEvent) {

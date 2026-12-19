@@ -15,6 +15,8 @@ fn main() {
         if std::env::var_os("G_SLICE").is_none() {
             std::env::set_var("G_SLICE", "always-malloc");
         }
+        // Avoid WebKitGTK DMABUF renderer SIGABRTs on Wayland (especially in AppImages).
+        lastwave_lib::apply_linux_wayland_webkit_workaround();
     }
     lastwave_lib::run();
 }
