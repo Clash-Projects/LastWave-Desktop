@@ -1,5 +1,17 @@
 import { untrack } from 'svelte';
-import { ipcInvoke, ipcListen, isTauriRuntime } from '$src/lib/ipc';
+import { ipcInvoke, ipcInvokeOrThrow, ipcListen, isTauriRuntime } from '$src/lib/ipc';
+import {
+  isSameTrack,
+  mapRadioSpotifyTrack,
+  mapRadioYtTrack,
+  refillSongRadio,
+  shouldRefillRadio,
+  trackRadioSeedKey,
+  type RadioFetchDeps,
+  type RawSpotifyRadioTrack,
+  type RawYtRadioTrack,
+} from '$src/app/songRadio';
+import { settingsStore } from './settings.svelte';
 import type { RepeatMode, Track } from './types';
 import { renderGovernor } from '$src/app/renderGovernor.svelte';
 
@@ -148,6 +160,10 @@ class PlayerStore {
   private snapAnchorMs = 0;
   private snapAnchorTime = 0;
   private listeners = new Map<PlayerEventType, Set<Listener>>();
+  private frontendRadioActive = false;
+  private radioSeedKeys = new Set<string>();
+  private radioGeneration = 0;
+  private radioRefillInFlight = false;
 
   currentTrack = $derived<Track | null>(this.queue[this.currentIndex] ?? null);
   durationSec = $derived(
@@ -264,6 +280,9 @@ class PlayerStore {
       if (typeof snap.positionMs === 'number') {
         this.emit('progress', { positionSec: this.positionSec, durationSec: this.durationSec });
       }
+      if (queueChanged || (this.currentTrack?.id ?? null) !== prevTrackId) {
+        this.maybeRefillFrontendRadio();
+      }
       syncSmoothTimer?.();
     };
 
@@ -361,8 +380,88 @@ class PlayerStore {
     this.emit('playState', { isPlaying: true });
   }
 
+  private clearFrontendRadio() {
+    this.frontendRadioActive = false;
+    this.radioSeedKeys.clear();
+    this.radioGeneration += 1;
+    this.radioRefillInFlight = false;
+  }
+
+  isCurrentTrack(track: Track): boolean {
+    return isSameTrack(this.currentTrack, track);
+  }
+
+  beginRadioGeneration(): number {
+    this.radioGeneration += 1;
+    return this.radioGeneration;
+  }
+
+  isRadioGenerationCurrent(generation: number): boolean {
+    return this.radioGeneration === generation;
+  }
+
+  async replaceUpcomingWithRadio(
+    seedTrack: Track,
+    tracks: Track[],
+    seedKey: string,
+    expectedGeneration?: number
+  ): Promise<boolean> {
+    if (tracks.length === 0) return false;
+    if (expectedGeneration !== undefined && this.radioGeneration !== expectedGeneration) {
+      return false;
+    }
+    if (!this.isCurrentTrack(seedTrack)) return false;
+
+    const keepCount =
+      this.queue.length > 0 ? Math.min(this.queue.length, Math.max(0, this.currentIndex + 1)) : 0;
+    this.queue = [...this.queue.slice(0, keepCount), ...tracks];
+    this.frontendRadioActive = true;
+    this.radioSeedKeys = new Set([seedKey]);
+    const vid = seedTrack.videoId?.trim();
+    if (vid) this.radioSeedKeys.add(vid);
+    this.radioRefillInFlight = true;
+    this.emit('queueUpdate', this.queue);
+
+    try {
+      await ipcInvoke('player_clear_upcoming');
+      if (expectedGeneration !== undefined && this.radioGeneration !== expectedGeneration) {
+        return false;
+      }
+      await ipcInvoke('player_add_to_queue_all', { tracks: tracks.map(toPlayableTrack) });
+      return true;
+    } finally {
+      if (expectedGeneration === undefined || this.radioGeneration === expectedGeneration) {
+        this.radioRefillInFlight = false;
+      }
+    }
+  }
+
+  private maybeRefillFrontendRadio() {
+    if (!this.frontendRadioActive || this.radioRefillInFlight) return;
+    if (!shouldRefillRadio(this.queue.length, this.currentIndex)) return;
+    const current = this.currentTrack;
+    if (!current || current.isPodcast) return;
+    if (this.radioSeedKeys.has(trackRadioSeedKey(current))) return;
+
+    const generation = this.radioGeneration;
+    this.radioRefillInFlight = true;
+    void refillSongRadio(current, this.queue, this.currentIndex, this.radioSeedKeys, {
+      ...createRadioFetchDeps(),
+      isStillActive: () => this.frontendRadioActive && this.radioGeneration === generation,
+      appendTracks: (fresh) => {
+        if (!this.frontendRadioActive || this.radioGeneration !== generation) return;
+        this.addToQueueAll(fresh);
+      },
+    }).finally(() => {
+      if (this.radioGeneration === generation) {
+        this.radioRefillInFlight = false;
+      }
+    });
+  }
+
   playTrack(track: Track, list?: Track[]) {
     if (list && list.length > 0) {
+      this.clearFrontendRadio();
       this.queue = [...list];
       const idx = this.queue.findIndex((t) => t.id === track.id);
       this.currentIndex = idx >= 0 ? idx : 0;
@@ -386,6 +485,7 @@ class PlayerStore {
   }
 
   playRadio(track: Track, sourceLabel = 'Radio') {
+    this.clearFrontendRadio();
     this.queue = [track];
     this.currentIndex = 0;
     this.emit('queueUpdate', this.queue);
@@ -532,6 +632,7 @@ class PlayerStore {
     const copy = [...this.queue];
     copy.splice(index, 1);
     this.queue = copy;
+    if (this.queue.length === 0) this.clearFrontendRadio();
     if (index < this.currentIndex) this.currentIndex -= 1;
     if (this.currentIndex >= this.queue.length) this.currentIndex = Math.max(0, this.queue.length - 1);
     void ipcInvoke('player_remove_at', { index });
@@ -553,6 +654,7 @@ class PlayerStore {
   }
 
   clearUpcoming() {
+    this.clearFrontendRadio();
     this.queue = this.queue.slice(0, this.currentIndex + 1);
     void ipcInvoke('player_clear_upcoming');
     this.emit('queueUpdate', this.queue);
@@ -587,6 +689,38 @@ class PlayerStore {
     this.sleepTimerMin = minutes;
     void ipcInvoke('player_set_sleep_timer', { minutes });
   }
+}
+
+export function createRadioFetchDeps(): RadioFetchDeps {
+  return {
+    recommendationSource: settingsStore.recommendationSource,
+    spotifyConnected: settingsStore.spotifyConnected,
+    fetchSpotifyRadio: async (track) => {
+      if (!isTauriRuntime()) return [];
+      const rows = await ipcInvokeOrThrow<RawSpotifyRadioTrack[]>('spotify_song_radio', {
+        title: track.title,
+        artist: track.artist,
+        durationMs: Math.round(Math.max(0, track.durationSec) * 1000),
+      });
+      return (rows ?? []).map(mapRadioSpotifyTrack);
+    },
+    findBestMatch: async (track) => {
+      if (!isTauriRuntime()) return null;
+      const matched = await ipcInvokeOrThrow<RawYtRadioTrack>('yt_find_best_match', {
+        title: track.title,
+        artist: track.artist,
+      });
+      return matched?.videoId?.trim() || null;
+    },
+    fetchRelated: async (videoId, limit) => {
+      if (!isTauriRuntime()) throw new Error('Radio recommendations require desktop runtime');
+      const rows = await ipcInvokeOrThrow<RawYtRadioTrack[]>('yt_fetch_related_songs', {
+        videoId,
+        limit,
+      });
+      return (rows ?? []).map(mapRadioYtTrack);
+    },
+  };
 }
 
 export const playerStore = new PlayerStore();
