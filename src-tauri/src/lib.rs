@@ -510,20 +510,51 @@ pub fn should_disable_webkit_dmabuf(
     has_wayland_display || is_wayland_session
 }
 
+/// Version-aware variant of [`should_disable_webkit_dmabuf`]. On WebKitGTK 2.52+
+/// (Skia/DMABUF compositor), forcing `WEBKIT_DISABLE_DMABUF_RENDERER=1` breaks
+/// transparent window damage tracking and disables GPU compositing.
+pub fn should_disable_webkit_dmabuf_for_version(
+    wayland_display: Option<&str>,
+    xdg_session_type: Option<&str>,
+    existing_disable_dmabuf: Option<&str>,
+    allow_dmabuf: Option<&str>,
+    webkit_version: Option<(u32, u32)>,
+) -> bool {
+    if let Some((major, minor)) = webkit_version {
+        if (major, minor) >= (2, 52) {
+            return false;
+        }
+    }
+    should_disable_webkit_dmabuf(
+        wayland_display,
+        xdg_session_type,
+        existing_disable_dmabuf,
+        allow_dmabuf,
+    )
+}
+
 /// Applies the WebKitGTK DMABUF workaround on Linux Wayland before GTK/WebKit initializes.
 /// Users can opt out by setting `LASTWAVE_ALLOW_DMABUF=1` or explicitly setting
-/// `WEBKIT_DISABLE_DMABUF_RENDERER`.
+/// `WEBKIT_DISABLE_DMABUF_RENDERER`. Skipped on WebKitGTK 2.52+ where disabling DMABUF
+/// causes transparent window repaint glitches and slow software compositing.
 #[cfg(target_os = "linux")]
 pub fn apply_linux_wayland_webkit_workaround() {
     let wayland_display = std::env::var("WAYLAND_DISPLAY").ok();
     let xdg_session_type = std::env::var("XDG_SESSION_TYPE").ok();
     let existing = std::env::var("WEBKIT_DISABLE_DMABUF_RENDERER").ok();
     let allow_dmabuf = std::env::var("LASTWAVE_ALLOW_DMABUF").ok();
-    if should_disable_webkit_dmabuf(
+    let webkit_version = unsafe {
+        (
+            webkit2gtk::ffi::webkit_get_major_version(),
+            webkit2gtk::ffi::webkit_get_minor_version(),
+        )
+    };
+    if should_disable_webkit_dmabuf_for_version(
         wayland_display.as_deref(),
         xdg_session_type.as_deref(),
         existing.as_deref(),
         allow_dmabuf.as_deref(),
+        Some(webkit_version),
     ) {
         std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
     }
@@ -1399,7 +1430,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod wayland_workaround_tests {
-    use super::should_disable_webkit_dmabuf;
+    use super::{should_disable_webkit_dmabuf, should_disable_webkit_dmabuf_for_version};
 
     #[test]
     fn enables_on_wayland_display_when_unset() {
@@ -1446,6 +1477,31 @@ mod wayland_workaround_tests {
             None,
             None,
             Some("0"),
+        ));
+    }
+
+    #[test]
+    fn skips_disable_dmabuf_on_webkitgtk_2_52_and_newer() {
+        assert!(should_disable_webkit_dmabuf_for_version(
+            Some("wayland-0"),
+            Some("wayland"),
+            None,
+            None,
+            Some((2, 46)),
+        ));
+        assert!(!should_disable_webkit_dmabuf_for_version(
+            Some("wayland-0"),
+            Some("wayland"),
+            None,
+            None,
+            Some((2, 52)),
+        ));
+        assert!(!should_disable_webkit_dmabuf_for_version(
+            Some("wayland-0"),
+            Some("wayland"),
+            None,
+            None,
+            Some((2, 54)),
         ));
     }
 }
