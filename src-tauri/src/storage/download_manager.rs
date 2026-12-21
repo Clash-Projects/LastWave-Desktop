@@ -1066,6 +1066,30 @@ impl DownloadManager {
             s.retain(|e| e.key != key);
         }
     }
+
+    /// Removes any download entry matching the normalized file path along with
+    /// its sidecar `.lrc` file (ignoring `NotFound`).
+    pub fn delete_by_file_path(&self, normalized_target: &str) -> bool {
+        let matched = self.all().into_iter().find(|e| {
+            e.file_path.as_deref().is_some_and(|p| {
+                p.trim().replace('\\', "/").to_lowercase() == normalized_target
+            })
+        });
+        let Some(entry) = matched else {
+            return false;
+        };
+        if let Some(p) = entry.file_path {
+            let _ = fs::remove_file(&p);
+            let _ = fs::remove_file(format!("{p}.lrc"));
+        }
+        self.db.with_conn(|conn| {
+            let _ = conn.execute("DELETE FROM downloaded_tracks WHERE track_key = ?;", [&entry.key]);
+        });
+        if let Ok(mut s) = self.state.write() {
+            s.retain(|e| e.key != entry.key);
+        }
+        true
+    }
 }
 
 #[cfg(test)]

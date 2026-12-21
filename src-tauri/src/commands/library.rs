@@ -29,7 +29,7 @@ use crate::storage::download_manager::{
 use crate::storage::library_index::{
     group_library_albums, group_library_artists, merge_library_tracks, LibraryAlbum, LibraryArtist,
 };
-use crate::storage::local_music_library::LocalMusicLibrary;
+use crate::storage::local_music_library::{LocalDeleteResult, LocalMusicLibrary};
 use crate::storage::playlists::{SavedPlaylist, StoredTrack};
 
 // -- DTOs --------------------------------------------------------------------
@@ -317,6 +317,15 @@ pub fn library_local_forget_folder(state: State<'_, AppState>, path: String) -> 
 pub fn library_local_rescan(state: State<'_, AppState>) -> usize {
     let lib = LocalMusicLibrary::new(&state.db, &state.app_support_dir);
     lib.rescan(&state.playlists, |_| {})
+}
+
+#[tauri::command]
+pub fn library_local_delete_files(
+    state: State<'_, AppState>,
+    paths: Vec<String>,
+) -> LocalDeleteResult {
+    let lib = LocalMusicLibrary::new(&state.db, &state.app_support_dir);
+    lib.delete_files(&paths, &state.playlists, &state.downloads)
 }
 
 fn collect_merged_library_tracks(state: &AppState) -> Vec<StoredTrack> {

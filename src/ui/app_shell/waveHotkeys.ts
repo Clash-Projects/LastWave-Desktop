@@ -2,6 +2,7 @@ import { router } from '$src/app/router.svelte';
 import { windowState } from '$src/app/window.svelte';
 import { setUiScale, stepUiScale } from '$src/features/settings/uiScale.svelte';
 import { playerStore } from '$src/state/player.svelte';
+import { localDeleteDialog } from '$src/ui/components/localDeleteState.svelte';
 import { immersiveState } from '$src/ui/now_playing/immersive.svelte';
 import { resolveHotkeyCommand } from './hotkeyActions';
 import {
@@ -122,6 +123,11 @@ export function attachWaveHotkeys(): () => void {
         break;
       case 'toggleQueue':
         windowState.toggleRightPanel('queue');
+        break;
+      case 'deleteLocalFiles':
+        if (localDeleteDialog.triggerActiveDelete()) {
+          e.preventDefault();
+        }
         break;
     }
   };

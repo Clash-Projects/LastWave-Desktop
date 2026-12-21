@@ -1,5 +1,6 @@
 import { untrack } from 'svelte';
 import { ipcInvoke, ipcListen, isTauriRuntime } from '$src/lib/ipc';
+import { normalizeLocalPath } from './localFiles';
 import type { RepeatMode, Track } from './types';
 import { renderGovernor } from '$src/app/renderGovernor.svelte';
 
@@ -536,6 +537,41 @@ class PlayerStore {
     if (this.currentIndex >= this.queue.length) this.currentIndex = Math.max(0, this.queue.length - 1);
     void ipcInvoke('player_remove_at', { index });
     this.emit('queueUpdate', this.queue);
+  }
+
+  /**
+   * Stops playback and removes queued items matching any local file path
+   * before deleting those files from disk so audio handles are released.
+   */
+  async releaseLocalPathsBeforeDelete(paths: ReadonlyArray<string>): Promise<void> {
+    if (paths.length === 0) return;
+    const targetSet = new Set(paths.map(normalizeLocalPath).filter(Boolean));
+    if (targetSet.size === 0) return;
+
+    const matches = (t: Track | null | undefined) =>
+      Boolean(t?.localPath && targetSet.has(normalizeLocalPath(t.localPath)));
+
+    if (matches(this.currentTrack)) {
+      await ipcInvoke('player_stop_and_clear');
+      this.queue = this.queue.filter((t) => !matches(t));
+      this.currentIndex = 0;
+      this.isPlaying = false;
+      this.isBuffering = false;
+      this.positionSec = 0;
+      this.backendDurationSec = 0;
+      this.snapAnchorMs = 0;
+      this.snapAnchorTime = 0;
+      this.emit('queueUpdate', this.queue);
+      this.emit('trackChange', null);
+      this.emit('playState', { isPlaying: false });
+      return;
+    }
+
+    for (let i = this.queue.length - 1; i >= 0; i--) {
+      if (matches(this.queue[i])) {
+        this.removeFromQueue(i);
+      }
+    }
   }
 
   moveQueueItem(from: number, to: number) {

@@ -3,6 +3,8 @@ import type { Album, Track } from '$src/state/types';
 export interface TrackContextMenuOptions {
   removeLabel?: string;
   onRemove?: () => void;
+  selectedTracks?: Track[];
+  onRemoveMany?: () => void;
 }
 
 class ContextMenuState {
@@ -11,9 +13,11 @@ class ContextMenuState {
   x = $state(0);
   y = $state(0);
   track = $state<Track | null>(null);
+  selectedTracks = $state<Track[]>([]);
   album = $state<Album | null>(null);
   removeLabel = $state<string | undefined>(undefined);
   onRemove = $state<(() => void) | undefined>(undefined);
+  onRemoveMany = $state<(() => void) | undefined>(undefined);
   propertiesTrack = $state<Track | null>(null);
   /** Top edge of the button that opened the menu, so it can flip above it. */
   private anchorTop: number | null = null;
@@ -28,16 +32,20 @@ class ContextMenuState {
   showForTrack(e: MouseEvent, track: Track, options?: TrackContextMenuOptions) {
     this.album = null;
     this.track = track;
+    this.selectedTracks = options?.selectedTracks && options.selectedTracks.length > 1 ? [...options.selectedTracks] : [];
     this.removeLabel = options?.removeLabel;
     this.onRemove = options?.onRemove;
+    this.onRemoveMany = options?.onRemoveMany;
     this.show(e);
   }
 
   showForAlbum(e: MouseEvent, album: Album) {
     this.track = null;
+    this.selectedTracks = [];
     this.album = album;
     this.removeLabel = undefined;
     this.onRemove = undefined;
+    this.onRemoveMany = undefined;
     this.show(e);
   }
 

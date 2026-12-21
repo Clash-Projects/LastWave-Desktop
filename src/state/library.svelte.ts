@@ -9,6 +9,7 @@ import {
   type BackendDownloadEntry,
 } from '$src/ui/collections/downloadsHelper';
 import { mergeTrackMetadata, prefetchTrackMetadata, trackMetadataCache } from './trackMetadata';
+import { normalizeLocalPath, resolveTrackLocalPath, type LocalDeleteResult, type LocalDeleteTarget } from './localFiles';
 import type {
   Album,
   Artist,
@@ -851,6 +852,51 @@ class LibraryStore {
         trackKey: storedTrackKey(track),
       });
     }
+  }
+
+  async deleteLocalFiles(targets: ReadonlyArray<LocalDeleteTarget>): Promise<LocalDeleteResult> {
+    const paths = Array.from(new Set(targets.map((t) => t.path).filter(Boolean)));
+    if (paths.length === 0) return { deletedPaths: [], failed: [] };
+
+    const result: LocalDeleteResult = isTauriRuntime()
+      ? (await ipcInvokeOrThrow<LocalDeleteResult>('library_local_delete_files', { paths })) ?? {
+          deletedPaths: [],
+          failed: paths.map((path) => ({ path, error: 'Backend returned no response' })),
+        }
+      : { deletedPaths: paths, failed: [] };
+
+    if (result.deletedPaths.length > 0) {
+      const deletedNorm = new Set(result.deletedPaths.map(normalizeLocalPath).filter(Boolean));
+      const deletedTrackIds = new Set<string>();
+      for (const target of targets) {
+        if (deletedNorm.has(normalizeLocalPath(target.path))) {
+          deletedTrackIds.add(target.track.id);
+        }
+      }
+      for (const track of this.tracks) {
+        const resolved = resolveTrackLocalPath(track, this.downloads);
+        if (resolved && deletedNorm.has(normalizeLocalPath(resolved))) {
+          deletedTrackIds.add(track.id);
+        }
+      }
+
+      this.tracks = this.tracks.filter((t) => !deletedTrackIds.has(t.id));
+      this.likedIds = this.likedIds.filter((id) => !deletedTrackIds.has(id));
+      this.downloads = this.downloads.filter(
+        (d) => !d.localPath || !deletedNorm.has(normalizeLocalPath(d.localPath)),
+      );
+      this.playlists = this.playlists.map((pl) => {
+        const nextIds = pl.trackIds.filter((id) => !deletedTrackIds.has(id));
+        if (nextIds.length === pl.trackIds.length) return pl;
+        return { ...pl, trackIds: nextIds, updatedAt: 'Just now' };
+      });
+      this.albums = this.albums.map((alb) => ({
+        ...alb,
+        trackIds: alb.trackIds.filter((id) => !deletedTrackIds.has(id)),
+      }));
+    }
+
+    return result;
   }
 
   addLocalFolder(path: string) {

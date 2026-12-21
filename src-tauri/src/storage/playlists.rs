@@ -430,6 +430,82 @@ impl PlaylistRepository {
         });
     }
 
+    pub fn normalize_track_path(path: &str) -> String {
+        let trimmed = path.trim();
+        let cleaned = if trimmed.starts_with("file://") {
+            url::Url::parse(trimmed)
+                .ok()
+                .and_then(|u| u.to_file_path().ok())
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_else(|| trimmed.to_string())
+        } else {
+            trimmed.to_string()
+        };
+        cleaned.replace('\\', "/").to_lowercase()
+    }
+
+    /// Removes any track whose normalized `playback_url` is in `normalized_paths`
+    /// across every saved playlist in a single SQLite transaction.
+    pub fn remove_tracks_by_paths(&self, normalized_paths: &HashSet<String>) -> usize {
+        if normalized_paths.is_empty() {
+            return 0;
+        }
+        self.db.with_conn(|conn| {
+            let Ok(tx) = conn.unchecked_transaction() else {
+                return 0;
+            };
+            let rows: Vec<(i64, String)> = {
+                let Ok(mut stmt) =
+                    tx.prepare("SELECT id, tracks_json FROM saved_playlists;")
+                else {
+                    return 0;
+                };
+                let Ok(mapped) = stmt.query_map([], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    ))
+                }) else {
+                    return 0;
+                };
+                mapped.filter_map(Result::ok).collect()
+            };
+
+            let mut removed_total = 0usize;
+            for (id, raw) in rows {
+                let mut tracks: Vec<StoredTrack> =
+                    serde_json::from_str(&raw).unwrap_or_default();
+                let before = tracks.len();
+                tracks.retain(|t| {
+                    if t.playback_url.trim().is_empty() {
+                        return true;
+                    }
+                    !normalized_paths.contains(&Self::normalize_track_path(&t.playback_url))
+                });
+                let diff = before - tracks.len();
+                if diff > 0 {
+                    let encoded =
+                        serde_json::to_string(&tracks).unwrap_or_else(|_| "[]".to_string());
+                    if tx
+                        .execute(
+                            "UPDATE saved_playlists SET tracks_json = ? WHERE id = ?;",
+                            params![encoded, id],
+                        )
+                        .is_ok()
+                    {
+                        removed_total += diff;
+                    }
+                }
+            }
+            if tx.commit().is_ok() {
+                self.refresh_with_conn(conn);
+                removed_total
+            } else {
+                0
+            }
+        })
+    }
+
     /// New Library playlist (`mode: library`).
     pub fn create_library(&self, title: &str) -> SavedPlaylist {
         let id = self.new_id();
@@ -733,5 +809,45 @@ mod tests {
         assert_eq!(tracks.len(), 2);
         assert!(tracks.iter().any(|t| t.video_id == "bbbbbbbbbbb"));
         assert!(tracks.iter().any(|t| t.video_id == "ddddddddddd"));
+    }
+
+    #[test]
+    fn remove_tracks_by_paths_prunes_across_all_playlists() {
+        let db = Arc::new(AppDatabase::in_memory());
+        let repo = PlaylistRepository::new(Arc::clone(&db));
+        let local = repo.ensure_local_songs();
+        let liked = repo.ensure_liked_songs();
+        let custom = repo.create_custom("Road Trip");
+
+        let target = StoredTrack {
+            name: "Delete Me".to_string(),
+            artist: "Local Artist".to_string(),
+            playback_url: "/music/delete_me.flac".to_string(),
+            ..Default::default()
+        };
+        let keep = StoredTrack {
+            name: "Keep Me".to_string(),
+            artist: "Local Artist".to_string(),
+            playback_url: "/music/keep_me.flac".to_string(),
+            ..Default::default()
+        };
+
+        repo.replace_tracks(local.id, &[target.clone(), keep.clone()]);
+        repo.add_track(liked.id, target.clone());
+        repo.add_track(custom.id, target);
+        repo.add_track(custom.id, keep);
+
+        let remove_set = HashSet::from([PlaylistRepository::normalize_track_path(
+            "/music/delete_me.flac",
+        )]);
+        let removed = repo.remove_tracks_by_paths(&remove_set);
+        assert_eq!(removed, 3);
+
+        for p in repo.all() {
+            assert!(p.tracks.iter().all(|t| t.name != "Delete Me"));
+        }
+        let custom_after = repo.all().into_iter().find(|p| p.id == custom.id).unwrap();
+        assert_eq!(custom_after.tracks.len(), 1);
+        assert_eq!(custom_after.tracks[0].name, "Keep Me");
     }
 }

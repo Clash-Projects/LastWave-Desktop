@@ -68,3 +68,10 @@ test('F11 and Escape respect track presence and open modal dialogs', () => {
   assert.equal(resolveHotkeyCommand(key({ key: 'Escape' }), { isTyping: false, hasTrack: true, hasModalOpen: true }), null);
   assert.deepEqual(resolveHotkeyCommand(key({ key: 'Escape' }), { isTyping: false, hasTrack: true, hasModalOpen: false }), { type: 'escape' });
 });
+
+test('Shift+Delete resolves deleteLocalFiles command when not typing or in a modal', () => {
+  const ready = { isTyping: false, hasTrack: true, hasModalOpen: false };
+  assert.deepEqual(resolveHotkeyCommand(key({ key: 'Delete', shiftKey: true }), ready), { type: 'deleteLocalFiles' });
+  assert.equal(resolveHotkeyCommand(key({ key: 'Delete', shiftKey: true }), { ...ready, isTyping: true }), null);
+  assert.equal(resolveHotkeyCommand(key({ key: 'Delete', shiftKey: true }), { ...ready, hasModalOpen: true }), null);
+});

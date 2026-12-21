@@ -30,6 +30,7 @@
   import SpotifyPlaylistDetailPage from '$src/ui/collections/SpotifyPlaylistDetailPage.svelte';
   import YtPlaylistDetailPage from '$src/ui/collections/YtPlaylistDetailPage.svelte';
   import YtShelfPage from '$src/ui/collections/YtShelfPage.svelte';
+  import DeleteLocalFilesDialog from '$src/ui/components/DeleteLocalFilesDialog.svelte';
   import ContextMenu from '$src/ui/components/ContextMenu.svelte';
   import GlassStage from '$src/ui/components/GlassStage.svelte';
   import InfobarHost from '$src/ui/components/InfobarHost.svelte';
@@ -363,6 +364,7 @@
 
 <CommandPalette />
 <ContextMenu />
+<DeleteLocalFilesDialog />
 <InfobarHost />
 <UpdateDialog />
 

@@ -1253,6 +1253,7 @@ pub fn run() {
             commands::library::library_local_add_folder,
             commands::library::library_local_forget_folder,
             commands::library::library_local_rescan,
+            commands::library::library_local_delete_files,
             commands::library::library_index_tracks,
             commands::library::library_index_albums,
             commands::library::library_index_artists,
