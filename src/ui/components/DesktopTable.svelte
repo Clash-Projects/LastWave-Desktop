@@ -89,6 +89,11 @@
     focusedIndex = -1;
   }
 
+  function resolveTracksForAction(list: readonly Track[]): Track[] {
+    if (!showAlbum || sortCol === 'album' || sortCol === 'duration') return [...list];
+    return list.map((t) => libraryStore.trackWithMetadata(t));
+  }
+
   function handleRowClick(index: number, e: MouseEvent) {
     const key = trackKey(sortedEntries[index].track, index);
     if (e.shiftKey && anchorIndex >= 0) {
@@ -114,7 +119,10 @@
     selectedKeys = new Set();
     anchorIndex = index;
     focusedIndex = index;
-    onPlay(sortedEntries[index].track, sortedTracks);
+    const rowTrack = showAlbum && sortCol !== 'album' && sortCol !== 'duration'
+      ? libraryStore.trackWithMetadata(sortedEntries[index].track)
+      : sortedEntries[index].track;
+    onPlay(rowTrack, resolveTracksForAction(sortedTracks));
   }
 
   function handleTableKeydown(e: KeyboardEvent) {
@@ -137,7 +145,10 @@
     } else if (e.key === 'Enter' && focusedIndex >= 0 && focusedIndex < sortedEntries.length) {
       if (document.activeElement === tableEl) {
         e.preventDefault();
-        onPlay(sortedEntries[focusedIndex].track, sortedTracks);
+        const rowTrack = showAlbum && sortCol !== 'album' && sortCol !== 'duration'
+          ? libraryStore.trackWithMetadata(sortedEntries[focusedIndex].track)
+          : sortedEntries[focusedIndex].track;
+        onPlay(rowTrack, resolveTracksForAction(sortedTracks));
       }
     } else if (e.key === 'Delete' && onRemove && focusedIndex >= 0 && focusedIndex < sortedEntries.length) {
       e.preventDefault();
@@ -218,7 +229,10 @@
       <div class="flex items-center gap-2">
         <button
           type="button"
-          onclick={() => onPlay(selectedTracks[0], selectedTracks)}
+          onclick={() => {
+            const resolved = resolveTracksForAction(selectedTracks);
+            onPlay(resolved[0], resolved);
+          }}
           class="cursor-pointer rounded-[6px] px-2 py-0.5 font-medium text-[var(--lw-accent-ink)] hover:bg-[var(--lw-wash-hover)]"
         >
           Play selected
@@ -226,7 +240,7 @@
         <button
           type="button"
           onclick={() => {
-            selectedTracks.forEach((t) => enqueueTrack(t));
+            resolveTracksForAction(selectedTracks).forEach((t) => enqueueTrack(t));
             selectedKeys = new Set();
           }}
           class="cursor-pointer rounded-[6px] px-2 py-0.5 text-[var(--lw-text-secondary)] hover:bg-[var(--lw-wash-hover)] hover:text-[var(--lw-text-primary)]"
@@ -311,7 +325,7 @@
                   {removeLabel}
                   onRemove={onRemove ? () => onRemove(rowTrack, entry.originalIndex) : undefined}
                   onRowClick={(e) => handleRowClick(row.index, e)}
-                  onPlay={() => onPlay(rowTrack, sortedTracks)}
+                  onPlay={() => onPlay(rowTrack, resolveTracksForAction(sortedTracks))}
                 />
               </div>
             {/each}
@@ -347,7 +361,7 @@
                   {removeLabel}
                   onRemove={onRemove ? () => onRemove(rowTrack, entry.originalIndex) : undefined}
                   onRowClick={(e) => handleRowClick(row.index, e)}
-                  onPlay={() => onPlay(rowTrack, sortedTracks)}
+                  onPlay={() => onPlay(rowTrack, resolveTracksForAction(sortedTracks))}
                 />
               </div>
             {/each}
@@ -379,7 +393,7 @@
             {removeLabel}
             onRemove={onRemove ? () => onRemove(rowTrack, entry.originalIndex) : undefined}
             onRowClick={(e) => handleRowClick(i, e)}
-            onPlay={() => onPlay(rowTrack, sortedTracks)}
+            onPlay={() => onPlay(rowTrack, resolveTracksForAction(sortedTracks))}
           />
         </div>
       {/each}
