@@ -66,20 +66,24 @@ class SelectionScopeRegistry {
   }
 
   resolveActiveScope(capability?: SelectionScopeCapability): SelectionScopeHandler | null {
-    const visible = this.scopes.filter((s) => this.isVisible(s.element()) && this.supports(s, capability));
+    const visible = this.scopes.filter((s) => this.isVisible(s.element()));
     if (visible.length === 0) return null;
 
     const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
     if (activeEl instanceof Node) {
       const containing = visible.filter((s) => s.element()?.contains(activeEl));
       if (containing.length > 0) {
-        return containing.reduce((best, cur) =>
+        const capable = containing.filter((s) => this.supports(s, capability));
+        if (capable.length === 0) return null;
+        return capable.reduce((best, cur) =>
           (cur.priority ?? 0) >= (best.priority ?? 0) ? cur : best,
         );
       }
     }
 
-    return visible.reduce((best, cur) =>
+    const capable = visible.filter((s) => this.supports(s, capability));
+    if (capable.length === 0) return null;
+    return capable.reduce((best, cur) =>
       (cur.priority ?? 0) >= (best.priority ?? 0) ? cur : best,
     );
   }

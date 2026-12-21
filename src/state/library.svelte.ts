@@ -874,10 +874,14 @@ class LibraryStore {
   likeTracksLocalOnly(tracks: Track[]): number {
     let added = 0;
     const newIds: string[] = [];
+    const seenIds = new Set(this.likedIdSet);
+    const seenKeys = new Set(this.likedKeySet);
     for (const raw of tracks) {
       const track = this.trackWithMetadata(raw);
       const key = storedTrackKey(track);
-      if (this.likedIdSet.has(track.id) || this.likedKeySet.has(key)) continue;
+      if (seenIds.has(track.id) || seenKeys.has(key)) continue;
+      seenIds.add(track.id);
+      seenKeys.add(key);
       if (!this.trackById(track.id)) this.upsertTracks([track]);
       newIds.push(track.id);
       this.enqueueLikeSync(track, true);
@@ -892,6 +896,32 @@ class LibraryStore {
       }
     }
     return added;
+  }
+
+  likeTracksYtOnly(tracks: Track[]): { added: number; skippedLocal: number } {
+    if (!settingsStore.ytConnected) return { added: 0, skippedLocal: 0 };
+    let skippedLocal = 0;
+    const newIds: string[] = [];
+    const seenIds = new Set(this.ytLikedIdSet);
+    const seenKeys = new Set(this.ytLikedKeySet);
+    for (const raw of tracks) {
+      if (!raw.videoId) {
+        skippedLocal += 1;
+        continue;
+      }
+      const track = this.trackWithMetadata(raw);
+      const key = storedTrackKey(track);
+      if (seenIds.has(track.id) || seenKeys.has(key)) continue;
+      seenIds.add(track.id);
+      seenKeys.add(key);
+      if (!this.trackById(track.id)) this.upsertTracks([track]);
+      newIds.push(track.id);
+      void ipcInvoke('yt_like_video', { videoId: track.videoId });
+    }
+    if (newIds.length > 0) {
+      this.ytLikedIds = [...newIds, ...this.ytLikedIds];
+    }
+    return { added: newIds.length, skippedLocal };
   }
 
   addLocalFolder(path: string) {

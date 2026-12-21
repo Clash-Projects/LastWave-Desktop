@@ -66,6 +66,7 @@
   let selectedKeys = $state<Set<string>>(new Set());
   let marquee = $state<{ left: number; top: number; width: number; height: number } | null>(null);
   let isMarqueeDragging = $state(false);
+  let frozenToolbarVisible = $state<boolean | null>(null);
   let suppressNextClick = false;
 
   interface DragSession {
@@ -115,10 +116,18 @@
       : sortedEntries.filter((e, i) => selectedKeys.has(trackKey(e.track, i))),
   );
   let selectedTracks = $derived(selectedEntries.length === 0 ? [] : selectedEntries.map((e) => e.track));
+  let showSelectionToolbar = $derived(
+    frozenToolbarVisible !== null ? frozenToolbarVisible : selectedTracks.length >= 1,
+  );
   let allSelectedLiked = $derived(
     selectedTracks.length > 0 && selectedTracks.every((t) => libraryStore.isLiked(t.id, t)),
   );
   let canRemove = $derived(Boolean(onRemove || onRemoveMany));
+
+  function resolveTracksForAction(list: readonly Track[]): Track[] {
+    if (!showAlbum || sortCol === 'album' || sortCol === 'duration') return [...list];
+    return list.map((t) => libraryStore.trackWithMetadata(t));
+  }
 
   function getActiveOrFocusedTracks(): Track[] {
     if (selectedTracks.length > 0) return selectedTracks;
@@ -193,7 +202,10 @@
     selectedKeys = new Set();
     anchorIndex = index;
     focusedIndex = index;
-    onPlay(sortedEntries[index].track, sortedTracks);
+    const rowTrack = showAlbum && sortCol !== 'album' && sortCol !== 'duration'
+      ? libraryStore.trackWithMetadata(sortedEntries[index].track)
+      : sortedEntries[index].track;
+    onPlay(rowTrack, resolveTracksForAction(sortedTracks));
   }
 
   function handleTableKeydown(e: KeyboardEvent) {
@@ -216,7 +228,10 @@
     } else if (e.key === 'Enter' && focusedIndex >= 0 && focusedIndex < sortedEntries.length) {
       if (document.activeElement === tableEl) {
         e.preventDefault();
-        onPlay(sortedEntries[focusedIndex].track, sortedTracks);
+        const rowTrack = showAlbum && sortCol !== 'album' && sortCol !== 'duration'
+          ? libraryStore.trackWithMetadata(sortedEntries[focusedIndex].track)
+          : sortedEntries[focusedIndex].track;
+        onPlay(rowTrack, resolveTracksForAction(sortedTracks));
       }
     } else if (e.key === 'Delete' && !e.shiftKey && canRemove && (selectedEntries.length > 0 || (focusedIndex >= 0 && focusedIndex < sortedEntries.length))) {
       e.preventDefault();
@@ -357,6 +372,7 @@
       if (dist < DRAG_THRESHOLD_PX) return;
       session.active = true;
       isMarqueeDragging = true;
+      frozenToolbarVisible = selectedTracks.length >= 1;
       suppressNextClick = true;
       window.getSelection()?.removeAllRanges();
       tableEl?.focus({ preventScroll: true });
@@ -377,6 +393,7 @@
     dragSession = null;
     marquee = null;
     isMarqueeDragging = false;
+    frozenToolbarVisible = null;
     window.removeEventListener('pointermove', onWindowPointerMove);
     window.removeEventListener('pointerup', onWindowPointerUp);
     window.removeEventListener('pointercancel', onWindowPointerUp);
@@ -482,7 +499,7 @@
   onkeydown={handleTableKeydown}
   class="w-full focus:outline-none {isMarqueeDragging ? 'select-none' : ''}"
 >
-  {#if selectedTracks.length >= 1}
+  {#if showSelectionToolbar}
     <div class="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-[var(--lw-outline-soft)] bg-[var(--lw-surface-overlay)] px-3 py-1.5 text-[12px]">
       <span class="font-medium text-[var(--lw-text-primary)]">
         {selectedTracks.length} {selectedTracks.length === 1 ? 'track' : 'tracks'} selected
@@ -490,37 +507,45 @@
       <div class="flex flex-wrap items-center gap-1.5">
         <button
           type="button"
-          onclick={() => onPlay(selectedTracks[0], selectedTracks)}
-          class="cursor-pointer rounded-[6px] px-2 py-0.5 font-medium text-[var(--lw-accent-ink)] hover:bg-[var(--lw-wash-hover)]"
+          disabled={selectedTracks.length === 0}
+          onclick={() => {
+            const resolved = resolveTracksForAction(selectedTracks);
+            onPlay(resolved[0], resolved);
+          }}
+          class="cursor-pointer rounded-[6px] px-2 py-0.5 font-medium text-[var(--lw-accent-ink)] hover:bg-[var(--lw-wash-hover)] disabled:opacity-45"
         >
           Play
         </button>
         <button
           type="button"
+          disabled={selectedTracks.length === 0}
           onclick={() => {
-            playerStore.addToQueueAll(selectedTracks);
+            const resolved = resolveTracksForAction(selectedTracks);
+            playerStore.addToQueueAll(resolved);
             featuresStore.showToast({
-              title: selectedTracks.length === 1 ? 'Added to queue' : `Added ${selectedTracks.length} tracks to queue`,
+              title: resolved.length === 1 ? 'Added to queue' : `Added ${resolved.length} tracks to queue`,
               severity: 'info',
             });
             selectedKeys = new Set();
           }}
-          class="cursor-pointer rounded-[6px] px-2 py-0.5 text-[var(--lw-text-secondary)] hover:bg-[var(--lw-wash-hover)] hover:text-[var(--lw-text-primary)]"
+          class="cursor-pointer rounded-[6px] px-2 py-0.5 text-[var(--lw-text-secondary)] hover:bg-[var(--lw-wash-hover)] hover:text-[var(--lw-text-primary)] disabled:opacity-45"
         >
           Add to queue
         </button>
         <button
           type="button"
-          onclick={() => toggleTracksLike(selectedTracks)}
-          class="inline-flex cursor-pointer items-center gap-1 rounded-[6px] px-2 py-0.5 text-[var(--lw-text-secondary)] hover:bg-[var(--lw-wash-hover)] hover:text-[var(--lw-text-primary)]"
+          disabled={selectedTracks.length === 0}
+          onclick={() => toggleTracksLike(resolveTracksForAction(selectedTracks))}
+          class="inline-flex cursor-pointer items-center gap-1 rounded-[6px] px-2 py-0.5 text-[var(--lw-text-secondary)] hover:bg-[var(--lw-wash-hover)] hover:text-[var(--lw-text-primary)] disabled:opacity-45"
         >
           <WaveIcon name="heart" size={12} filled={allSelectedLiked} class={allSelectedLiked ? 'text-[var(--lw-danger)]' : ''} />
           {allSelectedLiked ? 'Unlike' : 'Like'}
         </button>
         <button
           type="button"
-          onclick={() => trackClipboard.copy(selectedTracks, selectionLabel)}
-          class="cursor-pointer rounded-[6px] px-2 py-0.5 text-[var(--lw-text-secondary)] hover:bg-[var(--lw-wash-hover)] hover:text-[var(--lw-text-primary)]"
+          disabled={selectedTracks.length === 0}
+          onclick={() => trackClipboard.copy(resolveTracksForAction(selectedTracks), selectionLabel)}
+          class="cursor-pointer rounded-[6px] px-2 py-0.5 text-[var(--lw-text-secondary)] hover:bg-[var(--lw-wash-hover)] hover:text-[var(--lw-text-primary)] disabled:opacity-45"
         >
           Copy
         </button>
@@ -619,7 +644,7 @@
                   onRemove={onRemove ? () => onRemove(rowTrack, entry.originalIndex) : undefined}
                   onRemoveMany={rowSelected && selectedTracks.length > 1 && canRemove ? removeSelectedEntries : undefined}
                   onRowClick={(e) => handleRowClick(row.index, e)}
-                  onPlay={() => onPlay(rowTrack, sortedTracks)}
+                  onPlay={() => onPlay(rowTrack, resolveTracksForAction(sortedTracks))}
                 />
               </div>
             {/each}
@@ -668,7 +693,7 @@
                   onRemove={onRemove ? () => onRemove(rowTrack, entry.originalIndex) : undefined}
                   onRemoveMany={rowSelected && selectedTracks.length > 1 && canRemove ? removeSelectedEntries : undefined}
                   onRowClick={(e) => handleRowClick(row.index, e)}
-                  onPlay={() => onPlay(rowTrack, sortedTracks)}
+                  onPlay={() => onPlay(rowTrack, resolveTracksForAction(sortedTracks))}
                 />
               </div>
             {/each}
@@ -714,7 +739,7 @@
               onRemove={onRemove ? () => onRemove(rowTrack, entry.originalIndex) : undefined}
               onRemoveMany={rowSelected && selectedTracks.length > 1 && canRemove ? removeSelectedEntries : undefined}
               onRowClick={(e) => handleRowClick(i, e)}
-              onPlay={() => onPlay(rowTrack, sortedTracks)}
+              onPlay={() => onPlay(rowTrack, resolveTracksForAction(sortedTracks))}
             />
           </div>
         {/each}

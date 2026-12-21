@@ -79,6 +79,8 @@
 
   async function pasteTracksIntoYtPlaylist(copied: Track[]) {
     if (!canPaste || copied.length === 0) return;
+    const targetId = playlistId;
+    const targetTitle = title || 'playlist';
     const videoIds = copied.map((t) => t.videoId).filter(Boolean);
     const skipped = copied.length - videoIds.length;
     if (videoIds.length === 0) {
@@ -89,23 +91,23 @@
       return;
     }
     const ok = await ipcInvoke<boolean>('yt_add_videos_to_remote_playlist', {
-      playlistId,
+      playlistId: targetId,
       videoIds,
     }).catch(() => false);
     if (!ok) {
       featuresStore.showToast({
-        title: `Could not paste into ${title || 'playlist'}`,
+        title: `Could not paste into ${targetTitle}`,
         subtitle: 'YouTube Music refused the change (is it your playlist?)',
         severity: 'warning',
       });
       return;
     }
     featuresStore.showToast({
-      title: `Added ${videoIds.length} ${videoIds.length === 1 ? 'track' : 'tracks'} to ${title || 'playlist'}`,
+      title: `Added ${videoIds.length} ${videoIds.length === 1 ? 'track' : 'tracks'} to ${targetTitle}`,
       subtitle: skipped > 0 ? `Skipped ${skipped} local-only ${skipped === 1 ? 'track' : 'tracks'}` : 'on YouTube Music',
       severity: 'success',
     });
-    window.dispatchEvent(new CustomEvent('lw:yt-playlist-changed', { detail: playlistId }));
+    window.dispatchEvent(new CustomEvent('lw:yt-playlist-changed', { detail: targetId }));
   }
 
   $effect(() => {

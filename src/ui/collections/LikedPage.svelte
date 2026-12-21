@@ -63,18 +63,7 @@
       featuresStore.showToast({ title: 'Connect YouTube Music to paste here', severity: 'info' });
       return;
     }
-    let added = 0;
-    let skipped = 0;
-    for (const t of copied) {
-      if (!t.videoId) {
-        skipped += 1;
-        continue;
-      }
-      if (!libraryStore.isLiked(t.id, t)) {
-        libraryStore.toggleLike(t.id, t);
-        added += 1;
-      }
-    }
+    const { added, skippedLocal: skipped } = libraryStore.likeTracksYtOnly(copied);
     featuresStore.showToast({
       title: added > 0 ? `Liked ${added} ${added === 1 ? 'track' : 'tracks'}` : 'No new YouTube tracks to like',
       subtitle: skipped > 0 ? `Skipped ${skipped} local-only ${skipped === 1 ? 'track' : 'tracks'}` : undefined,

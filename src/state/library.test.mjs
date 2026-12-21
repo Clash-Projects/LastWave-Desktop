@@ -377,3 +377,30 @@ test('local liked songs works independently when YouTube Music is disconnected',
   assert.deepEqual(libraryStore.ytLikedIds, []);
   assert.equal(calls.some((c) => c.command.startsWith('yt_')), false);
 });
+
+test('likeTracksLocalOnly deduplicates local and YouTube variants within the same batch', () => {
+  const localCopy = makeTrack({ id: 'local-dup', title: 'Midnight City', artist: 'M83', localPath: '/music/mc.flac' });
+  const ytCopy = makeTrack({ id: 'yt-dup', videoId: 'yt-dup', title: 'Midnight City', artist: 'M83' });
+  const other = makeTrack({ id: 'other', videoId: 'other', title: 'Wait', artist: 'M83' });
+  const { libraryStore } = createHarness();
+  libraryStore.playlists = [{ id: 'pl-liked', name: 'Liked Songs', description: '', artworkUrl: '', accentColor: '#7ca7db', trackIds: [], source: 'local', owner: 'You', updatedAt: '', pinned: true }];
+
+  const added = libraryStore.likeTracksLocalOnly([localCopy, ytCopy, other]);
+  assert.equal(added, 2);
+  assert.equal(libraryStore.likedIds.length, 2);
+});
+
+test('likeTracksYtOnly likes locally liked YouTube tracks on YT without unliking locally', () => {
+  const ytTrack = makeTrack({ id: 'yt-1', videoId: 'yt-1', title: 'Track One', artist: 'Artist' });
+  const ytDup = makeTrack({ id: 'yt-1-dup', videoId: 'yt-1', title: 'Track One', artist: 'Artist' });
+  const localOnly = makeTrack({ id: 'loc-1', videoId: '', title: 'Local Only', artist: 'Artist', localPath: '/m/loc.flac' });
+  const { libraryStore, calls } = createHarness({ ytConnected: true });
+  libraryStore.upsertTracks([ytTrack]);
+  libraryStore.likedIds = [ytTrack.id];
+
+  const res = libraryStore.likeTracksYtOnly([ytTrack, ytDup, localOnly]);
+  assert.deepEqual(res, { added: 1, skippedLocal: 1 });
+  assert.deepEqual(libraryStore.likedIds, [ytTrack.id]);
+  assert.deepEqual(libraryStore.ytLikedIds, [ytTrack.id]);
+  assert.deepEqual(calls.filter((c) => c.command === 'yt_like_video'), [{ command: 'yt_like_video', args: { videoId: 'yt-1' } }]);
+});
