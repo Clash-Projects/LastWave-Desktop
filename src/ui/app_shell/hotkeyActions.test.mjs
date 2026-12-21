@@ -68,3 +68,23 @@ test('F11 and Escape respect track presence and open modal dialogs', () => {
   assert.equal(resolveHotkeyCommand(key({ key: 'Escape' }), { isTyping: false, hasTrack: true, hasModalOpen: true }), null);
   assert.deepEqual(resolveHotkeyCommand(key({ key: 'Escape' }), { isTyping: false, hasTrack: true, hasModalOpen: false }), { type: 'escape' });
 });
+
+test('Ctrl+A/C/V resolve selection and clipboard commands', () => {
+  const ready = { isTyping: false, hasTrack: true, hasModalOpen: false, hasTextSelection: false };
+  assert.deepEqual(resolveHotkeyCommand(key({ key: 'a', ctrlKey: true }), ready), { type: 'selectAll' });
+  assert.deepEqual(resolveHotkeyCommand(key({ key: 'c', ctrlKey: true }), ready), { type: 'copySelection' });
+  assert.deepEqual(resolveHotkeyCommand(key({ key: 'v', ctrlKey: true }), ready), { type: 'pasteSelection' });
+
+  // Text selection lets Ctrl+C fall through to native browser copy.
+  assert.equal(resolveHotkeyCommand(key({ key: 'c', ctrlKey: true }), { ...ready, hasTextSelection: true }), null);
+
+  // Typing and open modals suppress selection and clipboard shortcuts.
+  for (const blocked of [
+    { ...ready, isTyping: true },
+    { ...ready, hasModalOpen: true },
+  ]) {
+    assert.equal(resolveHotkeyCommand(key({ key: 'a', ctrlKey: true }), blocked), null);
+    assert.equal(resolveHotkeyCommand(key({ key: 'c', ctrlKey: true }), blocked), null);
+    assert.equal(resolveHotkeyCommand(key({ key: 'v', ctrlKey: true }), blocked), null);
+  }
+});

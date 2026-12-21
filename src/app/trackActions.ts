@@ -31,6 +31,33 @@ export function toggleTrackLike(track: Track) {
   });
 }
 
+export function toggleTracksLike(tracks: ReadonlyArray<Track>) {
+  if (tracks.length === 0) return;
+  if (tracks.length === 1) {
+    toggleTrackLike(tracks[0]);
+    return;
+  }
+  const allLiked = tracks.every((t) => libraryStore.isLiked(t.id, t));
+  let changed = 0;
+  for (const track of tracks) {
+    const liked = libraryStore.isLiked(track.id, track);
+    if (allLiked && liked) {
+      libraryStore.toggleLike(track.id, track);
+      changed += 1;
+    } else if (!allLiked && !liked) {
+      libraryStore.toggleLike(track.id, track);
+      changed += 1;
+    }
+  }
+  if (changed === 0) return;
+  featuresStore.showToast({
+    title: allLiked
+      ? `Removed ${changed} ${changed === 1 ? 'track' : 'tracks'} from Liked Songs`
+      : `Added ${changed} ${changed === 1 ? 'track' : 'tracks'} to Liked Songs`,
+    severity: allLiked ? 'info' : 'success',
+  });
+}
+
 export function downloadTrack(track: Track) {
   libraryStore.enqueueDownload(track);
   featuresStore.showToast({

@@ -1,6 +1,8 @@
 <script lang="ts">
   import { windowState } from '$src/app/window.svelte';
+  import { featuresStore } from '$src/state/features.svelte';
   import { formatDuration, playerStore } from '$src/state/player.svelte';
+  import { selectionScope, trackClipboard } from '$src/state/trackClipboard.svelte';
   import type { Track } from '$src/state/types';
   import Artwork from '$src/ui/components/Artwork.svelte';
   import Buttons from '$src/ui/components/Buttons.svelte';
@@ -22,6 +24,26 @@
   let undoClear = $state<{ tracks: Track[]; expectedCurrentId?: string; secondsLeft: number } | null>(null);
   let undoTimer: number | undefined;
   let listEl = $state<HTMLDivElement | null>(null);
+  let panelEl = $state<HTMLDivElement | null>(null);
+
+  function pasteCopiedTracks(copied: Track[]) {
+    if (copied.length === 0) return;
+    playerStore.addToQueueAll(copied);
+    featuresStore.showToast({
+      title: `Added ${copied.length} ${copied.length === 1 ? 'track' : 'tracks'} to queue`,
+      severity: 'info',
+    });
+  }
+
+  $effect(() => {
+    return selectionScope.register({
+      id: 'queue-panel',
+      element: () => panelEl,
+      priority: 30,
+      canPaste: () => true,
+      onPaste: pasteCopiedTracks,
+    });
+  });
 
   let current = $derived(playerStore.currentTrack);
   let upcoming = $derived(playerStore.queue.slice(playerStore.currentIndex + 1));
@@ -178,6 +200,7 @@
   }
 </script>
 
+<div bind:this={panelEl} tabindex="-1" class="h-full focus:outline-none">
 <WaveHaze
   level="l2"
   panel
@@ -186,7 +209,18 @@
 >
   <div class="flex items-center gap-2 px-4 pt-3.5 pb-1">
     <h2 class="text-[18px] font-bold tracking-[-0.2px] text-[var(--lw-text-primary)]">Queue</h2>
-    <div class="flex flex-1 justify-end">
+    <div class="flex flex-1 justify-end gap-1">
+      {#if trackClipboard.hasTracks}
+        <button
+          type="button"
+          use:waveTooltip={'Paste copied tracks to queue (Ctrl+V)'}
+          onclick={() => pasteCopiedTracks(trackClipboard.tracks)}
+          class="flex cursor-pointer items-center gap-1 rounded-[6px] px-2 py-1 text-[11px] font-semibold text-[var(--lw-text-secondary)] hover:bg-[var(--lw-wash-hover)] hover:text-[var(--lw-text-primary)]"
+        >
+          <WaveIcon name="copy" size={11} />
+          <span>Paste ({trackClipboard.tracks.length})</span>
+        </button>
+      {/if}
       <button
         type="button"
         use:waveTooltip={'Save queue to a new or existing playlist'}
@@ -413,6 +447,7 @@
     {/if}
   </div>
 </WaveHaze>
+</div>
 
 <SaveQueueDialog
   open={saveOpen}

@@ -28,7 +28,10 @@ export type HotkeyCommand =
   | { type: 'historyForward' }
   | { type: 'seekBy'; seconds: number }
   | { type: 'toggleMute' }
-  | { type: 'toggleQueue' };
+  | { type: 'toggleQueue' }
+  | { type: 'selectAll' }
+  | { type: 'copySelection' }
+  | { type: 'pasteSelection' };
 
 /**
  * Resolves a keyboard event into a deterministic app hotkey command.
@@ -36,7 +39,7 @@ export type HotkeyCommand =
  */
 export function resolveHotkeyCommand(
   e: HotkeyEventLike,
-  options: { isTyping: boolean; hasTrack: boolean; hasModalOpen: boolean },
+  options: { isTyping: boolean; hasTrack: boolean; hasModalOpen: boolean; hasTextSelection?: boolean },
 ): HotkeyCommand | null {
   if (e.defaultPrevented || e.isComposing) return null;
 
@@ -59,6 +62,18 @@ export function resolveHotkeyCommand(
     }
     if (!e.shiftKey && lower === 'k') return { type: 'toggleCommandPalette' };
     if (!e.shiftKey && lower === 'f') return { type: 'focusSearch' };
+    if (!e.shiftKey && lower === 'a') {
+      if (options.isTyping || options.hasModalOpen || e.repeat) return null;
+      return { type: 'selectAll' };
+    }
+    if (!e.shiftKey && lower === 'c') {
+      if (options.isTyping || options.hasModalOpen || options.hasTextSelection || e.repeat) return null;
+      return { type: 'copySelection' };
+    }
+    if (!e.shiftKey && lower === 'v') {
+      if (options.isTyping || options.hasModalOpen || e.repeat) return null;
+      return { type: 'pasteSelection' };
+    }
     if (e.key === '+' || e.key === '=' || e.code === 'Equal' || e.code === 'NumpadAdd') {
       return { type: 'zoomIn' };
     }

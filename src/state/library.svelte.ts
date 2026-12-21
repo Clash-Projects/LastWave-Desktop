@@ -296,6 +296,7 @@ class LibraryStore {
           accentColor: '#7ca7db',
           trackIds,
           source: pl.mode === 'youtube' ? 'youtube' : 'local',
+          mode: pl.mode,
           owner: 'You',
           updatedAt: '',
           pinned: Boolean(pl.isPinned),
@@ -851,6 +852,46 @@ class LibraryStore {
         trackKey: storedTrackKey(track),
       });
     }
+  }
+
+  removeTracksFromPlaylist(playlistId: string, tracks: Track[]) {
+    const pl = this.playlists.find((p) => p.id === playlistId);
+    if (!pl || tracks.length === 0) return;
+    const removeIds = new Set(tracks.map((t) => t.id));
+    const removeKeys = Array.from(new Set(tracks.map((t) => storedTrackKey(t))));
+    pl.trackIds = pl.trackIds.filter((id) => !removeIds.has(id));
+    pl.updatedAt = 'Just now';
+    const match = /^pl-(\d+)$/.exec(playlistId);
+    if (match && removeKeys.length > 0) {
+      void ipcInvoke('library_playlists_apply_batch', {
+        id: Number(match[1]),
+        add: [],
+        removeKeys,
+      });
+    }
+  }
+
+  likeTracksLocalOnly(tracks: Track[]): number {
+    let added = 0;
+    const newIds: string[] = [];
+    for (const raw of tracks) {
+      const track = this.trackWithMetadata(raw);
+      const key = storedTrackKey(track);
+      if (this.likedIdSet.has(track.id) || this.likedKeySet.has(key)) continue;
+      if (!this.trackById(track.id)) this.upsertTracks([track]);
+      newIds.push(track.id);
+      this.enqueueLikeSync(track, true);
+      added += 1;
+    }
+    if (newIds.length > 0) {
+      this.likedIds = [...newIds, ...this.likedIds];
+      const likedPl = this.playlists.find((p) => p.id === 'pl-liked');
+      if (likedPl) {
+        likedPl.trackIds = [...this.likedIds];
+        likedPl.updatedAt = 'Just now';
+      }
+    }
+    return added;
   }
 
   addLocalFolder(path: string) {

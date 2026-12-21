@@ -10,11 +10,12 @@
   interface Props {
     open: boolean;
     track?: Track | null;
+    tracks?: Track[];
     onClose: () => void;
     onCreated?: (id: string) => void;
   }
 
-  let { open, track = null, onClose, onCreated }: Props = $props();
+  let { open, track = null, tracks = [], onClose, onCreated }: Props = $props();
   const id = $props.id();
   let dialogEl = $state<HTMLDialogElement | null>(null);
   let name = $state('');
@@ -22,7 +23,17 @@
   let saving = $state(false);
   let error = $state('');
   let createdPlaylist = $state<Playlist | null>(null);
-  let action = $derived(createdPlaylist ? 'Retry adding song' : track ? 'Create and add' : 'Create playlist');
+  let tracksToAdd = $derived(tracks.length > 0 ? tracks : track ? [track] : []);
+  let hasTracksToAdd = $derived(tracksToAdd.length > 0);
+  let action = $derived(
+    createdPlaylist
+      ? tracksToAdd.length > 1
+        ? 'Retry adding songs'
+        : 'Retry adding song'
+      : hasTracksToAdd
+        ? 'Create and add'
+        : 'Create playlist',
+  );
 
   $effect(() => {
     if (!dialogEl) return;
@@ -43,8 +54,8 @@
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();
-    const song = track;
-    if (saving || (song && !name.trim())) return;
+    const pending = tracksToAdd;
+    if (saving || (pending.length > 0 && !name.trim())) return;
 
     saving = true;
     error = '';
@@ -55,15 +66,26 @@
         return;
       }
 
-      if (song) {
+      if (pending.length === 1) {
         createdPlaylist = playlist;
-        if (!await libraryStore.addTrackToPlaylist(playlist.id, song)) {
+        if (!await libraryStore.addTrackToPlaylist(playlist.id, pending[0])) {
           error = 'The playlist was created. Try adding the song again.';
           return;
         }
         featuresStore.showToast({
           title: `Added to ${playlist.name}`,
-          subtitle: song.title,
+          subtitle: pending[0].title,
+          severity: 'success',
+        });
+      } else if (pending.length > 1) {
+        createdPlaylist = playlist;
+        const added = await libraryStore.addTracksToPlaylist(playlist.id, pending);
+        if (added === null) {
+          error = 'The playlist was created. Try adding the songs again.';
+          return;
+        }
+        featuresStore.showToast({
+          title: `Added ${added} tracks to ${playlist.name}`,
           severity: 'success',
         });
       }
@@ -74,7 +96,9 @@
       }
     } catch {
       error = createdPlaylist
-        ? 'The playlist was created. Try adding the song again.'
+        ? pending.length > 1
+          ? 'The playlist was created. Try adding the songs again.'
+          : 'The playlist was created. Try adding the song again.'
         : 'Could not create the playlist. Try again.';
     } finally {
       saving = false;
