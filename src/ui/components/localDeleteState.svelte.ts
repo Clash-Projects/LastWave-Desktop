@@ -67,7 +67,7 @@ class LocalDeleteDialogState {
     const paths = currentTargets.map((t) => t.path);
     const cb = this.onDeletedCallback;
     try {
-      await playerStore.releaseLocalPathsBeforeDelete(paths);
+      await playerStore.releaseLocalPathsBeforeDelete(paths, libraryStore.downloads);
       const res = await libraryStore.deleteLocalFiles(currentTargets);
       if (res.deletedPaths.length > 0) {
         cb?.(res.deletedPaths);

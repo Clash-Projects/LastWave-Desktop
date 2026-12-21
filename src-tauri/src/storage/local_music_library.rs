@@ -322,6 +322,12 @@ impl<'a> LocalMusicLibrary<'a> {
         count
     }
 
+    /// Canonical OS-aware path identity (preserves case on Unix, lowercases on Windows).
+    pub fn path_identity_key(path: &Path) -> String {
+        let canonical = Self::normalize_folder_path(path);
+        PlaylistRepository::normalize_track_path(&canonical.to_string_lossy())
+    }
+
     fn remove_cached_art(&self, raw_path: &str, canonical_path: &str) {
         let dir = self.app_support_dir.join("local_art");
         for candidate in [raw_path, canonical_path] {
@@ -331,6 +337,14 @@ impl<'a> LocalMusicLibrary<'a> {
             for ext in ["png", "jpg"] {
                 let _ = fs::remove_file(dir.join(format!("{hash}.{ext}")));
             }
+        }
+    }
+
+    fn remove_sidecar_lyrics(canonical: &Path, canonical_str: &str) {
+        let _ = fs::remove_file(format!("{canonical_str}.lrc"));
+        let stem_lrc = canonical.with_extension("lrc");
+        if stem_lrc != canonical {
+            let _ = fs::remove_file(stem_lrc);
         }
     }
 
@@ -356,10 +370,7 @@ impl<'a> LocalMusicLibrary<'a> {
             .into_iter()
             .filter_map(|d| d.file_path)
             .filter(|p| !p.trim().is_empty())
-            .map(|p| {
-                let canonical = Self::normalize_folder_path(Path::new(&p));
-                PlaylistRepository::normalize_track_path(&canonical.to_string_lossy())
-            })
+            .map(|p| Self::path_identity_key(Path::new(&p)))
             .collect();
 
         let mut seen_inputs = HashSet::new();
@@ -368,13 +379,13 @@ impl<'a> LocalMusicLibrary<'a> {
 
         for raw in paths {
             let trimmed = raw.trim();
-            if trimmed.is_empty() || !seen_inputs.insert(PlaylistRepository::normalize_track_path(trimmed)) {
+            if trimmed.is_empty() || !seen_inputs.insert(Self::path_identity_key(Path::new(trimmed))) {
                 continue;
             }
             let canonical = Self::normalize_folder_path(Path::new(trimmed));
             let canonical_str = canonical.to_string_lossy().into_owned();
             let norm_raw = PlaylistRepository::normalize_track_path(trimmed);
-            let norm_canonical = PlaylistRepository::normalize_track_path(&canonical_str);
+            let canonical_id = PlaylistRepository::normalize_track_path(&canonical_str);
 
             if !canonical.exists() {
                 result.failed.push(LocalDeleteFailure {
@@ -402,22 +413,8 @@ impl<'a> LocalMusicLibrary<'a> {
                 continue;
             }
 
-            let ext = canonical
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(str::to_lowercase)
-                .unwrap_or_default();
-            if !LOCAL_AUDIO_EXTENSIONS.contains(&ext.as_str()) {
-                result.failed.push(LocalDeleteFailure {
-                    path: raw.clone(),
-                    error: "Unsupported audio file type".to_string(),
-                });
-                continue;
-            }
-
             let in_configured_folder = allowed_folders.iter().any(|root| canonical.starts_with(root));
-            let is_tracked_download = allowed_download_paths.contains(&norm_canonical)
-                || allowed_download_paths.contains(&norm_raw);
+            let is_tracked_download = allowed_download_paths.contains(&canonical_id);
             if !in_configured_folder && !is_tracked_download {
                 result.failed.push(LocalDeleteFailure {
                     path: raw.clone(),
@@ -426,15 +423,30 @@ impl<'a> LocalMusicLibrary<'a> {
                 continue;
             }
 
+            // Tracked downloads may be saved as `.webm` when remuxing fails; only
+            // enforce the local scan extension allowlist for non-download files.
+            if !is_tracked_download {
+                let ext = canonical
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(str::to_lowercase)
+                    .unwrap_or_default();
+                if !LOCAL_AUDIO_EXTENSIONS.contains(&ext.as_str()) {
+                    result.failed.push(LocalDeleteFailure {
+                        path: raw.clone(),
+                        error: "Unsupported audio file type".to_string(),
+                    });
+                    continue;
+                }
+            }
+
             match fs::remove_file(&canonical) {
                 Ok(()) => {
                     self.remove_cached_art(trimmed, &canonical_str);
-                    downloads.delete_by_file_path(&norm_canonical);
-                    if norm_raw != norm_canonical {
-                        downloads.delete_by_file_path(&norm_raw);
-                    }
+                    Self::remove_sidecar_lyrics(&canonical, &canonical_str);
+                    downloads.remove_records_by_file_path(&canonical_id);
                     removed_norm_paths.insert(norm_raw);
-                    removed_norm_paths.insert(norm_canonical);
+                    removed_norm_paths.insert(canonical_id);
                     result.deleted_paths.push(raw.clone());
                 }
                 Err(e) => {
@@ -545,11 +557,15 @@ mod tests {
         fs::create_dir_all(&support_dir).unwrap();
 
         let valid_audio = music_dir.join("Artist - Song.mp3");
+        let lrc_ext = music_dir.join("Artist - Song.mp3.lrc");
+        let lrc_stem = music_dir.join("Artist - Song.lrc");
         let non_audio = music_dir.join("notes.txt");
         let outside_audio = outside_dir.join("other.mp3");
         let sub_dir = music_dir.join("subdir");
         fs::create_dir_all(&sub_dir).unwrap();
         fs::write(&valid_audio, b"\xFF\xFB\x90\x00").unwrap();
+        fs::write(&lrc_ext, b"[00:01.00]Hello").unwrap();
+        fs::write(&lrc_stem, b"[00:01.00]Hello").unwrap();
         fs::write(&non_audio, b"notes").unwrap();
         fs::write(&outside_audio, b"\xFF\xFB\x90\x00").unwrap();
 
@@ -587,6 +603,8 @@ mod tests {
         assert_eq!(result.deleted_paths, vec![valid_str]);
         assert_eq!(result.failed.len(), 4);
         assert!(!valid_audio.exists());
+        assert!(!lrc_ext.exists());
+        assert!(!lrc_stem.exists());
         assert!(non_audio.exists());
         assert!(outside_audio.exists());
         assert!(sub_dir.exists());

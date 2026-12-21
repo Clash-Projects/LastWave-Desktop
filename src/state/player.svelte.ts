@@ -1,7 +1,7 @@
 import { untrack } from 'svelte';
 import { ipcInvoke, ipcListen, isTauriRuntime } from '$src/lib/ipc';
-import { normalizeLocalPath } from './localFiles';
-import type { RepeatMode, Track } from './types';
+import { normalizeLocalPath, resolveTrackLocalPath } from './localFiles';
+import type { DownloadItem, RepeatMode, Track } from './types';
 import { renderGovernor } from '$src/app/renderGovernor.svelte';
 
 interface BackendPlayableTrack {
@@ -540,37 +540,53 @@ class PlayerStore {
   }
 
   /**
-   * Stops playback and removes queued items matching any local file path
-   * before deleting those files from disk so audio handles are released.
+   * Stops playback if the current track is being deleted and removes all
+   * matching queue items while preserving unrelated queued tracks.
    */
-  async releaseLocalPathsBeforeDelete(paths: ReadonlyArray<string>): Promise<void> {
+  async releaseLocalPathsBeforeDelete(
+    paths: ReadonlyArray<string>,
+    downloads: ReadonlyArray<DownloadItem> = [],
+  ): Promise<void> {
     if (paths.length === 0) return;
     const targetSet = new Set(paths.map(normalizeLocalPath).filter(Boolean));
     if (targetSet.size === 0) return;
 
-    const matches = (t: Track | null | undefined) =>
-      Boolean(t?.localPath && targetSet.has(normalizeLocalPath(t.localPath)));
+    const matches = (t: Track | null | undefined) => {
+      if (!t) return false;
+      const resolved = resolveTrackLocalPath(t, downloads);
+      return Boolean(resolved && targetSet.has(normalizeLocalPath(resolved)));
+    };
 
-    if (matches(this.currentTrack)) {
-      await ipcInvoke('player_stop_and_clear');
-      this.queue = this.queue.filter((t) => !matches(t));
-      this.currentIndex = 0;
+    // Remove non-current matching items first (descending so indices stay valid).
+    for (let i = this.queue.length - 1; i >= 0; i--) {
+      if (i === this.currentIndex) continue;
+      if (matches(this.queue[i])) {
+        const copy = [...this.queue];
+        copy.splice(i, 1);
+        this.queue = copy;
+        if (i < this.currentIndex) this.currentIndex -= 1;
+        await ipcInvoke('player_remove_at', { index: i });
+        this.emit('queueUpdate', this.queue);
+      }
+    }
+
+    // Remove current item via player_remove_at so the backend keeps surviving songs.
+    if (this.currentIndex >= 0 && this.currentIndex < this.queue.length && matches(this.queue[this.currentIndex])) {
+      const curIdx = this.currentIndex;
+      await ipcInvoke('player_remove_at', { index: curIdx });
+      const copy = [...this.queue];
+      copy.splice(curIdx, 1);
+      this.queue = copy;
       this.isPlaying = false;
       this.isBuffering = false;
       this.positionSec = 0;
       this.backendDurationSec = 0;
       this.snapAnchorMs = 0;
       this.snapAnchorTime = 0;
+      this.currentIndex = copy.length > 0 ? Math.min(curIdx, copy.length - 1) : 0;
       this.emit('queueUpdate', this.queue);
-      this.emit('trackChange', null);
+      this.emit('trackChange', copy[this.currentIndex] ?? null);
       this.emit('playState', { isPlaying: false });
-      return;
-    }
-
-    for (let i = this.queue.length - 1; i >= 0; i--) {
-      if (matches(this.queue[i])) {
-        this.removeFromQueue(i);
-      }
     }
   }
 

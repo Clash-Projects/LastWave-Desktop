@@ -1067,28 +1067,45 @@ impl DownloadManager {
         }
     }
 
-    /// Removes any download entry matching the normalized file path along with
-    /// its sidecar `.lrc` file (ignoring `NotFound`).
-    pub fn delete_by_file_path(&self, normalized_target: &str) -> bool {
-        let matched = self.all().into_iter().find(|e| {
-            e.file_path.as_deref().is_some_and(|p| {
-                p.trim().replace('\\', "/").to_lowercase() == normalized_target
+    /// Removes every download record whose canonical file path matches
+    /// `target_identity` (preserving case on Unix) and deletes only its `.lrc`
+    /// sidecar files. Does NOT unlink any audio file; the caller owns deletion
+    /// of the single validated file on disk.
+    pub fn remove_records_by_file_path(&self, target_identity: &str) -> usize {
+        let matched_entries: Vec<DownloadEntry> = self
+            .all()
+            .into_iter()
+            .filter(|e| {
+                e.file_path.as_deref().is_some_and(|p| {
+                    let canonical = super::local_music_library::LocalMusicLibrary::path_identity_key(
+                        Path::new(p),
+                    );
+                    canonical == target_identity
+                })
             })
-        });
-        let Some(entry) = matched else {
-            return false;
-        };
-        if let Some(p) = entry.file_path {
-            let _ = fs::remove_file(&p);
-            let _ = fs::remove_file(format!("{p}.lrc"));
+            .collect();
+        if matched_entries.is_empty() {
+            return 0;
+        }
+        let matched_keys: HashSet<String> = matched_entries.iter().map(|e| e.key.clone()).collect();
+        for entry in &matched_entries {
+            if let Some(ref p) = entry.file_path {
+                let _ = fs::remove_file(format!("{p}.lrc"));
+                let lrc_stem = Path::new(p).with_extension("lrc");
+                if lrc_stem != Path::new(p) {
+                    let _ = fs::remove_file(lrc_stem);
+                }
+            }
         }
         self.db.with_conn(|conn| {
-            let _ = conn.execute("DELETE FROM downloaded_tracks WHERE track_key = ?;", [&entry.key]);
+            for key in &matched_keys {
+                let _ = conn.execute("DELETE FROM downloaded_tracks WHERE track_key = ?;", [key]);
+            }
         });
         if let Ok(mut s) = self.state.write() {
-            s.retain(|e| e.key != entry.key);
+            s.retain(|e| !matched_keys.contains(&e.key));
         }
-        true
+        matched_keys.len()
     }
 }
 

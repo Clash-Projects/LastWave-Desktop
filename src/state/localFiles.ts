@@ -37,7 +37,12 @@ export function normalizeLocalPath(path: string): string {
       cleaned = trimmed.slice('file://'.length);
     }
   }
-  return cleaned.replace(/\\/g, '/').toLowerCase();
+  const normalized = cleaned.replace(/\\/g, '/');
+  // Preserve exact casing on POSIX paths so distinct files never collide.
+  if (/^[a-zA-Z]:\//.test(normalized) || trimmed.includes('\\')) {
+    return normalized.toLowerCase();
+  }
+  return normalized;
 }
 
 function downloadKeyOf(title: string, artist: string): string {

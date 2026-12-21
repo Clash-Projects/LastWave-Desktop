@@ -441,7 +441,12 @@ impl PlaylistRepository {
         } else {
             trimmed.to_string()
         };
-        cleaned.replace('\\', "/").to_lowercase()
+        let normalized = cleaned.replace('\\', "/");
+        #[cfg(windows)]
+        {
+            return normalized.to_lowercase();
+        }
+        normalized
     }
 
     /// Removes any track whose normalized `playback_url` is in `normalized_paths`

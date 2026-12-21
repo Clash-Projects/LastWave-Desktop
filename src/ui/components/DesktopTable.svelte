@@ -335,6 +335,7 @@
                 {showAlbum}
                 {showQuality}
                 selected={selectedKeys.has(trackKey(entry.track, row.index))}
+                selectedTracks={selectedKeys.has(trackKey(entry.track, row.index)) && selectedTracks.length > 1 ? selectedTracks : undefined}
                 focused={focusedIndex === row.index}
                 {removeLabel}
                 onRemove={onRemove ? () => onRemove(entry.track, entry.originalIndex) : undefined}
@@ -362,6 +363,7 @@
                 {showAlbum}
                 {showQuality}
                 selected={selectedKeys.has(trackKey(entry.track, row.index))}
+                selectedTracks={selectedKeys.has(trackKey(entry.track, row.index)) && selectedTracks.length > 1 ? selectedTracks : undefined}
                 focused={focusedIndex === row.index}
                 {removeLabel}
                 onRemove={onRemove ? () => onRemove(entry.track, entry.originalIndex) : undefined}
@@ -389,6 +391,7 @@
             {showAlbum}
             {showQuality}
             selected={selectedKeys.has(trackKey(entry.track, i))}
+            selectedTracks={selectedKeys.has(trackKey(entry.track, i)) && selectedTracks.length > 1 ? selectedTracks : undefined}
             focused={focusedIndex === i}
             {removeLabel}
             onRemove={onRemove ? () => onRemove(entry.track, entry.originalIndex) : undefined}
