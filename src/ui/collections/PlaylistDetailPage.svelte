@@ -60,7 +60,7 @@
   let allTracks = $derived(playlist ? libraryStore.tracksByIds(playlist.trackIds) : []);
   let coverArt = $derived(playlist ? libraryStore.playlistCoverUrl(playlist) : '');
   let fallbackTrack = $derived(
-    allTracks.find((t) => Boolean(libraryStore.trackWithMetadata(t).artworkUrl)) ?? allTracks[0] ?? null,
+    allTracks.find((t) => Boolean(t.artworkUrl)) ?? allTracks[0] ?? null,
   );
   let sortedTracks = $derived(sortPlaylistTracks(allTracks, sortBy, sortAsc));
   let tracks = $derived.by(() => {

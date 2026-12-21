@@ -188,9 +188,10 @@ export function toBackendStoredTrack(track: Track): BackendStoredTrack {
 }
 
 class LibraryStore {
-  tracks = $state<Track[]>([]);
+  tracks = $state.raw<Track[]>([]);
   private tracksById = $derived(new Map(this.tracks.map((track) => [track.id, track])));
   albums = $state<Album[]>([]);
+  private albumsById = $derived(new Map(this.albums.map((a) => [a.id, a])));
   artists = $state<Artist[]>([]);
   playlists = $state<Playlist[]>([]);
   genres = $state<GenreItem[]>([]);
@@ -396,7 +397,7 @@ class LibraryStore {
     const cached = track.videoId ? trackMetadataCache.get(track.videoId) : undefined;
     const merged = mergeTrackMetadata(mergeTrackMetadata(track, known), cached);
     if (merged.album || !merged.albumId) return merged;
-    const album = this.albums.find((item) => item.id === merged.albumId);
+    const album = this.albumsById.get(merged.albumId);
     return album ? { ...merged, album: album.title } : merged;
   }
 
@@ -676,10 +677,8 @@ class LibraryStore {
   playlistCoverUrl(playlist: Playlist): string {
     if (playlist.customCoverUrl) return playlist.customCoverUrl;
     for (const id of playlist.trackIds) {
-      const track = this.trackById(id);
-      if (!track) continue;
-      const art = this.trackWithMetadata(track).artworkUrl;
-      if (art) return art;
+      const track = this.tracksById.get(id);
+      if (track?.artworkUrl) return track.artworkUrl;
     }
     return playlist.artworkUrl || '';
   }
