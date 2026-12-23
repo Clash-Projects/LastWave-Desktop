@@ -1,7 +1,10 @@
 <script lang="ts">
   import { playTrackNow } from '$src/app/trackActions';
   import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
+  import { featuresStore } from '$src/state/features.svelte';
   import { libraryStore, mapYtTrack } from '$src/state/library.svelte';
+  import { settingsStore } from '$src/state/settings.svelte';
+  import { selectionScope } from '$src/state/trackClipboard.svelte';
   import type { Track } from '$src/state/types';
   import Buttons from '$src/ui/components/Buttons.svelte';
   import DesktopTable from '$src/ui/components/DesktopTable.svelte';
@@ -15,6 +18,7 @@
   }
 
   let { playlistId }: Props = $props();
+  let pageEl = $state<HTMLDivElement | null>(null);
   let loading = $state(isTauriRuntime());
   let title = $state('');
   let author = $state('');
@@ -71,9 +75,53 @@
       cancelled = true;
     };
   });
+  let canPaste = $derived(Boolean(settingsStore.ytConnected && playlistId && !/^(VL)?LM$/.test(playlistId)));
+
+  async function pasteTracksIntoYtPlaylist(copied: Track[]) {
+    if (!canPaste || copied.length === 0) return;
+    const targetId = playlistId;
+    const targetTitle = title || 'playlist';
+    const videoIds = copied.map((t) => t.videoId).filter(Boolean);
+    const skipped = copied.length - videoIds.length;
+    if (videoIds.length === 0) {
+      featuresStore.showToast({
+        title: "Copied tracks aren't on YouTube Music",
+        severity: 'warning',
+      });
+      return;
+    }
+    const ok = await ipcInvoke<boolean>('yt_add_videos_to_remote_playlist', {
+      playlistId: targetId,
+      videoIds,
+    }).catch(() => false);
+    if (!ok) {
+      featuresStore.showToast({
+        title: `Could not paste into ${targetTitle}`,
+        subtitle: 'YouTube Music refused the change (is it your playlist?)',
+        severity: 'warning',
+      });
+      return;
+    }
+    featuresStore.showToast({
+      title: `Added ${videoIds.length} ${videoIds.length === 1 ? 'track' : 'tracks'} to ${targetTitle}`,
+      subtitle: skipped > 0 ? `Skipped ${skipped} local-only ${skipped === 1 ? 'track' : 'tracks'}` : 'on YouTube Music',
+      severity: 'success',
+    });
+    window.dispatchEvent(new CustomEvent('lw:yt-playlist-changed', { detail: targetId }));
+  }
+
+  $effect(() => {
+    return selectionScope.register({
+      id: `yt-playlist-page-${playlistId}`,
+      element: () => pageEl,
+      priority: 10,
+      canPaste: () => canPaste,
+      onPaste: pasteTracksIntoYtPlaylist,
+    });
+  });
 </script>
 
-<div class="px-8 py-8 pb-10">
+<div bind:this={pageEl} class="px-8 py-8 pb-10">
   {#key playlistId}
     {#if loading && tracks.length === 0}
       <Skeletons variant="feature" featureSize={168} />
@@ -107,7 +155,7 @@
         {/snippet}
       </HeroHeader>
       <div class="lw-enter" style:--lw-rise="8px">
-        <DesktopTable {tracks} />
+        <DesktopTable {tracks} selectionLabel={title} onPaste={canPaste ? pasteTracksIntoYtPlaylist : undefined} />
       </div>
     {/if}
   {/key}

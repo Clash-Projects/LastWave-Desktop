@@ -5,6 +5,8 @@
   import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
   import { featuresStore } from '$src/state/features.svelte';
   import { libraryStore } from '$src/state/library.svelte';
+  import { selectionScope } from '$src/state/trackClipboard.svelte';
+  import type { Track } from '$src/state/types';
   import Buttons from '$src/ui/components/Buttons.svelte';
   import Artwork from '$src/ui/components/Artwork.svelte';
   import DesktopTable from '$src/ui/components/DesktopTable.svelte';
@@ -36,6 +38,7 @@
   ];
 
   let { playlistId }: Props = $props();
+  let pageEl = $state<HTMLDivElement | null>(null);
   let filter = $state('');
   let sortBy = $state<PlaylistSortBy>('custom');
   let sortAsc = $state(true);
@@ -55,12 +58,45 @@
   // No fallback: an unknown id used to show the first library playlist instead.
   let playlist = $derived(libraryStore.playlists.find((p) => p.id === playlistId));
   let canEdit = $derived(
-    Boolean(playlist && playlist.source === 'local' && playlist.id !== 'pl-liked' && playlist.id !== 'pl-local'),
+    Boolean(
+      playlist &&
+      playlist.source === 'local' &&
+      playlist.mode !== 'local' &&
+      playlist.id !== 'pl-liked' &&
+      playlist.id !== 'pl-local',
+    ),
   );
+
+  async function pasteTracksIntoPlaylist(copied: Track[]) {
+    if (!playlist || !canEdit || copied.length === 0) return;
+    const added = await libraryStore.addTracksToPlaylist(playlist.id, copied);
+    if (added === null) {
+      featuresStore.showToast({ title: `Could not paste into ${playlist.name}`, severity: 'warning' });
+      return;
+    }
+    featuresStore.showToast({
+      title:
+        added > 0
+          ? `Pasted ${added} ${added === 1 ? 'track' : 'tracks'} into ${playlist.name}`
+          : `All copied tracks are already in ${playlist.name}`,
+      severity: added > 0 ? 'success' : 'info',
+    });
+  }
+
+  $effect(() => {
+    const scopeId = `playlist-page-${playlistId}`;
+    return selectionScope.register({
+      id: scopeId,
+      element: () => pageEl,
+      priority: 10,
+      canPaste: () => canEdit,
+      onPaste: pasteTracksIntoPlaylist,
+    });
+  });
   let allTracks = $derived(playlist ? libraryStore.tracksByIds(playlist.trackIds) : []);
   let coverArt = $derived(playlist ? libraryStore.playlistCoverUrl(playlist) : '');
   let fallbackTrack = $derived(
-    allTracks.find((t) => Boolean(libraryStore.trackWithMetadata(t).artworkUrl)) ?? allTracks[0] ?? null,
+    allTracks.find((t) => Boolean(t.artworkUrl)) ?? allTracks[0] ?? null,
   );
   let sortedTracks = $derived(sortPlaylistTracks(allTracks, sortBy, sortAsc));
   let tracks = $derived.by(() => {
@@ -208,7 +244,7 @@
   }
 </script>
 
-<div class="space-y-5 px-8 py-8 pb-10">
+<div bind:this={pageEl} class="space-y-5 px-8 py-8 pb-10">
   {#if playlist}
     <HeroHeader
       overline="Playlist"
@@ -281,9 +317,14 @@
       </div>
       <DesktopTable
         {tracks}
-        removeLabel={playlist.source === 'local' ? 'Remove from playlist' : undefined}
-        onRemove={playlist.source === 'local'
+        selectionLabel={playlist.name}
+        onPaste={canEdit ? pasteTracksIntoPlaylist : undefined}
+        removeLabel={playlist.source === 'local' && playlist.mode !== 'local' ? 'Remove from playlist' : undefined}
+        onRemove={playlist.source === 'local' && playlist.mode !== 'local'
           ? (track) => libraryStore.removeTrackFromPlaylist(playlist.id, track.id, track)
+          : undefined}
+        onRemoveMany={playlist.source === 'local' && playlist.mode !== 'local'
+          ? (entries) => libraryStore.removeTracksFromPlaylist(playlist.id, entries.map((e) => e.track))
           : undefined}
       />
     {:else}

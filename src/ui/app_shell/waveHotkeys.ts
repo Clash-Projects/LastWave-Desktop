@@ -1,7 +1,9 @@
 import { router } from '$src/app/router.svelte';
 import { windowState } from '$src/app/window.svelte';
 import { setUiScale, stepUiScale } from '$src/features/settings/uiScale.svelte';
+import { featuresStore } from '$src/state/features.svelte';
 import { playerStore } from '$src/state/player.svelte';
+import { selectionScope, trackClipboard } from '$src/state/trackClipboard.svelte';
 import { immersiveState } from '$src/ui/now_playing/immersive.svelte';
 import { resolveHotkeyCommand } from './hotkeyActions';
 import {
@@ -43,10 +45,15 @@ export function attachWaveHotkeys(): () => void {
       && document.querySelector('dialog[open], [popover]:popover-open'),
     );
 
+    const hasTextSelection = Boolean(
+      typeof window !== 'undefined' && window.getSelection()?.toString().trim(),
+    );
+
     const cmd = resolveHotkeyCommand(e, {
       isTyping,
       hasTrack: Boolean(playerStore.currentTrack),
       hasModalOpen,
+      hasTextSelection,
     });
     if (!cmd) return;
 
@@ -123,6 +130,38 @@ export function attachWaveHotkeys(): () => void {
       case 'toggleQueue':
         windowState.toggleRightPanel('queue');
         break;
+      case 'selectAll': {
+        const scope = selectionScope.resolveActiveScope('selectAll');
+        if (scope?.selectAll?.()) {
+          e.preventDefault();
+        }
+        break;
+      }
+      case 'copySelection': {
+        const scope = selectionScope.resolveActiveScope('copy');
+        const tracks = scope?.getSelectedTracks?.() ?? [];
+        if (tracks.length > 0) {
+          e.preventDefault();
+          trackClipboard.copy(tracks);
+        }
+        break;
+      }
+      case 'pasteSelection': {
+        if (!trackClipboard.hasTracks) break;
+        const scope = selectionScope.resolveActiveScope('paste');
+        if (scope?.onPaste) {
+          e.preventDefault();
+          void scope.onPaste(trackClipboard.tracks);
+        } else if (selectionScope.resolveActiveScope()) {
+          e.preventDefault();
+          featuresStore.showToast({
+            title: "Can't paste here",
+            subtitle: 'Open a playlist, Liked Songs, or the Queue to paste copied tracks.',
+            severity: 'info',
+          });
+        }
+        break;
+      }
     }
   };
 

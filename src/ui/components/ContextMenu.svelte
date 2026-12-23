@@ -8,13 +8,15 @@
     playTrackNext,
     playTrackNow,
     toggleTrackLike,
+    toggleTracksLike,
   } from '$src/app/trackActions';
   import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
   import { uiSlots } from '$src/lib/plugins/uiSlots.svelte';
   import { featuresStore } from '$src/state/features.svelte';
   import { libraryStore } from '$src/state/library.svelte';
   import { settingsStore } from '$src/state/settings.svelte';
-  import { formatDuration } from '$src/state/player.svelte';
+  import { formatDuration, playerStore } from '$src/state/player.svelte';
+  import { trackClipboard } from '$src/state/trackClipboard.svelte';
   import { loadTrackMetadata } from '$src/state/trackMetadata';
   import type { Playlist, Track } from '$src/state/types';
   import PlaylistDialogs from '$src/ui/collections/PlaylistDialogs.svelte';
@@ -24,6 +26,17 @@
   import { contextMenu } from './contextMenuState.svelte';
 
   let track = $derived(contextMenu.track ? libraryStore.trackWithMetadata(contextMenu.track) : null);
+  let targetTracks = $derived(
+    contextMenu.selectedTracks.length > 1
+      ? contextMenu.selectedTracks
+      : track
+        ? [track]
+        : [],
+  );
+  let isMulti = $derived(targetTracks.length > 1);
+  let allTargetLiked = $derived(
+    targetTracks.length > 0 && targetTracks.every((t) => libraryStore.isLiked(t.id, t)),
+  );
   let album = $derived(contextMenu.album);
   let shortcutMod = $derived(settingsStore.platform === 'macos' ? 'Cmd' : 'Ctrl');
   let menu = $state<HTMLDivElement>();
@@ -92,6 +105,7 @@
     };
   });
   let pendingTrackForPlaylist = $state<Track | null>(null);
+  let pendingTracksForPlaylist = $state<Track[]>([]);
   let hoverTimer: ReturnType<typeof setTimeout> | null = null;
   let closeSubmenuTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -285,12 +299,55 @@
 
   function startNewPlaylistForTrack(t: Track) {
     pendingTrackForPlaylist = t;
+    pendingTracksForPlaylist = [];
+    contextMenu.close();
+  }
+
+  function startNewPlaylistForTracks(list: Track[]) {
+    pendingTrackForPlaylist = null;
+    pendingTracksForPlaylist = list;
     contextMenu.close();
   }
 
   function closeNewPlaylist() {
     pendingTrackForPlaylist = null;
+    pendingTracksForPlaylist = [];
     void tick().then(() => previousFocus?.focus({ preventScroll: true }));
+  }
+
+  async function addTracksToPlaylist(playlist: Playlist, list: Track[]) {
+    if (list.length === 1) {
+      await addToPlaylist(playlist, list[0]);
+      return;
+    }
+    const added = await libraryStore.addTracksToPlaylist(playlist.id, list);
+    featuresStore.showToast({
+      title: added === null ? `Could not add to ${playlist.name}` : `Added ${added} tracks to ${playlist.name}`,
+      severity: added === null ? 'warning' : 'success',
+    });
+  }
+
+  async function addTracksToYtPlaylist(pl: { id: string; title: string }, list: Track[]) {
+    const videoIds = list.map((t) => t.videoId).filter(Boolean);
+    if (videoIds.length === 0) {
+      featuresStore.showToast({ title: "Selected songs aren't on YouTube Music", severity: 'warning' });
+      return;
+    }
+    featuresStore.showToast({
+      title: `Added ${videoIds.length} ${videoIds.length === 1 ? 'track' : 'tracks'} to ${pl.title}`,
+      subtitle: 'on YouTube Music',
+      severity: 'success',
+    });
+    const ok = await ipcInvoke<boolean>('yt_add_videos_to_remote_playlist', { playlistId: pl.id, videoIds }).catch(() => false);
+    if (!ok) {
+      featuresStore.showToast({
+        title: `Could not add to ${pl.title}`,
+        subtitle: 'YouTube Music refused the change (is it your playlist?)',
+        severity: 'warning',
+      });
+      return;
+    }
+    window.dispatchEvent(new CustomEvent('lw:yt-playlist-changed', { detail: pl.id }));
   }
 
   async function addToPlaylist(playlist: Playlist, track: Track): Promise<boolean> {
@@ -391,6 +448,178 @@
       <button type="button" role="menuitem" tabindex="-1" disabled={!album.artist.trim()} onclick={() => album && run(() => goArtistByName(album.artist))} class="lw-menu-row">
         <WaveIcon name="artist" size={16} /><span class="min-w-0 flex-1 truncate">Go to artist</span>
       </button>
+    {:else if isMulti}
+    <button
+      type="button"
+      role="menuitem"
+      tabindex="-1"
+      onpointerenter={scheduleCloseSubmenu}
+      onclick={() => run(() => playTrackNow(targetTracks[0], targetTracks))}
+      class="lw-menu-row"
+    >
+      <WaveIcon name="play" size={16} />
+      <span class="min-w-0 flex-1 truncate">Play {targetTracks.length} tracks</span>
+    </button>
+
+    <button
+      type="button"
+      role="menuitem"
+      tabindex="-1"
+      onpointerenter={scheduleCloseSubmenu}
+      onclick={() => run(() => {
+        playerStore.playNextAll(targetTracks);
+        featuresStore.showToast({ title: `Playing ${targetTracks.length} tracks next`, severity: 'info' });
+      })}
+      class="lw-menu-row"
+    >
+      <WaveIcon name="plus" size={16} />
+      <span class="min-w-0 flex-1 truncate">Play next ({targetTracks.length})</span>
+    </button>
+
+    <button
+      type="button"
+      role="menuitem"
+      tabindex="-1"
+      onpointerenter={scheduleCloseSubmenu}
+      onclick={() => run(() => {
+        playerStore.addToQueueAll(targetTracks);
+        featuresStore.showToast({ title: `Added ${targetTracks.length} tracks to queue`, severity: 'info' });
+      })}
+      class="lw-menu-row"
+    >
+      <WaveIcon name="list" size={16} />
+      <span class="min-w-0 flex-1 truncate">Add {targetTracks.length} to queue</span>
+    </button>
+
+    <button
+      type="button"
+      role="menuitem"
+      tabindex="-1"
+      onpointerenter={scheduleCloseSubmenu}
+      onclick={() => run(() => trackClipboard.copy(targetTracks))}
+      class="lw-menu-row"
+    >
+      <WaveIcon name="copy" size={16} />
+      <span class="min-w-0 flex-1 truncate">Copy {targetTracks.length} tracks</span>
+      <span class="lw-menu-hint">{shortcutMod}+C</span>
+    </button>
+
+    <div class="lw-menu-sep"></div>
+
+    <button
+      type="button"
+      role="menuitem"
+      tabindex="-1"
+      onpointerenter={scheduleCloseSubmenu}
+      onclick={() => run(() => toggleTracksLike(targetTracks))}
+      class="lw-menu-row"
+    >
+      <WaveIcon name="heart" size={16} filled={allTargetLiked} />
+      <span class="min-w-0 flex-1 truncate">
+        {allTargetLiked ? `Unlike ${targetTracks.length} tracks` : `Like ${targetTracks.length} tracks`}
+      </span>
+    </button>
+
+    <div
+      class="relative"
+      role="none"
+      onpointerenter={hoverSubmenuRow}
+      onpointerleave={scheduleCloseSubmenu}
+    >
+      <button
+        type="button"
+        role="menuitem"
+        tabindex="-1"
+        aria-haspopup="menu"
+        aria-expanded={submenuOpen}
+        data-submenu-trigger="true"
+        data-highlighted={submenuOpen}
+        onclick={(e) => {
+          e.stopPropagation();
+          openSubmenuNow();
+        }}
+        class="lw-menu-row"
+      >
+        <WaveIcon name="playlists" size={16} />
+        <span class="min-w-0 flex-1 truncate">Add to playlist</span>
+        <WaveIcon name="chevronRight" size={12} class="text-[var(--lw-text-tertiary)]" />
+      </button>
+
+      {#if submenuOpen}
+        <div
+          role="menu"
+          data-submenu-panel
+          tabindex="-1"
+          use:clampSubmenu
+          onpointerenter={cancelSubmenuTimers}
+          onpointerleave={scheduleCloseSubmenu}
+          class="absolute z-20 w-[236px] {submenuOpenUp ? 'bottom-[-4px]' : 'top-[-4px]'} {submenuFlipLeft ? 'right-full pr-2.5' : 'left-full pl-2.5'}"
+        >
+          <div class="lw-flyout-surface max-h-[300px] overflow-y-auto">
+            {#each customPlaylists as pl (pl.id)}
+              <button
+                type="button"
+                role="menuitem"
+                tabindex="-1"
+                onclick={() => run(() => void addTracksToPlaylist(pl, targetTracks))}
+                class="lw-menu-row"
+              >
+                <WaveIcon name="playlists" size={16} />
+                <span class="min-w-0 flex-1 truncate">{pl.name}</span>
+              </button>
+            {/each}
+
+            {#if customPlaylists.length > 0}
+              <div class="lw-menu-sep"></div>
+            {/if}
+
+            {#if ytPlaylists.length > 0}
+              <div class="px-3 pt-1 pb-0.5 text-[10.5px] font-bold tracking-[0.06em] text-[var(--lw-text-tertiary)] uppercase">YouTube Music</div>
+              {#each ytPlaylists as pl (pl.id)}
+                <button
+                  type="button"
+                  role="menuitem"
+                  tabindex="-1"
+                  onclick={() => run(() => void addTracksToYtPlaylist(pl, targetTracks))}
+                  class="lw-menu-row"
+                >
+                  <WaveIcon name="playlists" size={16} />
+                  <span class="min-w-0 flex-1 truncate">{pl.title}</span>
+                </button>
+              {/each}
+              <div class="lw-menu-sep"></div>
+            {/if}
+
+            <button
+              type="button"
+              role="menuitem"
+              tabindex="-1"
+              onclick={() => startNewPlaylistForTracks(targetTracks)}
+              class="lw-menu-row"
+            >
+              <WaveIcon name="plus" size={16} />
+              <span class="min-w-0 flex-1 truncate">New playlist…</span>
+            </button>
+          </div>
+        </div>
+      {/if}
+    </div>
+
+    {#if contextMenu.onRemoveMany}
+      <div class="lw-menu-sep"></div>
+      <button
+        type="button"
+        role="menuitem"
+        tabindex="-1"
+        onpointerenter={scheduleCloseSubmenu}
+        onclick={() => run(() => contextMenu.onRemoveMany?.())}
+        class="lw-menu-row"
+      >
+        <WaveIcon name="trash" size={16} />
+        <span class="min-w-0 flex-1 truncate">Remove {targetTracks.length} tracks</span>
+        <span class="lw-menu-hint">Del</span>
+      </button>
+    {/if}
     {:else if track}
     <button
       type="button"
@@ -592,6 +821,19 @@
       role="menuitem"
       tabindex="-1"
       onpointerenter={scheduleCloseSubmenu}
+      onclick={() => run(() => trackClipboard.copy([track]))}
+      class="lw-menu-row"
+    >
+      <WaveIcon name="copy" size={16} />
+      <span class="min-w-0 flex-1 truncate">Copy track</span>
+      <span class="lw-menu-hint">{shortcutMod}+C</span>
+    </button>
+
+    <button
+      type="button"
+      role="menuitem"
+      tabindex="-1"
+      onpointerenter={scheduleCloseSubmenu}
       onclick={() => run(() => void copyTitleArtist(track))}
       class="lw-menu-row"
     >
@@ -744,4 +986,9 @@
   {/if}
 </dialog>
 
-<PlaylistDialogs open={Boolean(pendingTrackForPlaylist)} track={pendingTrackForPlaylist} onClose={closeNewPlaylist} />
+<PlaylistDialogs
+  open={Boolean(pendingTrackForPlaylist || pendingTracksForPlaylist.length > 0)}
+  track={pendingTrackForPlaylist}
+  tracks={pendingTracksForPlaylist}
+  onClose={closeNewPlaylist}
+/>

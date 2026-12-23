@@ -70,6 +70,7 @@ export interface Playlist {
   accentColor: string;
   trackIds: string[];
   source: 'local' | 'youtube' | 'spotify' | 'generated';
+  mode?: string;
   pinned?: boolean;
   owner: string;
   updatedAt: string;

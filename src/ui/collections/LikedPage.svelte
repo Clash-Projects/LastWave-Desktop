@@ -1,7 +1,10 @@
 <script lang="ts">
   import { playTrackNow } from '$src/app/trackActions';
+  import { featuresStore } from '$src/state/features.svelte';
   import { libraryStore } from '$src/state/library.svelte';
   import { settingsStore } from '$src/state/settings.svelte';
+  import { selectionScope } from '$src/state/trackClipboard.svelte';
+  import type { Track } from '$src/state/types';
   import Buttons from '$src/ui/components/Buttons.svelte';
   import DesktopTable from '$src/ui/components/DesktopTable.svelte';
   import HeroHeader from '$src/ui/components/HeroHeader.svelte';
@@ -15,6 +18,7 @@
   }
 
   let { source = 'local' }: Props = $props();
+  let pageEl = $state<HTMLDivElement | null>(null);
   let filter = $state('');
   let isYoutube = $derived(source === 'youtube');
   let targetIds = $derived(isYoutube ? libraryStore.ytLikedIds : libraryStore.likedIds);
@@ -26,7 +30,7 @@
   });
   let localLikedPlaylist = $derived(libraryStore.playlists.find((p) => p.id === 'pl-liked'));
   let fallbackTrack = $derived(
-    allTracks.find((t) => Boolean(libraryStore.trackWithMetadata(t).artworkUrl)) ?? allTracks[0] ?? null,
+    allTracks.find((t) => Boolean(t.artworkUrl)) ?? allTracks[0] ?? null,
   );
   let likedArt = $derived.by(() => {
     if (!isYoutube && localLikedPlaylist) {
@@ -41,9 +45,44 @@
     const shuffled = [...tracks].sort(() => Math.random() - 0.5);
     playTrackNow(shuffled[0], shuffled);
   }
+
+  function pasteTracksIntoLiked(copied: Track[]) {
+    if (copied.length === 0) return;
+    if (!isYoutube) {
+      const added = libraryStore.likeTracksLocalOnly(copied);
+      featuresStore.showToast({
+        title:
+          added > 0
+            ? `Added ${added} ${added === 1 ? 'track' : 'tracks'} to Liked Songs`
+            : 'All copied tracks are already liked',
+        severity: added > 0 ? 'success' : 'info',
+      });
+      return;
+    }
+    if (!settingsStore.ytConnected) {
+      featuresStore.showToast({ title: 'Connect YouTube Music to paste here', severity: 'info' });
+      return;
+    }
+    const { added, skippedLocal: skipped } = libraryStore.likeTracksYtOnly(copied);
+    featuresStore.showToast({
+      title: added > 0 ? `Liked ${added} ${added === 1 ? 'track' : 'tracks'}` : 'No new YouTube tracks to like',
+      subtitle: skipped > 0 ? `Skipped ${skipped} local-only ${skipped === 1 ? 'track' : 'tracks'}` : undefined,
+      severity: added > 0 ? 'success' : 'info',
+    });
+  }
+
+  $effect(() => {
+    return selectionScope.register({
+      id: `liked-page-${source}`,
+      element: () => pageEl,
+      priority: 10,
+      canPaste: () => !isYoutube || settingsStore.ytConnected,
+      onPaste: pasteTracksIntoLiked,
+    });
+  });
 </script>
 
-<div class="space-y-5 px-8 py-8 pb-10">
+<div bind:this={pageEl} class="space-y-5 px-8 py-8 pb-10">
   <HeroHeader
     overline={isYoutube ? 'YouTube Music' : 'Local Collection'}
     title="Liked Songs"
@@ -88,11 +127,19 @@
     </div>
     <DesktopTable
       {tracks}
+      selectionLabel="Liked Songs"
+      onPaste={!isYoutube || settingsStore.ytConnected ? pasteTracksIntoLiked : undefined}
       removeLabel={isYoutube ? 'Unlike on YouTube Music' : 'Remove from local Liked Songs'}
       onRemove={(track) =>
         isYoutube
           ? libraryStore.unlikeYtOnly(track.id, track)
           : libraryStore.unlikeLocalOnly(track.id, track)}
+      onRemoveMany={(entries) => {
+        for (const entry of entries) {
+          if (isYoutube) libraryStore.unlikeYtOnly(entry.track.id, entry.track);
+          else libraryStore.unlikeLocalOnly(entry.track.id, entry.track);
+        }
+      }}
     />
   {:else if isYoutube && libraryStore.ytLikedError}
     <States icon="heart" title="Could not load YouTube Music likes" description="Retry using Sync, or reconnect in Settings if your session expired." />
