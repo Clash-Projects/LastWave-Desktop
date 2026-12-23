@@ -7,6 +7,7 @@
     size?: 'sm' | 'md' | 'icon';
     active?: boolean;
     disabled?: boolean;
+    autofocus?: boolean;
     tooltip?: string;
     type?: 'button' | 'submit';
     class?: string;
@@ -19,6 +20,7 @@
     size = 'md',
     active = false,
     disabled = false,
+    autofocus = false,
     tooltip,
     type = 'button',
     class: className = '',
@@ -52,6 +54,7 @@
 <button
   {type}
   {disabled}
+  {autofocus}
   {onclick}
   use:waveTooltip={tooltip}
   aria-pressed={variant === 'chip' || variant === 'toggle' || active ? active : undefined}

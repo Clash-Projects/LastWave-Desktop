@@ -1066,6 +1066,27 @@ impl DownloadManager {
             s.retain(|e| e.key != key);
         }
     }
+
+    /// Removes every download record whose `track_key` is in `keys`.
+    /// Does NOT unlink any audio file; the caller owns deletion of the
+    /// validated file on disk.
+    pub fn remove_records_by_keys(&self, keys: &HashSet<String>) -> usize {
+        if keys.is_empty() {
+            return 0;
+        }
+        self.db.with_conn(|conn| {
+            for key in keys {
+                let _ = conn.execute("DELETE FROM downloaded_tracks WHERE track_key = ?;", [key]);
+            }
+        });
+        let mut removed = 0usize;
+        if let Ok(mut s) = self.state.write() {
+            let before = s.len();
+            s.retain(|e| !keys.contains(&e.key));
+            removed = before - s.len();
+        }
+        removed
+    }
 }
 
 #[cfg(test)]

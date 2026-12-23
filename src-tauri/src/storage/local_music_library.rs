@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
 use super::app_database::AppDatabase;
+use super::download_manager::DownloadManager;
 use super::library_index::well_formed_utf16;
 use super::local_audio_tags::LocalAudioTags;
 use super::playlists::{PlaylistRepository, StoredTrack};
@@ -15,6 +16,20 @@ use super::playlists::{PlaylistRepository, StoredTrack};
 pub const LOCAL_AUDIO_EXTENSIONS: [&str; 7] = [
     "mp3", "flac", "m4a", "ogg", "opus", "wav", "aac",
 ];
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalDeleteFailure {
+    pub path: String,
+    pub error: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalDeleteResult {
+    pub deleted_paths: Vec<String>,
+    pub failed: Vec<LocalDeleteFailure>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -306,6 +321,166 @@ impl<'a> LocalMusicLibrary<'a> {
         playlists.replace_tracks(playlist.id, &tracks);
         count
     }
+
+    /// Canonical OS-aware path identity (preserves case on Unix, lowercases on Windows).
+    pub fn path_identity_key(path: &Path) -> String {
+        let canonical = Self::normalize_folder_path(path);
+        PlaylistRepository::normalize_track_path(&canonical.to_string_lossy())
+    }
+
+    fn remove_cached_art(&self, raw_path: &str, canonical_path: &str) {
+        let dir = self.app_support_dir.join("local_art");
+        for candidate in [raw_path, canonical_path] {
+            let mut hasher = Md5::new();
+            hasher.update(candidate.as_bytes());
+            let hash = hex::encode(hasher.finalize());
+            for ext in ["png", "jpg"] {
+                let _ = fs::remove_file(dir.join(format!("{hash}.{ext}")));
+            }
+        }
+    }
+
+    fn remove_sidecar_lyrics(canonical: &Path, canonical_str: &str) {
+        let _ = fs::remove_file(format!("{canonical_str}.lrc"));
+        let stem_lrc = canonical.with_extension("lrc");
+        if stem_lrc != canonical {
+            let _ = fs::remove_file(stem_lrc);
+        }
+    }
+
+    /// Permanently deletes validated local audio files on disk, cleans up
+    /// cached cover art and `.lrc` sidecars, and prunes matching entries from
+    /// downloads and all saved playlists.
+    pub fn delete_files(
+        &self,
+        paths: &[String],
+        playlists: &PlaylistRepository,
+        downloads: &DownloadManager,
+    ) -> LocalDeleteResult {
+        let allowed_folders: Vec<PathBuf> = self
+            .db
+            .local_folders()
+            .into_iter()
+            .map(|f| Self::normalize_folder_path(Path::new(&f)))
+            .filter(|p| p.is_dir())
+            .collect();
+
+        // Match download records by canonical path identity BEFORE unlinking
+        // any file so symlinked download directories still resolve properly.
+        let mut allowed_downloads: std::collections::HashMap<String, Vec<(String, String)>> =
+            std::collections::HashMap::new();
+        for d in downloads.all() {
+            let Some(p) = d.file_path else {
+                continue;
+            };
+            if p.trim().is_empty() {
+                continue;
+            }
+            let id = Self::path_identity_key(Path::new(&p));
+            allowed_downloads.entry(id).or_default().push((d.key, p));
+        }
+
+        let mut seen_inputs = HashSet::new();
+        let mut removed_norm_paths = HashSet::new();
+        let mut download_keys_to_remove = HashSet::new();
+        let mut result = LocalDeleteResult::default();
+
+        for raw in paths {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() || !seen_inputs.insert(Self::path_identity_key(Path::new(trimmed))) {
+                continue;
+            }
+            let canonical = Self::normalize_folder_path(Path::new(trimmed));
+            let canonical_str = canonical.to_string_lossy().into_owned();
+            let norm_raw = PlaylistRepository::normalize_track_path(trimmed);
+            let canonical_id = PlaylistRepository::normalize_track_path(&canonical_str);
+
+            if !canonical.exists() {
+                result.failed.push(LocalDeleteFailure {
+                    path: raw.clone(),
+                    error: "File not found".to_string(),
+                });
+                continue;
+            }
+
+            let meta = match fs::metadata(&canonical) {
+                Ok(m) => m,
+                Err(e) => {
+                    result.failed.push(LocalDeleteFailure {
+                        path: raw.clone(),
+                        error: e.to_string(),
+                    });
+                    continue;
+                }
+            };
+            if !meta.is_file() {
+                result.failed.push(LocalDeleteFailure {
+                    path: raw.clone(),
+                    error: "Path is not a regular file".to_string(),
+                });
+                continue;
+            }
+
+            let in_configured_folder = allowed_folders.iter().any(|root| canonical.starts_with(root));
+            let is_tracked_download = allowed_downloads.contains_key(&canonical_id);
+            if !in_configured_folder && !is_tracked_download {
+                result.failed.push(LocalDeleteFailure {
+                    path: raw.clone(),
+                    error: "File is outside configured library folders".to_string(),
+                });
+                continue;
+            }
+
+            // Tracked downloads may be saved as `.webm` when remuxing fails; only
+            // enforce the local scan extension allowlist for non-download files.
+            if !is_tracked_download {
+                let ext = canonical
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(str::to_lowercase)
+                    .unwrap_or_default();
+                if !LOCAL_AUDIO_EXTENSIONS.contains(&ext.as_str()) {
+                    result.failed.push(LocalDeleteFailure {
+                        path: raw.clone(),
+                        error: "Unsupported audio file type".to_string(),
+                    });
+                    continue;
+                }
+            }
+
+            match fs::remove_file(&canonical) {
+                Ok(()) => {
+                    self.remove_cached_art(trimmed, &canonical_str);
+                    Self::remove_sidecar_lyrics(&canonical, &canonical_str);
+                    if let Some(matched_downloads) = allowed_downloads.get(&canonical_id) {
+                        for (key, raw_dl_path) in matched_downloads {
+                            download_keys_to_remove.insert(key.clone());
+                            Self::remove_sidecar_lyrics(Path::new(raw_dl_path), raw_dl_path);
+                            removed_norm_paths.insert(PlaylistRepository::normalize_track_path(raw_dl_path));
+                        }
+                    }
+                    removed_norm_paths.insert(norm_raw);
+                    removed_norm_paths.insert(canonical_id);
+                    result.deleted_paths.push(raw.clone());
+                }
+                Err(e) => {
+                    result.failed.push(LocalDeleteFailure {
+                        path: raw.clone(),
+                        error: e.to_string(),
+                    });
+                }
+            }
+        }
+
+        if !download_keys_to_remove.is_empty() {
+            downloads.remove_records_by_keys(&download_keys_to_remove);
+        }
+        if !removed_norm_paths.is_empty() {
+            playlists.remove_tracks_by_paths(&removed_norm_paths);
+        }
+
+        result
+    }
 }
 
 #[cfg(test)]
@@ -382,5 +557,77 @@ mod tests {
             LocalMusicLibrary::strip_windows_verbatim_prefix(r"C:\Music"),
             r"C:\Music"
         );
+    }
+
+    #[test]
+    fn delete_files_validates_bounds_extension_and_prunes_playlists() {
+        let dir = std::env::temp_dir().join(format!(
+            "lastwave_local_delete_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let music_dir = dir.join("music");
+        let outside_dir = dir.join("outside");
+        let support_dir = dir.join("support");
+        fs::create_dir_all(&music_dir).unwrap();
+        fs::create_dir_all(&outside_dir).unwrap();
+        fs::create_dir_all(&support_dir).unwrap();
+
+        let valid_audio = music_dir.join("Artist - Song.mp3");
+        let lrc_ext = music_dir.join("Artist - Song.mp3.lrc");
+        let lrc_stem = music_dir.join("Artist - Song.lrc");
+        let non_audio = music_dir.join("notes.txt");
+        let outside_audio = outside_dir.join("other.mp3");
+        let sub_dir = music_dir.join("subdir");
+        fs::create_dir_all(&sub_dir).unwrap();
+        fs::write(&valid_audio, b"\xFF\xFB\x90\x00").unwrap();
+        fs::write(&lrc_ext, b"[00:01.00]Hello").unwrap();
+        fs::write(&lrc_stem, b"[00:01.00]Hello").unwrap();
+        fs::write(&non_audio, b"notes").unwrap();
+        fs::write(&outside_audio, b"\xFF\xFB\x90\x00").unwrap();
+
+        let db = Arc::new(AppDatabase::in_memory());
+        let prefs = Arc::new(crate::storage::prefs::Prefs::in_memory());
+        let playlists = PlaylistRepository::new(Arc::clone(&db));
+        let downloads = DownloadManager::new(Arc::clone(&db), prefs, dir.join("downloads"));
+        let lib = LocalMusicLibrary::new(&db, &support_dir);
+        assert_eq!(lib.add_folder(&music_dir, &playlists, |_| {}), 1);
+
+        let liked = playlists.ensure_liked_songs();
+        let valid_str = valid_audio.to_string_lossy().into_owned();
+        playlists.add_track(
+            liked.id,
+            StoredTrack {
+                name: "Song".to_string(),
+                artist: "Artist".to_string(),
+                playback_url: valid_str.clone(),
+                ..Default::default()
+            },
+        );
+
+        let result = lib.delete_files(
+            &[
+                valid_str.clone(),
+                non_audio.to_string_lossy().into_owned(),
+                outside_audio.to_string_lossy().into_owned(),
+                sub_dir.to_string_lossy().into_owned(),
+                music_dir.join("missing.mp3").to_string_lossy().into_owned(),
+            ],
+            &playlists,
+            &downloads,
+        );
+
+        assert_eq!(result.deleted_paths, vec![valid_str]);
+        assert_eq!(result.failed.len(), 4);
+        assert!(!valid_audio.exists());
+        assert!(!lrc_ext.exists());
+        assert!(!lrc_stem.exists());
+        assert!(non_audio.exists());
+        assert!(outside_audio.exists());
+        assert!(sub_dir.exists());
+        assert!(playlists.ensure_local_songs().tracks.is_empty());
+        assert!(playlists.ensure_liked_songs().tracks.is_empty());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

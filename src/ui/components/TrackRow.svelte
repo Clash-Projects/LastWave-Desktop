@@ -20,8 +20,10 @@
     showQuality?: boolean;
     selected?: boolean;
     focused?: boolean;
+    selectedTracks?: Track[];
     removeLabel?: string;
     onRemove?: () => void;
+    onRemoveMany?: () => void;
     onRowClick?: (e: MouseEvent) => void;
     onPlay?: () => void;
   }
@@ -35,8 +37,10 @@
     showQuality = true,
     selected = false,
     focused = false,
+    selectedTracks,
     removeLabel,
     onRemove,
+    onRemoveMany,
     onRowClick,
     onPlay = () => playTrackNow(track, list),
   }: Props = $props();
@@ -58,7 +62,11 @@
   onclick={(e) => (onRowClick ? onRowClick(e) : onPlay())}
   onkeydown={(e) => e.target === e.currentTarget && e.key === 'Enter' && onPlay()}
   oncontextmenu={(e) =>
-    contextMenu.showForTrack(e, track, removeLabel && onRemove ? { removeLabel, onRemove } : undefined)}
+    contextMenu.showForTrack(e, track, {
+      ...(removeLabel && onRemove ? { removeLabel, onRemove } : {}),
+      ...(selectedTracks && selectedTracks.length > 1 ? { selectedTracks } : {}),
+      ...(onRemoveMany ? { onRemoveMany } : {}),
+    })}
   class="track-row group flex {artistRow ? 'h-[var(--artist-track-height,54px)]' : 'h-[54px]'} cursor-pointer items-center rounded-[10px] px-2 transition-colors duration-[140ms] ease-[var(--ease-native)] [contain:layout_style_paint] [content-visibility:auto] [contain-intrinsic-size:auto_54px] hover:bg-[var(--lw-wash-hover)] {selected
     ? 'bg-[var(--lw-accent-subtle)]'
     : ''}"
@@ -172,7 +180,11 @@
       type="button"
       use:waveTooltip={'More options'}
       onclick={(e) =>
-        contextMenu.showForTrack(e, track, removeLabel && onRemove ? { removeLabel, onRemove } : undefined)}
+        contextMenu.showForTrack(e, track, {
+          ...(removeLabel && onRemove ? { removeLabel, onRemove } : {}),
+          ...(selectedTracks && selectedTracks.length > 1 ? { selectedTracks } : {}),
+          ...(onRemoveMany ? { onRemoveMany } : {}),
+        })}
       aria-label="Track options"
       class="{artistRow ? 'order-last text-[var(--lw-text-secondary)]' : 'text-[var(--lw-text-tertiary)] opacity-0 group-hover:opacity-100 focus-visible:opacity-100'} flex h-8 w-8 cursor-pointer items-center justify-center rounded-[8px] transition-[opacity,background-color,color] hover:bg-[var(--lw-wash-hover)] hover:text-[var(--lw-text-primary)]"
     >

@@ -13,6 +13,7 @@
   import { uiSlots } from '$src/lib/plugins/uiSlots.svelte';
   import { featuresStore } from '$src/state/features.svelte';
   import { libraryStore } from '$src/state/library.svelte';
+  import { extractDeletableLocalTargets } from '$src/state/localFiles';
   import { settingsStore } from '$src/state/settings.svelte';
   import { formatDuration } from '$src/state/player.svelte';
   import { loadTrackMetadata } from '$src/state/trackMetadata';
@@ -22,8 +23,19 @@
   import { goAlbum, goArtistByName } from '$src/ui/navigation/waveNav';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
   import { contextMenu } from './contextMenuState.svelte';
+  import { localDeleteDialog } from './localDeleteState.svelte';
 
   let track = $derived(contextMenu.track ? libraryStore.trackWithMetadata(contextMenu.track) : null);
+  let targetTracks = $derived(
+    contextMenu.selectedTracks.length > 1
+      ? contextMenu.selectedTracks
+      : track
+        ? [track]
+        : [],
+  );
+  let localDeleteTargets = $derived(
+    extractDeletableLocalTargets(targetTracks, libraryStore.downloads).targets,
+  );
   let album = $derived(contextMenu.album);
   let shortcutMod = $derived(settingsStore.platform === 'macos' ? 'Cmd' : 'Ctrl');
   let menu = $state<HTMLDivElement>();
@@ -624,6 +636,26 @@
         <WaveIcon name="trash" size={16} />
         <span class="min-w-0 flex-1 truncate">{contextMenu.removeLabel}</span>
         <span class="lw-menu-hint">Del</span>
+      </button>
+    {/if}
+
+    {#if localDeleteTargets.length > 0}
+      <div class="lw-menu-sep"></div>
+      <button
+        type="button"
+        role="menuitem"
+        tabindex="-1"
+        onpointerenter={scheduleCloseSubmenu}
+        onclick={() => run(() => localDeleteDialog.request(targetTracks))}
+        class="lw-menu-row text-[var(--lw-danger)]"
+      >
+        <WaveIcon name="trash" size={16} />
+        <span class="min-w-0 flex-1 truncate">
+          {localDeleteTargets.length === 1
+            ? 'Delete local file permanently'
+            : `Delete ${localDeleteTargets.length} local files permanently`}
+        </span>
+        <span class="lw-menu-hint">Shift+Del</span>
       </button>
     {/if}
 

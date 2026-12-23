@@ -3651,6 +3651,129 @@ impl PlaybackService {
         }
     }
 
+    /// Removes the specified queue indices atomically. When the currently
+    /// playing index is removed, stops both decks to release the file handle
+    /// while keeping any surviving queue stopped (`user_paused = true`,
+    /// `stream = None`) so playback never jumps to another song unexpectedly.
+    pub async fn remove_queue_indices_stopped(self: &Arc<Self>, mut indices: Vec<usize>) {
+        indices.sort_unstable();
+        indices.dedup();
+        indices.reverse();
+
+        let (removing_current, cur_idx) = {
+            let mut d = self.data.lock().expect("playback lock poisoned");
+            let qlen = d.snapshot.queue.len();
+            indices.retain(|&i| i < qlen);
+            if indices.is_empty() {
+                return;
+            }
+            let cur = d.snapshot.current_index;
+            let removing_cur = cur >= 0 && indices.contains(&(cur as usize));
+            if !removing_cur {
+                let mut removed_before = 0i32;
+                for &idx in &indices {
+                    d.snapshot.queue_mut().remove(idx);
+                    if (idx as i32) < cur {
+                        removed_before += 1;
+                    }
+                }
+                d.snapshot.current_index = (cur - removed_before).max(0);
+                let new_len = d.snapshot.queue.len();
+                let new_cur = d.snapshot.current_index;
+                Self::rebuild_shuffle_order_in(&mut d, new_len, new_cur);
+                (false, cur)
+            } else {
+                d.resolve_generation += 1;
+                d.resolving = false;
+                d.resolving_index = -1;
+                d.active_queue_key.clear();
+                d.user_paused = true;
+                (true, cur)
+            }
+        };
+
+        if !removing_current {
+            self.emit_snapshot(self.snapshot());
+            self.schedule_persist();
+            return;
+        }
+
+        self.cancel_crossfade();
+        self.flush_scrobble(false);
+        let (player, standby) = {
+            let d = self.data.lock().expect("playback lock poisoned");
+            (d.player.clone(), d.standby_player.clone())
+        };
+        {
+            let _guard = self.mpv_lock.lock().await;
+            if let Some(ref p) = player {
+                if let Ok(mut d) = self.data.lock() {
+                    d.playback_fade_generation = d.playback_fade_generation.wrapping_add(1);
+                    d.fade_in_pending = false;
+                }
+                let _ = p.stop();
+            }
+            if let Some(ref sb) = standby {
+                let _ = sb.stop();
+            }
+        }
+        self.sessions.clear();
+        self.lossless.clear_stream_cache();
+
+        {
+            let mut d = self.data.lock().expect("playback lock poisoned");
+            let qlen = d.snapshot.queue.len();
+            let mut removed_before = 0i32;
+            for &idx in &indices {
+                if idx < qlen && idx < d.snapshot.queue.len() {
+                    d.snapshot.queue_mut().remove(idx);
+                    if (idx as i32) < cur_idx {
+                        removed_before += 1;
+                    }
+                }
+            }
+            d.last_was_dash = false;
+            d.play_cache.clear();
+            d.resolve_inflight.clear();
+            d.prefetch_inflight.clear();
+            d.prefetch_seed_key.clear();
+            d.user_paused = true;
+
+            if d.snapshot.queue.is_empty() {
+                let volume = d.snapshot.volume;
+                let shuffle_enabled = d.snapshot.shuffle_enabled;
+                let repeat_mode = d.snapshot.repeat_mode;
+                let speed = d.snapshot.speed;
+                let pitch = d.snapshot.pitch;
+                let mut fresh = PlayerSnapshot::default();
+                fresh.volume = volume;
+                fresh.shuffle_enabled = shuffle_enabled;
+                fresh.repeat_mode = repeat_mode;
+                fresh.speed = speed;
+                fresh.pitch = pitch;
+                d.snapshot = fresh;
+            } else {
+                let new_len = d.snapshot.queue.len();
+                let new_cur = ((cur_idx - removed_before).max(0) as usize).min(new_len - 1) as i32;
+                let next_track = d.snapshot.queue[new_cur as usize].clone();
+                d.snapshot.current_index = new_cur;
+                d.snapshot.duration_ms = next_track.duration_ms.max(0) as u64;
+                d.snapshot.current = Some(next_track);
+                d.snapshot.is_playing = false;
+                d.snapshot.is_buffering = false;
+                d.snapshot.position_ms = 0;
+                d.snapshot.buffered_ms = 0;
+                d.snapshot.stream = None;
+                d.snapshot.error = None;
+                d.snapshot.bitrate_kbps = 0;
+                d.snapshot.output_format = None;
+                Self::rebuild_shuffle_order_in(&mut d, new_len, new_cur);
+            }
+        }
+        self.emit_snapshot(self.snapshot());
+        self.schedule_persist();
+    }
+
     pub async fn clear_upcoming(&self) {
         {
             let mut d = self.data.lock().expect("playback lock poisoned");

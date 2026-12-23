@@ -28,7 +28,8 @@ export type HotkeyCommand =
   | { type: 'historyForward' }
   | { type: 'seekBy'; seconds: number }
   | { type: 'toggleMute' }
-  | { type: 'toggleQueue' };
+  | { type: 'toggleQueue' }
+  | { type: 'deleteLocalFiles' };
 
 /**
  * Resolves a keyboard event into a deterministic app hotkey command.
@@ -79,6 +80,11 @@ export function resolveHotkeyCommand(
   if (e.key === 'F11' && !e.ctrlKey && !e.altKey && !e.metaKey) {
     if (e.repeat || !options.hasTrack) return null;
     return { type: 'toggleFullscreen' };
+  }
+
+  if (e.key === 'Delete' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (options.isTyping || options.hasModalOpen || e.repeat) return null;
+    return { type: 'deleteLocalFiles' };
   }
 
   if (options.isTyping) return null;

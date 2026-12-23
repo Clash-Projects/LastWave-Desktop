@@ -4,9 +4,11 @@
   import { get } from 'svelte/store';
   import { enqueueTrack, playTrackNow } from '$src/app/trackActions';
   import { libraryStore } from '$src/state/library.svelte';
+  import { extractDeletableLocalTargets } from '$src/state/localFiles';
   import type { Track } from '$src/state/types';
   import { waveSmoothScroll } from '$src/ui/theme/smoothScroll';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
+  import { localDeleteDialog } from './localDeleteState.svelte';
   import TrackRow from './TrackRow.svelte';
 
   type SortCol = 'none' | 'title' | 'album' | 'duration';
@@ -71,6 +73,28 @@
       .filter((e, i) => selectedKeys.has(trackKey(e.track, i)))
       .map((e) => e.track)
   );
+  let deletableLocalCount = $derived(
+    extractDeletableLocalTargets(selectedTracks, libraryStore.downloads).targets.length
+  );
+  const deleteHandlerId = `desktop-table-del-${Math.random().toString(36).slice(2, 10)}`;
+
+  $effect(() => {
+    return localDeleteDialog.registerHandler({
+      id: deleteHandlerId,
+      element: () => tableEl,
+      trigger: () => {
+        const targets = selectedTracks.length > 0
+          ? selectedTracks
+          : focusedIndex >= 0 && focusedIndex < sortedEntries.length
+            ? [sortedEntries[focusedIndex].track]
+            : [];
+        if (targets.length === 0) return false;
+        return localDeleteDialog.request(targets, () => {
+          selectedKeys = new Set();
+        });
+      },
+    });
+  });
 
   function cycleSort(col: Exclude<SortCol, 'none'>) {
     animateRows = false;
@@ -136,7 +160,7 @@
         e.preventDefault();
         onPlay(sortedEntries[focusedIndex].track, sortedTracks);
       }
-    } else if (e.key === 'Delete' && onRemove && focusedIndex >= 0 && focusedIndex < sortedEntries.length) {
+    } else if (e.key === 'Delete' && !e.shiftKey && onRemove && focusedIndex >= 0 && focusedIndex < sortedEntries.length) {
       e.preventDefault();
       const entry = sortedEntries[focusedIndex];
       onRemove(entry.track, entry.originalIndex);
@@ -230,6 +254,15 @@
         >
           Add to queue
         </button>
+        {#if deletableLocalCount > 0}
+          <button
+            type="button"
+            onclick={() => localDeleteDialog.request(selectedTracks, () => (selectedKeys = new Set()))}
+            class="cursor-pointer rounded-[6px] px-2 py-0.5 font-medium text-[var(--lw-danger)] hover:bg-[var(--lw-danger)]/14"
+          >
+            Delete {deletableLocalCount === 1 ? 'file' : `${deletableLocalCount} files`}
+          </button>
+        {/if}
         <button
           type="button"
           onclick={() => (selectedKeys = new Set())}
@@ -302,6 +335,7 @@
                 {showAlbum}
                 {showQuality}
                 selected={selectedKeys.has(trackKey(entry.track, row.index))}
+                selectedTracks={selectedKeys.has(trackKey(entry.track, row.index)) && selectedTracks.length > 1 ? selectedTracks : undefined}
                 focused={focusedIndex === row.index}
                 {removeLabel}
                 onRemove={onRemove ? () => onRemove(entry.track, entry.originalIndex) : undefined}
@@ -329,6 +363,7 @@
                 {showAlbum}
                 {showQuality}
                 selected={selectedKeys.has(trackKey(entry.track, row.index))}
+                selectedTracks={selectedKeys.has(trackKey(entry.track, row.index)) && selectedTracks.length > 1 ? selectedTracks : undefined}
                 focused={focusedIndex === row.index}
                 {removeLabel}
                 onRemove={onRemove ? () => onRemove(entry.track, entry.originalIndex) : undefined}
@@ -356,6 +391,7 @@
             {showAlbum}
             {showQuality}
             selected={selectedKeys.has(trackKey(entry.track, i))}
+            selectedTracks={selectedKeys.has(trackKey(entry.track, i)) && selectedTracks.length > 1 ? selectedTracks : undefined}
             focused={focusedIndex === i}
             {removeLabel}
             onRemove={onRemove ? () => onRemove(entry.track, entry.originalIndex) : undefined}
