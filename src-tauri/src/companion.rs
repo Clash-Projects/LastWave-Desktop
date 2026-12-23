@@ -32,10 +32,13 @@ use crate::{
     companion_library::{LibrarySnapshot, LibrarySync, SyncError, LIBRARY_BODY_LIMIT, LIBRARY_SYNC_PREF},
     audio::{
         output_controller::AudioOutputController,
-        playback_service::{PlaybackService, TrackLoad},
+        playback_service::{PlaybackService, QueueEntry, TrackLoad},
     },
     integrations::search::search_repository::{SearchRepository, SearchTab},
-    models::{player_state::PlayerSnapshot, stream_models::PlayableTrack},
+    models::{
+        player_state::PlayerSnapshot,
+        stream_models::{PlayableTrack, RepeatMode},
+    },
     storage::{prefs::Prefs, secure_store::SecureStore},
 };
 
@@ -48,6 +51,8 @@ pub(crate) const PORT: u16 = 47457;
 const PAIRING_TTL: Duration = Duration::from_secs(120);
 const SEARCH_RESULT_TTL: Duration = Duration::from_secs(10 * 60);
 const MAX_SEARCH_RESULTS: usize = 240;
+const QUEUE_BODY_LIMIT: usize = 4 * 1024 * 1024;
+const MAX_QUEUE_TRACKS: usize = 5_000;
 type SecretHash = [u8; 32];
 
 #[derive(Clone)]
@@ -507,6 +512,10 @@ fn routes(state: Arc<ServerState>) -> Router {
         .route("/v1/suggestions", get(suggestions))
         .route("/v1/command", post(command))
         .route(
+            "/v1/queue",
+            post(replace_queue).layer(DefaultBodyLimit::max(QUEUE_BODY_LIMIT)),
+        )
+        .route(
             "/v1/library",
             get(export_library)
                 .post(sync_library)
@@ -601,6 +610,8 @@ struct Track<'a> {
     album: &'a str,
     artwork_url: &'a str,
     duration_ms: i64,
+    video_id: &'a str,
+    is_podcast: bool,
 }
 
 impl<'a> From<&'a PlayableTrack> for Track<'a> {
@@ -615,6 +626,8 @@ impl<'a> From<&'a PlayableTrack> for Track<'a> {
                 ""
             },
             duration_ms: track.duration_ms,
+            video_id: &track.video_id,
+            is_podcast: track.is_podcast,
         }
     }
 }
@@ -639,6 +652,8 @@ struct Snapshot<'a> {
     position_ms: u64,
     duration_ms: u64,
     volume: f64,
+    shuffle_enabled: bool,
+    repeat_mode: RepeatMode,
     library_sync_enabled: bool,
 }
 
@@ -656,6 +671,8 @@ async fn snapshot(
         position_ms,
         duration_ms,
         volume,
+        shuffle_enabled,
+        repeat_mode,
         ..
     } = state.playback.companion_snapshot();
     let queue_changed =
@@ -671,6 +688,8 @@ async fn snapshot(
         position_ms,
         duration_ms,
         volume,
+        shuffle_enabled,
+        repeat_mode,
         library_sync_enabled: state.prefs.get_bool(LIBRARY_SYNC_PREF).unwrap_or(false),
     }))
 }
@@ -882,6 +901,12 @@ enum Command {
     Add {
         id: String,
     },
+    Shuffle {
+        enabled: bool,
+    },
+    Repeat {
+        mode: RepeatMode,
+    },
 }
 
 async fn command(
@@ -952,13 +977,155 @@ async fn command(
                 .ok_or(StatusCode::CONFLICT)?;
             state.playback.add_to_queue(track).await;
         }
+        Command::Shuffle { enabled } => {
+            if state.playback.snapshot().shuffle_enabled != enabled {
+                state.playback.toggle_shuffle().await;
+            }
+        }
+        Command::Repeat { mode } => state.playback.set_repeat(mode).await,
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QueueUpdate {
+    session: uuid::Uuid,
+    queue_version: u64,
+    items: Vec<QueueItem>,
+    play: Option<PlayAt>,
+    #[serde(default)]
+    endless: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PlayAt {
+    index: usize,
+    #[serde(default)]
+    position_ms: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum QueueItem {
+    Keep { index: usize },
+    New(PhoneTrack),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PhoneTrack {
+    title: String,
+    artist: String,
+    #[serde(default)]
+    album: String,
+    #[serde(default)]
+    artwork_url: String,
+    #[serde(default)]
+    video_id: String,
+    #[serde(default)]
+    duration_ms: i64,
+    #[serde(default)]
+    is_podcast: bool,
+}
+
+impl PhoneTrack {
+    /// Metadata only: a phone can never make the desktop open a path or URL of its choosing.
+    fn into_playable(self) -> Option<PlayableTrack> {
+        let valid_id = self.video_id.is_empty()
+            || (self.video_id.len() == 11
+                && self
+                    .video_id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
+        if self.title.trim().is_empty() || !valid_id {
+            return None;
+        }
+        Some(PlayableTrack {
+            title: self.title,
+            artist: self.artist,
+            album: self.album,
+            artwork_url: if self.artwork_url.starts_with("https://") {
+                self.artwork_url
+            } else {
+                String::new()
+            },
+            video_id: self.video_id,
+            duration_ms: self.duration_ms.max(0),
+            is_podcast: self.is_podcast,
+            ..Default::default()
+        })
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct QueueReply {
+    queue_version: u64,
+}
+
+async fn replace_queue(
+    State(state): State<Arc<ServerState>>,
+    headers: axum::http::HeaderMap,
+    Json(update): Json<QueueUpdate>,
+) -> Result<Json<QueueReply>, StatusCode> {
+    let _guard = state.command_lock.lock().await;
+    if !authorized(&state, &headers) {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    if update.items.len() > MAX_QUEUE_TRACKS {
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+    }
+    if update.session != state.session {
+        return Err(StatusCode::CONFLICT);
+    }
+    let entries = update
+        .items
+        .into_iter()
+        .map(|item| match item {
+            QueueItem::Keep { index } => Some(QueueEntry::Keep(index)),
+            QueueItem::New(track) => track.into_playable().map(QueueEntry::New),
+        })
+        .collect::<Option<Vec<_>>>()
+        .ok_or(StatusCode::BAD_REQUEST)?;
+    let play = update
+        .play
+        .map(|at| (at.index, Duration::from_millis(at.position_ms)));
+    state
+        .playback
+        .replace_queue(update.queue_version, entries, play, update.endless)
+        .await
+        .map(|queue_version| Json(QueueReply { queue_version }))
+        .ok_or(StatusCode::CONFLICT)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn phone_queue_accepts_metadata_but_never_a_playback_location() {
+        let update: QueueUpdate = serde_json::from_str(
+            r#"{"session":"00000000-0000-0000-0000-000000000000","queueVersion":3,
+                "play":{"index":1},"items":[{"index":4},
+                {"title":"Song","artist":"A","videoId":"dQw4w9WgXcQ",
+                 "artworkUrl":"file:///etc/passwd","playbackUrl":"/etc/passwd"}]}"#,
+        )
+        .unwrap();
+        let mut items = update.items.into_iter();
+        assert!(matches!(items.next(), Some(QueueItem::Keep { index: 4 })));
+        let Some(QueueItem::New(track)) = items.next() else {
+            panic!("a row without an index is a new track");
+        };
+        let track = track.into_playable().unwrap();
+        assert_eq!(track.video_id, "dQw4w9WgXcQ");
+        assert!(track.playback_url.is_empty() && track.artwork_url.is_empty());
+
+        let bad_id: PhoneTrack =
+            serde_json::from_str(r#"{"title":"Song","artist":"A","videoId":"../../x"}"#).unwrap();
+        assert!(bad_id.into_playable().is_none());
+    }
 
     #[test]
     fn search_results_survive_other_searches_until_expired_or_evicted() {
