@@ -1052,6 +1052,7 @@ pub fn run() {
             commands::player::player_add_to_queue,
             commands::player::player_add_to_queue_all,
             commands::player::player_remove_at,
+            commands::player::player_remove_indices_stopped,
             commands::player::player_clear_upcoming,
             commands::player::player_move_in_queue,
             commands::player::player_toggle,

@@ -541,7 +541,9 @@ class PlayerStore {
 
   /**
    * Stops playback if the current track is being deleted and removes all
-   * matching queue items while preserving unrelated queued tracks.
+   * matching queue items atomically while keeping any surviving queue stopped.
+   * Updates the frontend queue before awaiting IPC so concurrent snapshots
+   * cannot cause a double-splice of a surviving song.
    */
   async releaseLocalPathsBeforeDelete(
     paths: ReadonlyArray<string>,
@@ -551,43 +553,46 @@ class PlayerStore {
     const targetSet = new Set(paths.map(normalizeLocalPath).filter(Boolean));
     if (targetSet.size === 0) return;
 
-    const matches = (t: Track | null | undefined) => {
-      if (!t) return false;
-      const resolved = resolveTrackLocalPath(t, downloads);
-      return Boolean(resolved && targetSet.has(normalizeLocalPath(resolved)));
-    };
-
-    // Remove non-current matching items first (descending so indices stay valid).
-    for (let i = this.queue.length - 1; i >= 0; i--) {
-      if (i === this.currentIndex) continue;
-      if (matches(this.queue[i])) {
-        const copy = [...this.queue];
-        copy.splice(i, 1);
-        this.queue = copy;
-        if (i < this.currentIndex) this.currentIndex -= 1;
-        await ipcInvoke('player_remove_at', { index: i });
-        this.emit('queueUpdate', this.queue);
+    const indices: number[] = [];
+    for (let i = 0; i < this.queue.length; i++) {
+      const resolved = resolveTrackLocalPath(this.queue[i], downloads);
+      if (resolved && targetSet.has(normalizeLocalPath(resolved))) {
+        indices.push(i);
       }
     }
+    if (indices.length === 0) return;
 
-    // Remove current item via player_remove_at so the backend keeps surviving songs.
-    if (this.currentIndex >= 0 && this.currentIndex < this.queue.length && matches(this.queue[this.currentIndex])) {
-      const curIdx = this.currentIndex;
-      await ipcInvoke('player_remove_at', { index: curIdx });
-      const copy = [...this.queue];
-      copy.splice(curIdx, 1);
-      this.queue = copy;
+    const removeSet = new Set(indices);
+    const removingCurrent = removeSet.has(this.currentIndex);
+    let removedBefore = 0;
+    for (const idx of indices) {
+      if (idx < this.currentIndex) removedBefore += 1;
+    }
+
+    const surviving = this.queue.filter((_, idx) => !removeSet.has(idx));
+    this.queue = surviving;
+    if (surviving.length === 0) {
+      this.currentIndex = 0;
+    } else {
+      this.currentIndex = Math.min(
+        Math.max(0, this.currentIndex - removedBefore),
+        surviving.length - 1,
+      );
+    }
+
+    this.emit('queueUpdate', this.queue);
+    if (removingCurrent) {
       this.isPlaying = false;
       this.isBuffering = false;
       this.positionSec = 0;
-      this.backendDurationSec = 0;
+      this.backendDurationSec = surviving[this.currentIndex]?.durationSec ?? 0;
       this.snapAnchorMs = 0;
       this.snapAnchorTime = 0;
-      this.currentIndex = copy.length > 0 ? Math.min(curIdx, copy.length - 1) : 0;
-      this.emit('queueUpdate', this.queue);
-      this.emit('trackChange', copy[this.currentIndex] ?? null);
+      this.emit('trackChange', surviving[this.currentIndex] ?? null);
       this.emit('playState', { isPlaying: false });
     }
+
+    await ipcInvoke('player_remove_indices_stopped', { indices });
   }
 
   moveQueueItem(from: number, to: number) {

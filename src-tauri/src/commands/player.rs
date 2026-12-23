@@ -126,6 +126,15 @@ pub async fn player_remove_at(state: State<'_, AppState>, index: usize) -> Resul
 }
 
 #[tauri::command]
+pub async fn player_remove_indices_stopped(
+    state: State<'_, AppState>,
+    indices: Vec<usize>,
+) -> Result<(), String> {
+    state.playback.remove_queue_indices_stopped(indices).await;
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn player_clear_upcoming(state: State<'_, AppState>) -> Result<(), String> {
     state.playback.clear_upcoming().await;
     Ok(())

@@ -1067,45 +1067,25 @@ impl DownloadManager {
         }
     }
 
-    /// Removes every download record whose canonical file path matches
-    /// `target_identity` (preserving case on Unix) and deletes only its `.lrc`
-    /// sidecar files. Does NOT unlink any audio file; the caller owns deletion
-    /// of the single validated file on disk.
-    pub fn remove_records_by_file_path(&self, target_identity: &str) -> usize {
-        let matched_entries: Vec<DownloadEntry> = self
-            .all()
-            .into_iter()
-            .filter(|e| {
-                e.file_path.as_deref().is_some_and(|p| {
-                    let canonical = super::local_music_library::LocalMusicLibrary::path_identity_key(
-                        Path::new(p),
-                    );
-                    canonical == target_identity
-                })
-            })
-            .collect();
-        if matched_entries.is_empty() {
+    /// Removes every download record whose `track_key` is in `keys`.
+    /// Does NOT unlink any audio file; the caller owns deletion of the
+    /// validated file on disk.
+    pub fn remove_records_by_keys(&self, keys: &HashSet<String>) -> usize {
+        if keys.is_empty() {
             return 0;
         }
-        let matched_keys: HashSet<String> = matched_entries.iter().map(|e| e.key.clone()).collect();
-        for entry in &matched_entries {
-            if let Some(ref p) = entry.file_path {
-                let _ = fs::remove_file(format!("{p}.lrc"));
-                let lrc_stem = Path::new(p).with_extension("lrc");
-                if lrc_stem != Path::new(p) {
-                    let _ = fs::remove_file(lrc_stem);
-                }
-            }
-        }
         self.db.with_conn(|conn| {
-            for key in &matched_keys {
+            for key in keys {
                 let _ = conn.execute("DELETE FROM downloaded_tracks WHERE track_key = ?;", [key]);
             }
         });
+        let mut removed = 0usize;
         if let Ok(mut s) = self.state.write() {
-            s.retain(|e| !matched_keys.contains(&e.key));
+            let before = s.len();
+            s.retain(|e| !keys.contains(&e.key));
+            removed = before - s.len();
         }
-        matched_keys.len()
+        removed
     }
 }
 

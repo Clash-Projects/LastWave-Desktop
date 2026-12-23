@@ -365,16 +365,24 @@ impl<'a> LocalMusicLibrary<'a> {
             .filter(|p| p.is_dir())
             .collect();
 
-        let allowed_download_paths: HashSet<String> = downloads
-            .all()
-            .into_iter()
-            .filter_map(|d| d.file_path)
-            .filter(|p| !p.trim().is_empty())
-            .map(|p| Self::path_identity_key(Path::new(&p)))
-            .collect();
+        // Match download records by canonical path identity BEFORE unlinking
+        // any file so symlinked download directories still resolve properly.
+        let mut allowed_downloads: std::collections::HashMap<String, Vec<(String, String)>> =
+            std::collections::HashMap::new();
+        for d in downloads.all() {
+            let Some(p) = d.file_path else {
+                continue;
+            };
+            if p.trim().is_empty() {
+                continue;
+            }
+            let id = Self::path_identity_key(Path::new(&p));
+            allowed_downloads.entry(id).or_default().push((d.key, p));
+        }
 
         let mut seen_inputs = HashSet::new();
         let mut removed_norm_paths = HashSet::new();
+        let mut download_keys_to_remove = HashSet::new();
         let mut result = LocalDeleteResult::default();
 
         for raw in paths {
@@ -414,7 +422,7 @@ impl<'a> LocalMusicLibrary<'a> {
             }
 
             let in_configured_folder = allowed_folders.iter().any(|root| canonical.starts_with(root));
-            let is_tracked_download = allowed_download_paths.contains(&canonical_id);
+            let is_tracked_download = allowed_downloads.contains_key(&canonical_id);
             if !in_configured_folder && !is_tracked_download {
                 result.failed.push(LocalDeleteFailure {
                     path: raw.clone(),
@@ -444,7 +452,13 @@ impl<'a> LocalMusicLibrary<'a> {
                 Ok(()) => {
                     self.remove_cached_art(trimmed, &canonical_str);
                     Self::remove_sidecar_lyrics(&canonical, &canonical_str);
-                    downloads.remove_records_by_file_path(&canonical_id);
+                    if let Some(matched_downloads) = allowed_downloads.get(&canonical_id) {
+                        for (key, raw_dl_path) in matched_downloads {
+                            download_keys_to_remove.insert(key.clone());
+                            Self::remove_sidecar_lyrics(Path::new(raw_dl_path), raw_dl_path);
+                            removed_norm_paths.insert(PlaylistRepository::normalize_track_path(raw_dl_path));
+                        }
+                    }
                     removed_norm_paths.insert(norm_raw);
                     removed_norm_paths.insert(canonical_id);
                     result.deleted_paths.push(raw.clone());
@@ -458,6 +472,9 @@ impl<'a> LocalMusicLibrary<'a> {
             }
         }
 
+        if !download_keys_to_remove.is_empty() {
+            downloads.remove_records_by_keys(&download_keys_to_remove);
+        }
         if !removed_norm_paths.is_empty() {
             playlists.remove_tracks_by_paths(&removed_norm_paths);
         }
