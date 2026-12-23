@@ -33,6 +33,7 @@ use crate::{
     audio::{
         output_controller::AudioOutputController,
         playback_service::{PlaybackService, QueueEntry, TrackLoad},
+        system_volume,
     },
     integrations::search::search_repository::{SearchRepository, SearchTab},
     models::{
@@ -45,6 +46,8 @@ use crate::{
 pub const BIND_PREF: &str = "lw_companion_bind_address";
 /// "mask|adapter name" of the address in [`BIND_PREF`].
 pub const BIND_NETWORK_PREF: &str = "lw_companion_bind_network";
+/// System output the phone's volume controls. Empty: LastWave's own volume.
+pub const VOLUME_OUTPUT_PREF: &str = "lw_companion_volume_output";
 const IDENTITY_KEY: &str = "lastwave.companion_identity";
 const TOKEN_KEY: &str = "lastwave.companion_token_hash";
 pub(crate) const PORT: u16 = 47457;
@@ -657,6 +660,12 @@ struct Snapshot<'a> {
     library_sync_enabled: bool,
 }
 
+fn volume_output(prefs: &Prefs) -> Option<String> {
+    prefs
+        .get_string(VOLUME_OUTPUT_PREF)
+        .filter(|output| !output.is_empty())
+}
+
 async fn snapshot(
     State(state): State<Arc<ServerState>>,
     Query(query): Query<StateQuery>,
@@ -670,11 +679,14 @@ async fn snapshot(
         is_buffering,
         position_ms,
         duration_ms,
-        volume,
+        mut volume,
         shuffle_enabled,
         repeat_mode,
         ..
     } = state.playback.companion_snapshot();
+    if let Some(output) = volume_output(&state.prefs) {
+        volume = system_volume::volume(&output).await.unwrap_or(volume);
+    }
     let queue_changed =
         query.session != Some(state.session) || query.queue_version != Some(queue_version);
     axum::response::IntoResponse::into_response(Json(Snapshot {
@@ -951,7 +963,14 @@ async fn command(
             state.playback.seek(Duration::from_millis(position)).await;
         }
         Command::Volume { volume } if (0.0..=1.0).contains(&volume) => {
-            state.output.set_volume(volume).await
+            // An unplugged output falls back to LastWave's volume, as the snapshot does.
+            let handled = match volume_output(&state.prefs) {
+                Some(output) => system_volume::set_volume(&output, volume).await,
+                None => false,
+            };
+            if !handled {
+                state.output.set_volume(volume).await
+            }
         }
         Command::Volume { .. } => return Err(StatusCode::BAD_REQUEST),
         Command::Select {

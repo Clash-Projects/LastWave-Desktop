@@ -1038,6 +1038,8 @@ pub fn run() {
             commands::companion::companion_status,
             commands::companion::companion_configure,
             commands::companion::companion_allow_library_sync,
+            commands::companion::companion_volume_outputs,
+            commands::companion::companion_set_volume_output,
             commands::companion::companion_pair_code,
             commands::companion::companion_revoke,
             commands::companion::companion_allow_firewall,
