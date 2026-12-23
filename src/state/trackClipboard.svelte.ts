@@ -74,10 +74,29 @@ class SelectionScopeRegistry {
       const containing = visible.filter((s) => s.element()?.contains(activeEl));
       if (containing.length > 0) {
         const capable = containing.filter((s) => this.supports(s, capability));
-        if (capable.length === 0) return null;
-        return capable.reduce((best, cur) =>
-          (cur.priority ?? 0) >= (best.priority ?? 0) ? cur : best,
-        );
+        if (capable.length > 0) {
+          return capable.reduce((best, cur) =>
+            (cur.priority ?? 0) >= (best.priority ?? 0) ? cur : best,
+          );
+        }
+        if (capability === 'paste') return null;
+        // Let non-paste shortcuts (Ctrl+A, Ctrl+C) target a capable table nested
+        // inside the focused page when a header button holds focus.
+        const descendants = visible.filter((s) => {
+          const childEl = s.element();
+          return (
+            childEl &&
+            !containing.includes(s) &&
+            this.supports(s, capability) &&
+            containing.some((parent) => parent.element()?.contains(childEl))
+          );
+        });
+        if (descendants.length > 0) {
+          return descendants.reduce((best, cur) =>
+            (cur.priority ?? 0) >= (best.priority ?? 0) ? cur : best,
+          );
+        }
+        return null;
       }
     }
 
