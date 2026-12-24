@@ -48,8 +48,9 @@
   }
 
   let sortedEntries = $derived.by(() => {
+    const resolveAll = showAlbum && (sortCol === 'album' || sortCol === 'duration');
     const mapped = tracks.map((track, originalIndex) => ({
-      track: showAlbum ? libraryStore.trackWithMetadata(track) : track,
+      track: resolveAll ? libraryStore.trackWithMetadata(track) : track,
       originalIndex,
     }));
     if (sortCol === 'none') return mapped;
@@ -65,11 +66,13 @@
     });
   });
 
-  let sortedTracks = $derived(sortedEntries.map((e) => e.track));
+  let sortedTracks = $derived(sortCol === 'none' ? tracks : sortedEntries.map((e) => e.track));
   let selectedTracks = $derived(
-    sortedEntries
-      .filter((e, i) => selectedKeys.has(trackKey(e.track, i)))
-      .map((e) => e.track)
+    selectedKeys.size === 0
+      ? []
+      : sortedEntries
+          .filter((e, i) => selectedKeys.has(trackKey(e.track, i)))
+          .map((e) => e.track)
   );
 
   function cycleSort(col: Exclude<SortCol, 'none'>) {
@@ -84,6 +87,11 @@
     }
     selectedKeys = new Set();
     focusedIndex = -1;
+  }
+
+  function resolveTracksForAction(list: readonly Track[]): Track[] {
+    if (!showAlbum || sortCol === 'album' || sortCol === 'duration') return [...list];
+    return list.map((t) => libraryStore.trackWithMetadata(t));
   }
 
   function handleRowClick(index: number, e: MouseEvent) {
@@ -111,7 +119,10 @@
     selectedKeys = new Set();
     anchorIndex = index;
     focusedIndex = index;
-    onPlay(sortedEntries[index].track, sortedTracks);
+    const rowTrack = showAlbum && sortCol !== 'album' && sortCol !== 'duration'
+      ? libraryStore.trackWithMetadata(sortedEntries[index].track)
+      : sortedEntries[index].track;
+    onPlay(rowTrack, resolveTracksForAction(sortedTracks));
   }
 
   function handleTableKeydown(e: KeyboardEvent) {
@@ -134,7 +145,10 @@
     } else if (e.key === 'Enter' && focusedIndex >= 0 && focusedIndex < sortedEntries.length) {
       if (document.activeElement === tableEl) {
         e.preventDefault();
-        onPlay(sortedEntries[focusedIndex].track, sortedTracks);
+        const rowTrack = showAlbum && sortCol !== 'album' && sortCol !== 'duration'
+          ? libraryStore.trackWithMetadata(sortedEntries[focusedIndex].track)
+          : sortedEntries[focusedIndex].track;
+        onPlay(rowTrack, resolveTracksForAction(sortedTracks));
       }
     } else if (e.key === 'Delete' && onRemove && focusedIndex >= 0 && focusedIndex < sortedEntries.length) {
       e.preventDefault();
@@ -215,7 +229,10 @@
       <div class="flex items-center gap-2">
         <button
           type="button"
-          onclick={() => onPlay(selectedTracks[0], selectedTracks)}
+          onclick={() => {
+            const resolved = resolveTracksForAction(selectedTracks);
+            onPlay(resolved[0], resolved);
+          }}
           class="cursor-pointer rounded-[6px] px-2 py-0.5 font-medium text-[var(--lw-accent-ink)] hover:bg-[var(--lw-wash-hover)]"
         >
           Play selected
@@ -223,7 +240,7 @@
         <button
           type="button"
           onclick={() => {
-            selectedTracks.forEach((t) => enqueueTrack(t));
+            resolveTracksForAction(selectedTracks).forEach((t) => enqueueTrack(t));
             selectedKeys = new Set();
           }}
           class="cursor-pointer rounded-[6px] px-2 py-0.5 text-[var(--lw-text-secondary)] hover:bg-[var(--lw-wash-hover)] hover:text-[var(--lw-text-primary)]"
@@ -281,68 +298,84 @@
     </button>
   </div>
 
-  {#if useVirtual && virtualizer}
-    {@const items = $virtualizer?.getVirtualItems() ?? []}
-    {@const totalHeight = $virtualizer?.getTotalSize() ?? 0}
-    {@const margin = maxHeight ? 0 : scrollMargin}
+  {#if useVirtual}
     {#if maxHeight}
       <div bind:this={scrollEl} use:waveSmoothScroll class="lw-scroll relative mt-1" style:max-height={maxHeight}>
-        <div class="relative w-full" style:height="{totalHeight}px" style="contain: layout style;">
-          {#each items as row (row.key)}
-            {@const entry = sortedEntries[row.index]}
-            <div
-              data-row-index={row.index}
-              class="absolute top-0 left-0 w-full"
-              style:transform="translateY({row.start}px)"
-            >
-              <TrackRow
-                track={entry.track}
-                index={row.index}
-                list={sortedTracks}
-                {showAlbum}
-                {showQuality}
-                selected={selectedKeys.has(trackKey(entry.track, row.index))}
-                focused={focusedIndex === row.index}
-                {removeLabel}
-                onRemove={onRemove ? () => onRemove(entry.track, entry.originalIndex) : undefined}
-                onRowClick={(e) => handleRowClick(row.index, e)}
-                onPlay={() => onPlay(entry.track, sortedTracks)}
-              />
-            </div>
-          {/each}
-        </div>
+        {#if virtualizer}
+          {@const items = $virtualizer?.getVirtualItems() ?? []}
+          {@const totalHeight = $virtualizer?.getTotalSize() ?? 0}
+          <div class="relative w-full" style:height="{totalHeight}px" style="contain: layout style;">
+            {#each items as row (row.key)}
+              {@const entry = sortedEntries[row.index]}
+              {@const rowTrack = showAlbum && sortCol !== 'album' && sortCol !== 'duration' ? libraryStore.trackWithMetadata(entry.track) : entry.track}
+              {@const rowSelected = selectedKeys.size > 0 && selectedKeys.has(trackKey(entry.track, row.index))}
+              <div
+                data-row-index={row.index}
+                class="absolute top-0 left-0 w-full"
+                style:transform="translateY({row.start}px)"
+              >
+                <TrackRow
+                  track={rowTrack}
+                  index={row.index}
+                  list={sortedTracks}
+                  {showAlbum}
+                  {showQuality}
+                  selected={rowSelected}
+                  focused={focusedIndex === row.index}
+                  {removeLabel}
+                  onRemove={onRemove ? () => onRemove(rowTrack, entry.originalIndex) : undefined}
+                  onRowClick={(e) => handleRowClick(row.index, e)}
+                  onPlay={() => onPlay(rowTrack, resolveTracksForAction(sortedTracks))}
+                />
+              </div>
+            {/each}
+          </div>
+        {:else}
+          <div class="w-full" style:height="{sortedEntries.length * 54}px"></div>
+        {/if}
       </div>
     {:else}
       <div bind:this={listEl} class="mt-1">
-        <div class="relative w-full" style:height="{totalHeight}px" style="contain: layout style;">
-          {#each items as row (row.key)}
-            {@const entry = sortedEntries[row.index]}
-            <div
-              data-row-index={row.index}
-              class="absolute top-0 left-0 w-full"
-              style:transform="translateY({row.start - margin}px)"
-            >
-              <TrackRow
-                track={entry.track}
-                index={row.index}
-                list={sortedTracks}
-                {showAlbum}
-                {showQuality}
-                selected={selectedKeys.has(trackKey(entry.track, row.index))}
-                focused={focusedIndex === row.index}
-                {removeLabel}
-                onRemove={onRemove ? () => onRemove(entry.track, entry.originalIndex) : undefined}
-                onRowClick={(e) => handleRowClick(row.index, e)}
-                onPlay={() => onPlay(entry.track, sortedTracks)}
-              />
-            </div>
-          {/each}
-        </div>
+        {#if virtualizer}
+          {@const items = $virtualizer?.getVirtualItems() ?? []}
+          {@const totalHeight = $virtualizer?.getTotalSize() ?? 0}
+          {@const margin = scrollMargin}
+          <div class="relative w-full" style:height="{totalHeight}px" style="contain: layout style;">
+            {#each items as row (row.key)}
+              {@const entry = sortedEntries[row.index]}
+              {@const rowTrack = showAlbum && sortCol !== 'album' && sortCol !== 'duration' ? libraryStore.trackWithMetadata(entry.track) : entry.track}
+              {@const rowSelected = selectedKeys.size > 0 && selectedKeys.has(trackKey(entry.track, row.index))}
+              <div
+                data-row-index={row.index}
+                class="absolute top-0 left-0 w-full"
+                style:transform="translateY({row.start - margin}px)"
+              >
+                <TrackRow
+                  track={rowTrack}
+                  index={row.index}
+                  list={sortedTracks}
+                  {showAlbum}
+                  {showQuality}
+                  selected={rowSelected}
+                  focused={focusedIndex === row.index}
+                  {removeLabel}
+                  onRemove={onRemove ? () => onRemove(rowTrack, entry.originalIndex) : undefined}
+                  onRowClick={(e) => handleRowClick(row.index, e)}
+                  onPlay={() => onPlay(rowTrack, resolveTracksForAction(sortedTracks))}
+                />
+              </div>
+            {/each}
+          </div>
+        {:else}
+          <div class="w-full" style:height="{sortedEntries.length * 54}px"></div>
+        {/if}
       </div>
     {/if}
   {:else}
     <div bind:this={listEl} class="mt-1 space-y-0.5">
       {#each sortedEntries as entry, i (`${entry.track.id}-${i}`)}
+        {@const rowTrack = showAlbum && sortCol !== 'album' && sortCol !== 'duration' ? libraryStore.trackWithMetadata(entry.track) : entry.track}
+        {@const rowSelected = selectedKeys.size > 0 && selectedKeys.has(trackKey(entry.track, i))}
         <div
           data-row-index={i}
           class:lw-row-enter={animateRows && i < 14}
@@ -350,17 +383,17 @@
           style:--lw-delay={animateRows && i < 14 ? `${Math.min(i, 12) * 18}ms` : undefined}
         >
           <TrackRow
-            track={entry.track}
+            track={rowTrack}
             index={i}
             list={sortedTracks}
             {showAlbum}
             {showQuality}
-            selected={selectedKeys.has(trackKey(entry.track, i))}
+            selected={rowSelected}
             focused={focusedIndex === i}
             {removeLabel}
-            onRemove={onRemove ? () => onRemove(entry.track, entry.originalIndex) : undefined}
+            onRemove={onRemove ? () => onRemove(rowTrack, entry.originalIndex) : undefined}
             onRowClick={(e) => handleRowClick(i, e)}
-            onPlay={() => onPlay(entry.track, sortedTracks)}
+            onPlay={() => onPlay(rowTrack, resolveTracksForAction(sortedTracks))}
           />
         </div>
       {/each}
