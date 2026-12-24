@@ -59,14 +59,14 @@ jobs:
           shared-key: rust-check-linux-x64
           cache-on-failure: true
       - name: Install Linux system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev \
-            libappindicator3-dev \
-            librsvg2-dev \
-            patchelf \
-            libmpv-dev \
+        uses: ./.github/actions/apt-install
+        with:
+          packages: >-
+            libwebkit2gtk-4.1-dev
+            libappindicator3-dev
+            librsvg2-dev
+            patchelf
+            libmpv-dev
             libdbus-1-dev
       - name: Cargo check (workspace)
         run: cargo check --workspace
@@ -312,16 +312,16 @@ jobs:
           cache-on-failure: true
 
       - name: Install Linux system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev \
-            libappindicator3-dev \
-            librsvg2-dev \
-            patchelf \
-            libmpv-dev \
-            libxdo-dev \
-            libssl-dev \
+        uses: ./.github/actions/apt-install
+        with:
+          packages: >-
+            libwebkit2gtk-4.1-dev
+            libappindicator3-dev
+            librsvg2-dev
+            patchelf
+            libmpv-dev
+            libxdo-dev
+            libssl-dev
             libdbus-1-dev
 
       - name: Install frontend dependencies
