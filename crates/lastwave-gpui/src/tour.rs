@@ -35,7 +35,7 @@ const SONGS: [(&str, &str, &str, &str, i64); 12] = [
 ];
 
 fn art(id: &str) -> String {
-    format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg")
+    format!("https://i.ytimg.com/vi/{id}/hq720.jpg")
 }
 
 fn dir() -> Option<PathBuf> {

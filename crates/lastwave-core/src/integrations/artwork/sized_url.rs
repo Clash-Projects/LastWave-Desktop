@@ -74,8 +74,11 @@ pub fn sized_artwork_url(raw: &str, edge: u32) -> String {
                 .replace(path, format!("/w{px}-h{px}/"))
                 .to_string()
         }
-    } else if is_host("ytimg.com") && px < 300 {
-        path.replace("hqdefault", "mqdefault")
+    } else if is_host("ytimg.com") {
+        // hqdefault is 4:3 with black bars baked in; both of these are 16:9.
+        // Old videos have no hq720, so callers retry the original URL.
+        let frame = if px < 300 { "mqdefault" } else { "hq720" };
+        path.replace("hqdefault", frame)
     } else {
         path.to_string()
     };
@@ -123,6 +126,11 @@ mod tests {
                 "https://i.ytimg.com/vi/id/hqdefault.jpg",
                 80,
                 "https://i.ytimg.com/vi/id/mqdefault.jpg",
+            ),
+            (
+                "https://i.ytimg.com/vi/id/hqdefault.jpg",
+                1024,
+                "https://i.ytimg.com/vi/id/hq720.jpg",
             ),
             (
                 "https://other.example/1200x1200bb.jpg",
