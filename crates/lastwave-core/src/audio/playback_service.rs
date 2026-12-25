@@ -4485,7 +4485,8 @@ impl PlaybackService {
             "replaygain-preamp",
             &format!("{:.1}", LoudnessMath::PREAMP_DB),
         );
-        let _ = player.set_property("replaygain-clip", "yes");
+        // mpv lowers the gain to the track's peak only when this is "no".
+        let _ = player.set_property("replaygain-clip", "no");
         let _ = player.set_property("replaygain-fallback", &format!("{fallback:.2}"));
     }
 
