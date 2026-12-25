@@ -1200,7 +1200,7 @@ fn romanize_offline_fallback(text: &str) -> Option<String> {
     None
 }
 
-fn cyrillic_char_to_latin(ch: char) -> Option<&'static str> {
+pub(crate) fn cyrillic_char_to_latin(ch: char) -> Option<&'static str> {
     Some(match ch {
         'А' => "A", 'а' => "a", 'Б' => "B", 'б' => "b", 'В' => "V", 'в' => "v",
         'Г' => "G", 'г' => "g", 'Д' => "D", 'д' => "d", 'Е' => "E", 'е' => "e",

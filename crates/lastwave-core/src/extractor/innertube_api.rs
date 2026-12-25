@@ -5980,7 +5980,38 @@ impl InnerTubeMusicApi {
             .into_owned()
     }
 
+    /// Spotify names many songs in Cyrillic that YouTube Music lists in Latin
+    /// letters. When only one side is Cyrillic, both are reduced to a spelling
+    /// that ignores romanisation habits (ya/ja, kh/h, sh/sch).
+    fn same_script(a: &str, b: &str) -> Option<(String, String)> {
+        fn has_cyrillic(s: &str) -> bool {
+            s.chars().any(|c| ('\u{0400}'..='\u{04FF}').contains(&c))
+        }
+        fn fold(s: &str) -> String {
+            let mut out = String::with_capacity(s.len());
+            for c in s.chars() {
+                match crate::integrations::lyrics::lyrics_translation::cyrillic_char_to_latin(c) {
+                    Some(latin) => out.push_str(latin),
+                    None => out.push(c),
+                }
+            }
+            let mut out = out.to_lowercase();
+            for (from, to) in [
+                ("shch", "s"), ("sch", "s"), ("sh", "s"), ("zh", "z"), ("kh", "h"), ("ch", "c"),
+                ("ts", "c"), ("j", "y"), ("ya", "a"), ("yu", "u"), ("yo", "o"), ("ye", "e"),
+                ("ia", "a"), ("iu", "u"), ("y", "i"), ("w", "v"),
+            ] {
+                out = out.replace(from, to);
+            }
+            out
+        }
+        (has_cyrillic(a) != has_cyrillic(b)).then(|| (fold(a), fold(b)))
+    }
+
     pub fn similarity(a: &str, b: &str) -> i32 {
+        if let Some((a, b)) = Self::same_script(a, b) {
+            return Self::similarity(&a, &b);
+        }
         let norm_a = Self::normalize(a);
         let norm_b = Self::normalize(b);
         if norm_a == norm_b {
@@ -6026,6 +6057,9 @@ impl InnerTubeMusicApi {
     }
 
     pub fn is_safe_title_match(candidate_title: &str, wanted_title: &str, artist: &str) -> bool {
+        if let Some((candidate, wanted)) = Self::same_script(candidate_title, wanted_title) {
+            return Self::is_safe_title_match(&candidate, &wanted, artist);
+        }
         let norm_wanted = Self::normalize(wanted_title);
         let norm_candidate = Self::normalize(candidate_title);
         if norm_wanted == norm_candidate {
@@ -11703,6 +11737,27 @@ mod tests {
         InnerTubeMusicApi::sort_stream_candidates(&mut list, true);
         assert_eq!(list[0].itag, 249);
         assert_eq!(list[1].itag, 251);
+    }
+
+    #[test]
+    fn cyrillic_titles_match_their_latin_listing() {
+        for (wanted, artist, listed, listed_artist) in [
+            ("Без тебя я не я", "JONY", "Bez tebja ja ne ja", "JONY, HammAli & Navai"),
+            ("Малиновая лада", "GAYAZOV$ BROTHER$", "MALINOVAYA LADA", "GAYAZOV$ BROTHER$"),
+            ("Плачу на техно", "Cream Soda, Хлеб", "Plachu na tekhno", "CREAM SODA & KHLEB"),
+        ] {
+            let candidate = YouTubeMusicTrack {
+                title: listed.into(),
+                artist: listed_artist.into(),
+                ..Default::default()
+            };
+            assert!(
+                InnerTubeMusicApi::passes_gates_with_album(&candidate, wanted, artist, ""),
+                "{wanted}"
+            );
+            assert!(InnerTubeMusicApi::match_score(&candidate, wanted, artist) > 0, "{wanted}");
+        }
+        assert!(!InnerTubeMusicApi::is_safe_title_match("Kamin", "Комета", "JONY"));
     }
 
     #[test]
