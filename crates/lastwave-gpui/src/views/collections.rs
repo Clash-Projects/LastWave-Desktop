@@ -242,6 +242,11 @@ pub struct CollectionsView {
     pub route_target: RouteTarget,
     tab: CollectionsTab,
     detail: Option<DetailView>,
+    /// `queue_key`s of the rows picked on a playlist page.
+    selected: HashSet<String>,
+    select_anchor: Option<String>,
+    /// The selection bar lists the playlists to add to.
+    picking_playlist: bool,
     filter_input: Entity<InputState>,
     add_track_input: Entity<InputState>,
     filter_query: String,
@@ -326,6 +331,9 @@ impl CollectionsView {
             route_target: RouteTarget::None,
             tab: CollectionsTab::Playlists,
             detail: None,
+            selected: HashSet::new(),
+            select_anchor: None,
+            picking_playlist: false,
             filter_input,
             add_track_input,
             filter_query: String::new(),
@@ -378,6 +386,7 @@ impl CollectionsView {
     pub fn open_target(&mut self, target: RouteTarget, cx: &mut Context<Self>) {
         self.track_preparation.borrow_mut().clear();
         self.route_target = target.clone();
+        self.clear_selection();
         self.filter_query.clear();
         self.add_track_results.clear();
         self.add_track_query.clear();
@@ -1535,6 +1544,166 @@ impl CollectionsView {
     }
 
     /// Downloads `tracks` one after another, into `folder` when given.
+    fn clear_selection(&mut self) {
+        self.selected.clear();
+        self.select_anchor = None;
+        self.picking_playlist = false;
+    }
+
+    /// Bulk actions for the picked rows of a playlist page.
+    fn render_selection_bar(
+        &self,
+        chosen: Vec<TrackSummary>,
+        playlist_id: i64,
+        can_edit: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = &self.theme;
+        let count = chosen.len();
+        let chosen = Rc::new(chosen);
+        let (play, queue, save) = (chosen.clone(), chosen.clone(), chosen.clone());
+        let picking = self.picking_playlist;
+        let snapshot = self.app_state.playlists.snapshot();
+
+        div()
+            .p_2()
+            .rounded(px(theme.radius))
+            .bg(theme.accent_soft)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .px_2()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text_primary)
+                            .child(format!("{count} selected")),
+                    )
+                    .child(
+                        LwButton::new("sel-play", theme)
+                            .primary()
+                            .small()
+                            .leading(WaveIcon::Play)
+                            .label("Play")
+                            .on_click(cx.listener(move |this, _, _, _| {
+                                let tracks = play.iter().map(TrackSummary::to_playable).collect();
+                                let pb = Arc::clone(&this.app_state.playback);
+                                tokio::spawn(async move {
+                                    pb.play_queue(tracks, 0, "Selection", false, false).await;
+                                });
+                            })),
+                    )
+                    .child(
+                        LwButton::new("sel-queue", theme)
+                            .ghost()
+                            .small()
+                            .leading(WaveIcon::AddToQueue)
+                            .label("Queue")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let tracks = queue.iter().map(TrackSummary::to_playable).collect();
+                                let pb = Arc::clone(&this.app_state.playback);
+                                tokio::spawn(async move {
+                                    pb.add_to_queue_all(tracks).await;
+                                });
+                                this.app_handle.show_toast(
+                                    ToastSeverity::Info,
+                                    format!("Added {count} tracks to queue"),
+                                    None,
+                                    cx,
+                                );
+                                this.clear_selection();
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        LwButton::new("sel-add", theme)
+                            .ghost()
+                            .small()
+                            .label("Add to playlist")
+                            .active(picking)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.picking_playlist = !this.picking_playlist;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        LwButton::new("sel-download", theme)
+                            .ghost()
+                            .small()
+                            .leading(WaveIcon::Download)
+                            .label("Download")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.save_offline(&save, None, cx);
+                                this.clear_selection();
+                                cx.notify();
+                            })),
+                    )
+                    .when(can_edit, |el| {
+                        let keys: HashSet<String> =
+                            chosen.iter().map(TrackSummary::queue_key).collect();
+                        el.child(
+                            LwButton::new("sel-remove", theme)
+                                .ghost()
+                                .small()
+                                .leading(WaveIcon::Trash)
+                                .label("Remove")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.app_state.playlists.apply_batch(playlist_id, &[], &keys);
+                                    this.clear_selection();
+                                    cx.notify();
+                                })),
+                        )
+                    })
+                    .child(div().flex_1())
+                    .child(
+                        LwButton::new("sel-clear", theme)
+                            .ghost()
+                            .small()
+                            .label("Clear")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.clear_selection();
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .when(picking, |el| {
+                el.child(div().flex().flex_wrap().gap_1p5().children(
+                    snapshot
+                        .iter()
+                        .filter(|p| {
+                            p.id != playlist_id && (p.mode == "custom" || p.mode == "library")
+                        })
+                        .map(|p| {
+                            let (id, title, tracks) = (p.id, p.title.clone(), chosen.clone());
+                            LwButton::new(SharedString::from(format!("sel-to-{id}")), theme)
+                                .chip()
+                                .label(p.title.clone())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let add: Vec<_> =
+                                        tracks.iter().map(TrackSummary::to_stored).collect();
+                                    this.app_state.playlists.apply_batch(id, &add, &HashSet::new());
+                                    this.app_handle.show_toast(
+                                        ToastSeverity::Success,
+                                        format!("Added {count} tracks to \"{title}\""),
+                                        None,
+                                        cx,
+                                    );
+                                    this.clear_selection();
+                                    cx.notify();
+                                }))
+                        }),
+                ))
+            })
+            .into_any_element()
+    }
+
     fn save_offline(
         &self,
         tracks: &[TrackSummary],
@@ -4248,9 +4417,31 @@ impl CollectionsView {
                             cx.notify();
                         }
                     })),
-            );
+            )
+            .child({
+                let rows = tracks.clone();
+                LwButton::new("pl-select-all", theme)
+                    .ghost()
+                    .label("Select all")
+                    .tooltip("Or Ctrl-click and Shift-click rows to pick some")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.selected = rows.iter().map(TrackSummary::queue_key).collect();
+                        cx.notify();
+                    }))
+            });
 
         col = col.child(controls);
+        if !self.selected.is_empty() {
+            // Rows hidden by the filter are left out, so nothing unseen is changed.
+            let chosen: Vec<TrackSummary> = tracks
+                .iter()
+                .filter(|t| self.selected.contains(&t.queue_key()))
+                .cloned()
+                .collect();
+            if !chosen.is_empty() {
+                col = col.child(self.render_selection_bar(chosen, numeric_id, can_edit_local, cx));
+            }
+        }
 
         let remote_id = (st.source == PlaylistSource::YouTube).then(|| st.id.clone());
         let view = cx.entity().downgrade();
@@ -4297,7 +4488,9 @@ impl CollectionsView {
         for idx in range {
             let tr = &tracks[idx];
             let is_cur = current_id.as_deref() == Some(tr.id.as_str());
-            let is_liked = liked_keys.contains(&tr.queue_key());
+            let row_key = tr.queue_key();
+            let is_liked = liked_keys.contains(&row_key);
+            let is_picked = self.selected.contains(&row_key);
             let art = artwork_tile(
                 &self.artwork,
                 tr.artwork_url.as_deref(),
@@ -4327,7 +4520,7 @@ impl CollectionsView {
                 .w_full()
                 .px_3()
                 .rounded(px(theme.radius))
-                .bg(if is_cur {
+                .bg(if is_cur || is_picked {
                     theme.accent_soft
                 } else {
                     gpui::rgba(0x00000000)
@@ -4339,7 +4532,20 @@ impl CollectionsView {
                 .cursor_pointer()
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, _, _, _| {
+                    cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                        if ev.modifiers.secondary() || ev.modifiers.shift {
+                            let keys: Vec<String> =
+                                q.iter().map(TrackSummary::queue_key).collect();
+                            pick_rows(
+                                &mut this.selected,
+                                &mut this.select_anchor,
+                                &keys,
+                                idx,
+                                ev.modifiers.shift,
+                            );
+                            cx.notify();
+                            return;
+                        }
                         // Materialize playback data only on click.
                         let q_c = q.iter().map(TrackSummary::to_playable).collect();
                         let pb = Arc::clone(&this.app_state.playback);
@@ -4378,7 +4584,10 @@ impl CollectionsView {
                         } else {
                             theme.text_secondary
                         })
-                        .child(if is_cur && is_playing {
+                        .child(if is_picked {
+                            icon_box(theme.icon(WaveIcon::Check), IconSize::Xs, theme.accent)
+                                .into_any_element()
+                        } else if is_cur && is_playing {
                             icon_box(theme.icon(WaveIcon::Play), IconSize::Xs, theme.accent)
                                 .into_any_element()
                         } else if is_cur {
@@ -4863,6 +5072,30 @@ impl Render for CollectionsView {
     }
 }
 
+/// Ctrl-click toggles one row; Shift-click adds everything from the last
+/// toggled row to this one.
+fn pick_rows(
+    selected: &mut HashSet<String>,
+    anchor: &mut Option<String>,
+    keys: &[String],
+    idx: usize,
+    range: bool,
+) {
+    let from = anchor
+        .as_ref()
+        .filter(|_| range)
+        .and_then(|a| keys.iter().position(|k| k == a));
+    if let Some(from) = from {
+        selected.extend(keys[from.min(idx)..=from.max(idx)].iter().cloned());
+        return;
+    }
+    let key = &keys[idx];
+    if !selected.remove(key) {
+        selected.insert(key.clone());
+    }
+    *anchor = Some(key.clone());
+}
+
 #[cfg(test)]
 mod preparation_tests {
     use super::*;
@@ -5089,5 +5322,20 @@ mod preparation_tests {
             assert_eq!(current.len(), 2);
         });
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn rows_are_picked_one_by_one_and_by_range() {
+        let keys: Vec<String> = ["a", "b", "c", "d"].map(String::from).into();
+        let (mut selected, mut anchor) = (HashSet::new(), None);
+        pick_rows(&mut selected, &mut anchor, &keys, 2, false);
+        pick_rows(&mut selected, &mut anchor, &keys, 0, true);
+        assert_eq!(selected.len(), 3);
+        assert!(!selected.contains("d"));
+        pick_rows(&mut selected, &mut anchor, &keys, 1, false);
+        assert!(!selected.contains("b"));
+        // The anchor was filtered out of the list: the click acts on one row.
+        pick_rows(&mut selected, &mut anchor, &keys[2..], 1, true);
+        assert!(selected.contains("d"));
     }
 }
