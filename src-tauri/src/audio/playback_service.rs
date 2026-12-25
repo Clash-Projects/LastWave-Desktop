@@ -4040,11 +4040,7 @@ impl PlaybackService {
             let mut err: Option<String> = None;
 
             if exclusive {
-                if player.set_property("af", "").is_ok() {
-                    if let Ok(mut d) = self.data.lock() {
-                        d.af_written.insert(player.id(), String::new());
-                    }
-                }
+                self.write_af(&player, "");
                 let _ = player.set_property("audio-samplerate", "0");
                 let _ = player.set_property("replaygain", "no");
                 let _ = player.set_property("replaygain-fallback", "0");
