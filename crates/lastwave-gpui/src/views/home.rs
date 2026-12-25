@@ -846,6 +846,11 @@ impl HomeView {
             let t_radio = track.clone();
             let t_ctx = track.clone();
 
+            let tint = crate::components::detail_hero::artwork_tint(
+                &self.artwork,
+                track.artwork_url.as_deref(),
+                cx,
+            );
             let mut card = div()
                 .id("home-spotlight-card")
                 .relative()
@@ -854,7 +859,7 @@ impl HomeView {
                 .flex_shrink_0()
                 .p_5()
                 .rounded(px(radius))
-                .bg(theme.bg_elevated)
+                .bg(crate::components::detail_hero::hero_background(theme, tint))
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
