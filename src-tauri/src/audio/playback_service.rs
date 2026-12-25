@@ -32,7 +32,7 @@ use tokio::task::JoinHandle;
 use crate::audio::audio_graph::merge_af_chains;
 use crate::audio::automix_analyzer::{AnalysisSide, AutomixAnalyzer, LogHook, MpvSerializer, WantedHook};
 use crate::audio::clarity_analysis::ClarityProfile;
-use crate::audio::eq_dsp::{clarity_lavfi, clarity_live_commands, vocal_af};
+use crate::audio::eq_dsp::{clarity_lavfi, clarity_live_commands, uses_mid_side, vocal_af, MID_SIDE_MATRIX};
 
 /// Turns the real-time clarity analysis (spectrum tap) on or off.
 pub type LiveClarityHook = Arc<dyn Fn(bool) + Send + Sync>;
@@ -3281,6 +3281,11 @@ impl PlaybackService {
                 d.af_written.insert(player.id(), af.to_string());
                 return;
             }
+        }
+        let mid_side = uses_mid_side(af);
+        if mid_side != written.as_deref().is_some_and(uses_mid_side) {
+            let matrix = if mid_side { MID_SIDE_MATRIX } else { "" };
+            let _ = player.set_property("audio-swresample-o", matrix);
         }
         if player.set_property("af", af).is_ok() {
             let mut d = self.data.lock().expect("playback lock poisoned");

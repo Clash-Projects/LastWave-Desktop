@@ -1023,10 +1023,12 @@ mod tests {
 
         let deck = MpvDeckHandle::create(&output.to_string_lossy(), SR as u32, 2).expect("libmpv loads");
         let af = CString::new(crate::audio::eq_dsp::vocal_af(level)).unwrap();
-        let set = unsafe {
-            (deck.mpv_set_property_string)(*deck.ctx.lock().unwrap(), c"af".as_ptr(), af.as_ptr())
-        };
-        assert!(set >= 0, "libmpv refused {af:?}");
+        let matrix = CString::new(crate::audio::eq_dsp::MID_SIDE_MATRIX).unwrap();
+        for (name, value) in [(c"audio-swresample-o", &matrix), (c"af", &af)] {
+            let ctx = *deck.ctx.lock().unwrap();
+            let set = unsafe { (deck.mpv_set_property_string)(ctx, name.as_ptr(), value.as_ptr()) };
+            assert!(set >= 0, "libmpv refused {value:?}");
+        }
         assert!(deck.open_media(&input.to_string_lossy(), None, None, None));
         assert!(deck.wait_until_done(Duration::from_secs(20)));
         deck.stop_and_destroy();

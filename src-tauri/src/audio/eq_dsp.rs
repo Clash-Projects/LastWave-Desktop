@@ -381,16 +381,15 @@ pub fn clarity_lavfi(profile: &ClarityProfile) -> String {
 }
 
 /// Turns left/right into middle (left) and sides (right), and back when applied twice.
-/// The Windows and macOS libmpv have no `pan`, but relabelling the pair as front and back centre
-/// makes the resampler's own surround downmix do the same sum and difference.
-fn mid_side(stages: &str) -> String {
-    if cfg!(target_os = "linux") {
-        format!("lavfi=[pan=stereo|c0=0.70711*c0+0.70711*c1|c1=0.70711*c0-0.70711*c1{stages}]")
-    } else {
-        format!(
-            "format=out-channels=fc-bc,lavfi=[aresample=matrix_encoding=dolby:slev=-0.70711:ochl=stereo{stages}]"
-        )
-    }
+/// The libmpv we ship has no `pan`, but with the pair relabelled as front and back centre, mpv's
+/// own downmix does the same sum and difference while [`MID_SIDE_MATRIX`] is set.
+const MID_SIDE: &str = "format=out-channels=fc-bc,format=channels=stereo";
+
+/// mpv's `audio-swresample-o` while an `af` uses [`MID_SIDE`].
+pub const MID_SIDE_MATRIX: &str = "matrix_encoding=dolby,surround_mix_level=-0.70711";
+
+pub fn uses_mid_side(af: &str) -> bool {
+    af.contains(MID_SIDE)
 }
 
 /// The `af` for the vocal control: -100 is instrumental only, 100 is vocals only, 0 is off.
@@ -419,11 +418,12 @@ pub fn vocal_af(level: i64) -> String {
         _ => &VOCALS,
     };
     let strength = level.unsigned_abs() as f64 / 100.0;
-    let stages: String = cuts
+    let stages = cuts
         .iter()
-        .map(|(f, w, g, c)| format!(",equalizer=f={f}:t=o:w={w}:g={:.2}:c={c}", g * strength))
-        .collect();
-    format!("format=format=floatp:channels=stereo,{},{}", mid_side(&stages), mid_side(""))
+        .map(|(f, w, g, c)| format!("equalizer=f={f}:t=o:w={w}:g={:.2}:c={c}", g * strength))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("format=format=floatp:channels=stereo,{MID_SIDE},lavfi=[{stages}],{MID_SIDE}")
 }
 
 /// The clarity stage values in an `af` string, and the string with those
