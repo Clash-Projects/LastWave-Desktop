@@ -36,7 +36,7 @@ env:
 jobs:
   check-windows:
     name: Check & Test Windows (x64)
-    runs-on: windows-latest
+    runs-on: blacksmith-32vcpu-windows-2025
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -72,7 +72,7 @@ jobs:
 
   check-linux:
     name: Check & Test Linux (x64)
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-32vcpu-ubuntu-2404
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -96,7 +96,7 @@ jobs:
 
   check-macos:
     name: Check & Test macOS (Apple Silicon)
-    runs-on: macos-latest
+    runs-on: blacksmith-12vcpu-macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -117,9 +117,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: windows-x64-portable, os: windows-latest }
-          - { name: linux-x64, os: ubuntu-24.04 }
-          - { name: macos-arm64, os: macos-latest }
+          - { name: windows-x64-portable, os: blacksmith-32vcpu-windows-2025 }
+          - { name: linux-x64, os: blacksmith-32vcpu-ubuntu-2404 }
+          - { name: macos-arm64, os: blacksmith-12vcpu-macos-latest }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
