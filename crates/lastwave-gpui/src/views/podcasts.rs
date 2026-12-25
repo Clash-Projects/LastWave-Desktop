@@ -1120,7 +1120,7 @@ impl Render for PodcastsView {
             .child(
                 div()
                     .flex_1()
-                    .h(px(34.0))
+                    .h(px(36.0))
                     .px_3()
                     .rounded(px(10.0))
                     .bg(theme.bg_elevated)
@@ -1173,7 +1173,7 @@ impl Render for PodcastsView {
             )
             .child(
                 LwButton::new("podcasts-search-btn", theme)
-                    .ghost()
+                    .secondary()
                     .label(if self.searching { "..." } else { "Search" })
                     .on_click(cx.listener(|this, _, _, cx| {
                         let q = this.search_query.trim().to_string();

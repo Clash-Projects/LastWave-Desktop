@@ -1708,10 +1708,11 @@ impl Render for StoreView {
                             .child(
                                 LwButton::new("store-refresh", theme)
                                     .ghost()
+                                    .leading(WaveIcon::Refresh)
                                     .label(if self.loading_registry {
                                         "Refreshing..."
                                     } else {
-                                        "Refresh Registry"
+                                        "Refresh"
                                     })
                                     .tooltip("Refresh Clash-Projects/lastwave-plugins registry")
                                     .disabled(self.loading_registry)
@@ -1722,15 +1723,17 @@ impl Render for StoreView {
                             )
                             .child(
                                 LwButton::new("store-install-local", theme)
-                                    .ghost()
-                                    .label("Install Local...")
+                                    .secondary()
+                                    .leading(WaveIcon::Folder)
+                                    .label("Install folder")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.install_local_folder(cx);
                                     })),
                             )
                             .child(
                                 LwButton::new("store-install-gh", theme)
-                                    .ghost()
+                                    .secondary()
+                                    .leading(WaveIcon::Link)
                                     .label("Install from GitHub")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.show_github_bar = !this.show_github_bar;
