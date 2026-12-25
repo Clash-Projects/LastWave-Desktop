@@ -975,7 +975,7 @@ impl Render for OutputPathSheet {
                     )
                     .child(
                         div()
-                            .text_2xl()
+                            .text_size(px(22.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(if bit_perfect_active {
                                 theme.success
@@ -1015,7 +1015,7 @@ impl Render for OutputPathSheet {
                     )
                     .child(
                         div()
-                            .text_2xl()
+                            .text_size(px(22.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(if has_dsp {
                                 theme.warn

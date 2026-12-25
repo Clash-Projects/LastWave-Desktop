@@ -572,7 +572,7 @@ impl GenresView {
                     .gap_2()
                     .child(
                         div()
-                            .text_base()
+                            .text_size(px(15.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
                             .child(format!("No tracks found for {display_title}")),

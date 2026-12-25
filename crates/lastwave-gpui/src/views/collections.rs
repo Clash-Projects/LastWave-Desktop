@@ -1896,7 +1896,7 @@ impl CollectionsView {
                     .gap_2p5()
                     .child(
                         div()
-                            .text_base()
+                            .text_size(px(15.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_primary)
                             .child("Pinned"),
@@ -1912,7 +1912,7 @@ impl CollectionsView {
                     .gap_2p5()
                     .child(
                         div()
-                            .text_base()
+                            .text_size(px(15.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_primary)
                             .child("Your library"),
@@ -1928,7 +1928,7 @@ impl CollectionsView {
                     .gap_2p5()
                     .child(
                         div()
-                            .text_base()
+                            .text_size(px(15.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_primary)
                             .child("YouTube Music"),
@@ -1944,7 +1944,7 @@ impl CollectionsView {
                     .gap_2p5()
                     .child(
                         div()
-                            .text_base()
+                            .text_size(px(15.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_primary)
                             .child("Spotify"),
@@ -3124,7 +3124,7 @@ impl CollectionsView {
                                 .flex_col()
                                 .child(
                                     div()
-                                        .text_2xl()
+                                        .text_size(px(22.0))
                                         .font_weight(FontWeight::BOLD)
                                         .text_color(theme.text_primary)
                                         .child("Popular tracks"),
@@ -3372,7 +3372,7 @@ impl CollectionsView {
                     .gap_2()
                     .child(
                         div()
-                            .text_base()
+                            .text_size(px(15.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_primary)
                             .child("Latest release"),
@@ -3445,7 +3445,7 @@ impl CollectionsView {
                             .justify_between()
                             .child(
                                 div()
-                                    .text_base()
+                                    .text_size(px(15.0))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(theme.text_primary)
                                     .child("Popular tracks"),
@@ -3522,7 +3522,7 @@ impl CollectionsView {
                     .gap_2p5()
                     .child(
                         div()
-                            .text_base()
+                            .text_size(px(15.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_primary)
                             .child(title.to_string()),
@@ -3657,7 +3657,7 @@ impl CollectionsView {
                     .gap_2p5()
                     .child(
                         div()
-                            .text_base()
+                            .text_size(px(15.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_primary)
                             .child(shelf.title.clone()),
@@ -4785,7 +4785,7 @@ impl Render for CollectionsView {
                             .justify_between()
                             .child(
                                 div()
-                                    .text_2xl()
+                                    .text_size(px(22.0))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(theme.text_primary)
                                     .child("Collections"),

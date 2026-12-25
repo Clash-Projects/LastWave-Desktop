@@ -779,7 +779,7 @@ impl PlayerDock {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_base()
+                .text_size(px(15.0))
                 .text_color(theme.text_tertiary)
                 .child(icon_box(
                     theme.icon(WaveIcon::Music),

@@ -868,7 +868,7 @@ impl PodcastsView {
                 .gap_3()
                 .child(
                     div()
-                        .text_base()
+                        .text_size(px(15.0))
                         .font_weight(FontWeight::BOLD)
                         .text_color(theme.text_primary)
                         .child("No podcasts available"),
@@ -897,7 +897,7 @@ impl PodcastsView {
             .children(self.shelves.iter().enumerate().map(|(s_idx, shelf)| {
                 let mut sec = div().flex().flex_col().gap_2p5().child(
                     div()
-                        .text_base()
+                        .text_size(px(15.0))
                         .font_weight(FontWeight::BOLD)
                         .text_color(theme.text_primary)
                         .child(shelf.title.clone()),
@@ -1194,7 +1194,7 @@ impl Render for PodcastsView {
                     .justify_between()
                     .child(
                         div()
-                            .text_base()
+                            .text_size(px(15.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_primary)
                             .child("Search Results"),

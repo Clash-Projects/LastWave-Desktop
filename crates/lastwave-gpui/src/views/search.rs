@@ -561,7 +561,7 @@ impl SearchView {
             .gap_3()
             .child(
                 div()
-                    .text_base()
+                    .text_size(px(15.0))
                     .font_weight(FontWeight::BOLD)
                     .text_color(theme.text_primary)
                     .child(title.to_string()),
@@ -609,7 +609,7 @@ impl SearchView {
                             .justify_between()
                             .child(
                                 div()
-                                    .text_base()
+                                    .text_size(px(15.0))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(theme.text_primary)
                                     .child("Recent searches"),
@@ -755,7 +755,7 @@ impl SearchView {
                         .gap_3()
                         .child(
                             div()
-                                .text_base()
+                                .text_size(px(15.0))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(theme.text_primary)
                                 .child("Moods & moments"),
@@ -781,7 +781,7 @@ impl SearchView {
                         .gap_3()
                         .child(
                             div()
-                                .text_base()
+                                .text_size(px(15.0))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(theme.text_primary)
                                 .child("Moods & moments"),
@@ -1569,7 +1569,7 @@ impl SearchView {
                     .gap_2p5()
                     .child(
                         div()
-                            .text_base()
+                            .text_size(px(15.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_primary)
                             .child(format!("Local songs ({})", self.local_tracks.len())),
@@ -1592,7 +1592,7 @@ impl SearchView {
                     .gap_2p5()
                     .child(
                         div()
-                            .text_base()
+                            .text_size(px(15.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_primary)
                             .child(format!("Local albums ({})", self.local_albums.len())),
@@ -1685,7 +1685,7 @@ impl SearchView {
             ))
             .child(
                 div()
-                    .text_base()
+                    .text_size(px(15.0))
                     .font_weight(FontWeight::BOLD)
                     .text_color(theme.text_primary)
                     .child(title.to_string()),

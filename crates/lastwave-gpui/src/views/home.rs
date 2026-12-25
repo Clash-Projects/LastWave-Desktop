@@ -2701,7 +2701,7 @@ impl HomeView {
                 .gap_2()
                 .child(
                     div()
-                        .text_base()
+                        .text_size(px(15.0))
                         .font_weight(FontWeight::BOLD)
                         .text_color(theme.text_primary)
                         .child("Spotify Home didn't load"),

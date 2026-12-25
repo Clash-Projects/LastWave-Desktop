@@ -368,7 +368,7 @@ impl MoodsView {
                     .gap_2()
                     .child(
                         div()
-                            .text_base()
+                            .text_size(px(15.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
                             .child("Could not load mood chips"),
@@ -595,7 +595,7 @@ impl MoodsView {
                     .gap_1p5()
                     .child(
                         div()
-                            .text_base()
+                            .text_size(px(15.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
                             .child(format!("Couldn't load {title}")),

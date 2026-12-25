@@ -339,7 +339,7 @@ impl Render for UpdatesView {
                 .gap_2()
                 .child(
                     div()
-                        .text_base()
+                        .text_size(px(15.0))
                         .font_weight(FontWeight::BOLD)
                         .text_color(theme.text_primary)
                         .child("Checking for updates…"),
@@ -752,7 +752,7 @@ impl Render for UpdatesView {
                 .gap_2()
                 .child(
                     div()
-                        .text_base()
+                        .text_size(px(15.0))
                         .font_weight(FontWeight::BOLD)
                         .text_color(theme.text_primary)
                         .child("LastWave is up to date"),

@@ -3659,7 +3659,7 @@ impl KaraokeView {
             .p_8()
             .child(
                 div()
-                    .text_2xl()
+                    .text_size(px(22.0))
                     .text_color(theme.accent)
                     .child(icon_box(
                         theme.icon(if self.timeline.is_instrumental {
@@ -3673,7 +3673,7 @@ impl KaraokeView {
             )
             .child(
                 div()
-                    .text_base()
+                    .text_size(px(15.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.text_primary)
                     .child(title),

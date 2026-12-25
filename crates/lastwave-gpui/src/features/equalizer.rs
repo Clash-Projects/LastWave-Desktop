@@ -2247,7 +2247,7 @@ impl EqualizerPanel {
                                     .items_center()
                                     .child(
                                         div()
-                                            .text_2xl()
+                                            .text_size(px(22.0))
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(theme.text_primary)
                                             .child(freq_lbl),
