@@ -124,9 +124,8 @@
     snap.queue.length > 0
       ? snap.queue
       : snap.isHost && !snap.radio
-        ? playerStore.queue
-            .slice(playerStore.currentIndex + 1)
-            .map((t) => ({
+        ? playerStore.upcoming
+            .map(({ track: t }) => ({
               id: t.videoId || t.id,
               title: t.title,
               artist: t.artist,

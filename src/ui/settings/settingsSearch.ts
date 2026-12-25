@@ -20,6 +20,13 @@ export function getSettingsSearchIndex(platform: HostPlatform = 'windows'): Sett
       keywords: 'close button minimize tray background window startup',
     },
     {
+      id: 'general.controls',
+      section: 'general',
+      title: 'Swipes and shortcuts',
+      subtitle: 'Trackpad swipes and keyboard shortcuts',
+      keywords: 'trackpad touchpad swipe gesture keyboard shortcut keybinding hotkey keys rebind next previous back forward',
+    },
+    {
       id: 'appearance.mini_player',
       section: 'appearance',
       title: 'Mini player',
@@ -142,14 +149,14 @@ export function getSettingsSearchIndex(platform: HostPlatform = 'windows'): Sett
       section: 'audio',
       title: 'Equalizer',
       subtitle: '15-band graphic EQ',
-      keywords: 'eq equalizer preset bands sound fx',
+      keywords: 'eq equalizer preset bands sound fx vocals instrumental karaoke acapella',
     },
     {
       id: 'downloads.offline',
       section: 'downloads',
       title: 'Offline',
       subtitle: 'Download behaviour, save location and folder layout',
-      keywords: 'download lyrics lrc save location folder layout artist album year reorganize directory',
+      keywords: 'download lyrics lrc save location folder layout artist album year reorganize directory playlist',
     },
     {
       id: 'library.folders',

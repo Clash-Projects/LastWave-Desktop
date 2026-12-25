@@ -19,6 +19,8 @@ export interface Track {
   codec: string;
   bitrateKbps: number;
   isExplicit?: boolean;
+  /** As YouTube Music words it, e.g. "227M plays". */
+  playCount?: string;
   isLocal?: boolean;
   localPath?: string;
   isDownloaded?: boolean;
@@ -178,6 +180,7 @@ export interface DownloadItem {
   sizeMb: number;
   format: string;
   localPath: string;
+  playlistFolder?: string;
 }
 
 export interface ToastMessage {

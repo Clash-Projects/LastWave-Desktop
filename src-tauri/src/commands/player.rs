@@ -142,6 +142,16 @@ pub async fn player_move_in_queue(
 }
 
 #[tauri::command]
+pub async fn player_move_in_shuffle_order(
+    state: State<'_, AppState>,
+    from: usize,
+    to: usize,
+) -> Result<(), String> {
+    state.playback.move_in_shuffle_order(from, to).await;
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn player_toggle(state: State<'_, AppState>) -> Result<(), String> {
     state.playback.toggle().await;
     Ok(())
@@ -327,6 +337,12 @@ pub fn eq_set_band_gain(
 #[tauri::command]
 pub fn eq_set_clarity(state: State<'_, AppState>, enabled: bool) -> EqualizerState {
     state.equalizer.set_clarity(enabled);
+    state.equalizer.state()
+}
+
+#[tauri::command]
+pub fn eq_set_vocals(state: State<'_, AppState>, level: i64) -> EqualizerState {
+    state.equalizer.set_vocals(level);
     state.equalizer.state()
 }
 

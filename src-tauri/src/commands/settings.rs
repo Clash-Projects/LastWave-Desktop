@@ -157,6 +157,13 @@ pub fn prefs_get_all_settings(state: State<'_, AppState>) -> Value {
     m.insert("glassmorphism".into(), Value::Bool(p.glassmorphism()));
     m.insert("appFont".into(), Value::String(p.app_font()));
     m.insert("uiScale".into(), Value::from(p.ui_scale()));
+    for (name, key) in [
+        ("swipeRight", "lw_swipe_right"),
+        ("swipeLeft", "lw_swipe_left"),
+        ("keyBindings", "lw_key_bindings"),
+    ] {
+        m.insert(name.into(), Value::String(p.get_string(key).unwrap_or_default()));
+    }
     m.insert("nowPlayingStyle".into(), Value::String(p.now_playing_style()));
     m.insert("nowPlayingLyricsVisible".into(), Value::Bool(p.now_playing_lyrics_visible()));
     m.insert(

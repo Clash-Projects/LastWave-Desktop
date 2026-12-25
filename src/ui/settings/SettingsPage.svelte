@@ -74,6 +74,7 @@
   } from '$src/ui/theme/tokens';
   import WaveIcon, { type WaveIconName } from '$src/ui/theme/WaveIcon.svelte';
   import BackupSettings from './BackupSettings.svelte';
+  import ControlsSettings from './ControlsSettings.svelte';
   import CacheSettings from './CacheSettings.svelte';
   import DownloadLayoutSettings from './DownloadLayoutSettings.svelte';
   import LibrarySettings from './LibrarySettings.svelte';
@@ -574,6 +575,11 @@
             />
           </div>
         </div>
+      </div>
+
+      <div id="settings-group-general.controls" class="lw-settings-group" data-spotlight={highlightId === 'general.controls'}>
+        {@render groupHeader('Swipes and shortcuts', 'Trackpad swipes and keyboard shortcuts')}
+        <div class="lw-settings-group-body"><ControlsSettings /></div>
       </div>
 
       <!-- Performance Mode (matches legacy optimization details card) -->

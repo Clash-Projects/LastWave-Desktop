@@ -990,6 +990,87 @@ mod tests {
     use std::f64::consts::PI;
     use std::sync::atomic::AtomicUsize;
 
+    /// Plays a stereo tone pair through the vocal control in the libmpv this platform ships, and
+    /// returns the (middle, sides) levels of `hz` in dB against the untouched signal.
+    fn vocal_control_gain(level: i64, hz: f64) -> (f64, f64) {
+        const SR: usize = 48_000;
+        let dir = std::env::temp_dir().join(format!("lw-vocals-{}-{level}-{hz}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let tone = |f: f64, i: usize| (2.0 * PI * f * i as f64 / SR as f64).sin() * 6000.0;
+        let mut pcm = Vec::with_capacity(SR * 4);
+        for i in 0..SR {
+            // 1.5x apart so the middle and the sides can be told from one another.
+            let (mid, side) = (tone(hz, i), tone(hz * 1.5, i));
+            pcm.extend(((mid + side) as i16).to_le_bytes());
+            pcm.extend(((mid - side) as i16).to_le_bytes());
+        }
+        let mut wav = Vec::new();
+        wav.extend(b"RIFF");
+        wav.extend((36 + pcm.len() as u32).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        wav.extend(1u16.to_le_bytes());
+        wav.extend(2u16.to_le_bytes());
+        wav.extend((SR as u32).to_le_bytes());
+        wav.extend((SR as u32 * 4).to_le_bytes());
+        wav.extend(4u16.to_le_bytes());
+        wav.extend(16u16.to_le_bytes());
+        wav.extend(b"data");
+        wav.extend((pcm.len() as u32).to_le_bytes());
+        wav.extend(&pcm);
+        let (input, output) = (dir.join("in.wav"), dir.join("out.pcm"));
+        std::fs::write(&input, wav).unwrap();
+
+        let deck = MpvDeckHandle::create(&output.to_string_lossy(), SR as u32, 2).expect("libmpv loads");
+        let af = CString::new(crate::audio::eq_dsp::vocal_af(level)).unwrap();
+        let matrix = CString::new(crate::audio::eq_dsp::MID_SIDE_MATRIX).unwrap();
+        for (name, value) in [(c"audio-swresample-o", &matrix), (c"af", &af)] {
+            let ctx = *deck.ctx.lock().unwrap();
+            let set = unsafe { (deck.mpv_set_property_string)(ctx, name.as_ptr(), value.as_ptr()) };
+            assert!(set >= 0, "libmpv refused {value:?}");
+        }
+        assert!(deck.open_media(&input.to_string_lossy(), None, None, None));
+        assert!(deck.wait_until_done(Duration::from_secs(20)));
+        deck.stop_and_destroy();
+
+        let out = std::fs::read(&output).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let frames: Vec<(f64, f64)> = out
+            .chunks_exact(4)
+            .map(|c| {
+                let l = i16::from_le_bytes([c[0], c[1]]) as f64;
+                let r = i16::from_le_bytes([c[2], c[3]]) as f64;
+                ((l + r) / 2.0, (l - r) / 2.0)
+            })
+            .collect();
+        assert!(frames.len() > SR * 3 / 4, "played {} frames", frames.len());
+        // The middle half, away from the filters settling at the edges.
+        let window = &frames[SR / 4..SR * 3 / 4];
+        let level_of = |f: f64, pick: fn(&(f64, f64)) -> f64| {
+            let (mut re, mut im) = (0.0, 0.0);
+            for (i, frame) in window.iter().enumerate() {
+                let phase = 2.0 * PI * f * i as f64 / SR as f64;
+                re += pick(frame) * phase.cos();
+                im += pick(frame) * phase.sin();
+            }
+            let amplitude = 2.0 * re.hypot(im) / window.len() as f64;
+            20.0 * (amplitude.max(0.01) / 6000.0).log10()
+        };
+        (level_of(hz, |f| f.0), level_of(hz * 1.5, |f| f.1))
+    }
+
+    #[test]
+    fn vocal_control_works_in_the_shipped_libmpv() {
+        let (vocals, sides) = vocal_control_gain(-100, 1000.0);
+        assert!(vocals < -18.0 && sides.abs() < 1.0, "instrumental: {vocals:.1} / {sides:.1} dB");
+        let (bass, _) = vocal_control_gain(-100, 60.0);
+        assert!(bass.abs() < 3.0, "instrumental bass: {bass:.1} dB");
+        let (vocals, sides) = vocal_control_gain(100, 1000.0);
+        assert!(vocals.abs() < 2.0 && sides < -18.0, "vocals: {vocals:.1} / {sides:.1} dB");
+        let (vocals, _) = vocal_control_gain(-50, 1000.0);
+        assert!((-18.0..-8.0).contains(&vocals), "half: {vocals:.1} dB");
+    }
+
     fn make_sine_clicks(sr: u32, seconds: f64) -> Vec<i16> {
         let len = (sr as f64 * seconds) as usize;
         let mut pcm = vec![0_i16; len];

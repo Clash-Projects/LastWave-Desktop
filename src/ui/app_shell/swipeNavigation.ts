@@ -1,4 +1,5 @@
 export type SwipeDirection = 'back' | 'forward';
+export type SwipeAction = SwipeDirection | 'previous' | 'next' | 'none';
 
 export interface SwipeWheelEventLike {
   deltaX: number;

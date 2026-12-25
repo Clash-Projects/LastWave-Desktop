@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { splitArtistNames } from '$src/lib/artistNames';
   import { tick } from 'svelte';
   import { router } from '$src/app/router.svelte';
   import { windowState } from '$src/app/window.svelte';
@@ -75,7 +76,7 @@
             videoId: r.videoId,
             title: r.title,
             artist: r.artist,
-            artists: r.artist ? r.artist.split(/,\s*/).filter(Boolean) : ['Unknown Artist'],
+            artists: r.artist ? splitArtistNames(r.artist) : ['Unknown Artist'],
             album: r.album || '',
             durationSec: Math.max(0, Number(r.durationSeconds) || 0),
             artworkUrl: r.artworkUrl || '',

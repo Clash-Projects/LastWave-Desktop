@@ -2,6 +2,9 @@ import { untrack } from 'svelte';
 import { ipcInvoke, ipcListen, isTauriRuntime } from '$src/lib/ipc';
 import type { RepeatMode, Track } from './types';
 import { renderGovernor } from '$src/app/renderGovernor.svelte';
+import { splitArtistNames } from '$src/lib/artistNames';
+import { isExplicit } from './songFacts';
+import { upcomingIndices } from './upNext';
 
 interface BackendPlayableTrack {
   title: string;
@@ -13,12 +16,14 @@ interface BackendPlayableTrack {
   playbackMimeType: string;
   durationMs: number;
   isPodcast?: boolean;
+  isExplicit?: boolean;
 }
 
 interface BackendPlayerSnapshot {
   current?: BackendPlayableTrack | null;
   queue?: BackendPlayableTrack[];
   currentIndex?: number;
+  shuffleOrder?: number[];
   isPlaying?: boolean;
   isBuffering?: boolean;
   positionMs?: number;
@@ -94,6 +99,7 @@ function toPlayableTrack(track: Track): BackendPlayableTrack {
     playbackMimeType: '',
     durationMs: Math.round(track.durationSec * 1000),
     ...(track.isPodcast ? { isPodcast: true } : {}),
+    ...(isExplicit(track) ? { isExplicit: true } : {}),
   };
 }
 
@@ -104,7 +110,7 @@ function fromPlayableTrack(item: BackendPlayableTrack, fallbackIdx: number): Tra
     videoId: item.videoId,
     title: item.title || 'Unknown Title',
     artist: item.artist || 'Unknown Artist',
-    artists: item.artist ? item.artist.split(/,\s*/).filter(Boolean) : ['Unknown Artist'],
+    artists: item.artist ? splitArtistNames(item.artist) : ['Unknown Artist'],
     album: item.album || '',
     durationSec: Math.max(0, Math.round((item.durationMs || 0) / 1000)),
     artworkUrl: item.artworkUrl || '',
@@ -119,6 +125,7 @@ function fromPlayableTrack(item: BackendPlayableTrack, fallbackIdx: number): Tra
     isLocal: Boolean(item.playbackUrl),
     localPath: item.playbackUrl || undefined,
     ...(item.isPodcast ? { isPodcast: true } : {}),
+    ...(item.isExplicit ? { isExplicit: true } : {}),
   };
 }
 
@@ -138,6 +145,8 @@ class PlayerStore {
   volume = $state(0.82);
   muted = $state(false);
   shuffle = $state(false);
+  /** The backend's shuffled play order (queue indices). */
+  private shuffleOrder = $state.raw<number[]>([]);
   repeat = $state<RepeatMode>('off');
   speed = $state(1.0);
   crossfadeSec = $state(4);
@@ -150,6 +159,12 @@ class PlayerStore {
   private listeners = new Map<PlayerEventType, Set<Listener>>();
 
   currentTrack = $derived<Track | null>(this.queue[this.currentIndex] ?? null);
+  /** Songs after the current one, in the order they will play (shuffled when shuffle is on). */
+  upcoming = $derived(
+    upcomingIndices(this.queue.length, this.currentIndex, this.shuffle ? this.shuffleOrder : null)
+      .map((queueIndex) => ({ queueIndex, track: this.queue[queueIndex] }))
+  );
+  nextTrack = $derived<Track | null>(this.upcoming[0]?.track ?? null);
   durationSec = $derived(
     this.backendDurationSec > 0 ? this.backendDurationSec : (this.currentTrack?.durationSec ?? 0)
   );
@@ -230,6 +245,7 @@ class PlayerStore {
         this.muted = this.volume === 0;
       }
       if (typeof snap.shuffleEnabled === 'boolean') this.shuffle = snap.shuffleEnabled;
+      if (Array.isArray(snap.shuffleOrder)) this.shuffleOrder = snap.shuffleOrder;
       if (typeof snap.speed === 'number' && snap.speed > 0) this.speed = snap.speed;
       if (snap.sleepMinutes !== undefined) this.sleepTimerMin = snap.sleepMinutes;
       if (
@@ -430,16 +446,11 @@ class PlayerStore {
   next() {
     if (this.queue.length === 0) return;
     void ipcInvoke('player_next');
-    if (this.shuffle && this.queue.length > 1) {
-      let nextIdx = this.currentIndex;
-      while (nextIdx === this.currentIndex) {
-        nextIdx = Math.floor(Math.random() * this.queue.length);
-      }
-      this.currentIndex = nextIdx;
-    } else if (this.currentIndex + 1 < this.queue.length) {
-      this.currentIndex += 1;
+    const next = this.upcoming[0]?.queueIndex;
+    if (next !== undefined) {
+      this.currentIndex = next;
     } else if (this.repeat === 'all') {
-      this.currentIndex = 0;
+      this.currentIndex = (this.shuffle ? this.shuffleOrder[0] : 0) ?? 0;
     } else {
       this.isPlaying = false;
       this.emit('playState', { isPlaying: false });
@@ -456,7 +467,11 @@ class PlayerStore {
       return;
     }
     if (this.queue.length === 0) return;
-    this.currentIndex = this.currentIndex > 0 ? this.currentIndex - 1 : this.queue.length - 1;
+    if (this.shuffle && this.shuffleOrder.length) {
+      this.currentIndex = this.shuffleOrder[this.shuffleOrder.indexOf(this.currentIndex) - 1] ?? this.currentIndex;
+    } else {
+      this.currentIndex = this.currentIndex > 0 ? this.currentIndex - 1 : this.queue.length - 1;
+    }
     this.positionSec = 0;
     this.emit('trackChange', this.currentTrack);
   }
@@ -552,8 +567,25 @@ class PlayerStore {
     this.emit('queueUpdate', this.queue);
   }
 
+  /** Reorders Up next; both arguments are offsets in `upcoming`. */
+  moveUpcoming(from: number, to: number) {
+    if (!this.shuffle) {
+      this.moveQueueItem(this.currentIndex + 1 + from, this.currentIndex + 1 + to);
+      return;
+    }
+    const base = this.shuffleOrder.indexOf(this.currentIndex) + 1;
+    const order = [...this.shuffleOrder];
+    order.splice(base + to, 0, ...order.splice(base + from, 1));
+    this.shuffleOrder = order;
+    void ipcInvoke('player_move_in_shuffle_order', { from, to });
+    this.emit('queueUpdate', this.queue);
+  }
+
   clearUpcoming() {
-    this.queue = this.queue.slice(0, this.currentIndex + 1);
+    const cleared = new Set(this.upcoming.map((item) => item.queueIndex));
+    const clearedBefore = [...cleared].filter((index) => index < this.currentIndex).length;
+    this.queue = this.queue.filter((_, index) => !cleared.has(index));
+    this.currentIndex -= clearedBefore;
     void ipcInvoke('player_clear_upcoming');
     this.emit('queueUpdate', this.queue);
   }
