@@ -17,10 +17,11 @@ use lastwave_core::{
 use crate::{
     components::{
         artwork::{artwork_tile, ArtworkCache},
+        detail_hero::{color_gradient, color_tile, tile_columns},
         track_row::TrackRow,
     },
     state::{non_empty_opt, AppHandle, PlaylistSource, RouteTarget, ToastSeverity, TrackSummary},
-    theme::{icon_box, lerp_rgba, with_alpha, AppTheme, IconSize, WaveIcon},
+    theme::{icon_box, with_alpha, AppTheme, IconSize, WaveIcon},
     views::navigation::Route,
 };
 
@@ -32,7 +33,7 @@ const MOOD_TINTS: [u32; 10] = [
     0x7A4FC4,
 ];
 
-fn mood_tint(index: usize) -> gpui::Rgba {
+pub(super) fn mood_tint(index: usize) -> gpui::Rgba {
     gpui::rgb(MOOD_TINTS[index % MOOD_TINTS.len()]).into()
 }
 
@@ -282,10 +283,8 @@ impl MoodsView {
         }
     }
 
-    fn render_chips_overview(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_chips_overview(&self, cols: u16, cx: &mut Context<Self>) -> AnyElement {
         let theme = &self.theme;
-        let white: gpui::Rgba = gpui::rgb(0xffffff).into();
-        let dark_base: gpui::Rgba = gpui::rgb(0x0b0b0f).into();
 
         let mut page = div()
             .id("moods-scroll")
@@ -339,6 +338,7 @@ impl MoodsView {
                             .child(
                                 LwButton::new("moods-refresh", theme)
                                     .ghost()
+                                    .leading(WaveIcon::Refresh)
                                     .label(if self.chips_loading { "Loading..." } else { "Refresh" })
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.load_chips(true, cx);
@@ -383,31 +383,14 @@ impl MoodsView {
             return page.into_any_element();
         }
 
-        page = page.child(div().flex().flex_wrap().gap_3p5().children(
+        page = page.child(div().grid().grid_cols(cols).gap(px(14.0)).children(
             self.chips.iter().enumerate().map(|(idx, chip)| {
                 let tint = mood_tint(idx);
-                let card_bg = lerp_rgba(tint, dark_base, 0.25);
-                let hover_border = with_alpha(white, 0.45);
                 let bid = chip.browse_id.clone();
                 let prm = chip.params.clone();
                 let title = chip.title.clone();
 
-                div()
-                    .id(SharedString::from(format!("mood-chip-{idx}")))
-                    .relative()
-                    .overflow_hidden()
-                    .w(px(220.0))
-                    .h(px(118.0))
-                    .p_3p5()
-                    .rounded(px(12.0))
-                    .bg(card_bg)
-                    .border_1()
-                    .border_color(with_alpha(white, 0.14))
-                    .hover(move |s| s.border_color(hover_border))
-                    .cursor_pointer()
-                    .flex()
-                    .flex_col()
-                    .justify_end()
+                color_tile(("mood-chip", idx), tint, chip.title.clone())
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
@@ -433,24 +416,6 @@ impl MoodsView {
                             }
                         }),
                     )
-                    .child(
-                        div()
-                            .absolute()
-                            .top(px(-28.0))
-                            .left(px(-24.0))
-                            .size(px(140.0))
-                            .rounded_full()
-                            .bg(with_alpha(tint, 0.60)),
-                    )
-                    .child(
-                        div()
-                            .relative()
-                            .line_clamp(2)
-                            .text_base()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(white)
-                            .child(chip.title.clone()),
-                    )
             }),
         ));
 
@@ -468,7 +433,6 @@ impl MoodsView {
         let theme = &self.theme;
         let tint = mood_tint(index);
         let white: gpui::Rgba = gpui::rgb(0xffffff).into();
-        let hero_bg = lerp_rgba(tint, gpui::rgb(0x000000).into(), 0.42);
         let hover_bg = theme.surface_hover;
 
         let cache_key = mood_cache_key(browse_id, params);
@@ -555,28 +519,10 @@ impl MoodsView {
                     .pt(px(28.0))
                     .pb(px(24.0))
                     .rounded(px(18.0))
-                    .bg(hero_bg)
+                    .bg(color_gradient(tint))
                     .flex()
                     .flex_col()
                     .gap_1p5()
-                    .child(
-                        div()
-                            .absolute()
-                            .top(px(-48.0))
-                            .left(px(-30.0))
-                            .size(px(260.0))
-                            .rounded_full()
-                            .bg(with_alpha(tint, 0.55)),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .top(px(0.0))
-                            .left(px(0.0))
-                            .right(px(0.0))
-                            .h(px(64.0))
-                            .bg(with_alpha(white, 0.08)),
-                    )
                     .child(
                         div()
                             .relative()
@@ -904,7 +850,7 @@ impl MoodsView {
 }
 
 impl Render for MoodsView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         match self.route_target.clone() {
             RouteTarget::MoodDetail {
                 index,
@@ -912,7 +858,10 @@ impl Render for MoodsView {
                 params,
                 title,
             } => self.render_detail(index, &browse_id, &params, &title, cx),
-            _ => self.render_chips_overview(cx),
+            _ => {
+                let cols = tile_columns(f32::from(window.viewport_size().width) - 260.0);
+                self.render_chips_overview(cols, cx)
+            }
         }
     }
 }

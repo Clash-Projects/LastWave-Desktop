@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, Entity, FontWeight, MouseButton, SharedString, Window,
+    div, prelude::*, px, AnyElement, Context, Entity, FontWeight, MouseButton, Window,
 };
 use lastwave_core::{
     integrations::feed::genre_browse::fetch_genre_tracks, models::stream_models::PlayableTrack,
@@ -13,9 +13,13 @@ use lastwave_core::{
 };
 
 use crate::{
-    components::{artwork::ArtworkCache, track_row::TrackRow},
+    components::{
+        artwork::ArtworkCache,
+        detail_hero::{color_gradient, color_tile},
+        track_row::TrackRow,
+    },
     state::{AppHandle, RouteTarget, ToastSeverity, TrackSummary},
-    theme::{icon_box, lerp_rgba, with_alpha, AppTheme, IconSize, WaveIcon},
+    theme::{icon_box, with_alpha, AppTheme, IconSize, WaveIcon},
     views::navigation::Route,
 };
 
@@ -282,9 +286,7 @@ impl GenresView {
 
     fn render_grid(&self, viewport_w: f32, cx: &mut Context<Self>) -> AnyElement {
         let theme = &self.theme;
-        let radius = (theme.radius + 4.0).max(12.0);
         let white: gpui::Rgba = gpui::rgb(0xffffff).into();
-        let dark_base: gpui::Rgba = gpui::rgb(0x111111).into();
         let side_pad = if viewport_w >= 768.0 { 32.0 } else { 24.0 };
         let cols = if viewport_w >= 1024.0 {
             3
@@ -325,11 +327,6 @@ impl GenresView {
             .child(div().grid().grid_cols(cols).gap_4().children(
                 CURATED_GENRES.iter().enumerate().map(|(idx, genre)| {
                     let base_tint: gpui::Rgba = gpui::rgb(genre.color_hex).into();
-                    let card_bg = gpui::linear_gradient(
-                        135.0,
-                        gpui::linear_color_stop(base_tint, 0.0),
-                        gpui::linear_color_stop(dark_base, 1.0),
-                    );
                     let cached_count = self
                         .tracks_by_genre
                         .get(genre.id)
@@ -342,23 +339,8 @@ impl GenresView {
                     };
                     let g_id = genre.id.to_string();
                     let g_name = genre.name.to_string();
-                    let hover_border = with_alpha(white, 0.45);
 
-                    div()
-                        .id(SharedString::from(format!("genre-card-{idx}")))
-                        .relative()
-                        .overflow_hidden()
-                        .h(px(128.0))
-                        .p_5()
-                        .rounded(px(radius))
-                        .bg(card_bg)
-                        .border_1()
-                        .border_color(with_alpha(white, 0.14))
-                        .hover(move |s| s.border_color(hover_border))
-                        .cursor_pointer()
-                        .flex()
-                        .flex_col()
-                        .justify_end()
+                    color_tile(("genre-card", idx), base_tint, genre.name)
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, _, _, cx| {
@@ -377,26 +359,7 @@ impl GenresView {
                             }),
                         )
                         .child(
-                            // Soft top-left highlight wash
                             div()
-                                .absolute()
-                                .top(px(-30.0))
-                                .left(px(-30.0))
-                                .size(px(160.0))
-                                .rounded_full()
-                                .bg(with_alpha(base_tint, 0.55)),
-                        )
-                        .child(
-                            div()
-                                .relative()
-                                .text_size(px(18.0))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(white)
-                                .child(genre.name),
-                        )
-                        .child(
-                            div()
-                                .relative()
                                 .line_clamp(2)
                                 .text_size(px(12.5))
                                 .text_color(with_alpha(white, 0.80))
@@ -426,7 +389,6 @@ impl GenresView {
         let tint_hex = def.map(|d| d.color_hex).unwrap_or(0x6D28D9);
         let tint: gpui::Rgba = gpui::rgb(tint_hex).into();
         let white: gpui::Rgba = gpui::rgb(0xffffff).into();
-        let hero_bg = lerp_rgba(tint, gpui::rgb(0x111116).into(), 0.42);
 
         let tracks = self.tracks_by_genre.get(id).cloned().unwrap_or_default();
 
@@ -501,21 +463,12 @@ impl GenresView {
                     .w_full()
                     .p_6()
                     .rounded(px((theme.radius + 6.0).max(16.0)))
-                    .bg(hero_bg)
+                    .bg(color_gradient(tint))
                     .border_1()
                     .border_color(with_alpha(white, 0.14))
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(
-                        div()
-                            .absolute()
-                            .top(px(-50.0))
-                            .left(px(-30.0))
-                            .size(px(240.0))
-                            .rounded_full()
-                            .bg(with_alpha(tint, 0.45)),
-                    )
                     .child(
                         div()
                             .relative()

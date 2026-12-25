@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use gpui::{
     div, prelude::*, px, AnyElement, Context, Entity, FontWeight, MouseButton, MouseDownEvent,
-    Rgba, SharedString, Subscription, Window,
+    SharedString, Subscription, Window,
 };
 use gpui_component::{
     input::{InputEvent, InputState, TextInput},
@@ -26,20 +26,17 @@ use lastwave_core::{
 use crate::{
     components::{
         artwork::{artwork_tile, ArtworkCache},
+        detail_hero::{color_tile, tile_columns},
         track_row::TrackRow,
     },
     state::{format_ms, non_empty_opt, AppHandle, PlaylistSource, TrackSummary},
-    theme::{icon_box, icon_box_px, lerp_rgba, parse_hex, with_alpha, AppTheme, IconSize, WaveIcon},
+    theme::{icon_box, icon_box_px, lerp_rgba, with_alpha, AppTheme, IconSize, WaveIcon},
+    views::moods::mood_tint,
 };
 
 const MOOD_TILE_COUNT: usize = 10;
 const SEARCH_CACHE_CAP: usize = 32;
 const DEBOUNCE_MS: u64 = 150;
-
-const MOOD_TINTS: [&str; 10] = [
-    "#C4466E", "#C48A1A", "#3A8A8A", "#C45A2A", "#4A5AC4", "#C43A3A", "#5A4AA8", "#2E8A5A",
-    "#3A6AA8", "#7A4FC4",
-];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SearchFilter {
@@ -592,7 +589,7 @@ impl SearchView {
             .into_any_element()
     }
 
-    fn render_empty_query_view(&self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_empty_query_view(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = &self.theme;
         let overlay_bg = theme.surface_overlay;
         let mut root = div().flex().flex_col().gap_7();
@@ -748,7 +745,7 @@ impl SearchView {
             );
         }
 
-        // Moods & moments grid
+        let mood_cols = tile_columns(f32::from(window.viewport_size().width) - 260.0);
         let moods_section =
             if self.moods_loading && self.mood_chips.is_empty() {
                 Some(
@@ -763,13 +760,12 @@ impl SearchView {
                                 .text_color(theme.text_primary)
                                 .child("Moods & moments"),
                         )
-                        .child(div().flex().flex_wrap().gap_2p5().children(
+                        .child(div().grid().grid_cols(mood_cols).gap(px(14.0)).children(
                             (0..MOOD_TILE_COUNT).map(|idx| {
                                 div()
                                     .id(("mood-skeleton", idx))
-                                    .w(px(184.0))
-                                    .h(px(104.0))
-                                    .rounded(px(12.0))
+                                    .h(px(112.0))
+                                    .rounded(px(14.0))
                                     .bg(theme.bg_elevated)
                                     .border_1()
                                     .border_color(theme.border)
@@ -790,29 +786,13 @@ impl SearchView {
                                 .text_color(theme.text_primary)
                                 .child("Moods & moments"),
                         )
-                        .child(div().flex().flex_wrap().gap_2p5().children(
+                        .child(div().grid().grid_cols(mood_cols).gap(px(14.0)).children(
                             self.mood_chips.iter().enumerate().map(|(idx, chip)| {
                                 let tint = mood_tint(idx);
-                                let tint_hover =
-                                    lerp_rgba(tint, parse_hex("#ffffff", 0xffffff), 0.08);
-                                let shade = lerp_rgba(tint, parse_hex("#000000", 0x000000), 0.35);
                                 let browse_id = chip.browse_id.clone();
                                 let params = chip.params.clone();
                                 let title = chip.title.clone();
-                                div()
-                                    .id(("mood-chip", idx))
-                                    .relative()
-                                    .w(px(184.0))
-                                    .h(px(104.0))
-                                    .p_3()
-                                    .rounded(px(12.0))
-                                    .bg(tint)
-                                    .border_1()
-                                    .border_color(with_alpha(parse_hex("#ffffff", 0xffffff), 0.14))
-                                    .hover(move |s| s.bg(tint_hover))
-                                    .cursor_pointer()
-                                    .flex()
-                                    .items_end()
+                                color_tile(("mood-chip", idx), tint, title.clone())
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(move |this, _, _, cx| {
@@ -825,24 +805,6 @@ impl SearchView {
                                                 cx,
                                             );
                                         }),
-                                    )
-                                    .child(
-                                        div()
-                                            .absolute()
-                                            .left_0()
-                                            .right_0()
-                                            .bottom_0()
-                                            .h(px(56.0))
-                                            .rounded_b(px(12.0))
-                                            .bg(with_alpha(shade, 0.55)),
-                                    )
-                                    .child(
-                                        div()
-                                            .relative()
-                                            .text_base()
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(parse_hex("#ffffff", 0xffffff))
-                                            .child(chip.title.clone()),
                                     )
                             }),
                         ))
@@ -2128,12 +2090,6 @@ impl Render for SearchView {
             .child(body)
     }
 }
-
-fn mood_tint(index: usize) -> Rgba {
-    let hex = MOOD_TINTS[index % MOOD_TINTS.len()];
-    parse_hex(hex, 0x4a5ac4)
-}
-
 
 fn track_summary_from_search_item(item: SearchResultItem) -> TrackSummary {
     let id = if item.video_id.is_empty() {
