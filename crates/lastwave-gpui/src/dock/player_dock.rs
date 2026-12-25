@@ -120,9 +120,10 @@ struct ElapsedLabel {
 impl Render for ElapsedLabel {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
-            .w(px(38.0))
-            .flex_shrink_0()
-            .text_right()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_end()
             .text_size(px(11.0))
             .text_color(self.color)
             .child(format_ms(self.seconds * 1000))
@@ -167,7 +168,13 @@ impl Render for Seekbar {
             .gap_2()
             .child(
                 gpui::AnyView::from(elapsed)
-                    .cached(gpui::StyleRefinement::default().w(px(38.0)).flex_shrink_0()),
+                    .cached(
+                        // A cached view has no intrinsic height to center by.
+                        gpui::StyleRefinement::default()
+                            .w(px(38.0))
+                            .h_full()
+                            .flex_shrink_0(),
+                    ),
             )
             .child(div().flex_1().min_w_0().child(slider))
             .child(
@@ -376,7 +383,11 @@ impl PlayerDock {
 
         self.is_playing = self.player.is_playing;
         self.position_ms = self.player.position_ms;
-        self.duration_ms = self.player.duration_ms;
+        // A restored session has no loaded stream yet, but the track knows its length.
+        self.duration_ms = match (self.player.duration_ms, &self.player.current_track) {
+            (0, Some(track)) => track.duration_ms,
+            (loaded, _) => loaded,
+        };
         let advancing = self.player.is_playing
             && !self.player.is_buffering
             && self.player.current_track.is_some();
