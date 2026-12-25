@@ -106,6 +106,38 @@ pub fn hover_fade(
         })
 }
 
+/// Eased 0..1 progress of an on/off state (switch knob, selected pill). The
+/// first render starts settled; only a later change animates.
+pub fn toggle_fade(
+    key: impl Into<ElementId>,
+    on: bool,
+    base_ms: u64,
+    window: &mut Window,
+    cx: &mut App,
+) -> f32 {
+    let settled = if on { 1.0 } else { 0.0 };
+    let Some(d) = dur(base_ms) else {
+        return settled;
+    };
+    let state = window.use_keyed_state(key, cx, |_, _| HoverFade {
+        hovered: on,
+        since: Instant::now() - Duration::from_secs(1),
+        from: settled,
+    });
+    let (value, running) = state.update(cx, |s, _| {
+        if s.hovered != on {
+            s.from = s.value(d);
+            s.hovered = on;
+            s.since = Instant::now();
+        }
+        (s.value(d), s.since.elapsed() < d)
+    });
+    if running {
+        window.request_animation_frame();
+    }
+    value
+}
+
 /// One-shot skeleton pulse (the reference `.lw-skeleton` breathes): a single
 /// 1.4s swell when the placeholder mounts, then it holds still. Unlike the web
 /// loop this never keeps requesting frames at idle, matching the GPUI
@@ -129,6 +161,33 @@ mod tests {
         ScrollHandle, ScrollWheelEvent,
     };
     use std::{cell::Cell, rc::Rc};
+
+    #[gpui::test]
+    fn toggle_fade_starts_settled_and_animates_changes(cx: &mut gpui::TestAppContext) {
+        struct Page {
+            on: bool,
+            seen: f32,
+        }
+        impl Render for Page {
+            fn render(
+                &mut self,
+                window: &mut Window,
+                cx: &mut gpui::Context<Self>,
+            ) -> impl IntoElement {
+                self.seen = toggle_fade("knob", self.on, 60_000, window, cx);
+                div().size_full()
+            }
+        }
+        let (page, cx) = cx.add_window_view(|_, _| Page { on: true, seen: 0.0 });
+        assert_eq!(page.read_with(cx, |p, _| p.seen), 1.0);
+        page.update(cx, |p, cx| {
+            p.on = false;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let seen = page.read_with(cx, |p, _| p.seen);
+        assert!(seen > 0.5, "the knob slides from where it was, got {seen}");
+    }
 
     #[gpui::test]
     fn hover_fades_keep_independent_state_and_scrolled_click_bounds(cx: &mut gpui::TestAppContext) {

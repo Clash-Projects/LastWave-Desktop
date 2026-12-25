@@ -11,7 +11,10 @@ use gpui::{
     div, prelude::*, px, AnyElement, App, ClickEvent, FontWeight, SharedString, Window,
 };
 
-use crate::theme::AppTheme;
+use crate::{
+    components::motion::{hover_fade, lerp_rgba, toggle_fade},
+    theme::{icon_box, AppTheme, IconSize, WaveIcon},
+};
 
 use gpui::Rgba;
 
@@ -67,6 +70,7 @@ pub struct LwButton {
     theme: AppTheme,
     variant: LwButtonVariant,
     size: LwButtonSize,
+    leading: Option<WaveIcon>,
     label: Option<SharedString>,
     children: Vec<AnyElement>,
     active: bool,
@@ -84,6 +88,7 @@ impl LwButton {
             theme: theme.clone(),
             variant: LwButtonVariant::Secondary,
             size: LwButtonSize::Md,
+            leading: None,
             label: None,
             children: Vec::new(),
             active: false,
@@ -155,6 +160,11 @@ impl LwButton {
         self.disabled = disabled;
         self
     }
+    /// Icon before the label, in the label's color.
+    pub fn leading(mut self, icon: WaveIcon) -> Self {
+        self.leading = Some(icon);
+        self
+    }
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
         self
@@ -179,7 +189,7 @@ impl ParentElement for LwButton {
 }
 
 impl RenderOnce for LwButton {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = &self.theme;
         let ink = theme.text_primary;
         let wash = theme.surface_hover;
@@ -229,10 +239,6 @@ impl RenderOnce for LwButton {
         } else if self.pill {
             fg = theme.text_tertiary;
         }
-        if self.disabled {
-            fg = crate::theme::with_alpha(fg, 0.45);
-        }
-
         let hover_bg = if self.pill {
             if self.active {
                 theme.accent_soft
@@ -241,7 +247,7 @@ impl RenderOnce for LwButton {
             }
         } else {
             match self.variant {
-                LwButtonVariant::Primary if !self.active => theme.accent,
+                LwButtonVariant::Primary => lerp_rgba(theme.accent, theme.on_accent, 0.12),
                 LwButtonVariant::Secondary | LwButtonVariant::Toggle => theme.control_fill_hover,
                 LwButtonVariant::Ghost => wash,
                 LwButtonVariant::Danger => crate::theme::with_alpha(theme.danger, 0.22),
@@ -279,7 +285,6 @@ impl RenderOnce for LwButton {
             .when(self.size != LwButtonSize::Icon, |el| el.px(px(pad_x)))
             .when(self.size == LwButtonSize::Icon, |el| el.w(px(h)))
             .rounded(px(if is_chip || self.pill { h / 2.0 } else { 10.0 }))
-            .bg(bg)
             .border_1()
             .border_color(border)
             .flex_shrink_0()
@@ -292,8 +297,17 @@ impl RenderOnce for LwButton {
             .font_weight(weight)
             .text_color(fg)
             .whitespace_nowrap()
-            .when(self.disabled, |el| el.opacity(0.45))
+            .when(self.disabled, |el| el.bg(bg).opacity(0.45))
             .when(!self.disabled, |el| {
+                let fade_key = SharedString::from(format!("fade:{focus_id}"));
+                // hover_fade sets its own `.hover` when animations are off, and
+                // an element may only have one.
+                let instant = crate::components::motion::dur(110).is_none();
+                let el = if instant {
+                    el.bg(bg)
+                } else {
+                    hover_fade(el, fade_key, bg, hover_bg, window, cx)
+                };
                 let focus = control_focus_handle(&focus_id, cx);
                 let focus_ring = crate::theme::with_alpha(theme.accent, 0.8);
                 let key_handler = self.on_click.clone();
@@ -303,7 +317,7 @@ impl RenderOnce for LwButton {
                     .focus(move |s| s.border_color(focus_ring))
                     .cursor_pointer()
                     .hover(move |s| {
-                        let s = s.bg(hover_bg).text_color(hover_fg);
+                        let s = s.text_color(hover_fg).when(instant, |s| s.bg(hover_bg));
                         if is_link {
                             s.underline()
                         } else {
@@ -326,6 +340,9 @@ impl RenderOnce for LwButton {
                     });
                 }
                 el
+            })
+            .when_some(self.leading, |el, icon| {
+                el.child(icon_box(theme.icon(icon), IconSize::Sm, fg))
             })
             .when_some(self.label, |el, label| el.child(label))
             .children(self.children);
@@ -383,24 +400,21 @@ impl LwSwitch {
 }
 
 impl RenderOnce for LwSwitch {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = &self.theme;
         let checked = self.checked;
-        let track = if checked {
-            theme.accent
-        } else {
-            crate::theme::with_alpha(theme.text_tertiary, 0.0)
-        };
-        let border = if checked {
-            theme.accent
-        } else {
-            theme.text_tertiary
-        };
-        let knob = if checked {
-            theme.on_accent
-        } else {
-            theme.text_secondary
-        };
+        let t = toggle_fade(
+            SharedString::from(format!("switch:{}", self.id)),
+            checked,
+            160,
+            window,
+            cx,
+        );
+        let track = lerp_rgba(crate::theme::with_alpha(theme.accent, 0.0), theme.accent, t);
+        let border = lerp_rgba(theme.text_tertiary, theme.accent, t);
+        let knob = lerp_rgba(theme.text_secondary, theme.on_accent, t);
+        // 40px track less the 1px borders and 3px insets leaves 20px of travel.
+        let knob_x = 20.0 * t;
         let focus_id = self.id.clone();
         let handler = self.on_toggle;
         let key_handler = handler.clone();
@@ -418,7 +432,6 @@ impl RenderOnce for LwSwitch {
             .flex()
             .items_center()
             .px(px(3.0))
-            .when(checked, |el| el.justify_end())
             .when(disabled, |el| el.opacity(0.42))
             .when(!disabled, |el| {
                 let focus = control_focus_handle(&focus_id, cx);
@@ -454,6 +467,6 @@ impl RenderOnce for LwSwitch {
                         })
                     })
             })
-            .child(div().size(px(12.0)).rounded_full().bg(knob))
+            .child(div().ml(px(knob_x)).size(px(12.0)).rounded_full().bg(knob))
     }
 }
