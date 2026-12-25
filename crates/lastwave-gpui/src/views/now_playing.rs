@@ -120,6 +120,8 @@ pub struct NowPlayingView {
     /// The video has shown a frame; the poster artwork can step aside.
     motion_has_frames: bool,
     motion_sync_running: bool,
+    /// Offset the video last started or seeked with.
+    video_offset_ms: i64,
     /// Window-space rect of the playing video. GPUI composites above child
     /// windows, so the shell leaves this rect clear for the video to show.
     video_hole: Rc<RefCell<Option<Bounds<Pixels>>>>,
@@ -300,6 +302,7 @@ impl NowPlayingView {
             motion_is_music_video: false,
             motion_has_frames: false,
             motion_sync_running: false,
+            video_offset_ms: 0,
             video_hole: Rc::new(RefCell::new(None)),
             np_submenu: None,
             menu_seq: 0,
@@ -996,6 +999,9 @@ impl NowPlayingView {
             cx.background_executor().timer(Duration::from_millis(400)).await;
             let keep = this
                 .update(cx, |view, cx| {
+                    let offset = view.app_state.prefs.video_offset_ms();
+                    // A new offset can be smaller than the drift tolerance below.
+                    let moved = offset != view.video_offset_ms;
                     let keep = {
                         let slot = view.motion_video.borrow();
                         match slot.as_ref() {
@@ -1009,12 +1015,15 @@ impl NowPlayingView {
                                 if view.motion_is_music_video {
                                     let snap = view.app_state.playback.snapshot();
                                     surface.set_paused(!snap.is_playing);
-                                    let target = Duration::from_millis(snap.position_ms);
+                                    let target = Duration::from_millis(
+                                        snap.position_ms.saturating_add_signed(offset),
+                                    );
                                     if let Some(p) = pos {
-                                        if snap.is_playing
-                                            && (p.as_secs_f64() - target.as_secs_f64()).abs() > 0.55
+                                        let drift = (p.as_secs_f64() - target.as_secs_f64()).abs();
+                                        if snap.is_playing && (moved || drift > 0.55)
                                         {
                                             surface.seek(target);
+                                            view.video_offset_ms = offset;
                                         }
                                     }
                                     true
@@ -1125,7 +1134,10 @@ impl NowPlayingView {
                     // A music video opens at the song's position; the sync
                     // loop keeps it there.
                     let start = music_video.then(|| {
-                        Duration::from_millis(self.app_state.playback.snapshot().position_ms)
+                        let offset = self.app_state.prefs.video_offset_ms();
+                        self.video_offset_ms = offset;
+                        let position = self.app_state.playback.snapshot().position_ms;
+                        Duration::from_millis(position.saturating_add_signed(offset))
                     });
                     surface.play(&url, &headers, start, !music_video);
                 }
@@ -1168,6 +1180,11 @@ impl NowPlayingView {
             .filter(|u| !u.is_empty())
             .and_then(|u| self.artwork.update(cx, |c, cx| c.get_or_load(u, 1024, cx)));
 
+        let wide = image.as_ref().is_some_and(|image| {
+            let size = image.size(0);
+            size.width.0 as f32 > size.height.0 as f32 * 1.2
+        });
+
         // Fade the art into the stage instead of a hard edge (no mask support).
         // The stage takes the cover's own tone, so the fade has no visible edge.
         let tint = self.ambient_tint();
@@ -1188,6 +1205,30 @@ impl NowPlayingView {
             .when(!music_video, |el| el.child(video_slot(Rc::clone(&slot))))
             .when(!video_live, |el| {
                 el.child(match image {
+                    Some(image) if wide => {
+                        // A 16:9 video frame filling a tall stage would lose
+                        // half its picture, so it is shown whole, as a tile.
+                        let edge = (cover_w * 0.72).min(vh * 0.62);
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                div()
+                                    .size(px(edge))
+                                    .rounded(px(18.0))
+                                    .shadow(theme.shadow_artwork())
+                                    .child(
+                                        img(image)
+                                            .size_full()
+                                            .rounded(px(18.0))
+                                            .object_fit(ObjectFit::Fill),
+                                    ),
+                            )
+                            .into_any_element()
+                    }
                     Some(image) => img(image)
                         .absolute()
                         .inset_0()
@@ -1201,19 +1242,21 @@ impl NowPlayingView {
                         .into_any_element(),
                 })
             })
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left(relative(0.4))
-                    .right_0()
-                    .bg(linear_gradient(
-                        90.0,
-                        linear_color_stop(fade_from, 0.0),
-                        linear_color_stop(fade_to, 0.92),
-                    )),
-            );
+            .when(video_live || !wide, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(relative(0.4))
+                        .right_0()
+                        .bg(linear_gradient(
+                            90.0,
+                            linear_color_stop(fade_from, 0.0),
+                            linear_color_stop(fade_to, 0.92),
+                        )),
+                )
+            });
 
         // A live video sits behind the window, so nothing may cover its hole.
         let mut stage = div()

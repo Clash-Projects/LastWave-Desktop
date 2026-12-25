@@ -283,6 +283,7 @@ const QUALITY_OPTIONS: [(i64, &str, &str); 7] = [
     (4, "Data saver", "Low bitrate stream for metered networks"),
 ];
 
+const VIDEO_OFFSETS_MS: [i64; 9] = [-1000, -500, -250, -100, 0, 100, 250, 500, 1000];
 const UI_SCALE_OPTIONS: [f64; 7] = [0.85, 0.9, 1.0, 1.1, 1.2, 1.35, 1.5];
 
 const FOLDER_LAYOUT_OPTIONS: [(&str, &str, &str); 5] = [
@@ -2365,7 +2366,7 @@ impl SettingsView {
                 },
                 cx,
             ),
-            LwButton::new("toggle-perf-details", theme)
+            div().flex().child(LwButton::new("toggle-perf-details", theme)
                 .ghost()
                 .label(if self.perf_details_open {
                     "Hide optimization details"
@@ -2375,7 +2376,7 @@ impl SettingsView {
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.perf_details_open = !this.perf_details_open;
                     cx.notify();
-                }))
+                })))
                 .into_any_element(),
         ];
         if self.perf_details_open {
@@ -3016,6 +3017,32 @@ impl SettingsView {
                         },
                         cx,
                     ),
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .text_size(px(11.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.text_primary)
+                                .child("Music video sync (ms, + shows the video earlier)"),
+                        )
+                        .child(div().flex().flex_wrap().gap_1p5().children(
+                            VIDEO_OFFSETS_MS.into_iter().enumerate().map(|(i, ms)| {
+                                self.chip_btn(
+                                    format!("video-offset-{i}"),
+                                    if ms == 0 { "0".into() } else { format!("{ms:+}") },
+                                    prefs.video_offset_ms() == ms,
+                                    move |this, _, cx| {
+                                        this.app_state.prefs.set_video_offset_ms(ms);
+                                        cx.notify();
+                                    },
+                                    cx,
+                                )
+                            }),
+                        ))
+                        .into_any_element(),
                 ],
             );
 
@@ -5537,7 +5564,7 @@ impl SettingsView {
                         .gap_0p5()
                         .child(
                             div()
-                                .text_base()
+                                .text_size(px(15.0))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(theme.text_primary)
                                 .child("LastWave Desktop (Native GPUI)"),

@@ -1464,6 +1464,15 @@ impl Prefs {
     }
 
     // Music video integration
+    /// How far a music video runs ahead of the audio, in ms; negative delays it.
+    pub fn video_offset_ms(&self) -> i64 {
+        self.get_int("lw_video_offset_ms").unwrap_or(0).clamp(-2000, 2000)
+    }
+
+    pub fn set_video_offset_ms(&self, ms: i64) {
+        self.set_int("lw_video_offset_ms", ms);
+    }
+
     pub fn music_video_enabled(&self) -> bool {
         self.get_bool("lw_music_video_enabled").unwrap_or(false)
     }
