@@ -63,3 +63,9 @@ Text and scale changes:
 - src/platform.rs, src/platform/windows/{display,events,window}.rs:
   `set_ui_zoom` multiplies the display scale factor (Windows only) for the
   app's interface scale setting.
+
+Crash fix:
+- src/window.rs: `drop_image` waits until no frame draws the image; freeing it
+  at once made the renderer look up a texture that was gone.
+- src/platform/windows/directx_atlas.rs: a missing texture draws nothing
+  instead of panicking.

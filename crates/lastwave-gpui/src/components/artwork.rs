@@ -514,6 +514,32 @@ mod decode_tests {
         });
     }
 
+    #[gpui::test]
+    fn an_evicted_cover_keeps_its_texture_while_it_is_shown(cx: &mut gpui::TestAppContext) {
+        struct Cover(Option<Arc<RenderImage>>);
+        impl Render for Cover {
+            fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().children(self.0.clone().map(|cover| img(cover).size(px(64.))))
+            }
+        }
+        let cover = decode_downscaled(&encoded_cover(16, 16), 64).unwrap();
+        let (view, cx) = cx.add_window_view(|_, _| Cover(Some(cover.clone())));
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+            assert_eq!(window.debug_image_bounds().count(), 1);
+            cx.drop_image(cover, Some(window));
+            assert_eq!(window.debug_pending_image_drops(), 1);
+        });
+        view.update(cx, |view, cx| {
+            view.0 = None;
+            cx.notify();
+        });
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+            assert_eq!(window.debug_pending_image_drops(), 0);
+        });
+    }
+
     #[test]
     fn covers_on_screen_load_before_older_requests() {
         let mut cache = ArtworkCache::new(reqwest::Client::new(), std::env::temp_dir());

@@ -866,6 +866,8 @@ pub struct Window {
     pub(crate) image_cache_stack: Vec<AnyImageCache>,
     pub(crate) rendered_frame: Frame,
     pub(crate) next_frame: Frame,
+    /// Dropped images that the frame on screen still draws.
+    pending_image_drops: Vec<Arc<RenderImage>>,
     next_hitbox_id: HitboxId,
     pub(crate) next_tooltip_id: TooltipId,
     pub(crate) tooltip_bounds: Option<TooltipBounds>,
@@ -1244,6 +1246,7 @@ impl Window {
             requested_autoscroll: None,
             rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
             next_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
+            pending_image_drops: Vec::new(),
             next_frame_callbacks,
             next_hitbox_id: HitboxId(0),
             next_tooltip_id: TooltipId::default(),
@@ -1958,6 +1961,9 @@ impl Window {
         let previous_window_active = self.rendered_frame.window_active;
         mem::swap(&mut self.rendered_frame, &mut self.next_frame);
         self.next_frame.clear();
+        for image in mem::take(&mut self.pending_image_drops) {
+            _ = self.drop_image(image);
+        }
         let current_focus_path = self.rendered_frame.focus_path();
         let current_window_active = self.rendered_frame.window_active;
 
@@ -3220,8 +3226,21 @@ impl Window {
                 image_id: data.id,
                 frame_index,
             };
+            let key: crate::AtlasKey = params.into();
 
-            self.sprite_atlas.remove(&params.clone().into());
+            // Freeing a texture that the frame on screen (or a cached view that
+            // the next frame copies from it) still draws would crash the renderer.
+            if let Ok(Some(tile)) = self.sprite_atlas.get_or_insert_with(&key, &mut || Ok(None))
+                && [&self.rendered_frame, &self.next_frame].iter().any(|frame| {
+                    frame.scene.polychrome_sprites.iter().any(|sprite| sprite.tile == tile)
+                })
+            {
+                if !self.pending_image_drops.iter().any(|image| image.id == data.id) {
+                    self.pending_image_drops.push(data.clone());
+                }
+                continue;
+            }
+            self.sprite_atlas.remove(&key);
         }
 
         Ok(())
@@ -4650,6 +4669,12 @@ impl Window {
             .polychrome_sprites
             .iter()
             .map(|sprite| (sprite.bounds, sprite.content_mask.bounds))
+    }
+
+    /// Dropped images kept alive because the last frame draws them.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn debug_pending_image_drops(&self) -> usize {
+        self.pending_image_drops.len()
     }
 
     /// For testing layouts on fractional-scale displays. A resize resets the override.

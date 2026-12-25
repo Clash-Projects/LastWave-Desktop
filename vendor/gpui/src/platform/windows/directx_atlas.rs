@@ -49,8 +49,17 @@ impl DirectXAtlas {
         id: AtlasTextureId,
     ) -> [Option<ID3D11ShaderResourceView>; 1] {
         let lock = self.0.lock();
-        let tex = lock.texture(id);
-        tex.view.clone()
+        let textures = match id.kind {
+            AtlasTextureKind::Monochrome => &lock.monochrome_textures,
+            AtlasTextureKind::Polychrome => &lock.polychrome_textures,
+        };
+        // A frame can outlive its textures, e.g. after a lost device; an unbound
+        // view draws nothing.
+        textures
+            .textures
+            .get(id.index as usize)
+            .and_then(|texture| texture.as_ref())
+            .map_or([None], |texture| texture.view.clone())
     }
 
     pub(crate) fn handle_device_lost(
