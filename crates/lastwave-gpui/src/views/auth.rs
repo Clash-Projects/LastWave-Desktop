@@ -1202,7 +1202,7 @@ impl Render for AuthView {
                                 .gap_0p5()
                                 .child(
                                     div()
-                                        .text_base()
+                                        .text_size(px(15.0))
                                         .font_weight(FontWeight::BOLD)
                                         .text_color(theme.text_primary)
                                         .child("YouTube Music Account"),
@@ -1239,7 +1239,7 @@ impl Render for AuthView {
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .child(
+                        .child(div().flex().child(
                             LwButton::new("yt-web-login", theme)
                                 .primary()
                                 .label("Sign in with Google")
@@ -1249,7 +1249,7 @@ impl Render for AuthView {
                                         cx,
                                     );
                                 })),
-                        )
+                        ))
                         .child(
                             div()
                                 .text_size(px(11.5))
@@ -1344,7 +1344,7 @@ impl Render for AuthView {
                                 .gap_0p5()
                                 .child(
                                     div()
-                                        .text_base()
+                                        .text_size(px(15.0))
                                         .font_weight(FontWeight::BOLD)
                                         .text_color(theme.text_primary)
                                         .child("Last.fm Account (BYOK)"),
@@ -1613,8 +1613,17 @@ impl Render for AuthView {
                             })),
                     ),
             )
-            .child(div().w_full().max_w(px(440.0)).mx_auto().child(welcome_card))
-            .child(yt_card)
-            .child(lastfm_card)
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(760.0))
+                    .mx_auto()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(yt_card)
+                    .child(lastfm_card)
+                    .child(div().w_full().max_w(px(440.0)).mx_auto().child(welcome_card)),
+            )
     }
 }
