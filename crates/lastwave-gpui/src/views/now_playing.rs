@@ -1169,8 +1169,15 @@ impl NowPlayingView {
             .and_then(|u| self.artwork.update(cx, |c, cx| c.get_or_load(u, 1024, cx)));
 
         // Fade the art into the stage instead of a hard edge (no mask support).
-        let fade_to = with_alpha(theme.bg_base, 1.0);
-        let fade_from = with_alpha(theme.bg_base, 0.0);
+        // The stage takes the cover's own tone, so the fade has no visible edge.
+        let tint = self.ambient_tint();
+        let stage_bg = if theme.is_light() {
+            lerp_rgba(theme.bg_base, tint.light, 0.45)
+        } else {
+            lerp_rgba(theme.bg_base, tint.dark_muted, 0.55)
+        };
+        let fade_to = with_alpha(stage_bg, 1.0);
+        let fade_from = with_alpha(stage_bg, 0.0);
         let art_layer = div()
             .absolute()
             .top_0()
@@ -1208,7 +1215,12 @@ impl NowPlayingView {
                     )),
             );
 
-        let mut stage = div().relative().size_full().overflow_hidden();
+        // A live video sits behind the window, so nothing may cover its hole.
+        let mut stage = div()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .when(!video_live, |el| el.bg(fade_to));
         stage = if music_video {
             // Reference: the music video fills the stage, cover-fit, with a
             // left-to-right scrim so the lyrics stay legible over it.
