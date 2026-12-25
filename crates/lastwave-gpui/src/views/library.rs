@@ -764,7 +764,7 @@ impl LibraryView {
                 .gap_2()
                 .child(
                     div()
-                        .text_base()
+                        .text_size(px(15.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
                         .child("No albums found"),
@@ -863,7 +863,7 @@ impl LibraryView {
                 .gap_2()
                 .child(
                     div()
-                        .text_base()
+                        .text_size(px(15.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
                         .child("No artists found"),
@@ -1026,7 +1026,7 @@ impl LibraryView {
                     .gap_0p5()
                     .child(
                         div()
-                            .text_base()
+                            .text_size(px(15.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
                             .child("Offline Downloads"),
@@ -1066,7 +1066,7 @@ impl LibraryView {
                         .gap_2()
                         .child(
                             div()
-                                .text_base()
+                                .text_size(px(15.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text_primary)
                                 .child("No downloads yet"),
@@ -1588,6 +1588,7 @@ impl Render for LibraryView {
                                             cx.notify();
                                         }),
                                     )
+                                    .child(label)
                             })),
                     ),
             )
