@@ -12,6 +12,8 @@
   import States from '$src/ui/components/States.svelte';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
 
+  import { loadAlbumYears, originalAlbumYear, type AlbumYear } from './albumYears';
+
   interface Props {
     albumId: string;
   }
@@ -80,6 +82,19 @@
         : []
   );
 
+  let albumYears = $state.raw<{ albumId: string; years: AlbumYear[] } | null>(null);
+  let year = $derived(
+    album ? originalAlbumYear(album.title, album.year, albumYears?.albumId === album.id ? albumYears.years : []) : 0
+  );
+  $effect(() => {
+    if (!fetchedAlbum?.artist) return;
+    const { id, artist } = fetchedAlbum;
+    const titles = fetchedTracks.slice(0, 4).map((track) => track.title);
+    void loadAlbumYears(artist, titles, ipcInvoke).then((years) => {
+      albumYears = { albumId: id, years };
+    });
+  });
+
   function shuffleAlbum() {
     if (tracks.length === 0) return;
     const shuffled = [...tracks].sort(() => Math.random() - 0.5);
@@ -105,7 +120,7 @@
         title={album.title}
         subtitle={album.artist}
         artists={album.artist.split(/,\s*/).filter(Boolean)}
-        meta="{album.year ? `${album.year} · ` : ''}{tracks.length} tracks"
+        meta="{year ? `${year} · ` : ''}{tracks.length} tracks"
         artworkUrl={album.artworkUrl}
       >
         {#snippet actions()}
