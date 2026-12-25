@@ -2284,7 +2284,8 @@ impl StatsView {
                     .flex()
                     .flex_wrap()
                     .items_center()
-                    .gap_2()
+                    .gap_x(px(10.0))
+                    .gap_y(px(4.0))
                     .child(
                         div()
                             .w(px(26.0))
