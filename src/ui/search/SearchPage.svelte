@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { router } from '$src/app/router.svelte';
   import { resolveUiLanguage, t, tFmt } from '$src/core/l10n/appLocalizations.svelte';
   import { isTauriRuntime } from '$src/lib/ipc';
@@ -85,21 +86,24 @@
   // The last finished search stays on screen while a new one loads, so results never flash away.
   let remote = $state<RemoteResults | null>(null);
   let searching = $state(false);
+  let failedQuery = $state('');
+  let attempt = $state(0);
 
   let q = $derived(query.trim());
 
   $effect(() => {
     const trimmed = q;
+    void attempt;
     if (!trimmed || !isTauriRuntime()) {
       searching = false;
       return;
     }
-    if (remote?.query === trimmed) return;
     const limits = { tracks: 40, albums: 20, artists: 20 };
     const cached = peekSearchResults(trimmed, limits);
     let current = true;
     if (cached) {
-      rememberSearchResults(cached);
+      // Untracked: this reads the library it writes, which would re-run the effect.
+      untrack(() => rememberSearchResults(cached));
       const cachedTop = peekTopResult(trimmed);
       const cachedPlaylists = peekPlaylistResults(trimmed, 20);
       remote = {
@@ -123,15 +127,32 @@
       };
     }
     searching = true;
+    failedQuery = '';
     const timer = setTimeout(async () => {
-      const [results, top, playlists] = await Promise.all([
-        fetchSearchResults(trimmed, limits),
-        fetchTopResult(trimmed).catch(() => null),
-        fetchPlaylistResults(trimmed, 20).catch(() => []),
+      const next: RemoteResults = {
+        query: trimmed,
+        results: { tracks: [], albums: [], artists: [] },
+        top: null,
+        playlists: [],
+      };
+      // Each group shows as soon as it lands; the last search stays up until then.
+      const show = (part: Partial<RemoteResults>) => {
+        Object.assign(next, part);
+        if (current) remote = { ...next };
+      };
+      const [main] = await Promise.allSettled([
+        fetchSearchResults(trimmed, limits, (results) => show({ results })),
+        fetchTopResult(trimmed).then((top) => top && show({ top })),
+        fetchPlaylistResults(trimmed, 20).then((playlists) => playlists.length && show({ playlists })),
       ]);
       if (!current) return;
-      rememberSearchResults(results);
-      remote = { query: trimmed, results, top, playlists };
+      if (main.status === 'fulfilled') {
+        rememberSearchResults(main.value);
+        show({ results: main.value });
+      } else if (!next.top && !next.playlists.length) {
+        remote = null;
+        failedQuery = trimmed;
+      }
       searching = false;
     }, 140);
     return () => {
@@ -163,6 +184,9 @@
   let top = $derived(shown.top);
   let topEntity = $derived(top ? topResultEntity(top, shown.results) : null);
   let stale = $derived(searching && shown.query !== q);
+  let sectionEmpty = $derived(
+    filter !== 'all' && { songs: tracks, albums, artists, playlists }[filter].length === 0
+  );
   let empty = $derived(!top && tracks.length + albums.length + artists.length + playlists.length === 0);
 
   /** Songs beside the top result: skip the top song itself so nothing repeats. */
@@ -325,13 +349,19 @@
         </div>
       </Shelf>
     {/if}
-  {:else if searching && empty}
+  {:else if searching && (empty || sectionEmpty)}
     <div class="grid gap-5 lg:grid-cols-[minmax(0,420px)_1fr]" role="status" aria-label={tFmt('searchSearchingFor', { query: q }, `Searching for ${q}`)}>
       <div class="lw-skeleton h-[200px] rounded-[16px]"></div>
       <div class="space-y-2">
         {#each Array(4) as _, i (i)}<div class="lw-skeleton h-[52px] rounded-[10px]"></div>{/each}
       </div>
     </div>
+  {:else if empty && failedQuery === q}
+    <States icon="search" title={t('searchFailed', "Couldn't search")} description={t('searchFailedDesc', 'YouTube Music did not answer. Check your connection and try again.')}>
+      {#snippet action()}
+        <Buttons variant="secondary" onclick={() => (attempt += 1)}>{t('searchRetry', 'Try again')}</Buttons>
+      {/snippet}
+    </States>
   {:else if empty}
     <States icon="search" title={t('searchNoResults', 'No results')} description={tFmt('searchNoResultsDesc', { query: q }, `Nothing found for “${q}”. Check the spelling or try fewer words.`)} />
   {:else}

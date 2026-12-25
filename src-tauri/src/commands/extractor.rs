@@ -215,10 +215,11 @@ pub async fn yt_search_playlists(
     query: String,
     limit: Option<usize>,
 ) -> Result<Vec<YouTubePlaylistSummary>, String> {
-    Ok(state
+    state
         .tube
         .search_playlists(&query, limit.unwrap_or(30))
-        .await)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

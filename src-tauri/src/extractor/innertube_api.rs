@@ -2908,6 +2908,10 @@ impl InnerTubeMusicApi {
                         }
                         let parsed = serde_json::from_str::<Value>(&text)
                             .map_err(|_| InnerTubeError::UnexpectedResponse)?;
+                        if clean_context_retry && client_name == "WEB_REMIX" {
+                            // YouTube Music isn't offered in this region: every call would 400 first.
+                            self.set_gl("US");
+                        }
                         return if parsed.is_object() {
                             Ok(parsed)
                         } else {
@@ -3659,6 +3663,56 @@ impl InnerTubeMusicApi {
             .await
     }
 
+    /// One search request. An error or an answer without results is asked once more, as the
+    /// signed-in account when there is one: YouTube can refuse anonymous search on a network
+    /// where the account's own Home still loads.
+    async fn search_root(&self, query: &str, params: Option<&str>) -> Result<Value, InnerTubeError> {
+        let first = self.search_attempt(query, params, false).await;
+        if first.as_ref().is_ok_and(has_search_results) {
+            return first;
+        }
+        if let Err(err) = &first {
+            DiagnosticsLog::info(&format!("search failed, retrying: {err}"));
+        }
+        match self.search_attempt(query, params, true).await {
+            Ok(root) if first.is_err() || has_search_results(&root) => Ok(root),
+            _ => first,
+        }
+    }
+
+    async fn search_attempt(
+        &self,
+        query: &str,
+        params: Option<&str>,
+        retry: bool,
+    ) -> Result<Value, InnerTubeError> {
+        self.ensure_config().await;
+        let (api_key, client_ver, visitor) = self.current_web_config();
+        let url = format!("{MUSIC_API}/search?key={api_key}&prettyPrint=false");
+        let mut body = json!({
+            "context": self.web_context(&client_ver, visitor.as_deref().filter(|_| !retry)),
+            "query": query,
+        });
+        if let Some(params) = params {
+            body["params"] = json!(params);
+        }
+        self.post_json(
+            &url,
+            &body,
+            "WEB_REMIX",
+            &client_ver,
+            WEB_USER_AGENT,
+            retry && self.connection().connected,
+            None,
+            None,
+            None,
+            1,
+            Some(Duration::from_secs(8)),
+            None,
+        )
+        .await
+    }
+
     async fn search_with_filter(
         &self,
         query: &str,
@@ -3669,30 +3723,7 @@ impl InnerTubeMusicApi {
         if q.is_empty() {
             return Ok(Vec::new());
         }
-        self.ensure_config().await;
-        let (api_key, client_ver, visitor) = self.current_web_config();
-        let url = format!("{MUSIC_API}/search?key={api_key}&prettyPrint=false");
-        let body = json!({
-            "context": self.web_context(&client_ver, visitor.as_deref()),
-            "query": q,
-            "params": params,
-        });
-        let root = self
-            .post_json(
-                &url,
-                &body,
-                "WEB_REMIX",
-                &client_ver,
-                WEB_USER_AGENT,
-                false,
-                None,
-                None,
-                None,
-                2,
-                None,
-                None,
-            )
-            .await?;
+        let root = self.search_root(q, Some(params)).await?;
         Ok(self
             .parse_song_renderers(&root)
             .into_iter()
@@ -3709,29 +3740,7 @@ impl InnerTubeMusicApi {
         if q.is_empty() {
             return Ok(Vec::new());
         }
-        self.ensure_config().await;
-        let (api_key, client_ver, visitor) = self.current_web_config();
-        let url = format!("{MUSIC_API}/search?key={api_key}&prettyPrint=false");
-        let body = json!({
-            "context": self.web_context(&client_ver, visitor.as_deref()),
-            "query": q,
-        });
-        let root = self
-            .post_json(
-                &url,
-                &body,
-                "WEB_REMIX",
-                &client_ver,
-                WEB_USER_AGENT,
-                false,
-                None,
-                None,
-                None,
-                2,
-                None,
-                None,
-            )
-            .await?;
+        let root = self.search_root(q, None).await?;
         Ok(self
             .parse_song_renderers(&root)
             .into_iter()
@@ -3748,29 +3757,7 @@ impl InnerTubeMusicApi {
         if q.is_empty() {
             return Ok(None);
         }
-        self.ensure_config().await;
-        let (api_key, client_ver, visitor) = self.current_web_config();
-        let url = format!("{MUSIC_API}/search?key={api_key}&prettyPrint=false");
-        let body = json!({
-            "context": self.web_context(&client_ver, visitor.as_deref()),
-            "query": q,
-        });
-        let root = self
-            .post_json(
-                &url,
-                &body,
-                "WEB_REMIX",
-                &client_ver,
-                WEB_USER_AGENT,
-                false,
-                None,
-                None,
-                None,
-                2,
-                None,
-                None,
-            )
-            .await?;
+        let root = self.search_root(q, None).await?;
         Ok(parse_top_result(&root))
     }
 
@@ -3808,30 +3795,7 @@ impl InnerTubeMusicApi {
         if q.is_empty() {
             return Ok(Vec::new());
         }
-        self.ensure_config().await;
-        let (api_key, client_ver, visitor) = self.current_web_config();
-        let url = format!("{MUSIC_API}/search?key={api_key}&prettyPrint=false");
-        let body = json!({
-            "context": self.web_context(&client_ver, visitor.as_deref()),
-            "query": q,
-            "params": filter,
-        });
-        let root = self
-            .post_json(
-                &url,
-                &body,
-                "WEB_REMIX",
-                &client_ver,
-                WEB_USER_AGENT,
-                false,
-                None,
-                None,
-                None,
-                2,
-                None,
-                None,
-            )
-            .await?;
+        let root = self.search_root(q, Some(filter)).await?;
         Ok(self
             .parse_entity_renderers(&root, kind)
             .into_iter()
@@ -3839,42 +3803,21 @@ impl InnerTubeMusicApi {
             .collect())
     }
 
-    pub async fn search_playlists(&self, query: &str, limit: usize) -> Vec<YouTubePlaylistSummary> {
+    pub async fn search_playlists(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<YouTubePlaylistSummary>, InnerTubeError> {
         let q = query.trim();
         if q.is_empty() {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        self.ensure_config().await;
-        let (api_key, client_ver, visitor) = self.current_web_config();
-        let url = format!("{MUSIC_API}/search?key={api_key}&prettyPrint=false");
-        let body = json!({
-            "context": self.web_context(&client_ver, visitor.as_deref()),
-            "query": q,
-            "params": PLAYLIST_SEARCH_FILTER,
-        });
-        let Ok(root) = self
-            .post_json(
-                &url,
-                &body,
-                "WEB_REMIX",
-                &client_ver,
-                WEB_USER_AGENT,
-                false,
-                None,
-                None,
-                None,
-                2,
-                None,
-                None,
-            )
-            .await
-        else {
-            return Vec::new();
-        };
-        self.parse_playlist_renderers(&root)
+        let root = self.search_root(q, Some(PLAYLIST_SEARCH_FILTER)).await?;
+        Ok(self
+            .parse_playlist_renderers(&root)
             .into_iter()
             .take(limit)
-            .collect()
+            .collect())
     }
 
     pub async fn get_suggestions(&self, query: &str) -> Vec<String> {
@@ -10728,6 +10671,20 @@ fn mark_smallest_stream(stream: &ResolvedStream) -> ResolvedStream {
     cloned
 }
 
+/// Whether a search answer holds any result row or a top-result card.
+fn has_search_results(root: &Value) -> bool {
+    match root {
+        Value::Object(map) => map.iter().any(|(key, child)| {
+            matches!(
+                key.as_str(),
+                "musicResponsiveListItemRenderer" | "musicCardShelfRenderer"
+            ) || has_search_results(child)
+        }),
+        Value::Array(items) => items.iter().any(has_search_results),
+        _ => false,
+    }
+}
+
 fn collect_objects(element: &Value, key: &str, out: &mut Vec<Map<String, Value>>) {
     match element {
         Value::Object(map) => {
@@ -11879,6 +11836,9 @@ mod tests {
         assert_eq!(r.subtitle, "Dhanda Nyoliwala • 3:46");
 
         assert!(parse_top_result(&json!({"contents": []})).is_none());
+
+        assert!(has_search_results(&artist));
+        assert!(!has_search_results(&json!({"contents": [{"messageRenderer": {}}]})));
     }
 
     #[test]
