@@ -28,6 +28,7 @@ use lastwave_core::{
 
 use crate::{
     components::artwork::{artwork_tile, ArtworkCache},
+    components::detail_hero::{artwork_tint, hero_overline, hero_panel, hero_title},
     state::{format_ms, AppHandle},
     theme::{icon_box, with_alpha, AppTheme, IconSize, WaveIcon},
 };
@@ -717,12 +718,13 @@ impl PodcastsView {
             &self.artwork,
             (!show.artwork_url.is_empty()).then_some(show.artwork_url.as_str()),
             &show.title,
-            84.0,
-            12.0,
+            148.0,
+            theme.radius_artwork,
             theme,
             cx,
         );
 
+        let tint = artwork_tint(&self.artwork, Some(show.artwork_url.as_str()), cx);
         let mut root = div()
             .flex()
             .flex_col()
@@ -757,31 +759,17 @@ impl PodcastsView {
                     ),
             )
             .child(
-                div()
-                    .p_4()
-                    .rounded(px(12.0))
-                    .bg(theme.bg_elevated)
-                    .border_1()
-                    .border_color(theme.border)
-                    .flex()
-                    .items_center()
-                    .gap_4()
+                hero_panel(theme, tint)
                     .child(show_art)
                     .child(
                         div()
                             .flex_1()
-                            .min_w_0()
+                            .min_w(px(240.0))
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(
-                                div()
-                                    .text_lg()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(theme.text_primary)
-                                    .truncate()
-                                    .child(show.title.clone()),
-                            )
+                            .child(hero_overline(theme, "PODCAST"))
+                            .child(hero_title(theme, show.title.clone()))
                             .when(!show.publisher.is_empty(), |el| {
                                 el.child(
                                     div()
@@ -793,8 +781,9 @@ impl PodcastsView {
                             .when(!show.description.is_empty(), |el| {
                                 el.child(
                                     div()
-                                        .text_size(px(11.5))
-                                        .text_color(theme.text_tertiary)
+                                        .text_size(px(12.5))
+                                        .text_color(theme.text_secondary)
+                                        .line_clamp(4)
                                         .child(show.description.clone()),
                                 )
                             }),

@@ -38,6 +38,8 @@ use crate::{
     components::{
         artwork::{artwork_tile, ArtworkCache},
         controls::LwButton,
+        empty_state::EmptyState,
+        detail_hero::{artwork_tint, hero_overline, hero_panel, hero_title},
         track_row::TrackRow,
     },
     state::{
@@ -2041,13 +2043,8 @@ impl CollectionsView {
         let play_q = tracks.clone();
         let shuffle_q = play_q.clone();
 
-        let hero = div()
-            // HeroHeader: a bare header (no card chrome), pb-5, 20px gap.
-            .pb_5()
-            .flex()
-            .flex_wrap()
-            .items_end()
-            .gap_5()
+        let tint = artwork_tint(&self.artwork, cover.as_deref(), cx);
+        let hero = hero_panel(theme, tint)
             .child(art)
             .child(
                 div()
@@ -2056,25 +2053,11 @@ impl CollectionsView {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(
-                        div()
-                            .text_size(px(10.5))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme.accent)
-                            .child(if is_yt {
-                                "YOUTUBE MUSIC"
-                            } else {
-                                "LOCAL COLLECTION"
-                            }),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(22.0))
-                            .line_height(gpui::DefiniteLength::Fraction(1.15))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme.text_primary)
-                            .child("Liked Songs"),
-                    )
+                    .child(hero_overline(
+                        theme,
+                        if is_yt { "YOUTUBE MUSIC" } else { "LOCAL COLLECTION" },
+                    ))
+                    .child(hero_title(theme, "Liked Songs"))
                     .child(
                         div()
                             .text_size(px(13.0))
@@ -2104,7 +2087,8 @@ impl CollectionsView {
                             .child(
                                 LwButton::new("liked-play-all", theme)
                                     .primary()
-                                    .label("Play Liked")
+                                    .leading(WaveIcon::Play)
+                                    .label("Play")
                                     .on_click(cx.listener(move |this, _, _, _| {
                                         if play_q.is_empty() {
                                             return;
@@ -2121,6 +2105,7 @@ impl CollectionsView {
                             .child(
                                 LwButton::new("liked-shuffle", theme)
                                     .outline()
+                                    .leading(WaveIcon::Shuffle)
                                     .label("Shuffle")
                                     .on_click(cx.listener(move |this, _, _, _| {
                                         if shuffle_q.is_empty() {
@@ -2188,7 +2173,7 @@ impl CollectionsView {
 
         if tracks.is_empty() {
             col = col.child(
-                crate::components::empty_state::EmptyState::new(
+                EmptyState::new(
                     theme,
                     WaveIcon::Heart,
                     if is_yt && self.yt_liked_loading {
@@ -2993,13 +2978,8 @@ impl CollectionsView {
             format!("{} · {} tracks", st.year, st.tracks.len())
         };
 
-        // HeroHeader: plain header row, no card chrome; 20px bottom padding.
-        let hero = div()
-            .pb(px(20.0))
-            .flex()
-            .flex_wrap()
-            .items_end()
-            .gap_5()
+        let tint = artwork_tint(&self.artwork, st.artwork_url.as_deref(), cx);
+        let hero = hero_panel(theme, tint)
             .child(art)
             .child(
                 div()
@@ -3007,22 +2987,8 @@ impl CollectionsView {
                     .min_w(px(240.0))
                     .flex()
                     .flex_col()
-                    .child(
-                        div()
-                            .text_size(px(10.5))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme.accent)
-                            .child("ALBUM"),
-                    )
-                    .child(
-                        div()
-                            .mt(px(4.0))
-                            .text_size(px(22.0))
-                            .line_height(gpui::DefiniteLength::Fraction(1.15))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme.text_primary)
-                            .child(st.title.clone()),
-                    )
+                    .child(hero_overline(theme, "ALBUM"))
+                    .child(hero_title(theme, st.title.clone()).mt(px(4.0)))
                     .child(
                         div()
                             .mt(px(4.0))
@@ -3068,6 +3034,7 @@ impl CollectionsView {
                             .child(
                                 LwButton::new("alb-play", theme)
                                     .primary()
+                                    .leading(WaveIcon::Play)
                                     .label("Play Album")
                                     .on_click(cx.listener(move |this, _, _, _| {
                                         if play_q.is_empty() {
@@ -3084,6 +3051,7 @@ impl CollectionsView {
                             .child(
                                 LwButton::new("alb-shuffle", theme)
                                     .outline()
+                                    .leading(WaveIcon::Shuffle)
                                     .label("Shuffle")
                                     .on_click(cx.listener(move |this, _, _, _| {
                                         if shuffle_q.is_empty() {
@@ -3099,6 +3067,7 @@ impl CollectionsView {
                             .child(
                                 LwButton::new("alb-queue", theme)
                                     .outline()
+                                    .leading(WaveIcon::AddToQueue)
                                     .label("Add to Queue")
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         if queue_q.is_empty() {
@@ -3121,6 +3090,7 @@ impl CollectionsView {
                             .child(
                                 LwButton::new("alb-download", theme)
                                     .ghost()
+                                    .leading(WaveIcon::Download)
                                     .label("Save offline")
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         if dl_tracks.is_empty() {
@@ -3258,8 +3228,8 @@ impl CollectionsView {
             &self.artwork,
             st.banner_url.as_deref(),
             &st.name,
-            136.0,
-            68.0,
+            160.0,
+            80.0,
             theme,
             cx,
         );
@@ -3274,13 +3244,9 @@ impl CollectionsView {
         let subscribed = st.subscribed;
         let follow_busy = st.follow_busy;
 
-        let hero = div()
-            // HeroHeader: a bare header (no card chrome), pb-5, 20px gap.
-            .pb_5()
-            .flex()
-            .flex_wrap()
-            .items_end()
-            .gap_5()
+        let tint = artwork_tint(&self.artwork, st.banner_url.as_deref(), cx);
+        let hero = hero_panel(theme, tint)
+            .items_center()
             .child(banner)
             .child(
                 div()
@@ -3289,20 +3255,8 @@ impl CollectionsView {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(
-                        div()
-                            .text_size(px(11.5))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme.accent)
-                            .child("ARTIST"),
-                    )
-                    .child(
-                        div()
-                            .text_2xl()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme.text_primary)
-                            .child(st.name.clone()),
-                    )
+                    .child(hero_overline(theme, "ARTIST"))
+                    .child(hero_title(theme, st.name.clone()))
                     .when(!st.monthly_listeners.is_empty(), |el| {
                         el.child(
                             div()
@@ -3364,7 +3318,8 @@ impl CollectionsView {
                             .child(
                                 LwButton::new("art-play", theme)
                                     .primary()
-                                    .label("Play top tracks")
+                                    .leading(WaveIcon::Play)
+                                    .label("Play")
                                     .on_click(cx.listener(move |this, _, _, _| {
                                         if play_q.is_empty() {
                                             return;
@@ -3380,6 +3335,7 @@ impl CollectionsView {
                             .child(
                                 LwButton::new("art-shuffle", theme)
                                     .outline()
+                                    .leading(WaveIcon::Shuffle)
                                     .label("Shuffle")
                                     .on_click(cx.listener(move |this, _, _, _| {
                                         if shuffle_q.is_empty() {
@@ -3819,7 +3775,20 @@ impl CollectionsView {
                     .child("Loading artist discography..."),
             );
         } else if let Some(ref err) = st.error {
-            col = col.child(div().text_size(px(11.5)).text_color(theme.warn).child(err.clone()));
+            let retry = self.route_target.clone();
+            col = col.child(
+                EmptyState::new(theme, WaveIcon::Artist, err.clone())
+                    .description("Check your connection, or search for the artist instead.")
+                    .action(
+                        LwButton::new("art-retry", theme)
+                            .outline()
+                            .leading(WaveIcon::Refresh)
+                            .label("Try again")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.open_target(retry.clone(), cx);
+                            })),
+                    ),
+            );
         }
 
         col.into_any_element()
@@ -3962,13 +3931,8 @@ impl CollectionsView {
         let title_rename = title.clone();
         let title_del = title.clone();
 
-        let hero = div()
-            // HeroHeader: a bare header (no card chrome), pb-5, 20px gap.
-            .pb_5()
-            .flex()
-            .flex_wrap()
-            .items_end()
-            .gap_5()
+        let tint = artwork_tint(&self.artwork, artwork_url.as_deref(), cx);
+        let hero = hero_panel(theme, tint)
             .child(art)
             .child(
                 div()
@@ -3977,20 +3941,8 @@ impl CollectionsView {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(
-                        div()
-                            .text_size(px(11.5))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme.accent)
-                            .child(overline),
-                    )
-                    .child(
-                        div()
-                            .text_2xl()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme.text_primary)
-                            .child(title.clone()),
-                    )
+                    .child(hero_overline(theme, overline))
+                    .child(hero_title(theme, title.clone()))
                     .child(
                         div()
                             .text_size(px(11.5))
@@ -4012,6 +3964,7 @@ impl CollectionsView {
                             .child(
                                 LwButton::new("pl-play-all", theme)
                                     .primary()
+                                    .leading(WaveIcon::Play)
                                     .label("Play All")
                                     .on_click(cx.listener(move |this, _, _, _| {
                                         if play_q.is_empty() {
@@ -4029,6 +3982,7 @@ impl CollectionsView {
                             .child(
                                 LwButton::new("pl-shuffle", theme)
                                     .outline()
+                                    .leading(WaveIcon::Shuffle)
                                     .label("Shuffle")
                                     .on_click(cx.listener(move |this, _, _, _| {
                                         if shuffle_q.is_empty() {
@@ -4047,6 +4001,7 @@ impl CollectionsView {
                             .child(
                                 LwButton::new("pl-add-queue", theme)
                                     .outline()
+                                    .leading(WaveIcon::AddToQueue)
                                     .label("Add to Queue")
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         if queue_q.is_empty() {
@@ -4115,7 +4070,8 @@ impl CollectionsView {
                                 el.child(
                                     LwButton::new("pl-rename", theme)
                                         .ghost()
-                                        .label("Rename")
+                                        .leading(WaveIcon::Edit)
+                                    .label("Rename")
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.app_handle.open_modal(
                                                 ModalKind::RenamePlaylist {
@@ -4130,7 +4086,8 @@ impl CollectionsView {
                                 .child(
                                     LwButton::new("pl-delete-ask", theme)
                                         .ghost()
-                                        .label("Delete")
+                                        .leading(WaveIcon::Trash)
+                                    .label("Delete")
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             if let Some(DetailView::Playlist(ref mut p)) =
                                                 this.detail
