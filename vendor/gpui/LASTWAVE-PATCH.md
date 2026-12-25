@@ -58,6 +58,8 @@ Text and scale changes:
 - src/elements/text.rs: a truncated label is measured again when its width
   changes, from its original runs, so it no longer sticks at "…" or gets
   clipped without one. `line_clamp` counts lines for known widths too.
+- src/text_system/line_wrapper.rs: `clamped_width` accounts for word wrap, so
+  clamped text ends with its ellipsis instead of being cut mid-word.
 - src/platform.rs, src/platform/windows/{display,events,window}.rs:
   `set_ui_zoom` multiplies the display scale factor (Windows only) for the
   app's interface scale setting.

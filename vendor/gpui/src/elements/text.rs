@@ -384,10 +384,16 @@ impl TextLayout {
                 // Truncation edits the runs; every measurement starts from the originals.
                 let mut runs = runs.clone();
                 let mut line_wrapper = cx.text_system().line_wrapper(text_style.font(), font_size);
-                let text = if let Some(truncate_width) = truncate_width {
+                let cut_width = match (truncate_width, wrap_width, text_style.line_clamp) {
+                    (Some(_), Some(wrap), Some(lines)) if lines > 1 => {
+                        Some(line_wrapper.clamped_width(&text, wrap, lines))
+                    }
+                    _ => truncate_width,
+                };
+                let text = if let Some(cut_width) = cut_width {
                     line_wrapper.truncate_line(
                         text.clone(),
-                        truncate_width,
+                        cut_width,
                         &truncation_suffix,
                         &mut runs,
                     )

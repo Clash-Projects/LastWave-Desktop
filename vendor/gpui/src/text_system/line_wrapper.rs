@@ -128,6 +128,23 @@ impl LineWrapper {
         })
     }
 
+    /// The width to pass to [`Self::truncate_line`] so that `text`, word-wrapped
+    /// at `wrap_width`, ends inside its line number `lines`. Word wrap leaves
+    /// lines short, so `wrap_width * lines` would cut too late.
+    pub fn clamped_width(&mut self, text: &str, wrap_width: Pixels, lines: usize) -> Pixels {
+        let last_line = lines.checked_sub(2).and_then(|skip| {
+            self.wrap_line(&[LineFragment::text(text)], wrap_width)
+                .nth(skip)
+                .map(|boundary| boundary.ix)
+        });
+        match last_line {
+            Some(ix) => text[..ix]
+                .chars()
+                .fold(wrap_width - px(2.), |width, c| width + self.width_for_char(c)),
+            None => wrap_width * lines as f32,
+        }
+    }
+
     /// Truncate a line of text to the given width with this wrapper's font and font size.
     pub fn truncate_line(
         &mut self,

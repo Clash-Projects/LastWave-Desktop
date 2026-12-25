@@ -148,4 +148,16 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(row.read_with(cx, |row, _| row.0.text()), "The Weeknd");
     }
+
+    #[gpui::test]
+    fn clamped_text_ends_inside_its_last_line(cx: &mut gpui::TestAppContext) {
+        let text = "Win98 chrome with five colour variants, a working player bar and a full deck";
+        let width = px(120.0);
+        let mut wrapper = cx.text_system().line_wrapper(gpui::font("Segoe UI"), px(13.0));
+        let cut = wrapper.clamped_width(text, width, 3);
+        let line = wrapper.truncate_line(text.into(), cut, "…", &mut Vec::new());
+        assert!(line.ends_with('…'));
+        let breaks = wrapper.wrap_line(&[gpui::LineFragment::text(&line)], width).count();
+        assert!(breaks < 3, "wraps into {} lines", breaks + 1);
+    }
 }
