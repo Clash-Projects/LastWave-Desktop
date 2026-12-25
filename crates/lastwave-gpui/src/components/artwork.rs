@@ -29,8 +29,18 @@ const MAX_CONCURRENT_DECODES: usize = 4;
 /// Decode budget for the baked glass backdrop: tiny and pre-blurred, so the
 /// GPU's upscale of it reads as frosted glass with no per-frame blur work.
 pub const BACKDROP_EDGE: u32 = 40;
+/// Covers asked for within this long of the newest request belong to what is
+/// on screen now.
+const ON_SCREEN: Duration = Duration::from_millis(300);
 /// Freshly decoded artwork fades in over this long instead of popping in.
 const FADE_IN: Duration = Duration::from_millis(160);
+
+struct PendingLoad {
+    url: String,
+    max_edge: u32,
+    asked: Instant,
+    seq: u64,
+}
 
 /// App-level artwork cache: bounded LRU of decoded images + in-flight
 /// deduplication backed by `AppState.http` and
@@ -46,6 +56,9 @@ pub struct ArtworkCache {
     // A cached GPUI view can reuse its placeholder even when the shell redraws.
     // Track each consumer of a coalesced request until the image is ready.
     in_flight: HashMap<String, HashSet<gpui::EntityId>>,
+    /// Requests still waiting for a load slot, keyed like `in_flight`.
+    pending: HashMap<String, PendingLoad>,
+    next_seq: u64,
     failed: HashSet<String>,
     /// Load time of images still fading in; empty at rest.
     fresh: HashMap<String, Instant>,
@@ -70,6 +83,8 @@ impl ArtworkCache {
             memory_bytes: 0,
             order: VecDeque::with_capacity(MAX_MEMORY_ENTRIES),
             in_flight: HashMap::new(),
+            pending: HashMap::new(),
+            next_seq: 0,
             failed: HashSet::new(),
             fresh: HashMap::new(),
             fading_views: HashSet::new(),
@@ -265,21 +280,42 @@ impl ArtworkCache {
             self.touch_lru(&key);
             return Some(hit);
         }
+        if let Some(waiting) = self.pending.get_mut(&key) {
+            waiting.asked = Instant::now();
+            return None;
+        }
         if self.failed.contains(&key) || self.in_flight.contains_key(&key) {
             return None;
         }
 
         self.in_flight.insert(key.clone(), HashSet::new());
+        self.next_seq += 1;
+        self.pending.insert(
+            key,
+            PendingLoad {
+                url: trimmed.to_string(),
+                max_edge,
+                asked: Instant::now(),
+                seq: self.next_seq,
+            },
+        );
 
         let http = self.http.clone();
         let disk = Arc::clone(&self.disk);
         let load_slots = Arc::clone(&self.load_slots);
         let decode_slots = Arc::clone(&self.decode_slots);
-        let url_owned = trimmed.to_string();
 
         cx.spawn(async move |this, cx| {
-            let loaded =
-                load_image_async(http, disk, load_slots, decode_slots, url_owned, max_edge).await;
+            let Ok(_slot) = load_slots.acquire_owned().await else {
+                return;
+            };
+            // The slot goes to the most wanted cover, not the one that queued
+            // first: a page the user has left must not hold up the open one.
+            let Ok(Some((key, load))) = this.update(cx, |cache, _| cache.take_next_load()) else {
+                return;
+            };
+            let max_edge = load.max_edge;
+            let loaded = load_image_async(http, disk, decode_slots, load.url, max_edge).await;
             let _ = this.update(cx, |cache, cx| {
                 let waiting = cache.in_flight.remove(&key).unwrap_or_default();
                 match loaded {
@@ -310,6 +346,19 @@ impl ArtworkCache {
         .detach();
 
         None
+    }
+
+    /// Covers on screen first, top to bottom; then whatever is left.
+    fn take_next_load(&mut self) -> Option<(String, PendingLoad)> {
+        let newest = self.pending.values().map(|load| load.asked).max()?;
+        let key = self
+            .pending
+            .iter()
+            .filter(|(_, load)| newest.duration_since(load.asked) < ON_SCREEN)
+            .min_by_key(|(_, load)| load.seq)?
+            .0
+            .clone();
+        self.pending.remove_entry(&key)
     }
 
     fn touch_lru(&mut self, key: &str) {
@@ -466,6 +515,26 @@ mod decode_tests {
     }
 
     #[test]
+    fn covers_on_screen_load_before_older_requests() {
+        let mut cache = ArtworkCache::new(reqwest::Client::new(), std::env::temp_dir());
+        let now = Instant::now();
+        for (seq, (key, age_ms)) in
+            [("left page", 5_000), ("top", 20), ("below", 10)].into_iter().enumerate()
+        {
+            let load = PendingLoad {
+                url: key.into(),
+                max_edge: 96,
+                asked: now - Duration::from_millis(age_ms),
+                seq: seq as u64,
+            };
+            cache.pending.insert(key.into(), load);
+        }
+        let order: Vec<String> =
+            std::iter::from_fn(|| cache.take_next_load().map(|(key, _)| key)).collect();
+        assert_eq!(order, ["top", "below", "left page"]);
+    }
+
+    #[test]
     fn retained_sizes_follow_scale_independently_of_cdn_buckets() {
         assert_eq!(retained_edge(152.0, 1.0), 160);
         assert_eq!(retained_edge(152.0, 1.5), 240);
@@ -494,13 +563,10 @@ mod decode_tests {
 async fn load_image_async(
     http: reqwest::Client,
     disk: Arc<DiskArtworkCache>,
-    load_slots: Arc<tokio::sync::Semaphore>,
     decode_slots: Arc<tokio::sync::Semaphore>,
     source: String,
     max_edge: u32,
 ) -> Option<Arc<RenderImage>> {
-    // Acquire before reading bytes, rather than queuing buffers for every image.
-    let _slot = load_slots.acquire_owned().await.ok()?;
     let sized =
         lastwave_core::integrations::artwork::sized_url::sized_artwork_url(&source, max_edge);
     if sized != source {
