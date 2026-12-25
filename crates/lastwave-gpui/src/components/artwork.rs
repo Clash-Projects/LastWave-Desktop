@@ -8,7 +8,7 @@ use gpui::{
 };
 use lastwave_core::storage::artwork_cache::ArtworkCache as DiskArtworkCache;
 
-use crate::theme::{icon_box_px, with_alpha, AppTheme, WaveIcon};
+use crate::theme::{icon_box_px, AppTheme, WaveIcon};
 
 use super::palette::{palette_from_pixels, ArtworkPalette};
 
@@ -508,7 +508,17 @@ async fn load_image_async(
             return Some(image);
         }
     }
-    load_image_source(&http, &disk, &decode_slots, source, max_edge).await
+    if let Some(image) =
+        load_image_source(&http, &disk, &decode_slots, source.clone(), max_edge).await
+    {
+        return Some(image);
+    }
+    // Older videos have no hq720 frame; mqdefault always exists.
+    if source.contains("ytimg.com") && source.contains("/hq720.jpg") {
+        let frame = source.replace("/hq720.jpg", "/mqdefault.jpg");
+        return load_image_source(&http, &disk, &decode_slots, frame, max_edge).await;
+    }
+    None
 }
 
 async fn load_image_source(
@@ -868,7 +878,7 @@ fn artwork_tile_decoded(
             .into_any_element();
     }
 
-    // Fallback: duo-tone hue tile with up to two initials and a short bar,
+    // Fallback: duo-tone hue tile with up to two initials,
     // matching the reference Artwork fallback.
     let display_label = fallback_label.trim();
     let initials = {
@@ -889,18 +899,20 @@ fn artwork_tile_decoded(
         for ch in display_label.chars() {
             hash = hash.wrapping_mul(31).wrapping_add(ch as i32);
         }
-        (hash.unsigned_abs() % 360) as f32
+        // GPUI hues run 0..1; anything above is clamped to red.
+        (hash.unsigned_abs() % 360) as f32 / 360.0
     };
+    let next_hue = (hue + 28.0 / 360.0).fract();
     let light = theme.is_light();
     let (from, to) = if light {
         (
             gpui::hsla(hue, 0.28, 0.82, 1.0),
-            gpui::hsla(hue + 28.0, 0.30, 0.72, 1.0),
+            gpui::hsla(next_hue, 0.30, 0.72, 1.0),
         )
     } else {
         (
-            gpui::hsla(hue, 0.22, 0.22, 1.0),
-            gpui::hsla(hue + 28.0, 0.26, 0.14, 1.0),
+            gpui::hsla(hue, 0.34, 0.30, 1.0),
+            gpui::hsla(next_hue, 0.38, 0.16, 1.0),
         )
     };
     let ink: gpui::Rgba = if light {
@@ -909,8 +921,6 @@ fn artwork_tile_decoded(
         gpui::rgba(0xffffffd1)
     };
     let font_size = (min_dim * 0.24).max(10.0);
-    let bar_w = (min_dim * 0.22).max(10.0);
-    let bar_gap = (min_dim * 0.06).max(2.0);
 
     div()
         .w(px(width_px))
@@ -958,15 +968,7 @@ fn artwork_tile_decoded(
                         icon_box_px(theme.icon(WaveIcon::Music), (min_dim * 0.3).max(14.0), ink)
                             .into_any_element()
                     }
-                })
-                .child(
-                    div()
-                        .mt(px(bar_gap))
-                        .w(px(bar_w))
-                        .h(px(2.0))
-                        .rounded(px(2.0))
-                        .bg(with_alpha(ink, 0.42)),
-                ),
+                }),
         )
         .into_any_element()
 }
