@@ -1725,17 +1725,13 @@ fn run_app() {
     let app_support_dir = AppState::default_app_support_dir();
     let theme_path = resolve_theme_path(&app_support_dir);
     let app_state = Arc::new(AppState::new(app_support_dir));
+    gpui::set_ui_zoom(app_state.prefs.ui_scale() as f32);
     #[cfg(feature = "ui-tour")]
     tour::seed(&app_state);
     // Apply the saved Appearance prefs (glass / haze / performance) on top of
     // the persisted theme JSON, exactly like the reference CSS attributes.
     let (base_theme, startup_theme_error) = load_startup_theme(&theme_path, &app_state.prefs);
-    crate::components::motion::set_speed_key(
-        &app_state
-            .prefs
-            .get_string("lw_animation_speed")
-            .unwrap_or_else(|| "normal".to_string()),
-    );
+    crate::components::motion::apply_prefs(&app_state.prefs);
     let initial_theme = AppTheme::from_schema_with_prefs(base_theme.into_schema(), &app_state.prefs);
 
     Application::new()

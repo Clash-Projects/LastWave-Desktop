@@ -53,3 +53,11 @@ transparency changes and shutdown. Windows drawing only quads and sprites avoid
 these allocations. This reduces memory pressure and first-scroll artwork atlas
 allocation stalls on the tested Linux Vulkan backend. The first path draw now
 pays the setup cost.
+
+Text and scale changes:
+- src/elements/text.rs: a truncated label is measured again when its width
+  changes, from its original runs, so it no longer sticks at "…" or gets
+  clipped without one. `line_clamp` counts lines for known widths too.
+- src/platform.rs, src/platform/windows/{display,events,window}.rs:
+  `set_ui_zoom` multiplies the display scale factor (Windows only) for the
+  app's interface scale setting.

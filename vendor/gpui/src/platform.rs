@@ -120,6 +120,26 @@ pub(crate) fn current_platform(headless: bool) -> Rc<dyn Platform> {
     }
 }
 
+/// `f32` bits of the interface zoom; 1.0 until the app sets it.
+static UI_ZOOM: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000);
+
+/// Scales the whole interface on top of the display's own scale factor. Call it
+/// before opening a window; open windows keep the scale they were created with.
+///
+/// Only Windows honors it: there GPUI computes every logical coordinate itself,
+/// while macOS and Wayland hand out coordinates that are already scaled.
+pub fn set_ui_zoom(zoom: f32) {
+    UI_ZOOM.store(
+        zoom.clamp(0.5, 3.0).to_bits(),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn ui_zoom() -> f32 {
+    f32::from_bits(UI_ZOOM.load(std::sync::atomic::Ordering::Relaxed))
+}
+
 /// Return which compositor we're guessing we'll use.
 /// Does not attempt to connect to the given compositor
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
