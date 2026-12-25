@@ -20,7 +20,7 @@ use lastwave_core::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    components::artwork::{artwork_tile, ArtworkCache},
+    components::artwork::{artwork_tile_sized, ArtworkCache},
     state::{AppHandle, ToastSeverity},
     theme::{icon_box, parse_hex, with_alpha, AppTheme, IconSize, WaveIcon},
 };
@@ -204,6 +204,9 @@ struct PluginsRuntimeState {
     #[serde(default)]
     enabled: HashMap<String, bool>,
 }
+
+const CARD_W: f32 = 320.0;
+const BANNER_H: f32 = 180.0;
 
 /// Plugin & Theme Store view (1:1 port of `src/ui/store/StorePage.svelte` & `PluginsSettings.svelte`).
 pub struct StoreView {
@@ -1041,7 +1044,7 @@ impl StoreView {
             })
             .border_1()
             .border_color(if active { theme.accent } else { theme.border })
-            .text_xs()
+            .text_size(px(11.5))
             .font_weight(if active {
                 FontWeight::SEMIBOLD
             } else {
@@ -1085,19 +1088,20 @@ impl StoreView {
             .and_then(|rel| resolve_asset_url(&manifest, rel));
 
         let banner: AnyElement = if let Some(url) = preview_url {
-            artwork_tile(
+            artwork_tile_sized(
                 &self.artwork,
                 Some(url.as_str()),
                 &manifest.name,
-                140.0,
-                0.0,
+                CARD_W - 2.0,
+                BANNER_H,
+                theme.radius_artwork,
                 theme,
                 cx,
             )
         } else if let Some(ref sw) = manifest.swatch {
             div()
                 .w_full()
-                .h(px(112.0))
+                .h(px(BANNER_H))
                 .flex()
                 .children(
                     sw.iter()
@@ -1108,7 +1112,7 @@ impl StoreView {
         } else {
             div()
                 .w_full()
-                .h(px(112.0))
+                .h(px(BANNER_H))
                 .bg(theme.surface_overlay)
                 .flex()
                 .items_center()
@@ -1139,8 +1143,8 @@ impl StoreView {
 
         div()
             .id(("store-card", idx))
-            .w(px(290.0))
-            .rounded(px((theme.radius + 4.0).max(10.0)))
+            .w(px(CARD_W))
+            .rounded(px(theme.radius_artwork + 1.0))
             .bg(theme.bg_elevated)
             .border_1()
             .border_color(theme.border)
@@ -1151,7 +1155,7 @@ impl StoreView {
                 div()
                     .relative()
                     .w_full()
-                    .h(px(112.0))
+                    .h(px(BANNER_H))
                     .overflow_hidden()
                     .cursor_pointer()
                     .on_mouse_down(
@@ -1173,7 +1177,7 @@ impl StoreView {
                             .bg(with_alpha(theme.bg_base, 0.85))
                             .border_1()
                             .border_color(theme.border)
-                            .text_xs()
+                            .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_secondary)
                             .child(manifest.kind.to_uppercase()),
@@ -1197,7 +1201,7 @@ impl StoreView {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_sm()
+                                    .text_size(px(13.0))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(theme.text_primary)
                                     .child(manifest.name.clone()),
@@ -1205,7 +1209,7 @@ impl StoreView {
                             .when_some(manifest.stars.filter(|s| *s > 0), |el, s| {
                                 el.child(
                                     div()
-                                        .text_xs()
+                                        .text_size(px(11.5))
                                         .text_color(theme.text_secondary)
                                         .flex()
                                         .items_center()
@@ -1221,7 +1225,7 @@ impl StoreView {
                     )
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_tertiary)
                             .child(format!(
                                 "by @{} · v{}",
@@ -1232,7 +1236,8 @@ impl StoreView {
                     .child(
                         div()
                             .flex_1()
-                            .text_xs()
+                            .text_size(px(12.5))
+                            .line_clamp(3)
                             .text_color(theme.text_secondary)
                             .child(manifest.description.clone()),
                     )
@@ -1369,13 +1374,13 @@ impl StoreView {
                             .gap_0p5()
                             .child(
                                 div()
-                                    .text_sm()
+                                    .text_size(px(13.0))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(theme.text_primary)
                                     .child(format!("Active Theme: {}", theme.schema.preset_name)),
                             )
                             .child(
-                                div().text_xs().text_color(theme.text_secondary).child(
+                                div().text_size(px(11.5)).text_color(theme.text_secondary).child(
                                     "Hot-reloads from <app_support_dir>/ui_theme_layout.json",
                                 ),
                             ),
@@ -1441,14 +1446,14 @@ impl StoreView {
                                     )
                                     .child(
                                         div()
-                                            .text_sm()
+                                            .text_size(px(13.0))
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(theme.text_primary)
                                             .child(title),
                                     )
                                     .child(
                                         div()
-                                            .text_xs()
+                                            .text_size(px(11.5))
                                             .text_color(theme.text_secondary)
                                             .child(desc),
                                     )
@@ -1512,7 +1517,7 @@ impl Render for StoreView {
                     .border_color(theme.warn)
                     .px_4()
                     .py_2p5()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(theme.warn)
                     .child("Started with --safe-mode. All plugins are temporarily suspended."),
             );
@@ -1531,7 +1536,7 @@ impl Render for StoreView {
                     .gap_3()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_primary)
                             .child("All plugins are disabled. Enable/Install actions are locked until turned back on."),
                     )
@@ -1563,7 +1568,7 @@ impl Render for StoreView {
                         .flex_col()
                         .child(
                             div()
-                                .text_sm()
+                                .text_size(px(13.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text_primary)
                                 .child(format!(
@@ -1573,7 +1578,7 @@ impl Render for StoreView {
                         )
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_secondary)
                                 .child(format!("Dir: {}", self.plugins_root().display())),
                         ),
@@ -1591,7 +1596,7 @@ impl Render for StoreView {
                                 .gap_2()
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(px(11.5))
                                         .text_color(theme.text_secondary)
                                         .child("Auto-update"),
                                 )
@@ -1610,7 +1615,7 @@ impl Render for StoreView {
                                 .gap_2()
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(px(11.5))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme.danger)
                                         .child("Disable All"),
@@ -1833,7 +1838,7 @@ impl Render for StoreView {
                     .border_color(theme.danger)
                     .px_4()
                     .py_2()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(theme.danger)
                     .child(err.clone()),
             );
@@ -1879,7 +1884,7 @@ impl Render for StoreView {
                         )
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_secondary)
                                 .child(detail.description.clone()),
                         )
@@ -1891,7 +1896,7 @@ impl Render for StoreView {
                                         .py_0p5()
                                         .rounded_full()
                                         .bg(theme.surface_overlay)
-                                        .text_xs()
+                                        .text_size(px(11.5))
                                         .text_color(theme.text_secondary)
                                         .child(format!("#{t}"))
                                 }),
@@ -1913,7 +1918,7 @@ impl Render for StoreView {
                         .py_12()
                         .flex()
                         .justify_center()
-                        .text_sm()
+                        .text_size(px(13.0))
                         .text_color(theme.text_secondary)
                         .child("Loading Clash-Projects/lastwave-plugins...")
                         .into_any_element()
@@ -1926,7 +1931,7 @@ impl Render for StoreView {
                         .py_12()
                         .flex()
                         .justify_center()
-                        .text_sm()
+                        .text_size(px(13.0))
                         .text_color(theme.text_secondary)
                         .child("No matching plugins found in registry. Try Theme JSON or Install Local.")
                         .into_any_element()
@@ -1956,7 +1961,7 @@ impl Render for StoreView {
                         .py_12()
                         .flex()
                         .justify_center()
-                        .text_sm()
+                        .text_size(px(13.0))
                         .text_color(theme.text_secondary)
                         .child(if active_only {
                             "No plugins are turned on."
