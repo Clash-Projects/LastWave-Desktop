@@ -4,7 +4,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, img, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, ObjectFit, RenderImage,
+    div, img, prelude::*, px, AnyElement, App, Bounds, Context, Entity, FontWeight, ObjectFit,
+    Pixels, RenderImage, Size, Window,
 };
 use lastwave_core::storage::artwork_cache::ArtworkCache as DiskArtworkCache;
 
@@ -225,8 +226,15 @@ impl ArtworkCache {
         max_edge: u32,
         cx: &mut Context<Self>,
     ) -> Option<(Arc<RenderImage>, f32)> {
-        let image = self.get_or_load(url, max_edge, cx)?;
+        self.get_or_load(url, max_edge, cx)?;
+        self.peek_faded(url, max_edge)
+    }
+
+    /// The cached image and its fade-in opacity, without loading it or
+    /// counting as a use.
+    fn peek_faded(&self, url: &str, max_edge: u32) -> Option<(Arc<RenderImage>, f32)> {
         let key = format!("{}@{max_edge}", url.trim());
+        let image = self.entries.get(&key)?.clone();
         let opacity = self.fresh.get(&key).map_or(1.0, |at| {
             (at.elapsed().as_secs_f32() / FADE_IN.as_secs_f32()).min(1.0)
         });
@@ -537,6 +545,37 @@ mod decode_tests {
         cx.update(|window, cx| {
             let _ = window.draw(cx);
             assert_eq!(window.debug_pending_image_drops(), 0);
+        });
+    }
+
+    #[gpui::test]
+    fn covers_far_below_the_screen_are_not_requested(cx: &mut gpui::TestAppContext) {
+        struct Page(Entity<ArtworkCache>);
+        impl Render for Page {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let theme = AppTheme::midnight();
+                let mut tile =
+                    |url| artwork_tile(&self.0, Some(url), "Album", 64., 8., &theme, cx);
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(tile("top.png"))
+                    .child(div().h(px(5_000.)).flex_shrink_0())
+                    .child(tile("bottom.png"))
+            }
+        }
+        let cache = cx.new(|_| {
+            let mut cache = ArtworkCache::new(reqwest::Client::new(), std::env::temp_dir());
+            cache.load_slots = Arc::new(tokio::sync::Semaphore::new(0));
+            cache
+        });
+        let (_, cx) = cx.add_window_view(|_, _| Page(cache.clone()));
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+        cache.read_with(cx, |cache, _| {
+            let urls: Vec<_> = cache.pending.values().map(|load| load.url.as_str()).collect();
+            assert_eq!(urls, ["top.png"]);
         });
     }
 
@@ -922,6 +961,15 @@ pub fn artwork_image_scaled<V: 'static>(
     })
 }
 
+/// Whether `bounds` is on screen or within a short scroll of it.
+fn near_viewport(bounds: &Bounds<Pixels>, viewport: Size<Pixels>) -> bool {
+    let margin = px(240.0);
+    bounds.right() > -margin
+        && bounds.bottom() > -margin
+        && bounds.left() < viewport.width + margin
+        && bounds.top() < viewport.height + margin
+}
+
 fn artwork_tile_decoded(
     cache: &Entity<ArtworkCache>,
     url: Option<&str>,
@@ -934,8 +982,29 @@ fn artwork_tile_decoded(
     cx: &mut App,
 ) -> AnyElement {
     let url = url.map(str::trim).filter(|u| !u.is_empty());
-    let maybe_img =
-        url.and_then(|u| cache.update(cx, |c, cx| c.get_or_load_faded(u, max_edge, cx)));
+    let maybe_img = url.and_then(|u| cache.read(cx).peek_faded(u, max_edge));
+    let fading = maybe_img.as_ref().is_some_and(|(_, opacity)| *opacity < 1.0);
+    // Only tiles on or near the screen load a cover and keep it in the cache.
+    // A long page can hold more covers than the cache does; if all of them
+    // asked, each load would evict one that is showing, without end.
+    let request = url.map(|url| {
+        let (cache, url) = (cache.clone(), url.to_string());
+        move |bounds: Vec<Bounds<Pixels>>, window: &mut Window, cx: &mut App| {
+            if !bounds.first().is_some_and(|b| near_viewport(b, window.viewport_size())) {
+                return;
+            }
+            let view = window.current_view();
+            cache.update(cx, |cache, cx| {
+                if cache.get_or_load(&url, max_edge, cx).is_none() {
+                    if let Some(waiting) = cache.in_flight.get_mut(&format!("{url}@{max_edge}")) {
+                        waiting.insert(view);
+                    }
+                } else if fading {
+                    cache.fading_views.insert(view);
+                }
+            });
+        }
+    });
 
     // Keep corners sane for every tile shape (square, rounded, circular).
     // `max`/`min` (unlike `clamp`) never panic on NaN or inverted bounds.
@@ -951,14 +1020,7 @@ fn artwork_tile_decoded(
             .overflow_hidden()
             .rounded(px(radius))
             .bg(theme.surface_overlay)
-            .when(opacity < 1.0, |tile| {
-                let cache = cache.clone();
-                tile.on_children_prepainted(move |_, window, cx| {
-                    cache.update(cx, |cache, _| {
-                        cache.fading_views.insert(window.current_view());
-                    });
-                })
-            })
+            .when_some(request, |tile, request| tile.on_children_prepainted(request))
             .child(
                 img(image)
                     .size_full()
@@ -1018,20 +1080,7 @@ fn artwork_tile_decoded(
         .w(px(width_px))
         .h(px(height_px))
         .flex_shrink_0()
-        .when_some(url, |tile, url| {
-            let key = format!("{url}@{max_edge}");
-            if !cache.read(cx).in_flight.contains_key(&key) {
-                return tile;
-            }
-            let cache = cache.clone();
-            tile.on_children_prepainted(move |_, window, cx| {
-                cache.update(cx, |cache, _| {
-                    if let Some(waiting) = cache.in_flight.get_mut(&key) {
-                        waiting.insert(window.current_view());
-                    }
-                });
-            })
-        })
+        .when_some(request, |tile, request| tile.on_children_prepainted(request))
         .overflow_hidden()
         .rounded(px(radius))
         .bg(gpui::linear_gradient(
