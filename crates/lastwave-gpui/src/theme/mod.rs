@@ -758,12 +758,12 @@ impl AppTheme {
             GlassElevation::Popover if self.acrylic_menus => {
                 // --lw-acrylic-tint / --lw-acrylic-edge (glass variants).
                 let (tint, edge) = match (light, self.glass_backdrop) {
-                    // No live backdrop blur here, so the tints run denser than
-                    // the web's (58-76%): blurred content behind is near-uniform.
-                    (false, true) => (rgb_a(16, 16, 22, 0.93), with_alpha(self.text_primary, 0.16)),
-                    (false, false) => (rgb_a(22, 22, 28, 0.95), acrylic_edge),
-                    (true, true) => (rgb_a(248, 248, 252, 0.94), rgb_a(0, 0, 0, 0.11)),
-                    (true, false) => (rgb_a(248, 248, 252, 0.96), acrylic_edge),
+                    // No live backdrop blur here: anything thinner lets page
+                    // text show through the menu.
+                    (false, true) => (rgb_a(16, 16, 22, 0.985), with_alpha(self.text_primary, 0.16)),
+                    (false, false) => (rgb_a(22, 22, 28, 0.99), acrylic_edge),
+                    (true, true) => (rgb_a(248, 248, 252, 0.985), rgb_a(0, 0, 0, 0.11)),
+                    (true, false) => (rgb_a(248, 248, 252, 0.99), acrylic_edge),
                 };
                 (tint, edge, self.radius_menu)
             }
