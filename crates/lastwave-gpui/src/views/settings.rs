@@ -2416,7 +2416,7 @@ impl SettingsView {
         let lang_card = self.card_group(
             "general.language",
             "Language",
-            "Interface and InnerTube browse/search region",
+            "Language and region of YouTube Music results; the app itself is English for now",
             vec![div()
                 .flex()
                 .flex_wrap()
