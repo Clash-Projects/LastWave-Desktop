@@ -76,6 +76,8 @@ pub struct SearchView {
     suppress_input_change: bool,
     search_seq: u64,
     searching: bool,
+    /// The last search never reached YouTube Music, so "no results" would be a lie.
+    search_failed: bool,
     top_result: Option<YouTubeTopResult>,
     videos: Vec<TrackSummary>,
     albums: Vec<SearchResultItem>,
@@ -159,6 +161,7 @@ impl SearchView {
             suppress_input_change: false,
             search_seq: 0,
             searching: false,
+            search_failed: false,
             top_result: None,
             videos: Vec::new(),
             albums: Vec::new(),
@@ -301,6 +304,7 @@ impl SearchView {
 
         if let Some(cached) = self.touch_cache(&cache_key) {
             self.searching = false;
+            self.search_failed = false;
             self.apply_bundle(&q, cached);
             if record_history {
                 self.record_history_async(&q, cx);
@@ -349,6 +353,7 @@ impl SearchView {
                 tracks = local_tracks.clone();
             }
 
+            let failed = top_res.is_err() && videos_res.is_err();
             let top_result = top_res.ok().flatten();
             let bundle = CachedSearchBundle {
                 top_result,
@@ -377,7 +382,11 @@ impl SearchView {
                         return false;
                     }
                     view.searching = false;
-                    view.insert_cache(cache_key, bundle.clone());
+                    view.search_failed = failed;
+                    // A cached failure would hide results until the app restarts.
+                    if !failed {
+                        view.insert_cache(cache_key, bundle.clone());
+                    }
                     view.apply_bundle(&q, bundle);
                     cx.notify();
                     true
@@ -1867,10 +1876,31 @@ impl Render for SearchView {
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(self.render_no_results(
-                    "No results",
-                    &format!("Nothing found for \"{q}\". Check the spelling or try fewer words."),
-                ));
+                .child(if self.search_failed {
+                    self.render_no_results(
+                        "Couldn't reach YouTube Music",
+                        "Check your connection, then search again.",
+                    )
+                } else {
+                    self.render_no_results(
+                        "No results",
+                        &format!("Nothing found for \"{q}\". Check the spelling or try fewer words."),
+                    )
+                });
+            if self.search_failed {
+                let retry_q = q.clone();
+                empty_box = empty_box.child(
+                    div().flex().justify_center().child(
+                        LwButton::new("search-retry", theme)
+                            .secondary()
+                            .leading(WaveIcon::Refresh)
+                            .label("Try again")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.trigger_search(retry_q.clone(), false, false, cx);
+                            })),
+                    ),
+                );
+            }
             if !self.local_tracks.is_empty() || !self.local_albums.is_empty() {
                 empty_box = empty_box.child(
                     div().flex().justify_center().child(
