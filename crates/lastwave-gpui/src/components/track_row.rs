@@ -321,7 +321,9 @@ impl RenderOnce for TrackRow {    fn render(self, window: &mut Window, cx: &mut 
                     el.child(col.text_color(theme.text_secondary).child(self.track.album.clone()))
                 }
             })
-            .when(show_quality_col && !self.track.codec.is_empty(), |el| {
+            .when(show_quality_col, |el| {
+                // The column stays when it is empty, or the ones before it would
+                // drift away from their headers.
                 // Codec pill: 64px column, 6px radius, outline hairline,
                 // 10px semibold tertiary text.
                 el.child(
@@ -331,18 +333,20 @@ impl RenderOnce for TrackRow {    fn render(self, window: &mut Window, cx: &mut 
                         .flex_shrink_0()
                         .flex()
                         .items_center()
-                        .child(
-                            div()
-                                .rounded(px(6.0))
-                                .border_1()
-                                .border_color(theme.border)
-                                .px(px(6.0))
-                                .py(px(2.0))
-                                .text_size(px(10.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.text_tertiary)
-                                .child(self.track.codec.clone()),
-                        ),
+                        .when(!self.track.codec.is_empty(), |cell| {
+                            cell.child(
+                                div()
+                                    .rounded(px(6.0))
+                                    .border_1()
+                                    .border_color(theme.border)
+                                    .px(px(6.0))
+                                    .py(px(2.0))
+                                    .text_size(px(10.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.text_tertiary)
+                                    .child(self.track.codec.clone()),
+                            )
+                        }),
                 )
             })
             .child(
