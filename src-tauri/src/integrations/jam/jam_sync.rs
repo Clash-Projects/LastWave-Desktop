@@ -500,26 +500,20 @@ impl JamSyncBridge {
             if bridge.last_queue_key.as_deref() == Some(&key) {
                 return;
             }
+            // Remembered now, not after the wait: position ticks re-enter here with the
+            // same queue, and each one used to restart the wait until playback paused.
+            bridge.last_queue_key = Some(key);
             bridge.queue_generation += 1;
-            if immediate {
-                bridge.last_queue_key = Some(key);
-                None
-            } else {
-                Some((bridge.queue_generation, key))
-            }
+            (!immediate).then_some(bridge.queue_generation)
         };
 
-        if let Some((expected_gen, key)) = gen {
+        if let Some(expected_gen) = gen {
             let state_ref = Arc::clone(&self.state);
             let jam = Arc::clone(&self.jam);
             tokio::spawn(async move {
                 tokio::time::sleep(Duration::from_millis(600)).await;
-                {
-                    let mut bridge = state_ref.lock().await;
-                    if bridge.queue_generation != expected_gen {
-                        return;
-                    }
-                    bridge.last_queue_key = Some(key);
+                if state_ref.lock().await.queue_generation != expected_gen {
+                    return;
                 }
                 jam.broadcast_queue(tracks).await;
             });
