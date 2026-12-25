@@ -93,6 +93,9 @@ jobs:
         run: cargo check --workspace
       - name: Cargo test (workspace lib)
         run: cargo test --workspace --lib
+      # lastwave-gpui is a binary crate, so --lib above never runs its tests.
+      - name: Cargo test (GPUI app)
+        run: cargo test -p lastwave-gpui --bins
 
   check-macos:
     name: Check & Test macOS (Apple Silicon)
