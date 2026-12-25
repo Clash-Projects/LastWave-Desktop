@@ -113,6 +113,7 @@ pub struct AppState {
     pub playback: Arc<PlaybackService>,
     pub spectrum: Arc<SpectrumStreamController>,
     pub jam_sync: Arc<JamSyncBridge>,
+    pub companion: Arc<crate::companion::CompanionHost>,
     pub event_bus: EventBus,
 }
 
@@ -335,6 +336,16 @@ impl AppState {
         }
         let jam_sync = Arc::new(JamSyncBridge::new(Arc::clone(&jam), Arc::clone(&playback)));
 
+        let companion = Arc::new(crate::companion::CompanionHost::new(
+            Arc::clone(&prefs),
+            Arc::clone(&secure),
+            Arc::new(crate::companion_library::LibrarySync::new(
+                Arc::clone(&db),
+                Arc::clone(&playlists),
+                event_bus.clone(),
+            )),
+        ));
+
         Self {
             app_support_dir,
             http,
@@ -373,6 +384,7 @@ impl AppState {
             playback,
             spectrum,
             jam_sync,
+            companion,
             event_bus,
         }
     }

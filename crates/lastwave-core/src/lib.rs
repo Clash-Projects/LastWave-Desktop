@@ -1,5 +1,9 @@
 pub use firebird_models as models;
 pub mod audio;
+pub mod companion;
+#[cfg(windows)]
+pub mod companion_firewall;
+mod companion_library;
 pub mod extractor;
 pub mod integrations;
 pub mod plugins;
