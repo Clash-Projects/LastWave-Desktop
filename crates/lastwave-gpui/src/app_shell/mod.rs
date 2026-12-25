@@ -268,6 +268,11 @@ impl TitleBar {
     }
 
     fn on_search_changed(&mut self, raw: String, cx: &mut Context<Self>) {
+        // Echo of `set_search_query_deferred`: the app filled the box in, so
+        // the results popup must not open over the page it just navigated to.
+        if raw == self.search_query {
+            return;
+        }
         self.search_query = raw.clone();
         self.selected_hit_idx = None;
         self.search_focused = true;
