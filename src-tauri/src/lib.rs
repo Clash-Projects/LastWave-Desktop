@@ -881,7 +881,7 @@ pub fn run() {
                     });
                 }
                 let jam_active = jam_sync.is_active();
-                let (prev, queue_changed, current_changed) = match prev_player_snap.lock() {
+                let (prev, queue_changed, current_changed, order_changed) = match prev_player_snap.lock() {
                     Ok(mut guard) => {
                         let q_changed = guard.as_ref().is_none_or(|p| {
                             p.queue_version != snap.queue_version
@@ -891,6 +891,9 @@ pub fn run() {
                         });
                         let c_changed =
                             q_changed || guard.as_ref().is_none_or(|p| p.current != snap.current);
+                        let o_changed = guard.as_ref().is_none_or(|p| {
+                            !std::sync::Arc::ptr_eq(&p.shuffle_order, &snap.shuffle_order)
+                        });
                         let mut prev_for_jam = if jam_active {
                             guard.as_ref().map(|p| p.clone_without_queue())
                         } else {
@@ -903,6 +906,9 @@ pub fn run() {
                                     cached.queue_version = snap.queue_version;
                                     cached.current_index = snap.current_index;
                                 }
+                                if o_changed {
+                                    cached.shuffle_order = Arc::clone(&snap.shuffle_order);
+                                }
                                 if c_changed {
                                     cached.current = snap.current.clone();
                                 }
@@ -913,9 +919,9 @@ pub fn run() {
                                 prev_for_jam = None;
                             }
                         }
-                        (prev_for_jam, q_changed, c_changed)
+                        (prev_for_jam, q_changed, c_changed, o_changed)
                     }
-                    Err(_) => (None, true, true),
+                    Err(_) => (None, true, true, true),
                 };
                 if jam_active {
                     let jam_sync_pb = Arc::clone(&jam_sync);
@@ -933,6 +939,8 @@ pub fn run() {
                     current: Option<&'a crate::models::stream_models::PlayableTrack>,
                     #[serde(skip_serializing_if = "Option::is_none")]
                     queue: Option<&'a [crate::models::stream_models::PlayableTrack]>,
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    shuffle_order: Option<&'a [usize]>,
                     current_index: i32,
                     is_playing: bool,
                     is_buffering: bool,
@@ -967,6 +975,7 @@ pub fn run() {
                     } else {
                         None
                     },
+                    shuffle_order: order_changed.then(|| snap.shuffle_order.as_slice()),
                     current_index: snap.current_index,
                     is_playing: snap.is_playing,
                     is_buffering: snap.is_buffering,
@@ -1085,6 +1094,7 @@ pub fn run() {
             commands::player::player_remove_at,
             commands::player::player_clear_upcoming,
             commands::player::player_move_in_queue,
+            commands::player::player_move_in_shuffle_order,
             commands::player::player_toggle,
             commands::player::player_resume,
             commands::player::player_pause,

@@ -142,6 +142,16 @@ pub async fn player_move_in_queue(
 }
 
 #[tauri::command]
+pub async fn player_move_in_shuffle_order(
+    state: State<'_, AppState>,
+    from: usize,
+    to: usize,
+) -> Result<(), String> {
+    state.playback.move_in_shuffle_order(from, to).await;
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn player_toggle(state: State<'_, AppState>) -> Result<(), String> {
     state.playback.toggle().await;
     Ok(())

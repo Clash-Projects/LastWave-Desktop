@@ -21,7 +21,7 @@
   let { active = true }: { active?: boolean } = $props();
 
   let track = $derived(playerStore.currentTrack);
-  let nextTrack = $derived(playerStore.queue[playerStore.currentIndex + 1] ?? null);
+  let nextTrack = $derived(playerStore.nextTrack);
   let doc = $derived(track ? featuresStore.getLyrics(track.id) : null);
   let lyricsMissing = $derived(
     !featuresStore.lyricsLoading &&

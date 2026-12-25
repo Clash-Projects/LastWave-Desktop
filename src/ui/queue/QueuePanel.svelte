@@ -12,7 +12,7 @@
   import WaveHaze from '$src/ui/theme/WaveHaze.svelte';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
   import SaveQueueDialog from './SaveQueueDialog.svelte';
-  import { filterUpcomingTracks, visibleQueueTracks, type QueueSaveResult } from './queueActions';
+  import { filterUpcomingTracks, type QueueSaveResult } from './queueActions';
 
   let locked = $state(false);
   let filterQuery = $state('');
@@ -24,11 +24,10 @@
   let listEl = $state<HTMLDivElement | null>(null);
 
   let current = $derived(playerStore.currentTrack);
-  let upcoming = $derived(playerStore.queue.slice(playerStore.currentIndex + 1));
-  let base = $derived(playerStore.currentIndex + 1);
-  let visibleTracks = $derived(visibleQueueTracks(playerStore.queue, playerStore.currentIndex));
+  let upcoming = $derived(playerStore.upcoming.map((item) => item.track));
+  let visibleTracks = $derived(current ? [current, ...upcoming] : upcoming);
   let isFiltering = $derived(filterQuery.trim().length > 0);
-  let filtered = $derived(filterUpcomingTracks(playerStore.queue, playerStore.currentIndex, filterQuery));
+  let filtered = $derived(filterUpcomingTracks(playerStore.upcoming, filterQuery));
   let reorderDisabled = $derived(locked || isFiltering);
 
   function dismissUndo() {
@@ -151,7 +150,7 @@
     cancelAnimationFrame(autoScroll);
     const { from, to } = drag;
     drag = null;
-    if (to !== from) playerStore.moveQueueItem(base + from, base + to);
+    if (to !== from) playerStore.moveUpcoming(from, to);
   }
 
   function keyMove(offset: number, e: KeyboardEvent) {
@@ -161,7 +160,7 @@
     e.preventDefault();
     const to = offset + delta;
     if (to < 0 || to >= upcoming.length) return;
-    playerStore.moveQueueItem(base + offset, base + to);
+    playerStore.moveUpcoming(offset, to);
     // Keep focus on the moved row's handle.
     requestAnimationFrame(() => listEl?.querySelectorAll<HTMLElement>('[data-queue-grip]')[to]?.focus());
   }
