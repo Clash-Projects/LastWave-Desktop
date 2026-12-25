@@ -2314,7 +2314,10 @@ impl StatsView {
                                 .child(note.to_string()),
                         )
                     })
-                    .when_some(action, |el, act| el.child(div().ml_auto().child(act))),
+                    .when_some(action, |el, act| {
+                        // An auto margin would make the layout drop this row's gaps.
+                        el.child(div().flex_1().flex().justify_end().child(act))
+                    }),
             )
             .child(body)
             .into_any_element()
@@ -3727,7 +3730,7 @@ impl StatsView {
                                 )),
                         )
                         .child(
-                            div().ml_auto().child(
+                            div().flex_1().flex().justify_end().child(
                                 LwButton::new("stats-inspector-close", theme)
                                     .ghost()
                                     .dense()
@@ -4976,7 +4979,8 @@ impl StatsView {
             )
             .child(
                 div()
-                    .ml_auto()
+                    .flex_1()
+                    .text_right()
                     .text_size(px(11.5))
                     .text_color(theme.text_tertiary)
                     .child(count_text),
@@ -5158,7 +5162,7 @@ impl StatsView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_2xl()
+                        .text_size(px(22.0))
                         .text_color(theme.accent)
                         .child(icon_box(
                             theme.icon(WaveIcon::Genres),
@@ -5361,7 +5365,7 @@ impl StatsView {
                                 div()
                                     .child(
                                         div()
-                                            .text_base()
+                                            .text_size(px(15.0))
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(theme.text_primary)
                                             .child(runner.genre.clone()),
@@ -5491,7 +5495,8 @@ impl StatsView {
             )
             .child(
                 div()
-                    .ml_auto()
+                    .flex_1()
+                    .text_right()
                     .text_size(px(11.5))
                     .text_color(theme.text_tertiary)
                     .child(format!("{} plays · {scope}", format_num(total as i64))),
@@ -5682,7 +5687,7 @@ impl Render for StatsView {
                 .gap_2()
                 .child(
                     div()
-                        .text_2xl()
+                        .text_size(px(22.0))
                         .text_color(theme.accent)
                         .child(icon_box(
                             theme.icon(WaveIcon::Stats),
@@ -5692,7 +5697,7 @@ impl Render for StatsView {
                 )
                 .child(
                     div()
-                        .text_base()
+                        .text_size(px(15.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
                         .child("No listening history yet"),

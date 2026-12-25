@@ -688,6 +688,7 @@ impl Render for QueueView {
             .gap_2()
             .child(
                 div()
+                    .flex_1()
                     .text_size(px(18.0))
                     .font_weight(FontWeight::BOLD)
                     .text_color(theme.text_primary)
@@ -696,7 +697,6 @@ impl Render for QueueView {
             .child(
                 div()
                     .id("queue-save-btn")
-                    .ml_auto()
                     .flex_shrink_0()
                     .px(px(8.0))
                     .py(px(4.0))
