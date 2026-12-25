@@ -860,6 +860,8 @@ fn artwork_tile_decoded(
             .child(
                 img(image)
                     .size_full()
+                    // `overflow_hidden` clips to the box, not to its corners.
+                    .rounded(px(radius))
                     .object_fit(ObjectFit::Fill)
                     .opacity(opacity),
             )
