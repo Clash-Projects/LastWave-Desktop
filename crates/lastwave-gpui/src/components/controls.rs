@@ -317,7 +317,10 @@ impl RenderOnce for LwButton {
                     .focus(move |s| s.border_color(focus_ring))
                     .cursor_pointer()
                     .hover(move |s| {
-                        let s = s.text_color(hover_fg).when(instant, |s| s.bg(hover_bg));
+                        let mut s = s.text_color(hover_fg);
+                        if instant {
+                            s = s.bg(hover_bg);
+                        }
                         if is_link {
                             s.underline()
                         } else {

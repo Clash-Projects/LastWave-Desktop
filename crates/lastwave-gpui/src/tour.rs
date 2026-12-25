@@ -146,7 +146,7 @@ const STEPS: &[Step] = &[
     ("06-artist", 8_000, |a, cx| {
         a.open_route_target(
             Route::Collections,
-            RouteTarget::ArtistDetail { id: String::new(), name: "The Weeknd".into(), artwork_url: None },
+            RouteTarget::ArtistDetail { id: "name:The Weeknd".into(), name: "The Weeknd".into(), artwork_url: None },
             cx,
         )
     }),
