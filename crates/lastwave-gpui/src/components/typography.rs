@@ -120,3 +120,32 @@ impl RenderOnce for PageHeader {
             .when_some(self.actions, |el, actions| el.child(actions))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use gpui::{div, prelude::*, px, Context, StyledText, TextLayout, Window};
+
+    /// The track-row shape: a zero-basis column whose label is first measured
+    /// far narrower than the width it ends up with.
+    #[gpui::test]
+    fn truncated_labels_use_their_final_width(cx: &mut gpui::TestAppContext) {
+        struct Row(TextLayout);
+        impl Render for Row {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let label = StyledText::new("The Weeknd");
+                self.0 = label.layout().clone();
+                let mut col = div().min_w_0().flex().flex_col();
+                col.style().flex_grow = Some(1.0);
+                col.style().flex_basis =
+                    Some(gpui::Length::Definite(gpui::DefiniteLength::Fraction(0.0)));
+                div()
+                    .w(px(600.0))
+                    .flex()
+                    .child(col.child(div().min_w_0().truncate().child(label)))
+            }
+        }
+        let (row, cx) = cx.add_window_view(|_, _| Row(TextLayout::default()));
+        cx.run_until_parked();
+        assert_eq!(row.read_with(cx, |row, _| row.0.text()), "The Weeknd");
+    }
+}
