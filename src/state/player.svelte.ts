@@ -2,6 +2,7 @@ import { untrack } from 'svelte';
 import { ipcInvoke, ipcListen, isTauriRuntime } from '$src/lib/ipc';
 import type { RepeatMode, Track } from './types';
 import { renderGovernor } from '$src/app/renderGovernor.svelte';
+import { splitArtistNames } from '$src/lib/artistNames';
 import { isExplicit } from './songFacts';
 import { upcomingIndices } from './upNext';
 
@@ -109,7 +110,7 @@ function fromPlayableTrack(item: BackendPlayableTrack, fallbackIdx: number): Tra
     videoId: item.videoId,
     title: item.title || 'Unknown Title',
     artist: item.artist || 'Unknown Artist',
-    artists: item.artist ? item.artist.split(/,\s*/).filter(Boolean) : ['Unknown Artist'],
+    artists: item.artist ? splitArtistNames(item.artist) : ['Unknown Artist'],
     album: item.album || '',
     durationSec: Math.max(0, Math.round((item.durationMs || 0) / 1000)),
     artworkUrl: item.artworkUrl || '',

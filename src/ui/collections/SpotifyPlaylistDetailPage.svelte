@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { splitArtistNames } from '$src/lib/artistNames';
   import { playTrackNow } from '$src/app/trackActions';
   import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
   import { libraryStore } from '$src/state/library.svelte';
@@ -48,7 +49,7 @@
       videoId: '',
       title: row.name,
       artist: row.artist,
-      artists: row.artist.split(/,\s*/).filter(Boolean),
+      artists: splitArtistNames(row.artist),
       album: row.album,
       durationSec: row.durationSeconds,
       artworkUrl: row.artworkUrl,

@@ -35,6 +35,7 @@ function createHarness({ desktop = true, ytConnected = true, onInvoke } = {}) {
     prefetchTrackMetadata: () => {},
     trackMetadataCache: new Map(),
     rememberSongFacts: () => {},
+    splitArtistNames: (credit) => credit.split(', '),
     downloadEntryKey: (title, artist) => `${artist.toLowerCase().trim()}|${title.toLowerCase().trim()}`,
   };
   const exports = new Function(

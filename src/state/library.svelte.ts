@@ -9,6 +9,7 @@ import {
   type BackendDownloadEntry,
 } from '$src/ui/collections/downloadsHelper';
 import { mergeTrackMetadata, prefetchTrackMetadata, trackMetadataCache } from './trackMetadata';
+import { splitArtistNames } from '$src/lib/artistNames';
 import { rememberSongFacts } from './songFacts';
 import type {
   Album,
@@ -109,7 +110,7 @@ export function mapYtTrack(t: BackendYtTrack): Track {
     videoId: t.videoId,
     title: t.title || 'Unknown Title',
     artist: t.artist || 'Unknown Artist',
-    artists: t.artist ? t.artist.split(/,\s*/).filter(Boolean) : ['Unknown Artist'],
+    artists: t.artist ? splitArtistNames(t.artist) : ['Unknown Artist'],
     album: t.album?.trim() || '',
     albumId: t.albumBrowseId || undefined,
     durationSec: Math.max(0, Number(t.durationSeconds) || 0),
@@ -162,7 +163,7 @@ function mapStoredTrack(t: BackendStoredTrack, idx: number): Track {
     videoId: t.videoId || '',
     title: t.name || 'Unknown Title',
     artist: t.artist || 'Unknown Artist',
-    artists: t.artist ? t.artist.split(/,\s*/).filter(Boolean) : ['Unknown Artist'],
+    artists: t.artist ? splitArtistNames(t.artist) : ['Unknown Artist'],
     album: t.album?.trim() || '',
     durationSec: Math.max(0, Number(t.durationSeconds) || 0),
     artworkUrl: t.artworkUrl || '',

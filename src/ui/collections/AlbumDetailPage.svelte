@@ -12,6 +12,7 @@
   import States from '$src/ui/components/States.svelte';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
 
+  import { splitArtistNames } from '$src/lib/artistNames';
   import { loadAlbumYears, originalAlbumYear, type AlbumYear } from './albumYears';
 
   interface Props {
@@ -119,7 +120,7 @@
         overline={album.type}
         title={album.title}
         subtitle={album.artist}
-        artists={album.artist.split(/,\s*/).filter(Boolean)}
+        artists={splitArtistNames(album.artist)}
         meta="{year ? `${year} · ` : ''}{tracks.length} tracks"
         artworkUrl={album.artworkUrl}
       >
