@@ -8,6 +8,8 @@
   import { playerStore } from '$src/state/player.svelte';
   import { settingsStore } from '$src/state/settings.svelte';
   import AmbientStage from '$src/ui/components/AmbientStage.svelte';
+  import { playCountText } from '$src/state/songFacts';
+  import { songMoments } from '$src/state/songMoments.svelte';
   import AnimatedArtworkVideo from '$src/ui/components/AnimatedArtworkVideo.svelte';
   import ArtistLine from '$src/ui/components/ArtistLine.svelte';
   import ExplicitBadge from '$src/ui/components/ExplicitBadge.svelte';
@@ -24,6 +26,7 @@
 
   let track = $derived(playerStore.currentTrack);
   let nextTrack = $derived(playerStore.nextTrack);
+  let plays = $derived((track && playCountText(track)) || songMoments.plays);
   let doc = $derived(track ? featuresStore.getLyrics(track.id) : null);
   let lyricsMissing = $derived(
     !featuresStore.lyricsLoading &&
@@ -235,7 +238,7 @@
               </div>
               <div class="now-meta">
                 <h1>{track.title}<ExplicitBadge {track} /></h1>
-                <p><ArtistLine artists={track.artists} class="" /></p>
+                <p><ArtistLine artists={track.artists} class="" />{#if plays} · {plays}{/if}</p>
                 {#if nextTrack}
                   <p class="now-next">
                     <strong>Up next</strong> <span>{nextTrack.title} · {nextTrack.artist}</span>

@@ -149,7 +149,7 @@ export function getSettingsSearchIndex(platform: HostPlatform = 'windows'): Sett
       section: 'audio',
       title: 'Equalizer',
       subtitle: '15-band graphic EQ',
-      keywords: 'eq equalizer preset bands sound fx',
+      keywords: 'eq equalizer preset bands sound fx vocals instrumental karaoke acapella',
     },
     {
       id: 'downloads.offline',

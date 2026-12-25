@@ -4,6 +4,7 @@
   import { formatDuration, playerStore } from '$src/state/player.svelte';
   import ArtistLine from '$src/ui/components/ArtistLine.svelte';
   import Artwork from '$src/ui/components/Artwork.svelte';
+  import BestPartButton from '$src/ui/player_dock/BestPartButton.svelte';
   import ExplicitBadge from '$src/ui/components/ExplicitBadge.svelte';
   import WaveSlider from '$src/ui/components/WaveSlider.svelte';
   import { waveTooltip } from '$src/ui/components/tooltip';
@@ -29,6 +30,7 @@
 
 {#if track}
   <div class="pointer-events-none absolute inset-x-0 bottom-5 z-30 flex justify-center px-5">
+    <BestPartButton />
     <div
       data-lw="immersive-player-dock"
       data-idle={immersiveState.controlsIdle}

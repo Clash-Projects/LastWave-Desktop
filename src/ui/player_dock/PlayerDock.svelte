@@ -12,6 +12,7 @@
   import { comboFor, comboLabel, type HotkeyAction } from '$src/ui/app_shell/keyBindings';
   import ArtistLine from '$src/ui/components/ArtistLine.svelte';
   import Artwork from '$src/ui/components/Artwork.svelte';
+  import BestPartButton from './BestPartButton.svelte';
   import ExplicitBadge from '$src/ui/components/ExplicitBadge.svelte';
   import Buttons from '$src/ui/components/Buttons.svelte';
   import Input from '$src/ui/components/Input.svelte';
@@ -219,6 +220,7 @@
     enableBlur={glass}
     class="dock-backdrop"
   />
+  <BestPartButton />
   <!-- LEFT: Track Identity (290px matching player_dock.dart, 48px artwork radius 12) -->
   <div class="dock-left">
     {#if track}

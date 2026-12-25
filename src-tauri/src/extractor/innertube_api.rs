@@ -7752,6 +7752,35 @@ impl InnerTubeMusicApi {
         out
     }
 
+    /// The part of a song people replay most and its view count, from the YouTube page of the
+    /// same upload. Sent signed out, so it adds nothing to the listener's history.
+    pub async fn song_moments(&self, video_id: &str) -> Result<SongMoments, InnerTubeError> {
+        const VERSION: &str = "2.20261210.01.00";
+        let body = json!({
+            "context": {"client": {
+                "clientName": "WEB", "clientVersion": VERSION, "hl": "en", "gl": "US",
+            }},
+            "videoId": video_id,
+        });
+        let root = self
+            .post_json(
+                &format!("{YOUTUBE_API}/next?prettyPrint=false"),
+                &body,
+                "WEB",
+                VERSION,
+                WEB_USER_AGENT,
+                false,
+                Some(YOUTUBE_ORIGIN),
+                Some(&format!("{YOUTUBE_ORIGIN}/")),
+                None,
+                1,
+                Some(Duration::from_secs(8)),
+                None,
+            )
+            .await?;
+        Ok(parse_song_moments(&root))
+    }
+
     async fn fetch_video_player_meta(
         &self,
         video_id: &str,
@@ -10724,6 +10753,61 @@ fn mark_smallest_stream(stream: &ResolvedStream) -> ResolvedStream {
     cloned
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SongMoments {
+    pub best_part_sec: Option<f64>,
+    /// Length of the upload the best part was measured on.
+    pub duration_sec: f64,
+    pub view_count: u64,
+}
+
+fn parse_song_moments(root: &Value) -> SongMoments {
+    let mut moments = SongMoments::default();
+    let mut views = Vec::new();
+    collect_objects(root, "videoViewCountRenderer", &mut views);
+    if let Some(text) = views
+        .first()
+        .and_then(|v| v.get("viewCount")?.get("simpleText")?.as_str())
+    {
+        let digits: String = text.chars().filter(char::is_ascii_digit).collect();
+        moments.view_count = digits.parse().unwrap_or(0);
+    }
+
+    let mut lists = Vec::new();
+    collect_objects(root, "markersList", &mut lists);
+    let markers = lists
+        .iter()
+        .find(|list| {
+            list.get("markerType").and_then(Value::as_str) == Some("MARKER_TYPE_HEATMAP")
+        })
+        .and_then(|list| list.get("markers")?.as_array());
+    let points: Vec<(f64, f64, f64)> = markers
+        .into_iter()
+        .flatten()
+        .filter_map(|m| {
+            let ms = |key: &str| {
+                let v = m.get(key)?;
+                v.as_f64().or_else(|| v.as_str()?.parse().ok())
+            };
+            let intensity = m.get("intensityScoreNormalized").and_then(Value::as_f64);
+            Some((ms("startMillis")? / 1000.0, ms("durationMillis").unwrap_or(0.0) / 1000.0, intensity.unwrap_or(0.0)))
+        })
+        .collect();
+    let Some((last_start, last_len, _)) = points.last() else {
+        return moments;
+    };
+    moments.duration_sec = last_start + last_len;
+    // Every video peaks at its start, where people begin watching.
+    let intro = (moments.duration_sec * 0.1).max(20.0);
+    moments.best_part_sec = points
+        .iter()
+        .filter(|(start, _, intensity)| *start >= intro && *intensity > 0.0)
+        .max_by(|a, b| a.2.total_cmp(&b.2))
+        .map(|(start, _, _)| *start);
+    moments
+}
+
 /// Official songs and music videos; not user uploads, nor videos YouTube Music has no type for.
 fn counts_as_music(video_type: Option<&str>) -> bool {
     video_type.is_some_and(|kind| kind != "MUSIC_VIDEO_TYPE_UGC")
@@ -11951,6 +12035,20 @@ mod tests {
         assert!(parse_top_result(&json!({"contents": []})).is_none());
 
         assert!(has_search_results(&artist));
+
+        let point = |second: u64, intensity: f64| {
+            json!({"startMillis": (second * 1000).to_string(), "durationMillis": "30000",
+                "intensityScoreNormalized": intensity})
+        };
+        let moments = parse_song_moments(&json!({
+            "a": {"videoViewCountRenderer": {"viewCount": {"simpleText": "1,234,567 views"}}},
+            "b": {"markersList": {"markerType": "MARKER_TYPE_HEATMAP", "markers": [
+                point(0, 1.0), point(30, 0.2), point(60, 0.9), point(90, 0.4)]}},
+        }));
+        assert_eq!(moments, SongMoments {
+            best_part_sec: Some(60.0), duration_sec: 120.0, view_count: 1_234_567,
+        });
+        assert_eq!(parse_song_moments(&json!({})), SongMoments::default());
 
         assert!(counts_as_music(Some("MUSIC_VIDEO_TYPE_ATV")));
         assert!(!counts_as_music(Some("MUSIC_VIDEO_TYPE_UGC")));

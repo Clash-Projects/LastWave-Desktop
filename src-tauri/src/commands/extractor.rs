@@ -159,6 +159,18 @@ pub async fn yt_search_songs(
 }
 
 #[tauri::command]
+pub async fn yt_song_moments(
+    state: State<'_, AppState>,
+    video_id: String,
+) -> Result<crate::extractor::innertube_api::SongMoments, String> {
+    state
+        .tube
+        .song_moments(&video_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn yt_search_mixed(
     state: State<'_, AppState>,
     query: String,
