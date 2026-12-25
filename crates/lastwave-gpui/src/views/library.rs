@@ -798,6 +798,13 @@ impl LibraryView {
                 cx,
             );
             let track_count = album.tracks.len();
+            let queue: Vec<_> = album
+                .tracks
+                .iter()
+                .map(|t| TrackSummary::from(t).to_playable())
+                .collect();
+            let playback = Arc::clone(&self.app_state.playback);
+            let play_title = title.clone();
             let id_open = format!("local:{title}");
             let handle = self.app_handle.clone();
 
@@ -821,6 +828,13 @@ impl LibraryView {
                     art_url.clone(),
                     cx,
                 );
+            });
+            let card = card.on_play(move |_, _, _| {
+                let (playback, queue) = (Arc::clone(&playback), queue.clone());
+                let label = play_title.clone();
+                tokio::spawn(async move {
+                    playback.play_queue(queue, 0, &label, false, false).await;
+                });
             });
             let card = if let Some(tr) = first_track {
                 let handle = self.app_handle.clone();

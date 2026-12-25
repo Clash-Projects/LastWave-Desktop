@@ -39,6 +39,7 @@ use crate::{
         artwork::{artwork_tile, ArtworkCache},
         controls::LwButton,
         empty_state::EmptyState,
+        media_card::MediaCard,
         detail_hero::{artwork_tint, hero_overline, hero_panel, hero_title},
         track_row::TrackRow,
     },
@@ -1533,6 +1534,28 @@ impl CollectionsView {
         rows
     }
 
+    fn play_saved(&self, id: i64) {
+        let saved = self.app_state.playlists.snapshot();
+        let Some(playlist) = saved.iter().find(|p| p.id == id) else {
+            return;
+        };
+        let title = playlist.title.clone();
+        let queue: Vec<_> = playlist
+            .tracks
+            .iter()
+            .map(|t| TrackSummary::from(t).to_playable())
+            .collect();
+        if queue.is_empty() {
+            return;
+        }
+        let playback = Arc::clone(&self.app_state.playback);
+        tokio::spawn(async move {
+            playback
+                .play_queue(queue, 0, &title, false, false)
+                .await;
+        });
+    }
+
     fn render_playlists_overview(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = &self.theme;
         let q = self.filter_query.trim().to_lowercase();
@@ -1718,7 +1741,6 @@ impl CollectionsView {
             .cloned()
             .collect();
 
-        let hover_bg = theme.surface_hover;
         let render_grid = |sec_id: &str, items: Vec<PlaylistCardItem>, cx: &mut Context<Self>| {
             let mut grid = div().flex().flex_wrap().gap_4();
             for (idx, item) in items.into_iter().enumerate() {
@@ -1734,60 +1756,27 @@ impl CollectionsView {
                     &self.artwork,
                     item.artwork_url.as_deref(),
                     &art_label,
-                    144.0,
-                    (theme.radius + 2.0).max(8.0),
+                    152.0,
+                    10.0,
                     theme,
                     cx,
                 );
-                grid = grid.child(
-                    div()
-                        .id(SharedString::from(format!("col-pl-{sec_id}-{idx}")))
-                        .w(px(164.0))
-                        .p_2p5()
-                        .rounded(px((theme.radius + 4.0).max(10.0)))
-                        .bg(theme.bg_elevated)
-                        .border_1()
-                        .border_color(theme.border)
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover_bg))
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| {
-                                this.app_handle.open_playlist(
-                                    id_c.clone(),
-                                    title_c.clone(),
-                                    src,
-                                    cx,
-                                );
-                            }),
-                        )
-                        .child(art)
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_0p5()
-                                .min_w_0()
-                                .child(
-                                    div()
-                                        .truncate()
-                                        .text_size(px(13.0))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(theme.text_primary)
-                                        .child(item.title),
-                                )
-                                .child(
-                                    div()
-                                        .truncate()
-                                        .text_size(px(11.5))
-                                        .text_color(theme.text_secondary)
-                                        .child(item.meta),
-                                ),
-                        ),
-                );
+                let mut card = MediaCard::new(
+                    SharedString::from(format!("col-pl-{sec_id}-{idx}")),
+                    art,
+                    item.title,
+                    Some(item.meta.into()),
+                    theme,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.app_handle
+                        .open_playlist(id_c.clone(), title_c.clone(), src, cx);
+                }));
+                // Only saved playlists have their tracks at hand.
+                if let (PlaylistSource::Local, Ok(id)) = (src, item.id.parse::<i64>()) {
+                    card = card.on_play(cx.listener(move |this, _, _, _| this.play_saved(id)));
+                }
+                grid = grid.child(div().w(px(164.0)).child(card));
             }
             grid
         };
@@ -2291,7 +2280,6 @@ impl CollectionsView {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let theme = &self.theme;
-        let hover_bg = theme.surface_hover;
         let mut cards = Vec::with_capacity(range.len());
         for idx in range {
             let alb = &self.library_albums[indices[idx]];
@@ -2303,70 +2291,36 @@ impl CollectionsView {
                 &self.artwork,
                 art_url.as_deref(),
                 &title,
-                144.0,
+                152.0,
                 10.0,
                 theme,
                 cx,
             );
             let id_open = format!("local:{title}");
 
-            cards.push(
-                div()
-                    .id(SharedString::from(format!("col-alb-{idx}")))
-                    .w(px(164.0))
-                    .p_2()
-                    .rounded(px(12.0))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover_bg))
-                    .flex()
-                    .flex_col()
-                    .gap_2p5()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            this.app_handle.open_album(
-                                id_open.clone(),
-                                title.clone(),
-                                artist.clone(),
-                                art_url.clone(),
-                                cx,
-                            );
-                        }),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
-                            if let Some(tr) = first.clone() {
-                                cx.stop_propagation();
-                                this.app_handle.open_context_menu(tr, ev.position, cx);
-                            }
-                        }),
-                    )
-                    .child(art)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_0p5()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(13.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme.text_primary)
-                                    .child(alb.title.clone()),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(12.0))
-                                    .text_color(theme.text_secondary)
-                                    .child(format!("{} · {} tracks", alb.artist, alb.track_count)),
-                            ),
-                    )
-                    .into_any_element(),
-            );
+            let card = MediaCard::new(
+                SharedString::from(format!("col-alb-{idx}")),
+                art,
+                alb.title.clone(),
+                Some(format!("{} · {} tracks", alb.artist, alb.track_count).into()),
+                theme,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.app_handle.open_album(
+                    id_open.clone(),
+                    title.clone(),
+                    artist.clone(),
+                    art_url.clone(),
+                    cx,
+                );
+            }))
+            .on_context_menu(cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                if let Some(tr) = first.clone() {
+                    cx.stop_propagation();
+                    this.app_handle.open_context_menu(tr, ev.position, cx);
+                }
+            }));
+            cards.push(div().w(px(164.0)).child(card).into_any_element());
         }
         cards
     }
@@ -2455,7 +2409,6 @@ impl CollectionsView {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let theme = &self.theme;
-        let hover_bg = theme.surface_hover;
         let mut cards = Vec::with_capacity(range.len());
         for idx in range {
             let artist = &self.library_artists[indices[idx]];
@@ -2465,57 +2418,25 @@ impl CollectionsView {
                 &self.artwork,
                 art_url.as_deref(),
                 &name,
-                132.0,
-                66.0,
+                140.0,
+                70.0,
                 theme,
                 cx,
             );
             let id_open = format!("name:{name}");
-            cards.push(
-                div()
-                    .id(SharedString::from(format!("col-art-{idx}")))
-                    .w(px(160.0))
-                    .p_3()
-                    .rounded(px((theme.radius + 4.0).max(10.0)))
-                    .bg(theme.bg_elevated)
-                    .border_1()
-                    .border_color(theme.border)
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover_bg))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap_2()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            this.app_handle.open_artist(
-                                id_open.clone(),
-                                name.clone(),
-                                art_url.clone(),
-                                cx,
-                            );
-                        }),
-                    )
-                    .child(art)
-                    .child(
-                        div()
-                            .w_full()
-                            .text_center()
-                            .truncate()
-                            .text_size(px(13.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.text_primary)
-                            .child(artist.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(theme.text_secondary)
-                            .child(format!("{} songs", artist.track_count)),
-                    )
-                    .into_any_element(),
-            );
+            let card = MediaCard::new(
+                SharedString::from(format!("col-art-{idx}")),
+                art,
+                artist.name.clone(),
+                Some(format!("{} songs", artist.track_count).into()),
+                theme,
+            )
+            .artist(theme)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.app_handle
+                    .open_artist(id_open.clone(), name.clone(), art_url.clone(), cx);
+            }));
+            cards.push(div().w(px(160.0)).child(card).into_any_element());
         }
         cards
     }
@@ -3556,65 +3477,33 @@ impl CollectionsView {
                         &self.artwork,
                         r_art.as_deref(),
                         &r_title,
-                        144.0,
-                        (theme.radius + 2.0).max(8.0),
+                        152.0,
+                        10.0,
                         theme,
                         cx,
                     );
-                    row = row.child(
-                        div()
-                            .id(SharedString::from(format!("art-rel-{shelf_id}-{idx}")))
-                            .w(px(164.0))
-                            .p_2p5()
-                            .rounded(px((theme.radius + 4.0).max(10.0)))
-                            .bg(theme.bg_elevated)
-                            .border_1()
-                            .border_color(theme.border)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover_bg))
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.app_handle.open_album(
-                                        r_id.clone(),
-                                        r_title.clone(),
-                                        r_artist.clone(),
-                                        r_art.clone(),
-                                        cx,
-                                    );
-                                }),
-                            )
-                            .child(art)
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_0p5()
-                                    .min_w_0()
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .text_size(px(13.0))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(theme.text_primary)
-                                            .child(rel.title.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .text_size(px(11.5))
-                                            .text_color(theme.text_secondary)
-                                            .child(if rel.year.is_empty() {
-                                                rel.release_type.clone()
-                                            } else {
-                                                format!("{} · {}", rel.year, rel.release_type)
-                                            }),
-                                    ),
-                            ),
-                    );
+                    let meta = if rel.year.is_empty() {
+                        rel.release_type.clone()
+                    } else {
+                        format!("{} · {}", rel.year, rel.release_type)
+                    };
+                    let card = MediaCard::new(
+                        SharedString::from(format!("art-rel-{shelf_id}-{idx}")),
+                        art,
+                        rel.title.clone(),
+                        Some(meta.into()),
+                        theme,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.app_handle.open_album(
+                            r_id.clone(),
+                            r_title.clone(),
+                            r_artist.clone(),
+                            r_art.clone(),
+                            cx,
+                        );
+                    }));
+                    row = row.child(div().w(px(164.0)).child(card));
                 }
                 div()
                     .flex()

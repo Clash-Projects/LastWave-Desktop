@@ -34,6 +34,7 @@ pub struct MediaCard {
     title_gap: f32,
     artwork_max_width: Option<f32>,
     on_click: Option<MediaCardCallback>,
+    on_play: Option<MediaCardCallback>,
     on_context_menu: Option<MediaCardCallback>,
 }
 
@@ -61,6 +62,7 @@ impl MediaCard {
             title_gap: 8.0,
             artwork_max_width: None,
             on_click: None,
+            on_play: None,
             on_context_menu: None,
         }
     }
@@ -83,6 +85,15 @@ impl MediaCard {
         self
     }
 
+    /// Shows a play button over the artwork on hover.
+    pub fn on_play(
+        mut self,
+        cb: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_play = Some(Rc::new(cb));
+        self
+    }
+
     pub fn on_context_menu(
         mut self,
         cb: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
@@ -98,33 +109,26 @@ impl RenderOnce for MediaCard {
         let on_context = self.on_context_menu;
         let align_center = self.align_center;
         let hover_bg = self.hover_bg;
-        // Reference shelf card: on hover a bottom scrim and a 44px accent play
-        // disc fade in over the art. Pure group-hover style, no frames.
-        let overlay = (!align_center).then(|| {
+        // Pure group-hover style, so an idle grid draws no extra frames.
+        let play = self.on_play.map(|cb| {
             div()
                 .absolute()
-                .inset_0()
+                .right(px(8.0))
+                .bottom(px(8.0))
+                .size(px(40.0))
+                .rounded_full()
+                .bg(self.accent)
+                .shadow_md()
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(gpui::linear_gradient(
-                    180.0,
-                    gpui::linear_color_stop(gpui::rgba(0x00000000), 0.0),
-                    gpui::linear_color_stop(gpui::rgba(0x0000008c), 1.0),
-                ))
                 .opacity(0.0)
                 .group_hover("media-card", |s| s.opacity(1.0))
-                .child(
-                    div()
-                        .size(px(44.0))
-                        .rounded_full()
-                        .bg(self.accent)
-                        .shadow_md()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(icon_box_px(self.play_icon.clone(), 18.0, self.on_accent)),
-                )
+                .on_mouse_down(MouseButton::Left, move |ev, window, cx| {
+                    cx.stop_propagation();
+                    cb(ev, window, cx);
+                })
+                .child(icon_box_px(self.play_icon, 17.0, self.on_accent))
         });
 
         let fade_key = SharedString::from(format!("hf:{}", self.id));
@@ -159,13 +163,14 @@ impl RenderOnce for MediaCard {
                     })
                     .relative()
                     .child(self.artwork)
-                    .children(overlay),
+                    .children(play),
             )
             .child(
                 div()
                     .mt(px(self.title_gap))
                     .w_full()
                     .truncate()
+                    .when(align_center, |el| el.text_center())
                     .text_size(px(13.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(self.title_color)
@@ -176,6 +181,7 @@ impl RenderOnce for MediaCard {
                     div()
                         .w_full()
                         .truncate()
+                        .when(align_center, |el| el.text_center())
                         .text_size(px(11.5))
                         .text_color(self.subtitle_color)
                         .child(sub),
