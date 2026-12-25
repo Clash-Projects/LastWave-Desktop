@@ -259,21 +259,34 @@ impl Session {
         Ok(())
     }
 
-    async fn publish_part(&self) -> bool {
+    async fn publish_part(&self) -> Result<(), String> {
         let final_path = self.final_path();
         let part_path = self.part_path();
-        if final_path.exists() {
-            let _ = tokio::fs::remove_file(&final_path).await;
-        }
+        let mut last_error = None;
         for _ in 0..80 {
-            if self.open_readers.load(Ordering::Acquire) == 0
-                && tokio::fs::rename(&part_path, &final_path).await.is_ok()
-            {
-                return true;
+            let readers = self.open_readers.load(Ordering::Acquire);
+            if readers == 0 {
+                let mut operation_error = None;
+                match tokio::fs::remove_file(&final_path).await {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => operation_error = Some(format!("remove old file: {error}")),
+                }
+                if operation_error.is_none() {
+                    match tokio::fs::rename(&part_path, &final_path).await {
+                        Ok(()) => return Ok(()),
+                        Err(error) => operation_error = Some(format!("rename part file: {error}")),
+                    }
+                }
+                last_error = operation_error;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        false
+        Err(format!(
+            "publish_part timed out (open_readers={}, last_error={})",
+            self.open_readers.load(Ordering::Acquire),
+            last_error.as_deref().unwrap_or("readers still active")
+        ))
     }
 
     async fn run_direct(self: &Arc<Self>, url: String) -> Result<(), String> {
@@ -310,7 +323,13 @@ impl Session {
             AdaptiveConfig::default(),
         )
         .await?;
-        let _ = file.lock().await.flush().await;
+        file.lock()
+            .await
+            .flush()
+            .await
+            .map_err(|error| format!("direct flush failed: {error}"))?;
+        // Windows cannot rename a file while our writer handle is still alive.
+        drop(file);
         if self.cancel.load(Ordering::Acquire) {
             return Err("direct session cancelled".to_string());
         }
@@ -321,14 +340,11 @@ impl Session {
         self.total_bytes.store(written, Ordering::Release);
         self.total_known.store(true, Ordering::Release);
         self.total_ready.notify_waiters();
-        if self.publish_part().await {
-            self.done.store(true, Ordering::Release);
-            self.completion.notify_waiters();
-            slog(&format!("direct complete {} {}b", self.name, written));
-            Ok(())
-        } else {
-            Err("direct publish_part failed".to_string())
-        }
+        self.publish_part().await?;
+        self.done.store(true, Ordering::Release);
+        self.completion.notify_waiters();
+        slog(&format!("direct complete {} {}b", self.name, written));
+        Ok(())
     }
 
     async fn run_dash(self: &Arc<Self>, manifest_xml: String) -> Result<(), String> {
@@ -391,6 +407,7 @@ impl Session {
         let template = plan.media_template.clone();
         let start_num = plan.start_number;
         let this = Arc::clone(self);
+        let write_target = Arc::clone(&file);
 
         let ok = fetch_windowed(
             plan.segment_count,
@@ -402,7 +419,7 @@ impl Session {
                 async move { fetch_bytes(&c, &url, 20, 2).await }
             },
             move |idx, chunk| {
-                let file = Arc::clone(&file);
+                let file = Arc::clone(&write_target);
                 let sizes_arc = sizes_arc.clone();
                 let this = Arc::clone(&this);
                 async move {
@@ -429,7 +446,14 @@ impl Session {
             return Err("segment fetch failed".to_string());
         }
 
-        let published = self.publish_part().await;
+        drop(file);
+        let published = match self.publish_part().await {
+            Ok(()) => true,
+            Err(error) => {
+                slog(&format!("assemble publish partial {}: {error}", self.name));
+                false
+            }
+        };
         self.done.store(true, Ordering::Release);
         let done_msg = if published {
             format!("assemble done {}", self.name)
@@ -552,6 +576,7 @@ impl Session {
         let ranges = Arc::new(plan.ranges.clone());
         let encrypted = plan.encrypted;
         let const_iv_arc = Arc::new(constant_iv);
+        let write_target = Arc::clone(&file);
 
         let ok = fetch_windowed(
             ranges.len(),
@@ -573,7 +598,7 @@ impl Session {
                 }
             },
             move |_idx, chunk| {
-                let file = Arc::clone(&file);
+                let file = Arc::clone(&write_target);
                 async move {
                     let mut f = file.lock().await;
                     if f.write_all(&chunk).await.is_err() {
@@ -592,7 +617,14 @@ impl Session {
             return Err("hybrid segments fetch failed".to_string());
         }
 
-        let published = self.publish_part().await;
+        drop(file);
+        let published = match self.publish_part().await {
+            Ok(()) => true,
+            Err(error) => {
+                slog(&format!("assemble publish partial {}: {error}", self.name));
+                false
+            }
+        };
         self.done.store(true, Ordering::Release);
         let done_msg = if published {
             format!("assemble done {}", self.name)
