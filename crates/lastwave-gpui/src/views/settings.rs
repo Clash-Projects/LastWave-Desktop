@@ -2112,57 +2112,41 @@ impl SettingsView {
     ) -> AnyElement {
         let theme = &self.theme;
         let highlighted = self.spotlight_id == Some(id);
-        // .lw-settings-group: two stacked Fluent cards (header over body), 20px
-        // corners, edged with the dark card stroke rather than a light hairline.
         div()
             .id(id)
             .w_full()
-            .rounded(px(20.0))
-            .overflow_hidden()
+            .rounded(px(theme.radius_floating.max(14.0)))
+            .bg(theme.card_fill)
+            .border_1()
+            .border_color(if highlighted { theme.accent } else { theme.border_soft })
+            .px(px(20.0))
+            .pt(px(16.0))
+            .pb(px(18.0))
             .flex()
             .flex_col()
-            .when(highlighted, |el| el.border_1().border_color(theme.accent))
             .child(
-                // .lw-settings-group-head: 12/16/10/16, card fill, 20px top corners.
                 div()
-                    .px(px(16.0))
-                    .pt(px(12.0))
-                    .pb(px(10.0))
-                    .bg(theme.card_fill)
-                    .border_1()
-                    .border_color(theme.card_stroke)
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .text_size(px(crate::components::typography::SUBTITLE))
-                            .line_height(gpui::DefiniteLength::Fraction(1.375))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme.text_primary)
-                            .child(title.to_string()),
-                    )
-                    .child(
-                        div()
-                            .mt(px(2.0))
-                            .text_size(px(12.0))
-                            .line_height(gpui::DefiniteLength::Fraction(1.375))
-                            .text_color(theme.text_secondary)
-                            .child(subtitle.to_string()),
-                    ),
+                    .text_size(px(crate::components::typography::SUBTITLE))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(theme.text_primary)
+                    .child(title.to_string()),
             )
             .child(
-                // .lw-settings-group-body: 16px padding, secondary card fill,
-                // 20px bottom corners, space-y-3 between rows.
                 div()
-                    .p_4()
-                    .bg(theme.card_fill_secondary)
-                    .border_l_1()
-                    .border_r_1()
-                    .border_b_1()
-                    .border_color(theme.card_stroke)
+                    .mt(px(1.0))
+                    .text_size(px(12.0))
+                    .text_color(theme.text_secondary)
+                    .child(subtitle.to_string()),
+            )
+            .child(
+                div()
+                    .mt(px(12.0))
+                    .pt(px(12.0))
+                    .border_t_1()
+                    .border_color(theme.border_soft)
                     .flex()
                     .flex_col()
-                    .gap_3()
+                    .gap(px(12.0))
                     .children(children),
             )
             .into_any_element()
@@ -2201,7 +2185,7 @@ impl SettingsView {
                     )
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_secondary)
                             .child(subtitle.to_string()),
                     ),
@@ -2273,7 +2257,8 @@ impl SettingsView {
             "general.behaviour",
             "Behaviour & Profile",
             "Display name, startup and window defaults",
-            vec![
+            {
+                let mut rows = vec![
                 div()
                     .flex()
                     .items_center()
@@ -2311,6 +2296,7 @@ impl SettingsView {
                     false,
                     |this, v, _, cx| {
                         this.app_state.prefs.set_bool("lw_reduce_motion", v);
+                        crate::components::motion::apply_prefs(&this.app_state.prefs);
                         cx.notify();
                     },
                     cx,
@@ -2327,34 +2313,41 @@ impl SettingsView {
                     },
                     cx,
                 ),
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1p5()
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.text_primary)
-                            .child("Interface scale"),
-                    )
-                    .child(div().flex().flex_wrap().gap_1p5().children(
-                        UI_SCALE_OPTIONS.into_iter().enumerate().map(|(i, scale)| {
-                            let active = (current_scale - scale).abs() < 0.02;
-                            self.chip_btn(
-                                format!("ui-scale-{i}"),
-                                format!("{}%", (scale * 100.0).round() as i32),
-                                active,
-                                move |this, _, cx| {
-                                    this.app_state.prefs.set_ui_scale(scale);
-                                    cx.notify();
-                                },
-                                cx,
-                            )
-                        }),
-                    ))
-                    .into_any_element(),
-            ],
+                ];
+                // Other platforms scale windows themselves; see `gpui::set_ui_zoom`.
+                if cfg!(windows) {
+                    rows.push(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .text_size(px(11.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.text_primary)
+                                .child("Interface scale (restart to apply)"),
+                        )
+                        .child(div().flex().flex_wrap().gap_1p5().children(
+                            UI_SCALE_OPTIONS.into_iter().enumerate().map(|(i, scale)| {
+                                let active = (current_scale - scale).abs() < 0.02;
+                                self.chip_btn(
+                                    format!("ui-scale-{i}"),
+                                    format!("{}%", (scale * 100.0).round() as i32),
+                                    active,
+                                    move |this, _, cx| {
+                                        this.app_state.prefs.set_ui_scale(scale);
+                                        cx.notify();
+                                    },
+                                    cx,
+                                )
+                            }),
+                        ))
+                        .into_any_element()
+                    );
+                }
+                rows
+            },
         );
 
         let mut perf_children = vec![
@@ -2398,14 +2391,14 @@ impl SettingsView {
                     .gap_1()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
                             .child("Optimizes 5 visual-heavy tasks without affecting audio quality:"),
                     )
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_secondary)
                             .child("• Glass Blur & Shaders\n• Background Video Artwork (Canvas)\n• Background Mesh & Glow\n• Animated Syllable Lyrics\n• Audio Visualizer Bars"),
                     )
@@ -2489,14 +2482,14 @@ impl SettingsView {
                             .gap_0p5()
                             .child(
                                 div()
-                                    .text_sm()
+                                    .text_size(px(13.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.text_primary)
                                     .child(display_name),
                             )
                             .child(
                                 div()
-                                    .text_xs()
+                                    .text_size(px(11.5))
                                     .text_color(if self.yt_stale {
                                         theme.warn
                                     } else {
@@ -2539,7 +2532,7 @@ impl SettingsView {
                         .gap_1p5()
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text_secondary)
                                 .child("Active Channel"),
@@ -2577,7 +2570,7 @@ impl SettingsView {
                     .gap_2()
                     .child(
                         div()
-                            .text_sm()
+                            .text_size(px(13.0))
                             .text_color(theme.text_secondary)
                             .child("Not connected — paste browser cookies or open Auth page"),
                     )
@@ -2601,7 +2594,7 @@ impl SettingsView {
                     .gap_1p5()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_secondary)
                             .child("Saved Profiles"),
@@ -2649,7 +2642,7 @@ impl SettingsView {
                 )
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .text_color(theme.text_secondary)
                         .child("or paste cookies below"),
                 )
@@ -2683,7 +2676,7 @@ impl SettingsView {
         if let Some(ref err) = self.yt_error {
             ytm_children.push(
                 div()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(theme.danger)
                     .child(err.clone())
                     .into_any_element(),
@@ -2704,7 +2697,7 @@ impl SettingsView {
             .gap_2()
             .child(
                 div()
-                    .text_sm()
+                    .text_size(px(13.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(if self.spotify_connected {
                         theme.success
@@ -2757,7 +2750,7 @@ impl SettingsView {
         if let Some(ref err) = self.spotify_error {
             sp_children.push(
                 div()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(theme.danger)
                     .child(err.clone())
                     .into_any_element(),
@@ -2799,14 +2792,14 @@ impl SettingsView {
                         .flex_1()
                         .child(
                             div()
-                                .text_sm()
+                                .text_size(px(13.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text_primary)
                                 .child("Recommendation source"),
                         )
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_secondary)
                                 .child("Home feed & autoplay radio source"),
                         ),
@@ -3058,7 +3051,7 @@ impl SettingsView {
                     .child(
                         div()
                             .w(px(140.0))
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_secondary)
                             .child(format!("Crossfade duration: {cf_secs}s")),
                     )
@@ -3090,7 +3083,7 @@ impl SettingsView {
                     .gap_2()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_secondary)
                             .child("AutoMix blend length"),
                     )
@@ -3146,7 +3139,7 @@ impl SettingsView {
                     .pt_1()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
                             .child(match snap.sleep_minutes {
@@ -3266,7 +3259,7 @@ impl SettingsView {
                     .justify_between()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_secondary)
                             .child("Output Device"),
@@ -3327,7 +3320,7 @@ impl SettingsView {
                             .justify_between()
                             .child(
                                 div()
-                                    .text_xs()
+                                    .text_size(px(11.5))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(theme.text_primary)
                                     .child("Signal Path"),
@@ -3342,7 +3335,7 @@ impl SettingsView {
                                     } else {
                                         theme.bg_elevated
                                     })
-                                    .text_xs()
+                                    .text_size(px(11.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(if bit_perfect_active {
                                         theme.success
@@ -3354,7 +3347,7 @@ impl SettingsView {
                     )
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_secondary)
                             .child(format!(
                                 "Source: {} → {} → {} → {}",
@@ -3424,7 +3417,7 @@ impl SettingsView {
                     .gap_2()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
                             .child("Loudness Normalization"),
@@ -3483,7 +3476,7 @@ impl SettingsView {
                 .gap_1p5()
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
                         .child("Download Folder"),
@@ -3542,7 +3535,7 @@ impl SettingsView {
                 .gap_1p5()
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
                         .child("Download Quality"),
@@ -3574,7 +3567,7 @@ impl SettingsView {
                 .gap_1p5()
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
                         .child("Folder Template"),
@@ -3646,7 +3639,7 @@ impl SettingsView {
         if let Some(ref st) = self.reorganize_status {
             children.push(
                 div()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(theme.text_secondary)
                     .child(st.clone())
                     .into_any_element(),
@@ -3714,7 +3707,7 @@ impl SettingsView {
         if self.local_folders.is_empty() {
             folder_children.push(
                 div()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(theme.text_tertiary)
                     .child("No local music folders added yet.")
                     .into_any_element(),
@@ -3734,7 +3727,7 @@ impl SettingsView {
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_primary)
                                 .child(folder.clone()),
                         )
@@ -3830,7 +3823,7 @@ impl SettingsView {
                 .gap_2()
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
                         .child("Content Exclusions (Hidden from Home & Mixes)"),
@@ -3880,7 +3873,7 @@ impl SettingsView {
         if self.exclusions.is_empty() {
             sync_children.push(
                 div()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(theme.text_tertiary)
                     .child("No tracks hidden.")
                     .into_any_element(),
@@ -3894,7 +3887,7 @@ impl SettingsView {
                         .items_center()
                         .justify_between()
                         .gap_2()
-                        .child(div().text_xs().text_color(theme.text_primary).child(
+                        .child(div().text_size(px(11.5)).text_color(theme.text_primary).child(
                             if ex.artist.is_empty() {
                                 ex.name.clone()
                             } else {
@@ -3964,7 +3957,7 @@ impl SettingsView {
                     .gap_2()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_primary)
                             .child(format!(
                                 "Newer local playlists exist: {}. Overwrite them or keep newer?",
@@ -3998,7 +3991,7 @@ impl SettingsView {
         if let Some(ref st) = self.backup_status {
             backup_children.push(
                 div()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(theme.text_secondary)
                     .child(st.clone())
                     .into_any_element(),
@@ -4019,7 +4012,7 @@ impl SettingsView {
                         .justify_between()
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_primary)
                                 .child(format!(
                                     "Snapshot Cache: {total_cache_entries} entries · {}",
@@ -4042,7 +4035,7 @@ impl SettingsView {
                         .justify_between()
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_primary)
                                 .child(format!(
                                     "Artwork Cache: {} files · {}",
@@ -4066,7 +4059,7 @@ impl SettingsView {
                         .justify_between()
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_primary)
                                 .child(format!(
                                     "Local Listening Stats: {} plays recorded",
@@ -4148,7 +4141,7 @@ impl SettingsView {
                     .gap_1p5()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
                             .child("Default Provider"),
@@ -4169,7 +4162,7 @@ impl SettingsView {
                         }),
                     ))
                     .child(
-                        div().text_xs().text_color(theme.text_secondary).child(
+                        div().text_size(px(11.5)).text_color(theme.text_secondary).child(
                             LyricsProviderId::from_id(Some(provider_id.as_str())).subtitle(),
                         ),
                     )
@@ -4216,7 +4209,7 @@ impl SettingsView {
                     .gap_1p5()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
                             .child("Animation Style"),
@@ -4248,7 +4241,7 @@ impl SettingsView {
                     .gap_1p5()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
                             .child("Text Scale"),
@@ -4275,7 +4268,7 @@ impl SettingsView {
                     .gap_1p5()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
                             .child("Translation Language"),
@@ -4306,7 +4299,7 @@ impl SettingsView {
                     .gap_1p5()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
                             .child("Auto-hide Idle Lyrics"),
@@ -4460,7 +4453,7 @@ impl SettingsView {
                         .gap_2()
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_secondary)
                                 .child("Haze:"),
                         )
@@ -4485,7 +4478,7 @@ impl SettingsView {
                         .child(
                             div()
                                 .ml_2()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_secondary)
                                 .child("Intensity:"),
                         )
@@ -4515,7 +4508,7 @@ impl SettingsView {
                         .gap_2()
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_secondary)
                                 .child("Animations:"),
                         )
@@ -4527,7 +4520,7 @@ impl SettingsView {
                                     anim_speed == key,
                                     move |this, _, cx| {
                                         this.app_state.prefs.set_string("lw_animation_speed", key);
-                                        crate::components::motion::set_speed_key(key);
+                                        crate::components::motion::apply_prefs(&this.app_state.prefs);
                                         cx.notify();
                                     },
                                     cx,
@@ -4542,7 +4535,7 @@ impl SettingsView {
                         .gap_2()
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_secondary)
                                 .child("Ambient:"),
                         )
@@ -4573,7 +4566,7 @@ impl SettingsView {
                         .gap_2()
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_secondary)
                                 .child("Now Playing Style:"),
                         )
@@ -4603,7 +4596,7 @@ impl SettingsView {
                         .gap_2()
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_secondary)
                                 .child("Mini Player Style:"),
                         )
@@ -4628,7 +4621,7 @@ impl SettingsView {
                         .gap_2()
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_secondary)
                                 .child("Now Playing Auto-hide:"),
                         )
@@ -4674,7 +4667,7 @@ impl SettingsView {
                         .py_1()
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(if shelf.visible {
                                     theme.text_primary
@@ -4819,7 +4812,7 @@ impl SettingsView {
         if let Some((ok, ref msg)) = self.json_status {
             json_children.push(
                 div()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(if ok { theme.success } else { theme.danger })
                     .child(msg.clone())
                     .into_any_element(),
@@ -4884,7 +4877,7 @@ impl SettingsView {
                     .child(
                         div()
                             .w(px(160.0))
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_primary)
                             .child(if pct == 0 {
                                 "Scrobble at 0% (instant)".to_string()
@@ -4907,7 +4900,7 @@ impl SettingsView {
                     .gap_2()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
                             .child("Primary Scrobbler"),
@@ -4946,7 +4939,7 @@ impl SettingsView {
         let lfm_configured = prefs.is_last_fm_configured();
         acc_children.push(
             div()
-                .text_sm()
+                .text_size(px(13.0))
                 .font_weight(FontWeight::BOLD)
                 .text_color(theme.text_primary)
                 .child("Last.fm")
@@ -4960,7 +4953,7 @@ impl SettingsView {
                     .justify_between()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.success)
                             .child(format!("Connected as @{}", self.lfm_username)),
                     )
@@ -5031,7 +5024,7 @@ impl SettingsView {
                     .child(
                         div()
                             .flex_1()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_secondary)
                             .child(if self.lfm_handshake.is_some() {
                                 "Approve LastWave in browser, then click Finish"
@@ -5109,7 +5102,7 @@ impl SettingsView {
         if let Some(ref err) = self.lfm_error {
             acc_children.push(
                 div()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(theme.danger)
                     .child(err.clone())
                     .into_any_element(),
@@ -5122,7 +5115,7 @@ impl SettingsView {
                 .pt_2()
                 .border_t_1()
                 .border_color(theme.border)
-                .text_sm()
+                .text_size(px(13.0))
                 .font_weight(FontWeight::BOLD)
                 .text_color(theme.text_primary)
                 .child("ListenBrainz")
@@ -5136,7 +5129,7 @@ impl SettingsView {
                     .justify_between()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.success)
                             .child(format!("Connected as @{}", prefs.listen_brainz_user())),
                     )
@@ -5182,7 +5175,7 @@ impl SettingsView {
         if let Some(ref err) = self.lb_error {
             acc_children.push(
                 div()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(theme.danger)
                     .child(err.clone())
                     .into_any_element(),
@@ -5195,7 +5188,7 @@ impl SettingsView {
                 .pt_2()
                 .border_t_1()
                 .border_color(theme.border)
-                .text_sm()
+                .text_size(px(13.0))
                 .font_weight(FontWeight::BOLD)
                 .text_color(theme.text_primary)
                 .child("Libre.fm")
@@ -5209,7 +5202,7 @@ impl SettingsView {
                     .justify_between()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.success)
                             .child(format!("Connected as @{}", prefs.libre_fm_user())),
                     )
@@ -5261,7 +5254,7 @@ impl SettingsView {
         if let Some(ref err) = self.libre_error {
             acc_children.push(
                 div()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(theme.danger)
                     .child(err.clone())
                     .into_any_element(),
@@ -5348,7 +5341,7 @@ impl SettingsView {
         if !has_secret {
             addon_children.push(
                 div()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(theme.warn)
                     .child("Build has no ADDON_CLIENT_SECRET; tokenized addons may fail authentication.")
                     .into_any_element(),
@@ -5357,7 +5350,7 @@ impl SettingsView {
         if let Some(ref err) = self.addon_error {
             addon_children.push(
                 div()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(theme.danger)
                     .child(err.clone())
                     .into_any_element(),
@@ -5404,7 +5397,7 @@ impl SettingsView {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_xs()
+                                    .text_size(px(11.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.text_primary)
                                     .child(name),
@@ -5412,7 +5405,7 @@ impl SettingsView {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_xs()
+                                    .text_size(px(11.5))
                                     .text_color(theme.text_secondary)
                                     .child(sub),
                             ),
@@ -5463,7 +5456,7 @@ impl SettingsView {
                         .justify_between()
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_primary)
                                 .child(format!(
                                     "Used: {} / Limit: {} ({})",
@@ -5549,7 +5542,7 @@ impl SettingsView {
                                 .text_color(theme.text_primary)
                                 .child("LastWave Desktop (Native GPUI)"),
                         )
-                        .child(div().text_xs().text_color(theme.text_secondary).child(
+                        .child(div().text_size(px(11.5)).text_color(theme.text_secondary).child(
                             if let Some(ref info) = self.update_info {
                                 format!(
                                     "Version {APP_VERSION} · Update v{} available",
@@ -5667,7 +5660,7 @@ impl SettingsView {
         if !DiagnosticsLog::previous_exit_clean() {
             about_children.push(
                 div()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(theme.warn)
                     .child("Previous session did not exit cleanly — consider exporting diagnostics logs.")
                     .into_any_element(),
@@ -5731,7 +5724,7 @@ impl Render for SettingsView {
                     div()
                         .px_2p5()
                         .py_1p5()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .text_color(theme.text_secondary)
                         .child(format!(
                             "No settings match \"{}\".",
@@ -5776,31 +5769,23 @@ impl Render for SettingsView {
             search_box = search_box.child(deferred(dropdown).with_priority(10));
         }
 
-        // 220px rail: 20/12/20/24 padding, divider on the right.
         let sidebar = div()
             .id("settings-sidebar")
-            .w(px(220.0))
+            .w(px(212.0))
             .h_full()
             .flex_shrink_0()
             .border_r_1()
             .border_color(theme.border_soft)
-            .pt(px(20.0))
-            .pr(px(12.0))
-            .pb(px(20.0))
-            .pl(px(24.0))
+            .px(px(12.0))
+            .py(px(20.0))
             .min_h_0().scroll_y("scroll:views/settings.rs:5730")
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .text_size(px(10.5))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(theme.accent)
-                    .child("SYSTEM"),
-            )
+            .gap(px(2.0))
             .child(
                 div()
                     .mb(px(12.0))
+                    .px(px(10.0))
                     .text_size(px(22.0))
                     .font_weight(FontWeight::BOLD)
                     .text_color(theme.text_primary)
@@ -5813,33 +5798,37 @@ impl Render for SettingsView {
                     .map(|(i, sec)| {
                         let active = self.active_section == sec;
                         let hover_bg = theme.surface_hover;
+                        let ink = if active { theme.text_primary } else { theme.text_secondary };
                         div()
                             .id(("settings-sec", i))
                             .relative()
-                            .min_h(px(40.0))
-                            .mx(px(4.0))
-                            .my(px(2.0))
-                            .py(px(6.0))
-                            .pr(px(12.0))
-                            .rounded(px(10.0))
+                            .h(px(36.0))
+                            .flex_shrink_0()
+                            .px(px(12.0))
+                            .rounded(px(8.0))
                             .flex()
                             .items_center()
-                            .gap(px(14.0))
-                            .text_size(px(16.0))
-                            .line_height(gpui::DefiniteLength::Fraction(1.25))
-                            .text_color(theme.text_primary)
+                            .gap(px(12.0))
+                            .text_size(px(13.5))
+                            .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                            .text_color(ink)
                             .cursor_pointer()
-                            .when(active, |el| el.bg(hover_bg))
-                            .when(!active, |el| el.hover(move |s| s.bg(hover_bg)))
-                            .child(
-                                div()
-                                    .w(px(3.0))
-                                    .h(px(if active { 20.0 } else { 0.0 }))
-                                    .mr(px(-6.0))
-                                    .rounded_full()
-                                    .flex_shrink_0()
-                                    .bg(theme.accent),
-                            )
+                            .when(active, |el| {
+                                el.bg(hover_bg).child(
+                                    div()
+                                        .absolute()
+                                        .left(px(2.0))
+                                        .top(px(10.0))
+                                        .w(px(3.0))
+                                        .h(px(16.0))
+                                        .rounded_full()
+                                        .bg(theme.accent),
+                                )
+                            })
+                            .when(!active, |el| {
+                                let bright = theme.text_primary;
+                                el.hover(move |s| s.bg(hover_bg).text_color(bright))
+                            })
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, _, _, cx| {
@@ -5851,12 +5840,8 @@ impl Render for SettingsView {
                                     cx.notify();
                                 }),
                             )
-                            .child(icon_box_px(
-                                theme.icon(sec.icon()),
-                                15.0,
-                                theme.text_primary,
-                            ))
-                            .child(div().min_w_0().truncate().child(sec.label()))
+                            .child(icon_box_px(theme.icon(sec.icon()), 16.0, ink))
+                            .child(div().flex_1().min_w_0().truncate().child(sec.label()))
                     }),
             );
 
@@ -5867,17 +5852,7 @@ impl Render for SettingsView {
                 .map(|(i, sec)| self.section_nav_chip(i, sec, cx)),
         );
 
-        // Wide layout: search row across the top at 24px / 14px.
-        let mut root = div().size_full().flex().flex_col().bg(theme.page_bg).child(
-            div()
-                .flex_shrink_0()
-                .px(px(24.0))
-                .pt(px(14.0))
-                .when(narrow, |el| {
-                    el.pb(px(12.0)).border_b_1().border_color(theme.border_soft)
-                })
-                .child(search_box),
-        );
+        let mut root = div().size_full().flex().flex_col().bg(theme.page_bg);
 
         if narrow {
             root = root.child(
@@ -5891,18 +5866,12 @@ impl Render for SettingsView {
                     .py_4()
                     .child(
                         div()
-                            .text_xs()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme.accent)
-                            .child("SYSTEM"),
-                    )
-                    .child(
-                        div()
                             .text_size(px(22.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_primary)
                             .child("Settings"),
                     )
+                    .child(div().mt_2p5().child(search_box))
                     .child(div().mt_2p5().child(nav_chips))
                     .child(div().mt_4().max_w(px(640.0)).pb_10().child(body)),
             );
@@ -5915,10 +5884,33 @@ impl Render for SettingsView {
                         .min_h_0()
                         .min_w_0()
                         .min_h_0().scroll_y("scroll:views/settings.rs:5860")
-                        .px(px(24.0))
-                        .pt(px(20.0))
-                        .pb(px(24.0))
-                        .child(div().max_w(px(640.0)).child(body)),
+                        .px(px(28.0))
+                        .py(px(20.0))
+                        .child(
+                            div()
+                                .max_w(px(760.0))
+                                .mx_auto()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .mb(px(16.0))
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap(px(16.0))
+                                        .child(
+                                            div()
+                                                .flex_shrink_0()
+                                                .text_size(px(crate::components::typography::TITLE))
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(theme.text_primary)
+                                                .child(self.active_section.label()),
+                                        )
+                                        .child(div().w(px(340.0)).child(search_box)),
+                                )
+                                .child(body),
+                        ),
                 ),
             );
         }

@@ -23,7 +23,17 @@ pub const SPEEDS: [(&str, &str, f32); 4] = [
     ("relaxed", "Relaxed", 1.5),
 ];
 
-pub fn set_speed_key(key: &str) {
+/// Applies the saved choice; "Reduce motion" wins over the animation speed.
+pub fn apply_prefs(prefs: &lastwave_core::storage::prefs::Prefs) {
+    if prefs.get_bool("lw_reduce_motion").unwrap_or(false) {
+        set_speed_key("off");
+    } else {
+        let key = prefs.get_string("lw_animation_speed");
+        set_speed_key(key.as_deref().unwrap_or("normal"));
+    }
+}
+
+fn set_speed_key(key: &str) {
     let mult = SPEEDS
         .iter()
         .find(|(k, _, _)| *k == key)
