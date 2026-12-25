@@ -36,6 +36,7 @@ const OFFICIAL_REPO_RAW_BASE: &str =
 pub enum StoreTab {
     Discover,
     Installed,
+    Active,
     ThemeJson,
 }
 
@@ -175,6 +176,9 @@ struct PluginManifest {
     featured: Option<bool>,
     #[serde(default)]
     staff_pick: Option<bool>,
+    /// Registry-set Discover order: 1 comes first, ahead of every unpinned plugin.
+    #[serde(default)]
+    pin: Option<u64>,
     #[serde(default)]
     stars: Option<u64>,
 }
@@ -970,6 +974,10 @@ impl StoreView {
             SortOrder::Featured => items.sort_by(|a, b| {
                 let score = |m: &PluginManifest| -> u64 {
                     let mut s = m.stars.unwrap_or(0);
+                    if let Some(pin) = m.pin.filter(|pin| *pin >= 1) {
+                        // Each pin step outweighs any organic score.
+                        s += (100 - pin.min(99)) * 1_000_000;
+                    }
                     if m.staff_pick.unwrap_or(false) {
                         s += 1000;
                     }
@@ -1662,6 +1670,20 @@ impl Render for StoreView {
                                 cx,
                             ))
                             .child(self.chip(
+                                "tab-active",
+                                format!(
+                                    "Active ({})",
+                                    self.installed.iter().filter(|p| p.enabled).count()
+                                ),
+                                self.active_tab == StoreTab::Active,
+                                |this, _, cx| {
+                                    this.active_tab = StoreTab::Active;
+                                    this.scan_installed(cx);
+                                    cx.notify();
+                                },
+                                cx,
+                            ))
+                            .child(self.chip(
                                 "tab-theme-json",
                                 "Theme JSON",
                                 self.active_tab == StoreTab::ThemeJson,
@@ -1921,8 +1943,10 @@ impl Render for StoreView {
                         .into_any_element()
                 }
             }
-            StoreTab::Installed => {
-                let list = self.visible_installed();
+            StoreTab::Installed | StoreTab::Active => {
+                let active_only = self.active_tab == StoreTab::Active;
+                let mut list = self.visible_installed();
+                list.retain(|p| p.enabled || !active_only);
                 if list.is_empty() {
                     div()
                         .rounded(px(10.0))
@@ -1934,7 +1958,11 @@ impl Render for StoreView {
                         .justify_center()
                         .text_sm()
                         .text_color(theme.text_secondary)
-                        .child("No plugins installed yet.")
+                        .child(if active_only {
+                            "No plugins are turned on."
+                        } else {
+                            "No plugins installed yet."
+                        })
                         .into_any_element()
                 } else {
                     div()
@@ -1970,6 +1998,12 @@ fn resolve_asset_url(m: &PluginManifest, rel: &str) -> Option<String> {
     }
     if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
         return Some(trimmed.to_string());
+    }
+    // "@official/<path>": a preview the registry hosts for a plugin whose own
+    // repo has none. Only ever resolves into the registry repo.
+    if let Some(official) = trimmed.strip_prefix("@official/") {
+        return (!official.is_empty() && !official.split('/').any(|part| part == ".."))
+            .then(|| format!("{OFFICIAL_REPO_RAW_BASE}/{official}"));
     }
     let clean_rel = trimmed.trim_start_matches("./").trim_start_matches('/');
     if let Some(ref repo) = m.repo {
