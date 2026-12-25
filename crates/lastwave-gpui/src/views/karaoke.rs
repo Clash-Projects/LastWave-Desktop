@@ -1654,13 +1654,15 @@ fn ease_out(t: f32, power: f32) -> f32 {
     1.0 - inv.powf(power.max(1.0))
 }
 
-fn edge_fade(center_y: f32, viewport_h: f32, fade_px: f32) -> f32 {
+/// Fades a line out before its outer edge (`half_h` from its center) reaches
+/// the viewport's, so no line is ever seen cut in half.
+fn edge_fade(center_y: f32, half_h: f32, viewport_h: f32, fade_px: f32) -> f32 {
     if viewport_h <= 0.0 {
         return 1.0;
     }
-    let fade = fade_px.max(1.0);
-    let top = (center_y / fade).clamp(0.0, 1.0);
-    let bottom = ((viewport_h - center_y) / fade).clamp(0.0, 1.0);
+    let fade = (fade_px - half_h).max(12.0);
+    let top = ((center_y - half_h) / fade).clamp(0.0, 1.0);
+    let bottom = ((viewport_h - center_y - half_h) / fade).clamp(0.0, 1.0);
     let t = top.min(bottom).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
@@ -4100,7 +4102,9 @@ impl Render for KaraokeView {
                 let reserved_height = self.layout.line_height(idx);
                 let center_y =
                     viewport_h * focal + self.layout.line_top(idx) + reserved_height * 0.5 - scroll_y;
-                let edge = edge_fade(center_y, viewport_h, k.edge_fade_px);
+                // The active line stays readable even in a very short viewport.
+                let half_h = if is_active { 0.0 } else { reserved_height * 0.5 };
+                let edge = edge_fade(center_y, half_h, viewport_h, k.edge_fade_px);
                 let depth = self.distance_opacity(idx, active_idx);
                 let opacity = (depth * edge).clamp(0.0, 1.0);
 
