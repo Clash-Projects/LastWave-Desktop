@@ -156,6 +156,13 @@ const SEARCH_INDEX: &[SettingsSearchItem] = &[
         keywords: "language locale english hindi spanish french german russian turkish chinese japanese korean arabic vietnamese",
     },
     SettingsSearchItem {
+        id: "integrations.remote",
+        section: SettingsSection::Integrations,
+        title: "Phone Remote",
+        subtitle: "Control this computer from LastWave on your phone",
+        keywords: "phone remote companion lan wifi qr pair pairing android control sync library",
+    },
+    SettingsSearchItem {
         id: "integrations.ytm",
         section: SettingsSection::Integrations,
         title: "YouTube Music",
@@ -426,6 +433,8 @@ pub struct SettingsView {
     update_checked_none: bool,
     exporting_logs: bool,
 
+    remote: Entity<crate::features::RemoteCard>,
+
     _subscriptions: Vec<Subscription>,
 }
 
@@ -439,6 +448,9 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> Self {
         let event_bus = app_state.event_bus.clone();
+        let remote = cx.new(|cx| {
+            crate::features::RemoteCard::new(theme.clone(), Arc::clone(&app_state), cx)
+        });
 
         let search_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -667,6 +679,7 @@ impl SettingsView {
             update_info: None,
             update_checked_none: false,
             exporting_logs: false,
+            remote,
             _subscriptions: subs,
         };
         view.refresh_async_state(cx);
@@ -2882,12 +2895,21 @@ impl SettingsView {
             ],
         );
 
+        let _ = self.remote.update(cx, |v, _| v.theme = theme.clone());
+        let remote_card = self.card_group(
+            "integrations.remote",
+            "Phone Remote",
+            "Control this computer from LastWave on your phone, over your own network",
+            vec![self.remote.clone().into_any_element()],
+        );
+
         div()
             .flex()
             .flex_col()
             .gap_4()
             .child(ytm_card)
             .child(sp_card)
+            .child(remote_card)
             .child(sys_card)
             .into_any_element()
     }

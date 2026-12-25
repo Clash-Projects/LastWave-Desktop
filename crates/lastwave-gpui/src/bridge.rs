@@ -226,6 +226,33 @@ pub fn attach_core_listeners(app_state: &Arc<AppState>) {
             })));
     }
 
+    // Phone remote: listen again whenever its network comes (back) up.
+    {
+        let state = Arc::clone(app_state);
+        tokio::spawn(async move {
+            let mut last_error = String::new();
+            loop {
+                let error = state
+                    .companion
+                    .resume(
+                        Arc::clone(&state.playback),
+                        Arc::clone(&state.audio_output),
+                        Arc::clone(&state.search_repo),
+                    )
+                    .await
+                    .err()
+                    .unwrap_or_default();
+                if !error.is_empty() && error != last_error {
+                    lastwave_core::storage::diagnostics_log::DiagnosticsLog::info(&format!(
+                        "phone remote unavailable: {error}"
+                    ));
+                }
+                last_error = error;
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+        });
+    }
+
     // 4. YouTube library sync & Discord Rich Presence heartbeat
     app_state.yt_library_sync.start();
     {
@@ -628,6 +655,12 @@ pub fn spawn_event_bridge(event_bus: EventBus, cx: &mut Context<LastWaveApp>) {
                                     v.apply_jam_snapshot(jam_snap, cx);
                                 });
                             }
+                        }
+                        // The phone merged playlists, likes or history.
+                        "companion-library-synced" => {
+                            let _ = app.stats_view.update(cx, |v, cx| v.mark_dirty(cx));
+                            let handle = AppHandle::new(cx.weak_entity());
+                            cx.defer(move |cx| handle.refresh_playlist_views(cx));
                         }
                         "stats:genres" => {
                             let _ = app.stats_view.update(cx, |_, cx| cx.notify());

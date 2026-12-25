@@ -48,6 +48,8 @@ pub(crate) use crate::{
 
 mod equalizer;
 mod output_path;
+mod remote;
 
 pub use equalizer::EqualizerPanel;
 pub use output_path::OutputPathSheet;
+pub use remote::RemoteCard;
