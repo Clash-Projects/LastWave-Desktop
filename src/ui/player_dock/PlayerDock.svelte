@@ -9,6 +9,7 @@
   import { libraryStore } from '$src/state/library.svelte';
   import { formatDuration, playerStore } from '$src/state/player.svelte';
   import { settingsStore } from '$src/state/settings.svelte';
+  import { comboFor, comboLabel, type HotkeyAction } from '$src/ui/app_shell/keyBindings';
   import ArtistLine from '$src/ui/components/ArtistLine.svelte';
   import Artwork from '$src/ui/components/Artwork.svelte';
   import ExplicitBadge from '$src/ui/components/ExplicitBadge.svelte';
@@ -24,7 +25,10 @@
   let track = $derived(playerStore.currentTrack);
   let liked = $derived(track ? libraryStore.isLiked(track.id, track) : false);
   let glass = $derived(!settingsStore.performanceMode && settingsStore.glassmorphism);
-  let shortcutMod = $derived(settingsStore.platform === 'macos' ? 'Cmd' : 'Ctrl');
+  const shortcutHint = (action: HotkeyAction) => {
+    const combo = comboFor(action, settingsStore.keyBindings);
+    return combo ? ` (${comboLabel(combo, settingsStore.platform === 'macos')})` : '';
+  };
 
   let seekDragging = $state(false);
   let seekDragSec = $state<number | null>(null);
@@ -294,7 +298,7 @@
         type="button"
         class="dock-glyph dock-large dock-press"
         onclick={() => playerStore.previous()}
-        use:waveTooltip={`Previous (${shortcutMod}+←)`}
+        use:waveTooltip={`Previous${shortcutHint('previous')}`}
         aria-label="Previous"
         aria-keyshortcuts={settingsStore.platform === 'macos' ? 'Meta+ArrowLeft' : 'Control+ArrowLeft'}
         disabled={!track}
@@ -321,7 +325,7 @@
         type="button"
         class="dock-glyph dock-large dock-press"
         onclick={() => playerStore.next()}
-        use:waveTooltip={`Next (${shortcutMod}+→)`}
+        use:waveTooltip={`Next${shortcutHint('next')}`}
         aria-label="Next"
         aria-keyshortcuts={settingsStore.platform === 'macos' ? 'Meta+ArrowRight' : 'Control+ArrowRight'}
         disabled={!track}

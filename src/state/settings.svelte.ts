@@ -1,3 +1,5 @@
+import { parseKeyBindings, type KeyBindings } from '$src/ui/app_shell/keyBindings';
+import type { SwipeAction } from '$src/ui/app_shell/swipeNavigation';
 import { detectHostPlatform, type HostPlatform } from '$src/features/audio_output/platformAudio';
 import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
 import type { NowPlayingStyle } from './types';
@@ -72,6 +74,10 @@ class SettingsStore {
   closeToTray = $state(true);
   appFont = $state('');
   uiScale = $state(1.0);
+  /** What a two-finger swipe does, named by the way the fingers move. */
+  swipeRight = $state<SwipeAction>('back');
+  swipeLeft = $state<SwipeAction>('forward');
+  keyBindings = $state.raw<KeyBindings>({});
   language = $state('system');
   reduceMotion = $state(false);
   private themeSave: Promise<void> | null = null;
@@ -258,6 +264,9 @@ class SettingsStore {
       if (typeof all.appFont === 'string') this.appFont = all.appFont;
       if (typeof all.languageTag === 'string' && all.languageTag) this.language = all.languageTag;
       if (typeof all.uiScale === 'number' && all.uiScale > 0) this.uiScale = all.uiScale;
+      if (typeof all.swipeRight === 'string' && all.swipeRight) this.swipeRight = all.swipeRight as SwipeAction;
+      if (typeof all.swipeLeft === 'string' && all.swipeLeft) this.swipeLeft = all.swipeLeft as SwipeAction;
+      if (typeof all.keyBindings === 'string') this.keyBindings = parseKeyBindings(all.keyBindings);
       if (typeof all.nowPlayingStyle === 'string') {
         const nps = all.nowPlayingStyle as NowPlayingStyle;
         if (nps === 'fullBleed' || nps === 'minimal' || nps === 'standard') {
@@ -427,6 +436,11 @@ class SettingsStore {
 
   saveDoublePref(key: string, value: number) {
     void ipcInvoke('prefs_set_double', { key, value });
+  }
+
+  setKeyBindings(bindings: KeyBindings) {
+    this.keyBindings = bindings;
+    this.saveStringPref('lw_key_bindings', JSON.stringify(bindings));
   }
 
   saveStringPref(key: string, value: string) {

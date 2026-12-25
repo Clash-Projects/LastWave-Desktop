@@ -2,6 +2,7 @@ import { router } from '$src/app/router.svelte';
 import { windowState } from '$src/app/window.svelte';
 import { setUiScale, stepUiScale } from '$src/features/settings/uiScale.svelte';
 import { playerStore } from '$src/state/player.svelte';
+import { settingsStore } from '$src/state/settings.svelte';
 import { immersiveState } from '$src/ui/now_playing/immersive.svelte';
 import { resolveHotkeyCommand } from './hotkeyActions';
 import {
@@ -47,7 +48,7 @@ export function attachWaveHotkeys(): () => void {
       isTyping,
       hasTrack: Boolean(playerStore.currentTrack),
       hasModalOpen,
-    });
+    }, settingsStore.keyBindings);
     if (!cmd) return;
 
     switch (cmd.type) {
@@ -197,10 +198,20 @@ export function attachWaveHotkeys(): () => void {
       }
     }
     const direction = swipeNavigator.feed(e, performance.now());
-    if (direction === 'back') {
-      router.back();
-    } else if (direction === 'forward') {
-      router.forward();
+    if (!direction) return;
+    switch (direction === 'back' ? settingsStore.swipeRight : settingsStore.swipeLeft) {
+      case 'back':
+        router.back();
+        break;
+      case 'forward':
+        router.forward();
+        break;
+      case 'previous':
+        playerStore.previous();
+        break;
+      case 'next':
+        playerStore.next();
+        break;
     }
   };
 

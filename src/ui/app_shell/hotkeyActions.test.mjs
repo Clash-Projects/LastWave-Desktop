@@ -6,6 +6,8 @@ import {
   SEEK_STEP_SHIFT_SEC,
 } from './hotkeyActions.ts';
 
+import { bindKey, comboFor, parseKeyBindings } from './keyBindings.ts';
+
 function key(overrides) {
   return {
     key: '',
@@ -67,4 +69,21 @@ test('F11 and Escape respect track presence and open modal dialogs', () => {
   assert.deepEqual(resolveHotkeyCommand(key({ key: 'F11' }), { isTyping: true, hasTrack: true, hasModalOpen: false }), { type: 'toggleFullscreen' });
   assert.equal(resolveHotkeyCommand(key({ key: 'Escape' }), { isTyping: false, hasTrack: true, hasModalOpen: true }), null);
   assert.deepEqual(resolveHotkeyCommand(key({ key: 'Escape' }), { isTyping: false, hasTrack: true, hasModalOpen: false }), { type: 'escape' });
+});
+
+test('changed shortcuts replace the built-in ones', () => {
+  const opts = { isTyping: false, hasTrack: true, hasModalOpen: false };
+  const bindings = bindKey(bindKey({}, 'next', 'J'), 'toggleMute', 'Q');
+  assert.deepEqual(resolveHotkeyCommand(key({ key: 'j' }), opts, bindings), { type: 'next' });
+  assert.equal(resolveHotkeyCommand(key({ key: 'ArrowRight', ctrlKey: true }), opts, bindings), null);
+  assert.deepEqual(resolveHotkeyCommand(key({ key: 'q' }), opts, bindings), { type: 'toggleMute' });
+  assert.equal(comboFor('toggleQueue', bindings), '');
+  assert.equal(resolveHotkeyCommand(key({ key: 'j' }), { ...opts, isTyping: true }, bindings), null);
+  assert.deepEqual(resolveHotkeyCommand(key({ key: 'k', ctrlKey: true }), opts, bindings), { type: 'toggleCommandPalette' });
+
+  const moved = bindKey(bindings, 'previous', 'J');
+  assert.equal(comboFor('next', moved), '');
+  assert.deepEqual(parseKeyBindings(JSON.stringify(moved)), moved);
+  assert.deepEqual(parseKeyBindings('{"next":"Ctrl+C","bogus":"K"}'), {});
+  assert.deepEqual(parseKeyBindings('not json'), {});
 });

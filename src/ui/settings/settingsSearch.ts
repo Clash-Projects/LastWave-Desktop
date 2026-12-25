@@ -20,6 +20,13 @@ export function getSettingsSearchIndex(platform: HostPlatform = 'windows'): Sett
       keywords: 'close button minimize tray background window startup',
     },
     {
+      id: 'general.controls',
+      section: 'general',
+      title: 'Swipes and shortcuts',
+      subtitle: 'Trackpad swipes and keyboard shortcuts',
+      keywords: 'trackpad touchpad swipe gesture keyboard shortcut keybinding hotkey keys rebind next previous back forward',
+    },
+    {
       id: 'appearance.mini_player',
       section: 'appearance',
       title: 'Mini player',
