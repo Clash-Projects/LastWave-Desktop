@@ -1,4 +1,3 @@
-use crate::components::ScrollSurface as _;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -14,9 +13,9 @@ use lastwave_core::{
 
 use crate::{
     bridge::AppDownloadStreamResolver,
-    components::artwork::ArtworkCache,
+    components::artwork::{artwork_tile, ArtworkCache},
     state::{AppHandle, ContextMenuOrigin, ContextMenuState, ModalKind, ToastSeverity},
-    theme::{AppTheme, GlassElevation, WaveIcon},
+    theme::{icon_box, AppTheme, GlassElevation, IconSize, WaveIcon},
 };
 
 pub struct ContextMenuOverlay {
@@ -34,6 +33,11 @@ pub struct ContextMenuOverlay {
     /// highlighted one.
     actions: RefCell<Vec<MenuAction>>,
 }
+
+const MENU_W: f32 = 272.0;
+const ROW_H: f32 = 32.0;
+const HEADER_H: f32 = 60.0;
+const SUBMENU_H: f32 = 184.0;
 
 type MenuAction = Rc<dyn Fn(&mut ContextMenuOverlay, &mut Window, &mut Context<ContextMenuOverlay>)>;
 
@@ -120,6 +124,7 @@ impl ContextMenuOverlay {
     fn menu_item(
         &self,
         id: &'static str,
+        icon: WaveIcon,
         label: &str,
         accent_color: Option<gpui::Rgba>,
         on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
@@ -128,6 +133,7 @@ impl ContextMenuOverlay {
         let theme = &self.theme;
         let hover_bg = theme.surface_hover;
         let text_color = accent_color.unwrap_or(theme.text_primary);
+        let icon_color = accent_color.unwrap_or(theme.text_secondary);
         let on_click: MenuAction = Rc::new(on_click);
         let index = {
             let mut actions = self.actions.borrow_mut();
@@ -135,20 +141,21 @@ impl ContextMenuOverlay {
             actions.len() - 1
         };
         let highlighted = self.selected == Some(index);
-        // .lw-menu-row: min-height 32, 6/10/6/12 padding, 10px radius, 14px.
         div()
             .id(id)
             .w_full()
-            .min_h(px(32.0))
-            .pl(px(12.0))
-            .pr(px(10.0))
-            .py(px(6.0))
+            .h(px(ROW_H))
+            .flex_shrink_0()
+            .px(px(10.0))
+            .flex()
+            .items_center()
+            .gap(px(12.0))
             .rounded(px((theme.radius_menu - 4.0).max(0.0)))
             .cursor_pointer()
             .when(highlighted, |el| el.bg(hover_bg))
             .hover(move |s| s.bg(hover_bg))
-            .text_size(px(14.0))
-            .line_height(gpui::DefiniteLength::Fraction(1.3))
+            .active(|s| s.opacity(0.8))
+            .text_size(px(13.0))
             .text_color(text_color)
             .on_mouse_down(
                 MouseButton::Left,
@@ -157,7 +164,43 @@ impl ContextMenuOverlay {
                     on_click(this, window, cx);
                 }),
             )
-            .child(label.to_string())
+            .child(icon_box(theme.icon(icon), IconSize::Md, icon_color))
+            .child(div().flex_1().min_w_0().truncate().child(label.to_string()))
+    }
+
+    /// One "add to playlist" destination inside the expanded submenu.
+    fn playlist_row(
+        &self,
+        id: impl Into<gpui::ElementId>,
+        icon: WaveIcon,
+        label: impl Into<gpui::SharedString>,
+        on_click: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let theme = &self.theme;
+        let hover_bg = theme.surface_hover;
+        div()
+            .id(id)
+            .h(px(30.0))
+            .flex_shrink_0()
+            .px(px(10.0))
+            .rounded(px(theme.radius_tiny))
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover_bg))
+            .text_size(px(12.5))
+            .text_color(theme.text_primary)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    on_click(this, cx);
+                }),
+            )
+            .child(icon_box(theme.icon(icon), IconSize::Sm, theme.text_tertiary))
+            .child(div().flex_1().min_w_0().truncate().child(label.into()))
     }
 }
 
@@ -182,19 +225,28 @@ impl Render for ContextMenuOverlay {
         );
 
         let viewport = window.viewport_size();
-        let menu_w = px(264.0);
-        let menu_h = px(360.0);
+        let menu_w = px(MENU_W);
+        let rows = 8
+            + usize::from(!track.video_id.is_empty())
+            + usize::from(!track.album.is_empty() || track.album_id.is_some())
+            + usize::from(!track.artist.is_empty())
+            + usize::from(menu.origin != ContextMenuOrigin::General);
+        let max_h = (viewport.height - px(16.0)).max(px(120.0));
+        let menu_h = px(HEADER_H
+            + rows as f32 * ROW_H
+            + 5.0 * 9.0
+            + 12.0
+            + if self.show_playlist_submenu { SUBMENU_H } else { 0.0 })
+        .min(max_h);
         let pos: Point<Pixels> = menu.position;
-        let left = if pos.x + menu_w + px(12.0) > viewport.width {
-            (viewport.width - menu_w - px(12.0)).max(px(8.0))
-        } else {
-            pos.x.max(px(8.0))
-        };
-        let top = if pos.y + menu_h + px(12.0) > viewport.height {
-            (viewport.height - menu_h - px(12.0)).max(px(8.0))
-        } else {
-            pos.y.max(px(8.0))
-        };
+        let left = pos
+            .x
+            .min(viewport.width - menu_w - px(8.0))
+            .max(px(8.0));
+        let top = pos
+            .y
+            .min(viewport.height - menu_h - px(8.0))
+            .max(px(8.0));
 
         let local_playlists: Vec<SavedPlaylist> = self
             .app_state
@@ -216,8 +268,9 @@ impl Render for ContextMenuOverlay {
         let t_new_pl = track.clone();
 
         let origin = menu.origin.clone();
+        let line = theme.divider;
+        let separator = move || div().h(px(1.0)).flex_shrink_0().mx(px(6.0)).my(px(4.0)).bg(line);
 
-        // .lw-flyout-surface: 264px wide, 4px padding, 14px radius, acrylic edge.
         let mut panel = div()
             .id("context-menu-panel")
             .occlude()
@@ -225,19 +278,61 @@ impl Render for ContextMenuOverlay {
             .left(left)
             .top(top)
             .w(menu_w)
-            .p(px(4.0))
+            .max_h(max_h)
+            .overflow_y_scroll()
+            .p(px(6.0))
             .rounded(px(theme.radius_menu))
             .bg(theme.glass(GlassElevation::Popover).fill)
             .border_1()
             .border_color(theme.glass(GlassElevation::Popover).border)
-            .shadow_md()
+            .shadow(theme.shadow_artwork())
             .flex()
             .flex_col()
             .on_mouse_down(MouseButton::Left, |_, _, cx| {
                 cx.stop_propagation();
             })
+            .child(
+                div()
+                    .h(px(HEADER_H - 8.0))
+                    .flex_shrink_0()
+                    .px(px(6.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(artwork_tile(
+                        &self.artwork,
+                        track.artwork_url.as_deref(),
+                        &track.title,
+                        40.0,
+                        theme.radius_tiny,
+                        theme,
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(13.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.text_primary)
+                                    .child(track.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(11.5))
+                                    .text_color(theme.text_secondary)
+                                    .child(track.artist.clone()),
+                            ),
+                    ),
+            )
+            .child(separator())
             .child(self.menu_item(
                 "ctx-play-now",
+                WaveIcon::Play,
                 "Play now",
                 None,
                 move |this, _, cx| {
@@ -252,6 +347,7 @@ impl Render for ContextMenuOverlay {
             ))
             .child(self.menu_item(
                 "ctx-play-next",
+                WaveIcon::Next,
                 "Play next",
                 None,
                 move |this, _, cx| {
@@ -272,6 +368,7 @@ impl Render for ContextMenuOverlay {
             ))
             .child(self.menu_item(
                 "ctx-add-queue",
+                WaveIcon::AddToQueue,
                 "Add to queue",
                 None,
                 move |this, _, cx| {
@@ -292,6 +389,7 @@ impl Render for ContextMenuOverlay {
             ))
             .child(self.menu_item(
                 "ctx-start-radio",
+                WaveIcon::Radio,
                 "Start radio",
                 None,
                 move |this, _, cx| {
@@ -304,15 +402,20 @@ impl Render for ContextMenuOverlay {
                 },
                 cx,
             ))
-            .child(div().h(px(1.0)).my_1().bg(theme.border))
+            .child(separator())
             .child(self.menu_item(
                 "ctx-toggle-like",
+                if is_liked {
+                    WaveIcon::HeartFilled
+                } else {
+                    WaveIcon::Heart
+                },
                 if is_liked {
                     "Remove from Liked"
                 } else {
                     "Add to Liked Songs"
                 },
-                if is_liked { Some(theme.accent) } else { None },
+                if is_liked { Some(theme.danger) } else { None },
                 move |this, _, cx| {
                     let now_liked = this.app_state.playlists.toggle_liked(t_like.to_stored());
                     this.app_handle.refresh_playlist_views(cx);
@@ -343,14 +446,12 @@ impl Render for ContextMenuOverlay {
             ))
             .child(self.menu_item(
                 "ctx-add-playlist",
-                &format!(
-                    "Add to playlist {}",
-                    theme.icon(if self.show_playlist_submenu {
-                        WaveIcon::ChevronDown
-                    } else {
-                        WaveIcon::ChevronRight
-                    })
-                ),
+                WaveIcon::Playlists,
+                if self.show_playlist_submenu {
+                    "Hide playlists"
+                } else {
+                    "Add to playlist"
+                },
                 None,
                 |this, _, cx| {
                     this.show_playlist_submenu = !this.show_playlist_submenu;
@@ -360,80 +461,64 @@ impl Render for ContextMenuOverlay {
             ));
 
         if self.show_playlist_submenu {
-            let hover_bg = theme.surface_hover;
             let mut sub = div()
-                .mx_2()
-                .mb_1()
-                .p_1()
-                .rounded(px(6.0))
-                .bg(theme.bg_base)
-                .border_1()
-                .border_color(theme.border)
-                .max_h(px(180.0))
                 .id("ctx-playlist-submenu")
-                .min_h_0().scroll_y("scroll:components/context_menu.rs:320")
+                .mx(px(4.0))
+                .my(px(2.0))
+                .p(px(4.0))
+                .h(px(SUBMENU_H - 4.0))
+                .flex_shrink_0()
+                .rounded(px(theme.radius))
+                .bg(theme.control_fill)
+                .overflow_y_scroll()
                 .flex()
                 .flex_col()
-                .gap_0p5()
-                .child(
-                    div()
-                        .id("ctx-pl-new")
-                        .px_2()
-                        .py_1()
-                        .rounded(px(4.0))
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover_bg))
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.accent)
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.app_handle.open_modal(
-                                    ModalKind::CreatePlaylist {
-                                        initial_track: Some(t_new_pl.clone()),
-                                    },
-                                    cx,
-                                );
-                                this.close(cx);
-                            }),
-                        )
-                        .child("+ Create new playlist…"),
-                );
+                .child(self.playlist_row(
+                    "ctx-pl-new",
+                    WaveIcon::Plus,
+                    "New playlist…",
+                    move |this, cx| {
+                        this.app_handle.open_modal(
+                            ModalKind::CreatePlaylist {
+                                initial_track: Some(t_new_pl.clone()),
+                            },
+                            cx,
+                        );
+                        this.close(cx);
+                    },
+                    cx,
+                ));
 
             for pl in local_playlists {
                 let pl_id = pl.id;
                 let pl_title = pl.title.clone();
                 let t_add = track.clone();
-                sub = sub.child(
-                    div()
-                        .id(("ctx-pl-local", pl_id as usize))
-                        .px_2()
-                        .py_1()
-                        .rounded(px(4.0))
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover_bg))
-                        .text_xs()
-                        .text_color(theme.text_primary)
-                        .truncate()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.app_state.playlists.add_track(pl_id, t_add.to_stored());
-                                this.app_handle.refresh_playlist_views(cx);
-                                this.app_handle.show_toast(
-                                    ToastSeverity::Success,
-                                    format!("Added to \"{pl_title}\""),
-                                    None,
-                                    cx,
-                                );
-                                this.close(cx);
-                            }),
-                        )
-                        .child(pl.title),
-                );
+                sub = sub.child(self.playlist_row(
+                    ("ctx-pl-local", pl_id as usize),
+                    WaveIcon::Playlists,
+                    pl.title,
+                    move |this, cx| {
+                        let added = this.app_state.playlists.add_track(pl_id, t_add.to_stored());
+                        this.app_handle.refresh_playlist_views(cx);
+                        if added {
+                            this.app_handle.show_toast(
+                                ToastSeverity::Success,
+                                format!("Added to \"{pl_title}\""),
+                                None,
+                                cx,
+                            );
+                        } else {
+                            this.app_handle.show_toast(
+                                ToastSeverity::Info,
+                                format!("Already in \"{pl_title}\""),
+                                None,
+                                cx,
+                            );
+                        }
+                        this.close(cx);
+                    },
+                    cx,
+                ));
             }
 
             for (idx, rpl) in self.remote_playlists.iter().enumerate() {
@@ -443,66 +528,55 @@ impl Render for ContextMenuOverlay {
                 let rid = rpl.id.clone();
                 let rtitle = rpl.title.clone();
                 let vid = track.video_id.clone();
-                sub = sub.child(
-                    div()
-                        .id(("ctx-pl-yt", idx))
-                        .px_2()
-                        .py_1()
-                        .rounded(px(4.0))
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover_bg))
-                        .text_xs()
-                        .text_color(theme.text_secondary)
-                        .truncate()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                if vid.is_empty() {
-                                    this.app_handle.show_toast(
-                                        ToastSeverity::Warning,
-                                        "Only YouTube tracks can be added to YT playlists",
+                sub = sub.child(self.playlist_row(
+                    ("ctx-pl-yt", idx),
+                    WaveIcon::Cloud,
+                    rpl.title.clone(),
+                    move |this, cx| {
+                        if vid.is_empty() {
+                            this.app_handle.show_toast(
+                                ToastSeverity::Warning,
+                                "Only YouTube tracks can be added to YT playlists",
+                                None,
+                                cx,
+                            );
+                            this.close(cx);
+                            return;
+                        }
+                        let tube = Arc::clone(&this.app_state.tube);
+                        let rid_c = rid.clone();
+                        let vid_c = vid.clone();
+                        let rtitle_c = rtitle.clone();
+                        let handle = this.app_handle.clone();
+                        cx.spawn(async move |_this, cx| {
+                            let ok =
+                                tube.add_videos_to_remote_playlist(&rid_c, &[vid_c]).await;
+                            let _ = cx.update(|cx| {
+                                if ok {
+                                    handle.show_toast(
+                                        ToastSeverity::Success,
+                                        format!("Added to \"{rtitle_c}\" (YT)"),
                                         None,
                                         cx,
                                     );
-                                    this.close(cx);
-                                    return;
+                                } else {
+                                    handle.show_toast(
+                                        ToastSeverity::Error,
+                                        format!("Could not add to \"{rtitle_c}\" (YT)"),
+                                        Some(
+                                            "Check your YouTube Music connection"
+                                                .to_string(),
+                                        ),
+                                        cx,
+                                    );
                                 }
-                                let tube = Arc::clone(&this.app_state.tube);
-                                let rid_c = rid.clone();
-                                let vid_c = vid.clone();
-                                let rtitle_c = rtitle.clone();
-                                let handle = this.app_handle.clone();
-                                cx.spawn(async move |_this, cx| {
-                                    let ok =
-                                        tube.add_videos_to_remote_playlist(&rid_c, &[vid_c]).await;
-                                    let _ = cx.update(|cx| {
-                                        if ok {
-                                            handle.show_toast(
-                                                ToastSeverity::Success,
-                                                format!("Added to \"{rtitle_c}\" (YT)"),
-                                                None,
-                                                cx,
-                                            );
-                                        } else {
-                                            handle.show_toast(
-                                                ToastSeverity::Error,
-                                                format!("Could not add to \"{rtitle_c}\" (YT)"),
-                                                Some(
-                                                    "Check your YouTube Music connection"
-                                                        .to_string(),
-                                                ),
-                                                cx,
-                                            );
-                                        }
-                                    });
-                                })
-                                .detach();
-                                this.close(cx);
-                            }),
-                        )
-                        .child(format!("YT · {}", rpl.title)),
-                );
+                            });
+                        })
+                        .detach();
+                        this.close(cx);
+                    },
+                    cx,
+                ));
             }
 
             panel = panel.child(sub);
@@ -512,9 +586,14 @@ impl Render for ContextMenuOverlay {
             .child(self.menu_item(
                 "ctx-download",
                 if is_downloaded {
-                    "Delete offline copy"
+                    WaveIcon::Trash
                 } else {
-                    "Download offline"
+                    WaveIcon::Download
+                },
+                if is_downloaded {
+                    "Remove download"
+                } else {
+                    "Download"
                 },
                 None,
                 move |this, _, cx| {
@@ -522,7 +601,7 @@ impl Render for ContextMenuOverlay {
                         this.app_state.downloads.delete(&dl_key);
                         this.app_handle.show_toast(
                             ToastSeverity::Info,
-                            "Deleted offline copy",
+                            "Download removed",
                             None,
                             cx,
                         );
@@ -551,11 +630,12 @@ impl Render for ContextMenuOverlay {
                 },
                 cx,
             ))
-            .child(div().h(px(1.0)).my_1().bg(theme.border))
+            .child(separator())
             .when(!track.album.is_empty() || track.album_id.is_some(), |el| {
                 el.child(self.menu_item(
                     "ctx-go-album",
-                    "Go to Album",
+                    WaveIcon::Album,
+                    "Go to album",
                     None,
                     move |this, _, cx| {
                         let id = t_album.album_id.clone().unwrap_or_default();
@@ -576,7 +656,8 @@ impl Render for ContextMenuOverlay {
             .when(!track.artist.is_empty(), |el| {
                 el.child(self.menu_item(
                     "ctx-go-artist",
-                    "Go to Artist",
+                    WaveIcon::Artist,
+                    "Go to artist",
                     None,
                     move |this, _, cx| {
                         let name = t_artist.artist.trim().to_string();
@@ -587,9 +668,26 @@ impl Render for ContextMenuOverlay {
                     cx,
                 ))
             })
+            .when(!track.video_id.is_empty(), |el| {
+                let link = format!("https://music.youtube.com/watch?v={}", track.video_id);
+                el.child(self.menu_item(
+                    "ctx-copy-link",
+                    WaveIcon::Link,
+                    "Copy link",
+                    None,
+                    move |this, _, cx| {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.clone()));
+                        this.app_handle
+                            .show_toast(ToastSeverity::Success, "Link copied", None, cx);
+                        this.close(cx);
+                    },
+                    cx,
+                ))
+            })
             .child(self.menu_item(
                 "ctx-properties",
-                "Track Properties",
+                WaveIcon::Info,
+                "Track properties",
                 None,
                 move |this, _, cx| {
                     this.app_handle
@@ -603,9 +701,10 @@ impl Render for ContextMenuOverlay {
             ContextMenuOrigin::Queue { index } => {
                 panel =
                     panel
-                        .child(div().h(px(1.0)).my_1().bg(theme.border))
+                        .child(separator())
                         .child(self.menu_item(
                             "ctx-remove-queue",
+                            WaveIcon::Remove,
                             "Remove from queue",
                             Some(theme.danger),
                             move |this, _, cx| {
@@ -626,9 +725,10 @@ impl Render for ContextMenuOverlay {
                 let rm_key = track.to_stored().key();
                 let vid = track.video_id.clone();
                 panel = panel
-                    .child(div().h(px(1.0)).my_1().bg(theme.border))
+                    .child(separator())
                     .child(self.menu_item(
                         "ctx-remove-playlist",
+                        WaveIcon::Remove,
                         "Remove from playlist",
                         Some(theme.danger),
                         move |this, _, cx| {
