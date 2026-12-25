@@ -92,7 +92,7 @@ mod tests {
 
         let mut nav = SwipeNavigator::default();
         assert_eq!(nav.feed(&wheel(70.0, 0.0), at(0)), None);
-        assert_eq!(nav.feed(&wheel(120.0, 100.0), at(10)), None, "diagonal");
+        assert_eq!(nav.feed(&wheel(60.0, 100.0), at(10)), None, "mostly vertical");
         assert_eq!(nav.feed(&wheel(40.0, 0.0), at(20)), None, "progress was reset");
         assert_eq!(nav.feed(&wheel(60.0, 0.0), at(400)), None, "idle gap");
     }

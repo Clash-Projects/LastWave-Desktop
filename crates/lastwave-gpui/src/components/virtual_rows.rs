@@ -104,8 +104,8 @@ pub fn download_rows(
 ) -> impl IntoElement {
     let rem = window.rem_size();
     let line = window.text_style().line_height;
-    let text_height = line.to_pixels(gpui::rems(0.875).into(), rem)
-        + line.to_pixels(gpui::rems(0.75).into(), rem)
+    let text_height = line.to_pixels(px(13.).into(), rem)
+        + line.to_pixels(px(11.5).into(), rem)
         + line.to_pixels(px(11.).into(), rem)
         + rem * 0.5;
     let height = text_height.max(px(46.)) + rem * 1.5 + px(2.);

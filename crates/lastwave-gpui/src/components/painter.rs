@@ -154,7 +154,7 @@ impl gpui::RenderOnce for RailCaption {
         title_style.font_weight = gpui::FontWeight::SEMIBOLD;
         title_style.color = self.title_color.into();
         let mut subtitle_style = window.text_style();
-        subtitle_style.font_size = gpui::rems(0.75).into();
+        subtitle_style.font_size = px(11.5).into();
         subtitle_style.color = self.subtitle_color.into();
         let rem_size = window.rem_size();
         let title_height = if self.title.is_empty() {
@@ -267,7 +267,7 @@ impl gpui::RenderOnce for RailArtworkCaption {
         title_style.font_weight = gpui::FontWeight::SEMIBOLD;
         title_style.color = self.title_color.into();
         let mut subtitle_style = window.text_style();
-        subtitle_style.font_size = gpui::rems(0.75).into();
+        subtitle_style.font_size = px(11.5).into();
         subtitle_style.color = self.subtitle_color.into();
         let rem_size = window.rem_size();
         let title_height = title_style
