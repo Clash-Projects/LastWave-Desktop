@@ -19,7 +19,7 @@ use crate::models::stream_models::{AudioQualityTiers, ResolvedStream};
 
 use super::app_database::AppDatabase;
 use super::diagnostics_log::DiagnosticsLog;
-use super::folder_layout::{download_subpath, DownloadFolderLayout};
+use super::folder_layout::{download_subpath, sanitize_download_segment, DownloadFolderLayout};
 use super::local_audio_tags::LocalAudioTags;
 use super::media_tagger::{DownloadTags, MediaTagger};
 use super::prefs::Prefs;
@@ -93,6 +93,9 @@ pub struct DownloadTrackRequest {
     pub artwork_url: String,
     pub year: String,
     pub video_id: String,
+    /// Folder under the download root that replaces the folder layout, such as
+    /// a playlist's name.
+    pub folder: Option<String>,
 }
 
 /// Async stream/metadata/lyrics resolver injected by higher layers (`extractor/`).
@@ -996,9 +999,19 @@ impl DownloadManager {
                 "{}.{final_ext}",
                 Self::sanitize(&format!("{} - {}", req.artist, req.title))
             );
-            let file = self
-                .layout_file(&dir, &req.artist, &req.album, &folder_year, &filename)
-                .map_err(|e| e.to_string())?;
+            // Keep "Hip-Hop/Rap" whole; the sanitizer keeps only the last segment.
+            let folder = req
+                .folder
+                .as_deref()
+                .map(|name| sanitize_download_segment(&name.replace(['/', '\\'], "-")));
+            let file = match folder.filter(|name| !name.is_empty()) {
+                Some(name) => {
+                    let dir = dir.join(name);
+                    fs::create_dir_all(&dir).map(|()| dir.join(&filename))
+                }
+                None => self.layout_file(&dir, &req.artist, &req.album, &folder_year, &filename),
+            }
+            .map_err(|e| e.to_string())?;
             fs::write(&file, &out_bytes).map_err(|e| e.to_string())?;
             written_path = Some(file.clone());
             if self.is_cancelled(&key, generation, &cancel_flag) {
@@ -1295,6 +1308,24 @@ mod tests {
         mgr.delete(&DownloadManager::key_of("Around the World", "Daft Punk"));
         assert!(!mgr.is_downloaded("Around the World", "Daft Punk"));
         assert!(!Path::new(&out_path).exists());
+
+        // A playlist's folder replaces the artist/album layout and cannot
+        // leave the download root.
+        for (title, name) in [("One More Time", "Hip-Hop/Rap"), ("Aerodynamic", "../../up")] {
+            mgr.download_track(
+                &resolver,
+                DownloadTrackRequest {
+                    title: title.to_string(),
+                    artist: "Daft Punk".to_string(),
+                    album: "Discovery".to_string(),
+                    folder: Some(name.to_string()),
+                    ..Default::default()
+                },
+            )
+            .await;
+            let path = PathBuf::from(mgr.local_path_for(title, "Daft Punk").expect("path"));
+            assert_eq!(path.parent().and_then(Path::parent), Some(dl_dir.as_path()));
+        }
 
         let _ = fs::remove_dir_all(&dir);
     }

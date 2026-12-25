@@ -1303,6 +1303,7 @@ impl LibraryView {
                                 artwork_url: dl_retry.artwork_url.clone(),
                                 year: String::new(),
                                 video_id: String::new(),
+                                folder: None,
                             };
                             downloads.delete(&key);
                             tokio::spawn(async move {

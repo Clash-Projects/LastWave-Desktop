@@ -578,6 +578,7 @@ impl PlayerDock {
             artwork_url: track.artwork_url.clone().unwrap_or_default(),
             year: String::new(),
             video_id: track.video_id.clone(),
+            folder: None,
         };
         tokio::spawn(async move {
             downloads.download_track(&resolver, req).await;

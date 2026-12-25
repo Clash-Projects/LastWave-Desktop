@@ -615,6 +615,7 @@ impl Render for ContextMenuOverlay {
                             artwork_url: t_dl.artwork_url.clone().unwrap_or_default(),
                             year: String::new(),
                             video_id: t_dl.video_id.clone(),
+                            folder: None,
                         };
                         tokio::spawn(async move {
                             downloads.download_track(&resolver, req).await;

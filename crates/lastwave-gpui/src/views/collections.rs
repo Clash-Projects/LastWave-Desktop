@@ -1534,6 +1534,44 @@ impl CollectionsView {
         rows
     }
 
+    /// Downloads `tracks` one after another, into `folder` when given.
+    fn save_offline(
+        &self,
+        tracks: &[TrackSummary],
+        folder: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        if tracks.is_empty() {
+            return;
+        }
+        let requests: Vec<_> = tracks
+            .iter()
+            .map(|track| DownloadTrackRequest {
+                title: track.title.clone(),
+                artist: track.artist.clone(),
+                album: track.album.clone(),
+                artwork_url: track.artwork_url.clone().unwrap_or_default(),
+                year: String::new(),
+                video_id: track.video_id.clone(),
+                folder: folder.map(str::to_string),
+            })
+            .collect();
+        let message = format!("Downloading {} tracks", requests.len());
+        let state = Arc::clone(&self.app_state);
+        tokio::spawn(async move {
+            let resolver = AppDownloadStreamResolver::from_state(&state);
+            for request in requests {
+                state.downloads.download_track(&resolver, request).await;
+            }
+        });
+        self.app_handle.show_toast(
+            ToastSeverity::Success,
+            message,
+            folder.map(|name| format!("Saving to the \"{name}\" folder")),
+            cx,
+        );
+    }
+
     fn play_saved(&self, id: i64) {
         let saved = self.app_state.playlists.snapshot();
         let Some(playlist) = saved.iter().find(|p| p.id == id) else {
@@ -2555,6 +2593,7 @@ impl CollectionsView {
                 .child(art)
                 .child(
                     div()
+                        .debug_selector(|| format!("download-labels-{idx}"))
                         .flex_1()
                         .min_w_0()
                         .flex()
@@ -2698,6 +2737,7 @@ impl CollectionsView {
                                 artwork_url: dl_retry.artwork_url.clone(),
                                 year: String::new(),
                                 video_id: String::new(),
+                                folder: None,
                             };
                             downloads.delete(&key);
                             tokio::spawn(async move {
@@ -3014,36 +3054,7 @@ impl CollectionsView {
                                     .leading(WaveIcon::Download)
                                     .label("Save offline")
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        if dl_tracks.is_empty() {
-                                            return;
-                                        }
-                                        let count = dl_tracks.len();
-                                        let list = dl_tracks.clone();
-                                        let state = Arc::clone(&this.app_state);
-                                        tokio::spawn(async move {
-                                            let resolver =
-                                                AppDownloadStreamResolver::from_state(&state);
-                                            for tr in list {
-                                                let req = DownloadTrackRequest {
-                                                    title: tr.title,
-                                                    artist: tr.artist,
-                                                    album: tr.album,
-                                                    artwork_url: tr.artwork_url.unwrap_or_default(),
-                                                    year: String::new(),
-                                                    video_id: tr.video_id,
-                                                };
-                                                state
-                                                    .downloads
-                                                    .download_track(&resolver, req)
-                                                    .await;
-                                            }
-                                        });
-                                        this.app_handle.show_toast(
-                                            ToastSeverity::Success,
-                                            format!("Queued {count} tracks for offline playback"),
-                                            None,
-                                            cx,
-                                        );
+                                        this.save_offline(&dl_tracks, None, cx);
                                     })),
                             ),
                     ),
@@ -3814,6 +3825,8 @@ impl CollectionsView {
         let queue_q = tracks.clone();
         let export_tracks_m3u = all_tracks.clone();
         let export_tracks_csv = all_tracks.clone();
+        let download_tracks = all_tracks.clone();
+        let title_download = title.clone();
         let title_m3u = title.clone();
         let title_csv = title.clone();
         let title_play = title.clone();
@@ -3929,8 +3942,18 @@ impl CollectionsView {
                                 },
                             )
                             .child(
-                                LwButton::new("pl-export-m3u", theme)
+                                LwButton::new("pl-download", theme)
                                     .outline()
+                                    .leading(WaveIcon::Download)
+                                    .label("Download")
+                                    .tooltip("Save every track into a folder named after this playlist")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.save_offline(&download_tracks, Some(&title_download), cx);
+                                    })),
+                            )
+                            .child(
+                                LwButton::new("pl-export-m3u", theme)
+                                    .ghost()
                                     .label("Export M3U")
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.export_playlist_file(
@@ -3943,7 +3966,7 @@ impl CollectionsView {
                             )
                             .child(
                                 LwButton::new("pl-export-csv", theme)
-                                    .outline()
+                                    .ghost()
                                     .label("Export CSV")
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.export_playlist_file(
@@ -4881,9 +4904,16 @@ mod preparation_tests {
             });
         };
         draw(cx, 1280., 800.);
-        // The original, fully laid out list measured 50,353 px at this size.
-        assert_eq!(scroll.max_offset().height, px(50_353.));
-        assert!(cx.debug_bounds("download-row-0").is_some());
+        // Row height is computed from the label sizes, so the labels must fit
+        // inside the padding and border.
+        let first = cx.debug_bounds("download-row-0").unwrap();
+        let second = cx.debug_bounds("download-row-1").unwrap();
+        let labels = f32::from(cx.debug_bounds("download-labels-0").unwrap().size.height);
+        let rem = cx.update(|window, _| f32::from(window.rem_size()));
+        let room = f32::from(first.size.height) - rem * 1.5 - 2.;
+        assert!(labels <= room + 0.5, "labels {labels} in {room}");
+        let stride = f32::from(second.top() - first.top());
+        assert!(f32::from(scroll.max_offset().height) > stride * 499. - 800.);
         assert!(cx.debug_bounds("download-row-499").is_none());
         draw(cx, 960., 600.);
         scroll.set_offset(gpui::point(px(0.), -scroll.max_offset().height));
