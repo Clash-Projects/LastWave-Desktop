@@ -1237,13 +1237,11 @@ impl Render for OutputPathSheet {
                                         ),
                                 )
                                 .when(is_sel, |row| {
-                                    row.child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(theme.accent)
-                                            .child(theme.icon(WaveIcon::Check)),
-                                    )
+                                    row.child(icon_box(
+                                        theme.icon(WaveIcon::Check),
+                                        IconSize::Sm,
+                                        theme.accent,
+                                    ))
                                 })
                         })),
                 )

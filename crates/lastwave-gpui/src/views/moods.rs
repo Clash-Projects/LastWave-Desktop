@@ -330,10 +330,8 @@ impl MoodsView {
                             .child(
                                 LwButton::new("moods-open-genres", theme)
                                     .ghost()
-                                    .label(format!(
-                                        "Genres {}",
-                                        theme.icon(WaveIcon::ArrowRight)
-                                    ))
+                                    .leading(WaveIcon::Genres)
+                                    .label("Genres")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.app_handle.navigate(Route::Genres, cx);
                                     })),

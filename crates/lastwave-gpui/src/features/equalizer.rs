@@ -1472,7 +1472,11 @@ impl EqualizerPanel {
                                                 this.ask_delete_preset(name_ask.clone(), cx);
                                             }),
                                         )
-                                        .child(theme.icon(WaveIcon::Close))
+                                        .child(icon_box(
+                                            theme.icon(WaveIcon::Close),
+                                            IconSize::Xs,
+                                            theme.text_secondary,
+                                        ))
                                 })
                         })),
                 )
@@ -2082,7 +2086,11 @@ impl EqualizerPanel {
                                                                 );
                                                             }),
                                                         )
-                                                        .child(theme.icon(WaveIcon::Close)),
+                                                        .child(icon_box(
+                                                            theme.icon(WaveIcon::Close),
+                                                            IconSize::Xs,
+                                                            theme.text_secondary,
+                                                        )),
                                                 ),
                                         )
                                 },

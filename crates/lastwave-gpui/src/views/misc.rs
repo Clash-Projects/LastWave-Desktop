@@ -354,11 +354,7 @@ impl Render for MiscView {
         let shortcuts = [
             ("Space".to_string(), "Play / Pause"),
             (
-                format!(
-                    "{mod_key} + {} / {}",
-                    theme.icon(WaveIcon::ArrowRight),
-                    theme.icon(WaveIcon::ArrowLeft)
-                ),
+                format!("{mod_key} + → / ←"),
                 "Next / Previous track",
             ),
             (
@@ -366,12 +362,8 @@ impl Render for MiscView {
                 "Play-Pause / Next / Previous (global, even while typing)",
             ),
             (
-                format!(
-                    "{} / {}  (Shift for ±15s)",
-                    theme.icon(WaveIcon::ArrowLeft),
-                    theme.icon(WaveIcon::ArrowRight)
-                ),
-                "Seek ±5 seconds",
+                "← / →".to_string(),
+                "Seek ±5 seconds, ±15 with Shift",
             ),
             ("M".to_string(), "Mute / Unmute"),
             ("Q / L".to_string(), "Toggle Queue / Lyrics panel"),
@@ -389,21 +381,37 @@ impl Render for MiscView {
                 .flex_col()
                 .gap_2()
                 .children(shortcuts.into_iter().map(|(keys, desc)| {
-                    // Reference list item: <strong>keys</strong> — description.
+                    let caps: Vec<String> = keys.split(' ').map(str::to_string).collect();
                     div()
                         .flex()
-                        .items_baseline()
-                        .gap_1()
+                        .items_center()
+                        .gap_3()
                         .text_size(px(13.0))
                         .text_color(theme.text_secondary)
-                        .child(
-                            div()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(theme.text_primary)
-                                .child(keys),
-                        )
-                        .child("—")
-                        .child(desc)
+                        .child(div().flex_1().min_w_0().child(desc))
+                        .child(div().flex().items_center().gap(px(5.0)).children(
+                            caps.into_iter().map(|cap| {
+                                if matches!(cap.as_str(), "+" | "/") {
+                                    return div().text_color(theme.text_tertiary).child(cap);
+                                }
+                                div()
+                                    .min_w(px(26.0))
+                                    .h(px(24.0))
+                                    .px(px(7.0))
+                                    .rounded(px(6.0))
+                                    .bg(theme.control_fill)
+                                    .border_1()
+                                    .border_b_2()
+                                    .border_color(theme.control_stroke)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(11.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.text_primary)
+                                    .child(cap)
+                            }),
+                        ))
                 }))
                 .into_any_element(),
         );

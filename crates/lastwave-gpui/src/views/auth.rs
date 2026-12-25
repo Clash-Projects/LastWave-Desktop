@@ -1606,10 +1606,8 @@ impl Render for AuthView {
                         LwButton::new("auth-refresh", theme)
                             .ghost()
                             .small()
-                            .label(format!(
-                                "{} Refresh",
-                                theme.icon(WaveIcon::Refresh)
-                            ))
+                            .leading(WaveIcon::Refresh)
+                            .label("Refresh")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.refresh_accounts(cx);
                             })),
