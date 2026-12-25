@@ -171,7 +171,7 @@ mod win {
         COINIT_APARTMENTTHREADED,
     };
     use windows::Win32::UI::Shell::{
-        DefSubclassProc, GetWindowSubclass, ITaskbarList3, RemoveWindowSubclass, SetWindowSubclass,
+        DefSubclassProc, ITaskbarList3, RemoveWindowSubclass, SetWindowSubclass,
         TaskbarList, THBF_DISABLED, THBF_ENABLED, THBN_CLICKED, THB_FLAGS, THB_ICON, THB_TOOLTIP,
         THUMBBUTTON,
     };
@@ -191,6 +191,8 @@ mod win {
         buttons_added: Cell<bool>,
         icons: IconSet,
         state: Cell<TaskbarPlaybackState>,
+        /// Whether Windows still calls (and holds a reference for) this subclass.
+        attached: Cell<bool>,
         // Release COM after the taskbar interface has been dropped.
         _com: Option<ComScope>,
     }
@@ -257,16 +259,9 @@ mod win {
 
     impl WindowsTaskbarControls {
         pub fn is_attached_to(&self, hwnd_raw: isize) -> bool {
-            self.hwnd_raw == hwnd_raw
-                && unsafe {
-                    GetWindowSubclass(
-                        HWND(hwnd_raw as *mut c_void),
-                        Some(subclass_proc),
-                        Arc::as_ptr(&self.context) as usize,
-                        None,
-                    )
-                    .as_bool()
-                }
+            // GetWindowSubclass would answer this too, but needs the comctl32 v6
+            // manifest, and test binaries without it fail to start.
+            self.hwnd_raw == hwnd_raw && self.context.attached.get()
         }
 
         pub fn new(
@@ -294,6 +289,7 @@ mod win {
                     buttons_added: Cell::new(false),
                     icons: IconSet::new()?,
                     state: Cell::new(initial_state),
+                    attached: Cell::new(true),
                     _com: com,
                 });
                 let hwnd = HWND(hwnd_raw as *mut c_void);
@@ -341,7 +337,8 @@ mod win {
 
     unsafe fn remove_subclass(hwnd: HWND, context: *const SubclassContext) {
         if RemoveWindowSubclass(hwnd, Some(subclass_proc), context as usize).as_bool() {
-            drop(Arc::from_raw(context));
+            let context = Arc::from_raw(context);
+            context.attached.set(false);
         }
     }
 
