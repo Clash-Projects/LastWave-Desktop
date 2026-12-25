@@ -1,12 +1,15 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
+  import ArtistLine from './ArtistLine.svelte';
   import Artwork from './Artwork.svelte';
 
   interface Props {
     overline?: string;
     title: string;
     subtitle?: string;
+    /** Artist names shown as links in place of the subtitle. */
+    artists?: string[];
     meta?: string;
     artworkUrl?: string;
     fallbackKind?: 'track' | 'album' | 'artist';
@@ -23,6 +26,7 @@
     overline,
     title,
     subtitle,
+    artists,
     meta,
     artworkUrl,
     fallbackKind,
@@ -105,7 +109,9 @@
     <h1 class="mt-1 line-clamp-2 text-[22px] font-bold tracking-[-0.4px] leading-[1.15] text-[var(--lw-text-primary)]">
       {title}
     </h1>
-    {#if subtitle}
+    {#if artists?.length}
+      <p class="mt-1 max-w-[680px] truncate text-[13px] text-[var(--lw-text-secondary)]"><ArtistLine {artists} class="" /></p>
+    {:else if subtitle}
       <p class="mt-1 max-w-[680px] text-[13px] text-[var(--lw-text-secondary)]">{subtitle}</p>
     {/if}
     {#if meta}

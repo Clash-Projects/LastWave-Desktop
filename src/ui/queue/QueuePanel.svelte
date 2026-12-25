@@ -1,10 +1,13 @@
 <script lang="ts">
+  import { onRowKey } from '$src/app/accessibility';
   import { windowState } from '$src/app/window.svelte';
   import { formatDuration, playerStore } from '$src/state/player.svelte';
   import type { Track } from '$src/state/types';
+  import ArtistLine from '$src/ui/components/ArtistLine.svelte';
   import Artwork from '$src/ui/components/Artwork.svelte';
   import Buttons from '$src/ui/components/Buttons.svelte';
   import { contextMenu } from '$src/ui/components/contextMenuState.svelte';
+  import ExplicitBadge from '$src/ui/components/ExplicitBadge.svelte';
   import Input from '$src/ui/components/Input.svelte';
   import { waveTooltip } from '$src/ui/components/tooltip';
   import { goHome, goPlaylist } from '$src/ui/navigation/waveNav';
@@ -243,8 +246,8 @@
       >
         <Artwork src={current.artworkUrl} label={current.title} artist={current.artist} kind="track" size={38} radius={8} />
         <div class="min-w-0 flex-1">
-          <div class="truncate text-[13px] font-semibold text-[var(--lw-accent-ink)]">{current.title}</div>
-          <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">{current.artist}</div>
+          <div class="truncate text-[13px] font-semibold text-[var(--lw-accent-ink)]">{current.title}<ExplicitBadge track={current} /></div>
+          <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]"><ArtistLine artists={current.artists} class="" /></div>
         </div>
         <!-- Same indicator as track rows: bars, frozen while paused (Flutter WaveEqDots). -->
         <span class="lw-eq-bars mr-1.5" class:paused={!playerStore.isPlaying} role="img" aria-label={playerStore.isPlaying ? 'Playing' : 'Paused'}>
@@ -379,17 +382,19 @@
             <span class="w-1.5 shrink-0"></span>
           {/if}
 
-          <button
-            type="button"
+          <div
+            role="button"
+            tabindex="0"
             onclick={() => playerStore.playTrack(track)}
+            onkeydown={onRowKey(() => playerStore.playTrack(track))}
             class="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left"
           >
             <Artwork src={track.artworkUrl} label={track.title} artist={track.artist} kind="track" size={38} radius={8} />
             <span class="min-w-0 flex-1">
-              <span class="block truncate text-[13px] font-semibold text-[var(--lw-text-primary)]">{track.title}</span>
-              <span class="block truncate text-[11.5px] text-[var(--lw-text-secondary)]">{track.artist}</span>
+              <span class="block truncate text-[13px] font-semibold text-[var(--lw-text-primary)]">{track.title}<ExplicitBadge {track} /></span>
+              <span class="block truncate text-[11.5px] text-[var(--lw-text-secondary)]"><ArtistLine artists={track.artists} class="" /></span>
             </span>
-          </button>
+          </div>
 
           <span class="relative flex h-7 w-11 shrink-0 items-center justify-end">
             {#if track.durationSec > 0}

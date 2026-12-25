@@ -9,7 +9,9 @@
   import { libraryStore } from '$src/state/library.svelte';
   import { formatDuration, playerStore } from '$src/state/player.svelte';
   import { settingsStore } from '$src/state/settings.svelte';
+  import ArtistLine from '$src/ui/components/ArtistLine.svelte';
   import Artwork from '$src/ui/components/Artwork.svelte';
+  import ExplicitBadge from '$src/ui/components/ExplicitBadge.svelte';
   import Buttons from '$src/ui/components/Buttons.svelte';
   import Input from '$src/ui/components/Input.svelte';
   import WaveSlider from '$src/ui/components/WaveSlider.svelte';
@@ -230,14 +232,14 @@
         {/key}
       </button>
 
-      <button
-        type="button"
-        class="dock-identity"
-        onclick={() => router.navigate(router.path === '/now-playing' ? '/home' : '/now-playing')}
-      >
-        <span class="dock-title">{track.title}</span>
-        <span class="dock-artist">{track.artist}</span>
-      </button>
+      <div class="dock-identity">
+        <button
+          type="button"
+          class="dock-title"
+          onclick={() => router.navigate(router.path === '/now-playing' ? '/home' : '/now-playing')}
+        >{track.title}<ExplicitBadge {track} /></button>
+        <div class="dock-artist"><ArtistLine artists={track.artists} class="" /></div>
+      </div>
 
       <button
         type="button"
@@ -975,6 +977,10 @@
   .dock-identity {
     min-width: 0;
     flex: 1;
+    text-align: left;
+  }
+  .dock-identity .dock-title {
+    max-width: 100%;
     cursor: pointer;
     text-align: left;
   }

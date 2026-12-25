@@ -2,6 +2,7 @@ import { untrack } from 'svelte';
 import { ipcInvoke, ipcListen, isTauriRuntime } from '$src/lib/ipc';
 import type { RepeatMode, Track } from './types';
 import { renderGovernor } from '$src/app/renderGovernor.svelte';
+import { isExplicit } from './songFacts';
 import { upcomingIndices } from './upNext';
 
 interface BackendPlayableTrack {
@@ -14,6 +15,7 @@ interface BackendPlayableTrack {
   playbackMimeType: string;
   durationMs: number;
   isPodcast?: boolean;
+  isExplicit?: boolean;
 }
 
 interface BackendPlayerSnapshot {
@@ -96,6 +98,7 @@ function toPlayableTrack(track: Track): BackendPlayableTrack {
     playbackMimeType: '',
     durationMs: Math.round(track.durationSec * 1000),
     ...(track.isPodcast ? { isPodcast: true } : {}),
+    ...(isExplicit(track) ? { isExplicit: true } : {}),
   };
 }
 
@@ -121,6 +124,7 @@ function fromPlayableTrack(item: BackendPlayableTrack, fallbackIdx: number): Tra
     isLocal: Boolean(item.playbackUrl),
     localPath: item.playbackUrl || undefined,
     ...(item.isPodcast ? { isPodcast: true } : {}),
+    ...(item.isExplicit ? { isExplicit: true } : {}),
   };
 }
 

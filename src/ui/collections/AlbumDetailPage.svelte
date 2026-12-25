@@ -104,6 +104,7 @@
         overline={album.type}
         title={album.title}
         subtitle={album.artist}
+        artists={album.artist.split(/,\s*/).filter(Boolean)}
         meta="{album.year ? `${album.year} · ` : ''}{tracks.length} tracks"
         artworkUrl={album.artworkUrl}
       >

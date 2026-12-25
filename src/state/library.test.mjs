@@ -34,6 +34,7 @@ function createHarness({ desktop = true, ytConnected = true, onInvoke } = {}) {
     mergeTrackMetadata: (track, known) => (known ? { ...known, ...track } : track),
     prefetchTrackMetadata: () => {},
     trackMetadataCache: new Map(),
+    rememberSongFacts: () => {},
     downloadEntryKey: (title, artist) => `${artist.toLowerCase().trim()}|${title.toLowerCase().trim()}`,
   };
   const exports = new Function(

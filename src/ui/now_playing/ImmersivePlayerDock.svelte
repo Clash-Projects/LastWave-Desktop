@@ -2,7 +2,9 @@
   import { toggleTrackLike } from '$src/app/trackActions';
   import { libraryStore } from '$src/state/library.svelte';
   import { formatDuration, playerStore } from '$src/state/player.svelte';
+  import ArtistLine from '$src/ui/components/ArtistLine.svelte';
   import Artwork from '$src/ui/components/Artwork.svelte';
+  import ExplicitBadge from '$src/ui/components/ExplicitBadge.svelte';
   import WaveSlider from '$src/ui/components/WaveSlider.svelte';
   import { waveTooltip } from '$src/ui/components/tooltip';
   import WaveIcon, { type WaveIconName } from '$src/ui/theme/WaveIcon.svelte';
@@ -50,10 +52,10 @@
         />
         <div class="min-w-0 flex-1">
           <div class="truncate text-[12.5px] font-semibold leading-tight text-[var(--lw-text-primary)]">
-            {track.title}
+            {track.title}<ExplicitBadge {track} />
           </div>
           <div class="truncate text-[11px] leading-tight text-[var(--lw-text-secondary)]">
-            {track.artist}
+            <ArtistLine artists={track.artists} class="" />
           </div>
         </div>
         <button

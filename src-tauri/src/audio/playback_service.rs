@@ -6881,6 +6881,7 @@ impl PlaybackService {
                     album: t.album,
                     artwork_url: t.artwork_url,
                     video_id: t.video_id,
+                    is_explicit: t.is_explicit,
                     ..Default::default()
                 })
                 .collect();

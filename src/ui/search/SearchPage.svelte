@@ -1,14 +1,18 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import { onRowKey } from '$src/app/accessibility';
   import { router } from '$src/app/router.svelte';
   import { resolveUiLanguage, t, tFmt } from '$src/core/l10n/appLocalizations.svelte';
   import { isTauriRuntime } from '$src/lib/ipc';
   import { libraryStore } from '$src/state/library.svelte';
+  import { playCountText } from '$src/state/songFacts';
   import type { Track } from '$src/state/types';
+  import ArtistLine from '$src/ui/components/ArtistLine.svelte';
   import Artwork from '$src/ui/components/Artwork.svelte';
   import Buttons from '$src/ui/components/Buttons.svelte';
   import { contextMenu } from '$src/ui/components/contextMenuState.svelte';
   import DesktopTable from '$src/ui/components/DesktopTable.svelte';
+  import ExplicitBadge from '$src/ui/components/ExplicitBadge.svelte';
   import Shelf from '$src/ui/components/Shelf.svelte';
   import States from '$src/ui/components/States.svelte';
   import { goArtist, goPlaylist } from '$src/ui/navigation/waveNav';
@@ -423,10 +427,12 @@
                 </div>
                 <div class="space-y-0.5">
                   {#each sideSongs as track (track.id)}
-                    <button
-                      type="button"
+                    <div
+                      role="button"
+                      tabindex="0"
                       class="song-row group"
                       onclick={() => playSong(track, tracks)}
+                      onkeydown={onRowKey(() => playSong(track, tracks))}
                       oncontextmenu={(e) => (e.preventDefault(), contextMenu.showForTrack(e, track))}
                     >
                       <span class="relative shrink-0">
@@ -434,13 +440,13 @@
                         <span class="song-play"><WaveIcon name="play" size={16} filled /></span>
                       </span>
                       <span class="min-w-0 flex-1">
-                        <span class="block truncate text-[13.5px] font-semibold">{track.title}</span>
+                        <span class="block truncate text-[13.5px] font-semibold">{track.title}<ExplicitBadge {track} /></span>
                         <span class="block truncate text-[12px] text-[var(--lw-text-secondary)]">
-                          {[track.artist, track.album].filter(Boolean).join(' • ')}
+                          <ArtistLine artists={track.artists} />{[track.album, playCountText(track)].filter(Boolean).map((part) => ` • ${part}`).join('')}
                         </span>
                       </span>
                       <span class="shrink-0 text-[12px] text-[var(--lw-text-tertiary)] tabular-nums">{formatDuration(track.durationSec)}</span>
-                    </button>
+                    </div>
                   {/each}
                 </div>
               </section>

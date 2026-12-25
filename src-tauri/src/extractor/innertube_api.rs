@@ -230,6 +230,11 @@ pub struct YouTubeMusicTrack {
     pub duration_seconds: i64,
     #[serde(default)]
     pub album_browse_id: String,
+    #[serde(default)]
+    pub is_explicit: bool,
+    /// As YouTube Music words it for the app language, e.g. "227M plays". Empty when not shown.
+    #[serde(default)]
+    pub play_count: String,
 }
 
 #[derive(Debug, Clone)]
@@ -4597,6 +4602,8 @@ impl InnerTubeMusicApi {
                 },
                 duration_seconds: t.duration_seconds,
                 album_browse_id: t.album_browse_id,
+                is_explicit: t.is_explicit,
+                play_count: t.play_count,
             })
             .collect();
 
@@ -6578,7 +6585,7 @@ impl InnerTubeMusicApi {
                             album: row.album,
                             artwork_url: row.artwork_url,
                             duration_seconds: row.duration_seconds,
-                            album_browse_id: String::new(),
+                            ..Default::default()
                         };
                         if row.duration_seconds > 0
                             && Self::cached_row_still_faithful(
@@ -9714,6 +9721,7 @@ impl InnerTubeMusicApi {
                 video_id,
                 extract_thumbnails_url(&Value::Object(r.clone())).unwrap_or_default(),
             ),
+            is_explicit: is_explicit_renderer(r),
             ..Default::default()
         })
     }
@@ -9999,6 +10007,8 @@ impl InnerTubeMusicApi {
             artwork_url,
             duration_seconds: duration,
             album_browse_id,
+            is_explicit: is_explicit_renderer(r),
+            ..Default::default()
         })
     }
 
@@ -10072,6 +10082,28 @@ impl InnerTubeMusicApi {
             }
         }
 
+        let is_count = |run: &&Map<String, Value>| {
+            let text = run.get("text").and_then(Value::as_str).unwrap_or("").trim();
+            !run.contains_key("navigationEndpoint")
+                && text != artist
+                && text.contains(|c: char| c.is_ascii_digit())
+                && Self::parse_duration(text).is_none()
+        };
+        // Songs show plays in their own column; videos show views beside the uploader.
+        let count_run = if find_string(&Value::Object(r.clone()), "musicVideoType")
+            .is_some_and(|kind| kind != "MUSIC_VIDEO_TYPE_ATV")
+        {
+            details.iter().copied().rev().find(is_count)
+        } else {
+            col_text(2)
+                .and_then(|t| t.pointer("/runs/0"))
+                .and_then(Value::as_object)
+                .filter(is_count)
+        };
+        let play_count = count_run
+            .map(|run| val_str(run.get("text")).trim().to_string())
+            .unwrap_or_default();
+
         let artwork_url = video_frame_artwork(r, &video_id, renderer_artwork(r));
         Some(YouTubeMusicTrack {
             video_id,
@@ -10081,6 +10113,8 @@ impl InnerTubeMusicApi {
             artwork_url,
             duration_seconds: duration_from_renderer(r),
             album_browse_id,
+            is_explicit: is_explicit_renderer(r),
+            play_count,
         })
     }
 
@@ -10669,6 +10703,20 @@ fn mark_smallest_stream(stream: &ResolvedStream) -> ResolvedStream {
     let mut cloned = stream.clone();
     cloned.cache_key = key;
     cloned
+}
+
+/// The "E" YouTube Music shows on a row or card.
+fn is_explicit_renderer(r: &Map<String, Value>) -> bool {
+    ["badges", "subtitleBadges"]
+        .iter()
+        .filter_map(|key| r.get(*key)?.as_array())
+        .flatten()
+        .any(|badge| {
+            badge
+                .pointer("/musicInlineBadgeRenderer/icon/iconType")
+                .and_then(Value::as_str)
+                == Some("MUSIC_EXPLICIT_BADGE")
+        })
 }
 
 /// Whether a search answer holds any result row or a top-result card.
@@ -11838,6 +11886,35 @@ mod tests {
         assert!(parse_top_result(&json!({"contents": []})).is_none());
 
         assert!(has_search_results(&artist));
+
+        let song_row = |video_type: &str, badge: &str, details: Value, third: Value| {
+            json!({"musicResponsiveListItemRenderer": {
+                "playlistItemData": {"videoId": "abc"},
+                "navigationEndpoint": {"watchEndpoint": {"videoId": "abc",
+                    "watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": video_type}}}},
+                "badges": [{"musicInlineBadgeRenderer": {"icon": {"iconType": badge}}}],
+                "flexColumns": [
+                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Song"}]}}},
+                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": details}}},
+                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [third]}}}
+                ]
+            }})
+        };
+        let api = test_api();
+        let artist_run = json!({"text": "blink-182", "navigationEndpoint": {"browseEndpoint": {"browseId": "UC1"}}});
+        let audio = song_row("MUSIC_VIDEO_TYPE_ATV", "MUSIC_EXPLICIT_BADGE",
+            json!([artist_run.clone(), {"text": " • "}, {"text": "3:47"}]), json!({"text": "227M plays"}));
+        let audio = &api.parse_song_renderers(&audio)[0];
+        assert!(audio.is_explicit);
+        assert_eq!(audio.play_count, "227M plays");
+        let album = json!({"text": "1989", "navigationEndpoint": {"browseEndpoint": {"browseId": "MPRE1"}}});
+        let video = song_row("MUSIC_VIDEO_TYPE_OMV", "OTHER",
+            json!([artist_run, {"text": " • "}, {"text": "359M views"}, {"text": " • "}, {"text": "3:47"}]), album.clone());
+        let video = &api.parse_song_renderers(&video)[0];
+        assert!(!video.is_explicit);
+        assert_eq!(video.play_count, "359M views");
+        let plain = song_row("MUSIC_VIDEO_TYPE_ATV", "OTHER", json!([{"text": "blink-182"}]), album);
+        assert_eq!(api.parse_song_renderers(&plain)[0].play_count, "");
         assert!(!has_search_results(&json!({"contents": [{"messageRenderer": {}}]})));
     }
 

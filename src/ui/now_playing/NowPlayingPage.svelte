@@ -9,6 +9,8 @@
   import { settingsStore } from '$src/state/settings.svelte';
   import AmbientStage from '$src/ui/components/AmbientStage.svelte';
   import AnimatedArtworkVideo from '$src/ui/components/AnimatedArtworkVideo.svelte';
+  import ArtistLine from '$src/ui/components/ArtistLine.svelte';
+  import ExplicitBadge from '$src/ui/components/ExplicitBadge.svelte';
   import { waveTooltip } from '$src/ui/components/tooltip';
   import { waveModeTransition } from '$src/ui/theme/motion';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
@@ -232,8 +234,8 @@
                 />
               </div>
               <div class="now-meta">
-                <h1>{track.title}</h1>
-                <p>{track.artist}</p>
+                <h1>{track.title}<ExplicitBadge {track} /></h1>
+                <p><ArtistLine artists={track.artists} class="" /></p>
                 {#if nextTrack}
                   <p class="now-next">
                     <strong>Up next</strong> <span>{nextTrack.title} · {nextTrack.artist}</span>

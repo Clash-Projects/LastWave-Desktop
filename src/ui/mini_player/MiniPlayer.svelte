@@ -6,6 +6,7 @@
   import { formatDuration, playerStore } from '$src/state/player.svelte';
   import { settingsStore } from '$src/state/settings.svelte';
   import Artwork from '$src/ui/components/Artwork.svelte';
+  import ExplicitBadge from '$src/ui/components/ExplicitBadge.svelte';
   import WaveSlider from '$src/ui/components/WaveSlider.svelte';
   import { waveTooltip } from '$src/ui/components/tooltip';
   import { waveModeTransition, waveSlide } from '$src/ui/theme/motion';
@@ -160,7 +161,7 @@
 
       <div class="absolute inset-x-3 bottom-2.5 space-y-1.5">
         <button type="button" onclick={expand} class="block w-full cursor-pointer text-left">
-          <div class="truncate text-[14px] font-bold text-white">{track.title}</div>
+          <div class="truncate text-[14px] font-bold text-white">{track.title}<ExplicitBadge {track} /></div>
           <div class="truncate text-[11.5px] text-white/75">{track.artist}</div>
         </button>
 
@@ -200,7 +201,7 @@
         <div class="flex min-w-0 flex-1 flex-col justify-between self-stretch">
           <div class="flex items-start justify-between gap-2" data-tauri-drag-region>
             <button type="button" onclick={expand} class="min-w-0 flex-1 cursor-pointer text-left">
-              <div class="truncate text-[13.5px] font-bold text-white">{track.title}</div>
+              <div class="truncate text-[13.5px] font-bold text-white">{track.title}<ExplicitBadge {track} /></div>
               <div class="truncate text-[11.5px] text-white/75">{track.artist}</div>
             </button>
             <div class="mini-window-controls flex shrink-0 items-center" class:visible={hover}>
@@ -240,7 +241,7 @@
         <Artwork src={track.artworkUrl} label={track.title} artist={track.artist} kind="track" alt={track.title} size={36} radius={8} />
       </button>
       <button type="button" onclick={expand} class="min-w-0 flex-1 cursor-pointer text-left">
-        <div class="truncate text-[12px] font-semibold">{track.title}</div>
+        <div class="truncate text-[12px] font-semibold">{track.title}<ExplicitBadge {track} /></div>
         <div class="truncate text-[11px] text-[var(--lw-text-secondary)]">{track.artist}</div>
       </button>
       <div class="flex shrink-0 items-center gap-0.5">
@@ -271,7 +272,7 @@
         <Artwork src={track.artworkUrl} label={track.title} artist={track.artist} kind="track" alt={track.title} size={46} radius={8} />
       </button>
       <button type="button" onclick={expand} class="min-w-0 flex-1 cursor-pointer text-left">
-        <div class="truncate text-[12px] font-semibold">{track.title}</div>
+        <div class="truncate text-[12px] font-semibold">{track.title}<ExplicitBadge {track} /></div>
         <div class="truncate text-[11px] text-[var(--lw-text-secondary)]">{track.artist}</div>
       </button>
       <div class="flex shrink-0 items-center gap-0.5">

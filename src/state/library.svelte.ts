@@ -9,6 +9,7 @@ import {
   type BackendDownloadEntry,
 } from '$src/ui/collections/downloadsHelper';
 import { mergeTrackMetadata, prefetchTrackMetadata, trackMetadataCache } from './trackMetadata';
+import { rememberSongFacts } from './songFacts';
 import type {
   Album,
   Artist,
@@ -33,6 +34,8 @@ interface BackendYtTrack {
   artworkUrl?: string;
   durationSeconds?: number;
   albumBrowseId?: string;
+  isExplicit?: boolean;
+  playCount?: string;
 }
 
 interface BackendYtEntity {
@@ -100,6 +103,7 @@ export function mapYtShelf(shelf: BackendYtHomeShelf): HomeShelfItem {
 
 export function mapYtTrack(t: BackendYtTrack): Track {
   const id = t.videoId || `${t.title}-${t.artist}`;
+  rememberSongFacts(t.videoId, t.isExplicit, t.playCount);
   return {
     id,
     videoId: t.videoId,
@@ -116,6 +120,8 @@ export function mapYtTrack(t: BackendYtTrack): Track {
     bitDepth: 16,
     codec: 'OPUS',
     bitrateKbps: 256,
+    ...(t.isExplicit ? { isExplicit: true } : {}),
+    ...(t.playCount ? { playCount: t.playCount } : {}),
   };
 }
 
