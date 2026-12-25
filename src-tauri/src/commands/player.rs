@@ -341,6 +341,12 @@ pub fn eq_set_clarity(state: State<'_, AppState>, enabled: bool) -> EqualizerSta
 }
 
 #[tauri::command]
+pub fn eq_set_vocals(state: State<'_, AppState>, level: i64) -> EqualizerState {
+    state.equalizer.set_vocals(level);
+    state.equalizer.state()
+}
+
+#[tauri::command]
 pub fn eq_reset(state: State<'_, AppState>) -> EqualizerState {
     state.equalizer.reset();
     state.equalizer.state()

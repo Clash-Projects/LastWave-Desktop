@@ -1123,6 +1123,7 @@ pub fn run() {
             commands::player::eq_set_preset,
             commands::player::eq_set_band_gain,
             commands::player::eq_set_clarity,
+            commands::player::eq_set_vocals,
             commands::player::eq_reset,
             commands::player::eq_presets,
             commands::player::autoeq_search,
@@ -1187,6 +1188,7 @@ pub fn run() {
             // commands::extractor
             commands::extractor::yt_search_songs,
             commands::extractor::yt_search_mixed,
+            commands::extractor::yt_song_moments,
             commands::extractor::yt_search_artists,
             commands::extractor::yt_search_albums,
             commands::extractor::yt_search_playlists,

@@ -380,6 +380,52 @@ pub fn clarity_lavfi(profile: &ClarityProfile) -> String {
         .join(",")
 }
 
+/// Turns left/right into middle (left) and sides (right), and back when applied twice.
+/// The Windows and macOS libmpv have no `pan`, but relabelling the pair as front and back centre
+/// makes the resampler's own surround downmix do the same sum and difference.
+fn mid_side(stages: &str) -> String {
+    if cfg!(target_os = "linux") {
+        format!("lavfi=[pan=stereo|c0=0.70711*c0+0.70711*c1|c1=0.70711*c0-0.70711*c1{stages}]")
+    } else {
+        format!(
+            "format=out-channels=fc-bc,lavfi=[aresample=matrix_encoding=dolby:slev=-0.70711:ochl=stereo{stages}]"
+        )
+    }
+}
+
+/// The `af` for the vocal control: -100 is instrumental only, 100 is vocals only, 0 is off.
+/// Lead vocals sit in the middle of most mixes, so their range is cut there, or everything else is.
+/// shortcut: a stereo trick, not separation: mono songs and centred instruments lose sound too.
+pub fn vocal_af(level: i64) -> String {
+    // (frequency, width in octaves, cut in dB at full strength, channel)
+    const INSTRUMENTAL: [(u32, f64, f64, &str); 4] = [
+        (260, 1.2, -16.0, "FL"),
+        (700, 1.8, -18.0, "FL"),
+        (2000, 2.0, -20.0, "FL"),
+        (5500, 1.6, -14.0, "FL"),
+    ];
+    const VOCALS: [(u32, f64, f64, &str); 6] = [
+        (60, 3.0, -20.0, "FR"),
+        (500, 4.0, -24.0, "FR"),
+        (4000, 4.0, -24.0, "FR"),
+        (14000, 2.0, -15.0, "FR"),
+        (45, 2.2, -30.0, "FL"),
+        (14500, 1.0, -12.0, "FL"),
+    ];
+    let level = level.clamp(-100, 100);
+    let cuts: &[_] = match level {
+        0 => return String::new(),
+        ..=-1 => &INSTRUMENTAL,
+        _ => &VOCALS,
+    };
+    let strength = level.unsigned_abs() as f64 / 100.0;
+    let stages: String = cuts
+        .iter()
+        .map(|(f, w, g, c)| format!(",equalizer=f={f}:t=o:w={w}:g={:.2}:c={c}", g * strength))
+        .collect();
+    format!("format=format=floatp:channels=stereo,{},{}", mid_side(&stages), mid_side(""))
+}
+
 /// The clarity stage values in an `af` string, and the string with those
 /// values blanked (its shape).
 fn clarity_values(af: &str) -> (String, Vec<(String, String, String)>) {

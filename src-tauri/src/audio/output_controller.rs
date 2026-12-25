@@ -715,7 +715,7 @@ impl AudioOutputController {
             source,
             output,
             resampling: decision.as_ref().is_some_and(|d| d.resampling),
-            dsp_active: clarity_running || loudness_on || auto_mix,
+            dsp_active: clarity_running || loudness_on || auto_mix || self.prefs.vocals() != 0,
             peq_active: peq,
             software_volume: software_vol,
             hardware_volume: hw,

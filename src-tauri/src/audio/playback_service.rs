@@ -32,7 +32,7 @@ use tokio::task::JoinHandle;
 use crate::audio::audio_graph::merge_af_chains;
 use crate::audio::automix_analyzer::{AnalysisSide, AutomixAnalyzer, LogHook, MpvSerializer, WantedHook};
 use crate::audio::clarity_analysis::ClarityProfile;
-use crate::audio::eq_dsp::{clarity_lavfi, clarity_live_commands};
+use crate::audio::eq_dsp::{clarity_lavfi, clarity_live_commands, vocal_af};
 
 /// Turns the real-time clarity analysis (spectrum tap) on or off.
 pub type LiveClarityHook = Arc<dyn Fn(bool) + Send + Sync>;
@@ -1501,7 +1501,7 @@ impl PlaybackService {
         if self.prefs.loudness_mode() != "off" {
             return true;
         }
-        if self.prefs.equalizer_enabled() {
+        if self.prefs.equalizer_enabled() || self.prefs.raw_prefs().vocals() != 0 {
             return true;
         }
         let snap = self.snapshot();
@@ -3109,7 +3109,7 @@ impl PlaybackService {
     }
 
     fn on_filter_graph_error(self: &Arc<Self>, text: &str) {
-        let clarity_on = self.clarity_on();
+        let extra_on = self.clarity_on() || self.prefs.raw_prefs().vocals() != 0;
         let action_needed = {
             let mut d = self.data.lock().expect("playback lock poisoned");
             if !d.filter_error_logged {
@@ -3117,7 +3117,7 @@ impl PlaybackService {
                 let clipped: String = text.chars().take(120).collect();
                 self.crumb(&format!("filter rejected (not a stream error): {clipped}"));
             }
-            if !d.processing_disabled && (!d.eq_filter.is_empty() || clarity_on) {
+            if !d.processing_disabled && (!d.eq_filter.is_empty() || extra_on) {
                 d.processing_disabled = true;
                 self.crumb("processing filter rejected -> disabled, reopening");
                 true
@@ -3333,7 +3333,7 @@ impl PlaybackService {
                 .unwrap_or(0.0);
             d.beat_lock = None;
             let full_vol = Self::full_deck_volume_from(&d);
-            let playback_af = Self::playback_af_from(&d);
+            let playback_af = self.playback_af_from(&d);
 
             let sb_state = sb.state();
             d.active_queue_key = incoming_track.queue_key();
@@ -4341,14 +4341,27 @@ impl PlaybackService {
                 } else {
                     chain.replacen("format=floatp,lavfi=[", "format=floatp,@lwcl:lavfi=[", 1)
                 };
-                Self::with_tempo(d, chain)
+                Self::with_tempo(d, self.with_vocals(d, chain))
             }
-            None => Self::playback_af_from(d),
+            None => self.playback_af_from(d),
         }
     }
 
-    fn playback_af_from(d: &PlaybackData) -> String {
-        Self::with_tempo(d, d.current_audio_filter.clone())
+    fn playback_af_from(&self, d: &PlaybackData) -> String {
+        Self::with_tempo(d, self.with_vocals(d, d.current_audio_filter.clone()))
+    }
+
+    /// `base` after the vocal control, which has to see the untouched stereo mix.
+    fn with_vocals(&self, d: &PlaybackData, base: String) -> String {
+        let vocals = vocal_af(self.prefs.raw_prefs().vocals());
+        if d.processing_disabled || vocals.is_empty() {
+            return base;
+        }
+        if base.is_empty() {
+            vocals
+        } else {
+            format!("{vocals},{base}")
+        }
     }
 
     fn with_tempo(d: &PlaybackData, base: String) -> String {

@@ -80,6 +80,7 @@ impl EqualizerController {
                 autoeq,
                 user_presets,
                 clarity: self.prefs.studio_clarity_enabled(),
+                vocals: self.prefs.vocals(),
             };
         }
 
@@ -263,6 +264,16 @@ impl EqualizerController {
             guard.clarity = on;
         }
         self.prefs.set_studio_clarity_enabled(on);
+        self.apply_to_player();
+    }
+
+    /// Vocal control, -100..=100. Like clarity, playback builds the chain itself.
+    pub fn set_vocals(&self, level: i64) {
+        let level = level.clamp(-100, 100);
+        if let Ok(mut guard) = self.state.write() {
+            guard.vocals = level;
+        }
+        self.prefs.set_int("lw_vocals", level);
         self.apply_to_player();
     }
 
