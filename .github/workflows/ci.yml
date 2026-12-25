@@ -73,6 +73,21 @@ jobs:
       - name: Cargo test (workspace lib)
         run: cargo test --workspace --lib
 
+  check-frontend:
+    name: Check & Test Frontend
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: bun install --frozen-lockfile
+      - name: Type check
+        run: bun run check
+      - name: Tests
+        run: node --conditions=browser --test 'src/**/*.test.mjs'
+
   check-macos:
     name: Check & Test macOS (Apple Silicon)
     runs-on: blacksmith-12vcpu-macos-latest
