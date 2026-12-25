@@ -10,6 +10,7 @@ pub mod painter;
 pub mod palette;
 pub mod scroll;
 pub mod slider;
+pub mod swipe;
 pub mod toast_host;
 pub mod track_row;
 pub mod typography;

@@ -26,7 +26,7 @@ use features::{EqualizerPanel, OutputPathSheet};
 use gpui::{
     AnimationExt as _,
     div, point, prelude::*, px, size, App, Application, Bounds, Context, Entity, ExternalPaths,
-    FocusHandle, KeyDownEvent, MouseButton, Pixels, Point, Window, WindowBounds, WindowOptions,
+    FocusHandle, KeyDownEvent, MouseButton, NavigationDirection, Pixels, Point, Window, WindowBounds, WindowOptions,
 };
 use gpui_component::Root;
 use lastwave_core::{
@@ -77,6 +77,7 @@ pub struct LastWaveApp {
     pub route_target: RouteTarget,
     pub history: Vec<(Route, RouteTarget)>,
     pub history_index: usize,
+    swipe: components::swipe::SwipeNavigator,
     pub right_panel: RightPanelKind,
     pub mini_player_mode: bool,
     pub player_state: PlayerUiState,
@@ -478,6 +479,7 @@ impl LastWaveApp {
             route_target: RouteTarget::None,
             history: vec![(Route::Home, RouteTarget::None)],
             history_index: 0,
+            swipe: Default::default(),
             right_panel: RightPanelKind::None,
             mini_player_mode: false,
             player_state,
@@ -1422,6 +1424,21 @@ impl Render for LastWaveApp {
             .id("lastwave-root")
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|this, _, _, cx| this.go_back(cx)),
+            )
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Forward),
+                cx.listener(|this, _, _, cx| this.go_forward(cx)),
+            )
+            .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
+                match this.swipe.feed(ev, std::time::Instant::now()) {
+                    Some(components::swipe::Swipe::Back) => this.go_back(cx),
+                    Some(components::swipe::Swipe::Forward) => this.go_forward(cx),
+                    None => {}
+                }
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
