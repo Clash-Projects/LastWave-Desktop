@@ -3029,6 +3029,9 @@ impl InnerTubeMusicApi {
     /// player call (anonymous bases are accepted but filed nowhere); it is pinged once
     /// with `ver=2&c=WEB_REMIX&cpn=…`. Falls back to the forged web `watchtime` GET.
     /// Fail-soft: never disturbs playback. True when YouTube answered 2xx.
+    /// Files a play in the account's YouTube history. User uploads and non-music videos are left
+    /// out: LastWave picks those itself when a song has no official upload, and YouTube would
+    /// build recommendations from videos the listener never chose.
     pub async fn record_watch_history(
         &self,
         video_id: &str,
@@ -3055,7 +3058,7 @@ impl InnerTubeMusicApi {
             "contentCheckOk": true,
             "racyCheckOk": true,
         });
-        let base = self
+        let player = self
             .post_json(
                 &player_url,
                 &body,
@@ -3071,7 +3074,19 @@ impl InnerTubeMusicApi {
                 None,
             )
             .await
-            .ok()
+            .ok();
+        let video_type = match player
+            .as_ref()
+            .and_then(|root| root.pointer("/videoDetails/musicVideoType"))
+            .and_then(Value::as_str)
+        {
+            Some(kind) => Some(kind.to_string()),
+            None => self.fetch_music_video_type(video_id).await,
+        };
+        if !counts_as_music(video_type.as_deref()) {
+            return false;
+        }
+        let base = player
             .and_then(|root| {
                 let raw = root.get("playbackTracking")?.get("videostatsPlaybackUrl")?;
                 let s = raw
@@ -4256,6 +4271,9 @@ impl InnerTubeMusicApi {
         section: &Map<String, Value>,
         max_items_per_shelf: usize,
     ) -> Option<YtHomeShelf> {
+        let mut section = Value::Object(section.clone());
+        drop_adult_uploads(&mut section);
+        let section = section.as_object()?;
         if let Some(song_shelf) = section.get("musicShelfRenderer").filter(|v| v.is_object()) {
             let tracks: Vec<YouTubeMusicTrack> = self
                 .parse_song_renderers(song_shelf)
@@ -4752,7 +4770,7 @@ impl InnerTubeMusicApi {
             "params": "wAEB",
             "isAudioOnly": true,
         });
-        let root = self
+        let mut root = self
             .post_json(
                 &url,
                 &body,
@@ -4768,6 +4786,7 @@ impl InnerTubeMusicApi {
                 None,
             )
             .await?;
+        drop_adult_uploads(&mut root);
         Ok(self
             .parse_song_renderers(&root)
             .into_iter()
@@ -10705,6 +10724,52 @@ fn mark_smallest_stream(stream: &ResolvedStream) -> ResolvedStream {
     cloned
 }
 
+/// Official songs and music videos; not user uploads, nor videos YouTube Music has no type for.
+fn counts_as_music(video_type: Option<&str>) -> bool {
+    video_type.is_some_and(|kind| kind != "MUSIC_VIDEO_TYPE_UGC")
+}
+
+/// Removes user uploads with sexual titles from recommendations. Official releases always stay.
+/// shortcut: English words only, extend the list if other languages get through.
+fn drop_adult_uploads(value: &mut Value) {
+    match value {
+        Value::Array(items) => {
+            items.retain(|item| !is_adult_upload(item));
+            items.iter_mut().for_each(drop_adult_uploads);
+        }
+        Value::Object(map) => map.values_mut().for_each(drop_adult_uploads),
+        _ => {}
+    }
+}
+
+fn is_adult_upload(item: &Value) -> bool {
+    static ADULT: OnceLock<Regex> = OnceLock::new();
+    let Some(row) = [
+        "musicResponsiveListItemRenderer",
+        "musicTwoRowItemRenderer",
+        "playlistPanelVideoRenderer",
+    ]
+    .iter()
+    .find_map(|key| item.get(*key)) else {
+        return false;
+    };
+    if find_string(row, "musicVideoType").as_deref() != Some("MUSIC_VIDEO_TYPE_UGC") {
+        return false;
+    }
+    let title = row
+        .pointer("/title/runs")
+        .or_else(|| {
+            row.pointer("/flexColumns/0/musicResponsiveListItemFlexColumnRenderer/text/runs")
+        })
+        .and_then(runs_text)
+        .unwrap_or_default();
+    ADULT
+        .get_or_init(|| {
+            Regex::new(r"(?i)\b(?:nsfw|porno?|hentai|xxx|onlyfans|nudes?|naked|sexy|sexual|erotic|bikini|lingerie|twerk(?:ing)?|stripper|striptease|boobs?|milf)\b|\b18\s?\+").unwrap()
+        })
+        .is_match(&title)
+}
+
 /// The "E" YouTube Music shows on a row or card.
 fn is_explicit_renderer(r: &Map<String, Value>) -> bool {
     ["badges", "subtitleBadges"]
@@ -11886,6 +11951,21 @@ mod tests {
         assert!(parse_top_result(&json!({"contents": []})).is_none());
 
         assert!(has_search_results(&artist));
+
+        assert!(counts_as_music(Some("MUSIC_VIDEO_TYPE_ATV")));
+        assert!(!counts_as_music(Some("MUSIC_VIDEO_TYPE_UGC")));
+        assert!(!counts_as_music(None));
+        let card = |title: &str, kind: &str| {
+            json!({"musicTwoRowItemRenderer": {"title": {"runs": [{"text": title}]},
+                "navigationEndpoint": {"watchEndpoint": {"musicVideoType": kind}}}})
+        };
+        let mut shelf = json!({"contents": [
+            card("Sexy bikini dance 18+", "MUSIC_VIDEO_TYPE_UGC"),
+            card("Sexy And I Know It", "MUSIC_VIDEO_TYPE_OMV"),
+            card("Essex live set", "MUSIC_VIDEO_TYPE_UGC"),
+        ]});
+        drop_adult_uploads(&mut shelf);
+        assert_eq!(shelf["contents"].as_array().unwrap().len(), 2);
 
         let song_row = |video_type: &str, badge: &str, details: Value, third: Value| {
             json!({"musicResponsiveListItemRenderer": {
