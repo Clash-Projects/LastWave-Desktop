@@ -92,7 +92,7 @@ impl TaskbarControlsService {
         {
             if hwnd != 0 {
                 if let Ok(mut guard) = self.backend.lock() {
-                    if guard.as_ref().map(|b| b.hwnd_raw()) == Some(hwnd) {
+                    if guard.as_ref().is_some_and(|b| b.is_attached_to(hwnd)) {
                         if let Some(ref mut backend) = *guard {
                             backend.update(state);
                         }
@@ -163,23 +163,23 @@ mod win {
     use super::*;
     use std::cell::Cell;
     use std::ffi::c_void;
-    use std::rc::Rc;
     use windows::core::w;
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RPC_E_CHANGED_MODE, WPARAM};
     use windows::Win32::Graphics::Gdi::{CreateBitmap, DeleteObject, HBITMAP};
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
+        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
+        COINIT_APARTMENTTHREADED,
     };
     use windows::Win32::UI::Shell::{
-        DefSubclassProc, ITaskbarList3, RemoveWindowSubclass, SetWindowSubclass, TaskbarList,
-        THBF_DISABLED, THBF_ENABLED, THBN_CLICKED, THB_FLAGS, THB_ICON, THB_TOOLTIP, THUMBBUTTON,
+        DefSubclassProc, GetWindowSubclass, ITaskbarList3, RemoveWindowSubclass, SetWindowSubclass,
+        TaskbarList, THBF_DISABLED, THBF_ENABLED, THBN_CLICKED, THB_FLAGS, THB_ICON, THB_TOOLTIP,
+        THUMBBUTTON,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateIconIndirect, DestroyIcon, GetSystemMetrics, RegisterWindowMessageW, HICON, ICONINFO,
         SM_CXSMICON, WM_COMMAND, WM_NCDESTROY,
     };
 
-    const SUBCLASS_ID: usize = 0x4C57_5442; // "LWTB"
     const BTN_PREV_ID: u32 = 1001;
     const BTN_PLAY_PAUSE_ID: u32 = 1002;
     const BTN_NEXT_ID: u32 = 1003;
@@ -188,9 +188,19 @@ mod win {
         taskbar_created_msg: u32,
         handler_ref: Arc<Mutex<Option<MediaActionHandler>>>,
         taskbar: ITaskbarList3,
-        buttons_added: Rc<Cell<bool>>,
+        buttons_added: Cell<bool>,
         icons: IconSet,
-        state: Rc<Cell<TaskbarPlaybackState>>,
+        state: Cell<TaskbarPlaybackState>,
+        // Release COM after the taskbar interface has been dropped.
+        _com: Option<ComScope>,
+    }
+
+    struct ComScope;
+
+    impl Drop for ComScope {
+        fn drop(&mut self) {
+            unsafe { CoUninitialize() };
+        }
     }
 
     struct IconSet {
@@ -203,16 +213,17 @@ mod win {
     impl IconSet {
         fn new() -> Option<Self> {
             let size = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16) as usize;
-            let prev = create_glyph_icon(size, Glyph::Previous)?;
-            let play = create_glyph_icon(size, Glyph::Play)?;
-            let pause = create_glyph_icon(size, Glyph::Pause)?;
-            let next = create_glyph_icon(size, Glyph::Next)?;
-            Some(Self {
-                prev,
-                play,
-                pause,
-                next,
-            })
+            let mut icons = Self {
+                prev: HICON::default(),
+                play: HICON::default(),
+                pause: HICON::default(),
+                next: HICON::default(),
+            };
+            icons.prev = create_glyph_icon(size, Glyph::Previous)?;
+            icons.play = create_glyph_icon(size, Glyph::Play)?;
+            icons.pause = create_glyph_icon(size, Glyph::Pause)?;
+            icons.next = create_glyph_icon(size, Glyph::Next)?;
+            Some(icons)
         }
     }
 
@@ -237,10 +248,7 @@ mod win {
 
     pub(super) struct WindowsTaskbarControls {
         hwnd_raw: isize,
-        taskbar: ITaskbarList3,
-        buttons_added: Rc<Cell<bool>>,
-        icons: IconSet,
-        state: Rc<Cell<TaskbarPlaybackState>>,
+        context: Arc<SubclassContext>,
     }
 
     // Safety: All calls to `WindowsTaskbarControls` are dispatched onto the main UI thread
@@ -248,8 +256,17 @@ mod win {
     unsafe impl Send for WindowsTaskbarControls {}
 
     impl WindowsTaskbarControls {
-        pub fn hwnd_raw(&self) -> isize {
-            self.hwnd_raw
+        pub fn is_attached_to(&self, hwnd_raw: isize) -> bool {
+            self.hwnd_raw == hwnd_raw
+                && unsafe {
+                    GetWindowSubclass(
+                        HWND(hwnd_raw as *mut c_void),
+                        Some(subclass_proc),
+                        Arc::as_ptr(&self.context) as usize,
+                        None,
+                    )
+                    .as_bool()
+                }
         }
 
         pub fn new(
@@ -265,58 +282,49 @@ mod win {
                 if hr.is_err() && hr != RPC_E_CHANGED_MODE {
                     return None;
                 }
+                let com = hr.is_ok().then(|| ComScope);
                 let taskbar: ITaskbarList3 =
                     CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER).ok()?;
                 taskbar.HrInit().ok()?;
 
-                let icons = IconSet::new()?;
-                let subclass_icons = IconSet::new()?;
-                let buttons_added = Rc::new(Cell::new(false));
-                let state = Rc::new(Cell::new(initial_state));
-                let taskbar_created_msg = RegisterWindowMessageW(w!("TaskbarButtonCreated"));
-
-                let ctx = Box::new(SubclassContext {
-                    taskbar_created_msg,
+                let context = Arc::new(SubclassContext {
+                    taskbar_created_msg: RegisterWindowMessageW(w!("TaskbarButtonCreated")),
                     handler_ref,
-                    taskbar: taskbar.clone(),
-                    buttons_added: Rc::clone(&buttons_added),
-                    icons: subclass_icons,
-                    state: Rc::clone(&state),
+                    taskbar,
+                    buttons_added: Cell::new(false),
+                    icons: IconSet::new()?,
+                    state: Cell::new(initial_state),
+                    _com: com,
                 });
-                let ctx_ptr = Box::into_raw(ctx);
                 let hwnd = HWND(hwnd_raw as *mut c_void);
-                if !SetWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID, ctx_ptr as usize)
-                    .as_bool()
-                {
-                    drop(Box::from_raw(ctx_ptr));
+                // Windows owns one reference until this exact subclass is removed.
+                let registration = Arc::into_raw(Arc::clone(&context));
+                let id = registration as usize;
+                if !SetWindowSubclass(hwnd, Some(subclass_proc), id, id).as_bool() {
+                    drop(Arc::from_raw(registration));
                     return None;
                 }
 
                 // Try adding immediately in case TaskbarButtonCreated already fired before attach.
-                let buttons = build_buttons(&icons, initial_state);
-                if taskbar.ThumbBarAddButtons(hwnd, &buttons).is_ok() {
-                    buttons_added.set(true);
+                let buttons = build_buttons(&context.icons, initial_state);
+                if context.taskbar.ThumbBarAddButtons(hwnd, &buttons).is_ok() {
+                    context.buttons_added.set(true);
                 }
 
-                Some(Self {
-                    hwnd_raw,
-                    taskbar,
-                    buttons_added,
-                    icons,
-                    state,
-                })
+                Some(Self { hwnd_raw, context })
             }
         }
 
         pub fn update(&mut self, next_state: TaskbarPlaybackState) {
-            self.state.set(next_state);
+            let context = &self.context;
+            context.state.set(next_state);
             let hwnd = HWND(self.hwnd_raw as *mut c_void);
-            let buttons = build_buttons(&self.icons, next_state);
+            let buttons = build_buttons(&context.icons, next_state);
             unsafe {
-                if self.buttons_added.get() {
-                    let _ = self.taskbar.ThumbBarUpdateButtons(hwnd, &buttons);
-                } else if self.taskbar.ThumbBarAddButtons(hwnd, &buttons).is_ok() {
-                    self.buttons_added.set(true);
+                if context.buttons_added.get() {
+                    let _ = context.taskbar.ThumbBarUpdateButtons(hwnd, &buttons);
+                } else if context.taskbar.ThumbBarAddButtons(hwnd, &buttons).is_ok() {
+                    context.buttons_added.set(true);
                 }
             }
         }
@@ -326,8 +334,14 @@ mod win {
         fn drop(&mut self) {
             let hwnd = HWND(self.hwnd_raw as *mut c_void);
             unsafe {
-                let _ = RemoveWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID);
+                remove_subclass(hwnd, Arc::as_ptr(&self.context));
             }
+        }
+    }
+
+    unsafe fn remove_subclass(hwnd: HWND, context: *const SubclassContext) {
+        if RemoveWindowSubclass(hwnd, Some(subclass_proc), context as usize).as_bool() {
+            drop(Arc::from_raw(context));
         }
     }
 
@@ -339,11 +353,13 @@ mod win {
         _uidsubclass: usize,
         dwrefdata: usize,
     ) -> LRESULT {
-        let ctx = dwrefdata as *mut SubclassContext;
+        let ctx = dwrefdata as *const SubclassContext;
         if ctx.is_null() {
             return DefSubclassProc(hwnd, umsg, wparam, lparam);
         }
-        let ctx_ref = &*ctx;
+        // Keep this callback's state alive if a nested window message detaches it.
+        Arc::increment_strong_count(ctx);
+        let ctx_ref = Arc::from_raw(ctx);
 
         if ctx_ref.taskbar_created_msg != 0 && umsg == ctx_ref.taskbar_created_msg {
             let buttons = build_buttons(&ctx_ref.icons, ctx_ref.state.get());
@@ -378,13 +394,62 @@ mod win {
         }
 
         if umsg == WM_NCDESTROY {
-            let _ = RemoveWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID);
-            let res = DefSubclassProc(hwnd, umsg, wparam, lparam);
-            drop(Box::from_raw(ctx));
-            return res;
+            remove_subclass(hwnd, ctx);
         }
 
         DefSubclassProc(hwnd, umsg, wparam, lparam)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_POPUP,
+        };
+
+        #[test]
+        fn releases_subclass_reference_on_detach_or_window_destruction() {
+            for detach_first in [true, false] {
+                let hwnd = unsafe {
+                    CreateWindowExW(
+                        WINDOW_EX_STYLE::default(),
+                        w!("Static"),
+                        w!("Taskbar subclass test"),
+                        WS_POPUP,
+                        0,
+                        0,
+                        1,
+                        1,
+                        None,
+                        None,
+                        None,
+                        None,
+                    )
+                    .expect("create test window")
+                };
+                let controls = WindowsTaskbarControls::new(
+                    hwnd.0 as isize,
+                    Arc::new(Mutex::new(None)),
+                    TaskbarPlaybackState::default(),
+                )
+                .expect("attach taskbar subclass");
+                let context = Arc::clone(&controls.context);
+                assert!(controls.is_attached_to(hwnd.0 as isize));
+                assert_eq!(Arc::strong_count(&context), 3);
+
+                if detach_first {
+                    drop(controls);
+                    assert_eq!(Arc::strong_count(&context), 1);
+                    unsafe { DestroyWindow(hwnd).expect("destroy detached window") };
+                } else {
+                    unsafe { DestroyWindow(hwnd).expect("destroy subclassed window") };
+                    assert!(!controls.is_attached_to(hwnd.0 as isize));
+                    assert_eq!(Arc::strong_count(&context), 2);
+                    drop(controls);
+                    assert_eq!(Arc::strong_count(&context), 1);
+                }
+            }
+        }
     }
 
     fn build_buttons(icons: &IconSet, state: TaskbarPlaybackState) -> [THUMBBUTTON; 3] {
