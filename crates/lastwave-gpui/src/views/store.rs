@@ -1238,6 +1238,7 @@ impl StoreView {
                             .flex_1()
                             .text_size(px(12.5))
                             .line_clamp(3)
+                            .text_ellipsis()
                             .text_color(theme.text_secondary)
                             .child(manifest.description.clone()),
                     )
@@ -1863,7 +1864,7 @@ impl Render for StoreView {
                                 .justify_between()
                                 .child(
                                     div()
-                                        .text_base()
+                                        .text_size(px(15.0))
                                         .font_weight(FontWeight::BOLD)
                                         .text_color(theme.text_primary)
                                         .child(format!(

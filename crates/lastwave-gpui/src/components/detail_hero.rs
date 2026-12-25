@@ -59,6 +59,7 @@ pub fn color_tile(
         .child(
             div()
                 .line_clamp(2)
+        .text_ellipsis()
                 .text_size(px(16.0))
                 .line_height(gpui::DefiniteLength::Fraction(1.2))
                 .font_weight(FontWeight::BOLD)
@@ -100,6 +101,7 @@ pub fn hero_title(theme: &AppTheme, text: impl Into<SharedString>) -> Div {
         .font_weight(FontWeight::BOLD)
         .text_color(theme.text_primary)
         .line_clamp(2)
+        .text_ellipsis()
         .child(text.into())
 }
 
