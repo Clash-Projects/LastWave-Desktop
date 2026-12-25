@@ -409,11 +409,12 @@ impl JamView {
     fn render_card(&self, content: AnyElement) -> AnyElement {
         let theme = &self.theme;
         div()
-            .p_4()
-            .rounded(px((theme.radius + 6.0).max(14.0)))
+            .flex_shrink_0()
+            .p(px(20.0))
+            .rounded(px(theme.radius_floating.max(14.0)))
             .bg(theme.bg_elevated)
             .border_1()
-            .border_color(theme.border)
+            .border_color(theme.border_soft)
             .child(content)
             .into_any_element()
     }
@@ -481,7 +482,7 @@ impl JamView {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(theme.text_primary)
                     .child(icon_box(theme.icon(WaveIcon::Info), IconSize::Xs, theme.warn))
                     .child(msg),
@@ -547,7 +548,7 @@ impl JamView {
                 )
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .text_color(theme.text_secondary)
                         .child("Open all day. The first person in is the admin."),
                 )
@@ -574,14 +575,14 @@ impl JamView {
                                         .min_w_0()
                                         .child(
                                             div()
-                                                .text_sm()
+                                                .text_size(px(13.0))
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(theme.text_primary)
                                                 .child(station.title),
                                         )
                                         .child(
                                             div()
-                                                .text_xs()
+                                                .text_size(px(11.5))
                                                 .text_color(theme.text_secondary)
                                                 .child(sub),
                                         ),
@@ -620,7 +621,7 @@ impl JamView {
                         )
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_secondary)
                                 .child("You get a code to share with friends."),
                         ),
@@ -633,7 +634,7 @@ impl JamView {
                         .gap_3()
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_primary)
                                 .child(if self.collaborative {
                                     "Everyone controls playback"
@@ -658,7 +659,7 @@ impl JamView {
                         .gap_3()
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_primary)
                                 .child("Allow browser guests"),
                         )
@@ -678,9 +679,10 @@ impl JamView {
                         .child("Your invite link also plays in any browser, no app needed. They hear the YouTube version (~128 kbps) streamed from this PC."),
                 )
                 .child(
-                    div().child(
+                    div().flex().child(
                         LwButton::new("jam-create-room", theme)
                             .primary()
+                            .leading(WaveIcon::Jam)
                             .label(if busy { "Connecting…" } else { "Create room" })
                             .disabled(busy)
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -710,7 +712,7 @@ impl JamView {
                         )
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_secondary)
                                 .child("Enter the code or invite link a friend sent you."),
                         ),
@@ -748,6 +750,14 @@ impl JamView {
                 .into_any_element(),
         );
 
+        // Side by side when there is room, stacked in a narrow window.
+        let column = || {
+            let mut col = div().min_w(px(360.0)).flex().flex_col().gap(px(16.0));
+            col.style().flex_grow = Some(1.0);
+            col.style().flex_basis = Some(px(360.0).into());
+            col
+        };
+
         div()
             .id("jam-entry-scroll")
             .flex_1()
@@ -758,15 +768,20 @@ impl JamView {
             .child(
                 div()
                     .w_full()
-                    .max_w(px(460.0))
+                    .max_w(px(1040.0))
                     .flex()
                     .flex_col()
-                    .gap_3p5()
+                    .gap(px(16.0))
                     .when_some(err_banner, |el, b| el.child(b))
-                    .child(name_card)
-                    .child(stations_card)
-                    .child(start_card)
-                    .child(join_card),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_start()
+                            .gap(px(16.0))
+                            .child(column().child(start_card).child(join_card))
+                            .child(column().child(stations_card).child(name_card)),
+                    ),
             )
             .into_any_element()
     }
@@ -802,7 +817,7 @@ impl JamView {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_primary)
                             .child(icon_box(theme.icon(WaveIcon::Info), IconSize::Xs, theme.warn))
                             .child(text),
@@ -955,7 +970,7 @@ impl JamView {
                     )
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_secondary)
                             .child(if snap.web_guests {
                                 "The invite link plays in any browser (~128 kbps streamed from this PC)."
@@ -972,7 +987,7 @@ impl JamView {
                                 .border_1()
                                 .border_color(with_alpha(theme.warn, 0.4))
                                 .bg(with_alpha(theme.warn, 0.12))
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_primary)
                                 .child(format!(
                                     "{web_guest_count} browser guests use about {} MB of your upload per song. If they stutter, ask some to get the app.",
@@ -1028,7 +1043,7 @@ impl JamView {
                 )
                 .child(match &snap.track {
                     None => div()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .text_color(theme.text_secondary)
                         .child("Nothing yet. Play a song and it plays for everyone.")
                         .into_any_element(),
@@ -1054,7 +1069,7 @@ impl JamView {
                                     .child(
                                         div()
                                             .truncate()
-                                            .text_sm()
+                                            .text_size(px(13.0))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.text_primary)
                                             .child(tr.title.clone()),
@@ -1062,7 +1077,7 @@ impl JamView {
                                     .child(
                                         div()
                                             .truncate()
-                                            .text_xs()
+                                            .text_size(px(11.5))
                                             .text_color(theme.text_secondary)
                                             .child(tr.artist.clone()),
                                     ),
@@ -1135,7 +1150,7 @@ impl JamView {
                 )
                 .child(if shared_queue.is_empty() {
                     div()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .text_color(theme.text_secondary)
                         .child("Nothing queued.")
                         .into_any_element()
@@ -1154,7 +1169,7 @@ impl JamView {
                             div()
                                 .flex()
                                 .items_center()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .child(
                                     div()
                                         .w(px(22.0))
@@ -1173,7 +1188,7 @@ impl JamView {
                         .when(extra > 0, |el| {
                             el.child(
                                 div()
-                                    .text_xs()
+                                    .text_size(px(11.5))
                                     .text_color(theme.text_secondary)
                                     .child(format!("+{extra} more")),
                             )
@@ -1223,7 +1238,7 @@ impl JamView {
                                             .flex()
                                             .items_center()
                                             .justify_center()
-                                            .text_xs()
+                                            .text_size(px(11.5))
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(theme.text_primary)
                                             .child(initial),
@@ -1233,7 +1248,7 @@ impl JamView {
                                             .flex_1()
                                             .min_w_0()
                                             .truncate()
-                                            .text_xs()
+                                            .text_size(px(11.5))
                                             .text_color(theme.text_primary)
                                             .child(if is_self {
                                                 format!("{} (you)", person.name)
@@ -1341,7 +1356,7 @@ impl JamView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_xs()
+                .text_size(px(11.5))
                 .text_color(theme.text_tertiary)
                 .child("No messages yet. Say hi.")
                 .into_any_element()
@@ -1400,7 +1415,7 @@ impl JamView {
                                             .items_center()
                                             .justify_center()
                                             .cursor_pointer()
-                                            .text_xs()
+                                            .text_size(px(11.5))
                                             .text_color(theme.text_tertiary)
                                             .hover(move |s| {
                                                 s.bg(hover_bg).text_color(theme.text_primary)
@@ -1475,7 +1490,7 @@ impl JamView {
                                             .items_center()
                                             .justify_center()
                                             .cursor_pointer()
-                                            .text_xs()
+                                            .text_size(px(11.5))
                                             .text_color(theme.text_tertiary)
                                             .hover(move |s| {
                                                 s.bg(hover_bg).text_color(theme.text_primary)
@@ -1549,7 +1564,7 @@ impl JamView {
                                 .min_w_0()
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(px(11.5))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme.accent)
                                         .child(format!("Replying to {}", rep.user_name)),
@@ -1557,7 +1572,7 @@ impl JamView {
                                 .child(
                                     div()
                                         .truncate()
-                                        .text_xs()
+                                        .text_size(px(11.5))
                                         .text_color(theme.text_secondary)
                                         .child(rep.text.clone()),
                                 ),
