@@ -200,7 +200,8 @@ pub fn start(app: Entity<LastWaveApp>, cx: &mut App) {
     let only = std::env::var("LW_TOUR_ONLY").unwrap_or_default();
     let app = app.downgrade();
     cx.spawn(async move |cx| {
-        let pause = |ms| cx.background_executor().timer(Duration::from_millis(ms));
+        let timers = cx.background_executor().clone();
+        let pause = |ms| timers.timer(Duration::from_millis(ms));
         for &(name, settle, step) in STEPS {
             if app.update(cx, step).is_err() {
                 return;
