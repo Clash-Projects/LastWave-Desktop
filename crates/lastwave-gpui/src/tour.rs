@@ -152,7 +152,7 @@ const STEPS: &[Step] = &[
     }),
     ("07-stats", 6_000, |a, cx| a.navigate_to(Route::Stats, cx)),
     ("08-library", 3_000, |a, cx| a.navigate_to(Route::Library, cx)),
-    ("09-podcasts", 6_000, |a, cx| a.navigate_to(Route::Podcasts, cx)),
+    ("09-podcasts", 14_000, |a, cx| a.navigate_to(Route::Podcasts, cx)),
     ("10-moods", 5_000, |a, cx| a.navigate_to(Route::Moods, cx)),
     ("11-genres", 5_000, |a, cx| a.navigate_to(Route::Genres, cx)),
     ("12-store", 6_000, |a, cx| a.navigate_to(Route::Store, cx)),
