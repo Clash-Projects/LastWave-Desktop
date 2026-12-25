@@ -639,7 +639,7 @@ impl LibraryView {
                     .justify_between()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_secondary)
                             .child(format!("{} songs", tracks.len())),
                     )
@@ -771,7 +771,7 @@ impl LibraryView {
                 )
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .text_color(theme.text_secondary)
                         .child("Add local music folders or download tracks with album tags."),
                 )
@@ -856,7 +856,7 @@ impl LibraryView {
                 )
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .text_color(theme.text_secondary)
                         .child("Add local music folders or download tracks to populate artists."),
                 )
@@ -970,7 +970,7 @@ impl LibraryView {
                     .justify_between()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_secondary)
                             .child("Local & custom playlists on this device"),
                     )
@@ -1019,7 +1019,7 @@ impl LibraryView {
                     )
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_secondary)
                             .child("Lossless tracks with embedded cover art & .lrc lyrics"),
                     ),
@@ -1059,7 +1059,7 @@ impl LibraryView {
                         )
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_secondary)
                                 .child("Save any track offline from its context menu."),
                         ),
@@ -1159,7 +1159,7 @@ impl LibraryView {
                                     div()
                                         .min_w_0()
                                         .truncate()
-                                        .text_sm()
+                                        .text_size(px(13.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme.text_primary)
                                         .child(dl.title.clone()),
@@ -1179,7 +1179,7 @@ impl LibraryView {
                         .child(
                             div()
                                 .truncate()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_secondary)
                                 .child(if size_label.is_empty() {
                                     dl.artist.clone()
@@ -1397,7 +1397,7 @@ impl LibraryView {
                         .py_2()
                         .rounded(px(theme.radius))
                         .bg(theme.accent_soft)
-                        .text_xs()
+                        .text_size(px(11.5))
                         .text_color(theme.accent)
                         .child(st),
                 )
@@ -1411,7 +1411,7 @@ impl LibraryView {
                     .bg(theme.bg_elevated)
                     .border_1()
                     .border_color(theme.border)
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(theme.text_secondary)
                     .child(
                         "No local folders added yet. Add a folder to index FLAC, ALAC, WAV, MP3, OGG, and Opus files.",
@@ -1444,7 +1444,7 @@ impl LibraryView {
                                 .child(
                                     div()
                                         .flex_shrink_0()
-                                        .text_sm()
+                                        .text_size(px(13.0))
                                         .text_color(theme.accent)
                                         .child(icon_box(
                                             theme.icon(WaveIcon::FolderOpen),
@@ -1455,7 +1455,7 @@ impl LibraryView {
                                 .child(
                                     div()
                                         .truncate()
-                                        .text_sm()
+                                        .text_size(px(13.0))
                                         .text_color(theme.text_primary)
                                         .child(folder.clone()),
                                 ),

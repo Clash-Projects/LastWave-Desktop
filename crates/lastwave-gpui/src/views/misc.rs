@@ -329,7 +329,7 @@ impl MiscView {
                     .when(!subtitle.is_empty(), |el| {
                         el.child(
                             div()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_secondary)
                                 .child(subtitle.to_string()),
                         )
@@ -475,7 +475,7 @@ impl Render for MiscView {
                                 .items_center()
                                 .justify_between()
                                 .gap_3()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .child(div().text_color(theme.text_secondary).child(label))
                                 .child(
                                     div()
@@ -502,7 +502,7 @@ impl Render for MiscView {
                                 .flex_col()
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(px(11.5))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme.text_primary)
                                         .child("Verbose diagnostics logging"),
@@ -582,7 +582,7 @@ impl Render for MiscView {
                             .py_2()
                             .rounded(px(8.0))
                             .bg(with_alpha(theme.success, 0.14))
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.success)
                             .child(format!("Saved bundle to {path}")),
                     )
@@ -613,7 +613,7 @@ impl Render for MiscView {
                         .border_color(theme.border)
                         .bg(theme.bg_base)
                         .p_3()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .text_color(theme.text_secondary)
                         .child(play_diag_text),
                 )
@@ -705,7 +705,7 @@ impl Render for MiscView {
                             .text_color(theme.text_primary)
                             .child("Help & Support"),
                     )
-                    .child(div().text_xs().text_color(theme.text_secondary).child(
+                    .child(div().text_size(px(11.5)).text_color(theme.text_secondary).child(
                         "Keyboard shortcuts and community links",
                     )),
             )

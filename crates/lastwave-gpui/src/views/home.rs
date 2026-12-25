@@ -2227,7 +2227,7 @@ impl HomeView {
                     .child(
                         div()
                             .truncate()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_secondary)
                             .child(album.artist.clone()),
                     ),
@@ -2359,7 +2359,7 @@ impl HomeView {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_xs()
+                                    .text_size(px(11.5))
                                     .text_color(theme.text_secondary)
                                     .child(track.artist.clone()),
                             ),
@@ -2485,7 +2485,7 @@ impl HomeView {
                             .w_full()
                             .truncate()
                             .text_center()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_tertiary)
                             .child(artist.subtitle.clone()),
                     ),
@@ -2701,7 +2701,7 @@ impl HomeView {
                         .text_color(theme.text_primary)
                         .child("Spotify Home didn't load"),
                 )
-                .child(div().text_sm().text_color(theme.text_secondary).child(
+                .child(div().text_size(px(13.0)).text_color(theme.text_secondary).child(
                     "Spotify sent nothing back. Retry, or sign in to Spotify again in Settings.",
                 ))
                 .child(
@@ -2832,7 +2832,7 @@ impl HomeView {
                             .w_full()
                             .truncate()
                             .when(is_artist, |el| el.text_center())
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_secondary)
                             .child(item.subtitle.clone()),
                     ),

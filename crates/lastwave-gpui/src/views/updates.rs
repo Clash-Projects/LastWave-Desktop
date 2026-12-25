@@ -305,7 +305,7 @@ impl Render for UpdatesView {
                     )
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_secondary)
                             .child(format!(
                                 "Current version: v{APP_VERSION} · {}",
@@ -346,7 +346,7 @@ impl Render for UpdatesView {
                 )
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .text_color(theme.text_secondary)
                         .child("Looking for a newer release on GitHub."),
                 )
@@ -428,7 +428,7 @@ impl Render for UpdatesView {
                                                 .py_0p5()
                                                 .rounded(px(6.0))
                                                 .bg(with_alpha(theme.success, 0.18))
-                                                .text_xs()
+                                                .text_size(px(11.5))
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(theme.success)
                                                 .child(format!("v{}", update.version)),
@@ -437,7 +437,7 @@ impl Render for UpdatesView {
                                 .child(
                                     div()
                                         .mt_0p5()
-                                        .text_xs()
+                                        .text_size(px(11.5))
                                         .text_color(theme.text_secondary)
                                         .child(if release_date.is_empty() {
                                             format!("Current version: v{APP_VERSION}")
@@ -456,7 +456,7 @@ impl Render for UpdatesView {
                         .gap_2()
                         .child(
                             div()
-                                .text_sm()
+                                .text_size(px(13.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text_primary)
                                 .child(
@@ -486,7 +486,7 @@ impl Render for UpdatesView {
                                         ChangelogLine::Heading(t) => div()
                                             .pt_1p5()
                                             .pb_0p5()
-                                            .text_xs()
+                                            .text_size(px(11.5))
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(theme.text_primary)
                                             .child(t)
@@ -494,7 +494,7 @@ impl Render for UpdatesView {
                                         ChangelogLine::Bullet(t) => div()
                                             .flex()
                                             .gap_1p5()
-                                            .text_xs()
+                                            .text_size(px(11.5))
                                             .text_color(theme.text_secondary)
                                             .child(
                                                 div()
@@ -505,7 +505,7 @@ impl Render for UpdatesView {
                                             .child(div().flex_1().child(t))
                                             .into_any_element(),
                                         ChangelogLine::Text(t) => div()
-                                            .text_xs()
+                                            .text_size(px(11.5))
                                             .text_color(theme.text_secondary)
                                             .child(t)
                                             .into_any_element(),
@@ -520,7 +520,7 @@ impl Render for UpdatesView {
                             .py_2()
                             .rounded(px(8.0))
                             .bg(with_alpha(theme.danger, 0.15))
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.danger)
                             .child(err),
                     )
@@ -532,7 +532,7 @@ impl Render for UpdatesView {
                             .py_2()
                             .rounded(px(8.0))
                             .bg(theme.surface_overlay)
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_primary)
                             .child(st),
                     )
@@ -565,7 +565,7 @@ impl Render for UpdatesView {
                             div()
                                 .flex()
                                 .justify_between()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_secondary)
                                 .child(if self.download_total > 0 {
                                     format!("Downloading: {}%", (progress * 100.0).round() as i64)
@@ -604,7 +604,7 @@ impl Render for UpdatesView {
                                     .gap_1p5()
                                     .child(
                                         div()
-                                            .text_xs()
+                                            .text_size(px(11.5))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.text_secondary)
                                             .child("Package"),
@@ -696,7 +696,7 @@ impl Render for UpdatesView {
                                 )
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(px(11.5))
                                         .text_color(theme.text_primary)
                                         .child("Don't show again for this version"),
                                 ),
@@ -757,7 +757,7 @@ impl Render for UpdatesView {
                         .text_color(theme.text_primary)
                         .child("LastWave is up to date"),
                 )
-                .child(div().text_xs().text_color(theme.text_secondary).child(
+                .child(div().text_size(px(11.5)).text_color(theme.text_secondary).child(
                     if self.checked_once {
                         format!("You're on the latest version, v{APP_VERSION}.")
                     } else {

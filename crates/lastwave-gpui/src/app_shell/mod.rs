@@ -678,7 +678,7 @@ impl TitleBar {
             .flex()
             .items_center()
             .justify_center()
-            .text_xs()
+            .text_size(px(11.5))
             .text_color(fg)
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             // .bar-btn icons are 15px (WaveDensity.iconSecondary).
@@ -747,7 +747,7 @@ impl TitleBar {
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .text_xs()
+            .text_size(px(11.5))
             .text_color(theme.text_secondary)
             .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
             .tooltip(|window, cx| {
@@ -789,7 +789,7 @@ impl TitleBar {
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .text_xs()
+            .text_size(px(11.5))
             .text_color(theme.text_secondary)
             .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
             .tooltip(move |window, cx| {
@@ -838,7 +838,7 @@ impl TitleBar {
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .text_xs()
+            .text_size(px(11.5))
             .text_color(theme.text_secondary)
             .hover(move |s| s.bg(close_hover_bg).text_color(close_hover_fg))
             .tooltip(|window, cx| {
@@ -1190,7 +1190,7 @@ impl Render for TitleBar {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .text_xs()
+                                    .text_size(px(11.5))
                                     .text_color(theme.text_secondary)
                                     .child(icon_box_px(
                                         theme.icon(WaveIcon::History),
@@ -1204,7 +1204,7 @@ impl Render for TitleBar {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .text_xs()
+                                    .text_size(px(11.5))
                                     .text_color(theme.text_secondary)
                                     .child(icon_box_px(
                                         theme.icon(WaveIcon::Search),
@@ -1336,7 +1336,7 @@ impl Render for TitleBar {
                                             .items_center()
                                             .justify_center()
                                             .cursor_pointer()
-                                            .text_xs()
+                                            .text_size(px(11.5))
                                             .text_color(theme.text_secondary)
                                             .hover(move |s| s.bg(hover_bg))
                                             .on_mouse_down(
@@ -2468,7 +2468,7 @@ impl Render for CommandPalette {
                     .px_3()
                     .py_6()
                     .text_center()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(theme.text_tertiary)
                     .child("No matching commands or tracks."),
             );
@@ -2510,7 +2510,7 @@ impl Render for CommandPalette {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_sm()
+                        .text_size(px(13.0))
                         .text_color(if active { accent } else { theme.text_tertiary })
                         .child(icon_box(
                             entry.icon,

@@ -8,3 +8,7 @@ Local change in src/window_border.rs:
 - Preserve the existing Linux shadow margin and native resizing on other platforms.
 
 The Cargo.toml crates.io patch ensures Root uses this corrected border handler.
+
+Local change in src/styled.rs:
+- Medium inputs are 36px high instead of h_8 (26px at our 13px root), matching
+  the app's buttons.

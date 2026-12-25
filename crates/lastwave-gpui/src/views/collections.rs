@@ -1772,7 +1772,7 @@ impl CollectionsView {
                                 .child(
                                     div()
                                         .truncate()
-                                        .text_sm()
+                                        .text_size(px(13.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme.text_primary)
                                         .child(item.title),
@@ -1780,7 +1780,7 @@ impl CollectionsView {
                                 .child(
                                     div()
                                         .truncate()
-                                        .text_xs()
+                                        .text_size(px(11.5))
                                         .text_color(theme.text_secondary)
                                         .child(item.meta),
                                 ),
@@ -1934,7 +1934,7 @@ impl CollectionsView {
                     .gap_2()
                     .child(
                         div()
-                            .text_sm()
+                            .text_size(px(13.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
                             .child("No matching playlists"),
@@ -2182,7 +2182,7 @@ impl CollectionsView {
             .gap_4()
             .child(hero)
             .when_some(self.yt_liked_error.clone().filter(|_| is_yt), |el, err| {
-                el.child(div().text_xs().text_color(theme.warn).child(err))
+                el.child(div().text_size(px(11.5)).text_color(theme.warn).child(err))
             })
             .child(div().w(px(300.0)).child(TextInput::new(&self.filter_input)));
 
@@ -2256,7 +2256,7 @@ impl CollectionsView {
             .child(div().w(px(280.0)).child(TextInput::new(&self.filter_input)))
             .child(
                 div()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(theme.text_secondary)
                     .child(format!("{} albums", indices.len())),
             );
@@ -2271,7 +2271,7 @@ impl CollectionsView {
                     div()
                         .py_12()
                         .text_center()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .text_color(theme.text_secondary)
                         .child("No albums in your library yet."),
                 )
@@ -2418,7 +2418,7 @@ impl CollectionsView {
             .child(div().w(px(280.0)).child(TextInput::new(&self.filter_input)))
             .child(
                 div()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(theme.text_secondary)
                     .child(format!("{} artists", indices.len())),
             );
@@ -2433,7 +2433,7 @@ impl CollectionsView {
                     div()
                         .py_12()
                         .text_center()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .text_color(theme.text_secondary)
                         .child("No artists in your library yet."),
                 )
@@ -2518,14 +2518,14 @@ impl CollectionsView {
                             .w_full()
                             .text_center()
                             .truncate()
-                            .text_sm()
+                            .text_size(px(13.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
                             .child(artist.name.clone()),
                     )
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_secondary)
                             .child(format!("{} songs", artist.track_count)),
                     )
@@ -2543,7 +2543,7 @@ impl CollectionsView {
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(div().text_xs().text_color(theme.text_secondary).child(
+                .child(div().text_size(px(11.5)).text_color(theme.text_secondary).child(
                     "Offline lossless & opus downloads with embedded artwork and .lrc lyrics",
                 ))
                 .when(has_active, |el| {
@@ -2569,7 +2569,7 @@ impl CollectionsView {
                     div()
                         .py_12()
                         .text_center()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .text_color(theme.text_secondary)
                         .child("No downloads yet. Right-click any track to download offline."),
                 )
@@ -2662,7 +2662,7 @@ impl CollectionsView {
                                 .child(
                                     div()
                                         .truncate()
-                                        .text_sm()
+                                        .text_size(px(13.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme.text_primary)
                                         .child(dl.title.clone()),
@@ -2683,7 +2683,7 @@ impl CollectionsView {
                         .child(
                             div()
                                 .truncate()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_secondary)
                                 .child(if size_label.is_empty() {
                                     dl.artist.clone()
@@ -2838,7 +2838,7 @@ impl CollectionsView {
             .justify_between()
             .child(
                 div()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(theme.text_secondary)
                     .child("Recently played across Local & YouTube Music"),
             )
@@ -2865,7 +2865,7 @@ impl CollectionsView {
             .gap_4()
             .child(header)
             .when_some(self.history_error.clone(), |el, err| {
-                el.child(div().text_xs().text_color(theme.warn).child(err))
+                el.child(div().text_size(px(11.5)).text_color(theme.warn).child(err))
             });
 
         if self.history_tracks.is_empty() {
@@ -2873,7 +2873,7 @@ impl CollectionsView {
                 div()
                     .py_12()
                     .text_center()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(theme.text_secondary)
                     .child(if self.history_loading {
                         "Loading listening history..."
@@ -2902,7 +2902,7 @@ impl CollectionsView {
             .justify_between()
             .child(
                 div()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(theme.text_secondary)
                     .child("Curated tracks from YouTube Music InnerTube feed"),
             )
@@ -2929,7 +2929,7 @@ impl CollectionsView {
                 div()
                     .py_12()
                     .text_center()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(theme.text_secondary)
                     .child(if self.yt_shelf_loading {
                         "Loading YouTube Music shelf..."
@@ -3170,12 +3170,12 @@ impl CollectionsView {
                 div()
                     .py_12()
                     .text_center()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(theme.text_secondary)
                     .child("Loading album tracks..."),
             );
         } else if let Some(ref err) = st.error {
-            col = col.child(div().text_xs().text_color(theme.warn).child(err.clone()));
+            col = col.child(div().text_size(px(11.5)).text_color(theme.warn).child(err.clone()));
         } else {
             col = col.child(self.render_track_list("alb-row", &st.tracks, false, &st.title, cx));
         }
@@ -3229,7 +3229,7 @@ impl CollectionsView {
                                 )
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(px(11.5))
                                         .text_color(theme.text_secondary)
                                         .child(format!("{} tracks", st.top_tracks.len())),
                                 ),
@@ -3291,7 +3291,7 @@ impl CollectionsView {
                     .gap_2()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.accent)
                             .child("ARTIST"),
@@ -3306,7 +3306,7 @@ impl CollectionsView {
                     .when(!st.monthly_listeners.is_empty(), |el| {
                         el.child(
                             div()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_secondary)
                                 .child(st.monthly_listeners.clone()),
                         )
@@ -3324,13 +3324,13 @@ impl CollectionsView {
                                 .flex()
                                 .flex_col()
                                 .gap_1()
-                                .child(div().text_xs().text_color(theme.text_secondary).child(desc))
+                                .child(div().text_size(px(11.5)).text_color(theme.text_secondary).child(desc))
                                 .when(st.description.chars().count() > 160, |d| {
                                     d.child(
                                         div()
                                             .id("art-desc-toggle")
                                             .cursor_pointer()
-                                            .text_xs()
+                                            .text_size(px(11.5))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.accent)
                                             .on_mouse_down(
@@ -3523,7 +3523,7 @@ impl CollectionsView {
                                     .flex()
                                     .flex_col()
                                     .gap_0p5()
-                                    .child(div().text_xs().text_color(theme.text_secondary).child(
+                                    .child(div().text_size(px(11.5)).text_color(theme.text_secondary).child(
                                         if latest.year.is_empty() {
                                             latest.release_type.clone()
                                         } else {
@@ -3533,7 +3533,7 @@ impl CollectionsView {
                                     .child(
                                         div()
                                             .truncate()
-                                            .text_sm()
+                                            .text_size(px(13.0))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.text_primary)
                                             .child(latest.title.clone()),
@@ -3641,7 +3641,7 @@ impl CollectionsView {
                                     .child(
                                         div()
                                             .truncate()
-                                            .text_sm()
+                                            .text_size(px(13.0))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.text_primary)
                                             .child(rel.title.clone()),
@@ -3649,7 +3649,7 @@ impl CollectionsView {
                                     .child(
                                         div()
                                             .truncate()
-                                            .text_xs()
+                                            .text_size(px(11.5))
                                             .text_color(theme.text_secondary)
                                             .child(if rel.year.is_empty() {
                                                 rel.release_type.clone()
@@ -3786,7 +3786,7 @@ impl CollectionsView {
                                 .w_full()
                                 .text_center()
                                 .truncate()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text_primary)
                                 .child(ent.name.clone()),
@@ -3814,12 +3814,12 @@ impl CollectionsView {
             col = col.child(
                 div()
                     .py_8()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(theme.text_secondary)
                     .child("Loading artist discography..."),
             );
         } else if let Some(ref err) = st.error {
-            col = col.child(div().text_xs().text_color(theme.warn).child(err.clone()));
+            col = col.child(div().text_size(px(11.5)).text_color(theme.warn).child(err.clone()));
         }
 
         col.into_any_element()
@@ -3979,7 +3979,7 @@ impl CollectionsView {
                     .gap_2()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.accent)
                             .child(overline),
@@ -3993,7 +3993,7 @@ impl CollectionsView {
                     )
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_secondary)
                             .child(format!(
                                 "{} · {} track{}",
@@ -4165,7 +4165,7 @@ impl CollectionsView {
                     .gap_3()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_primary)
                             .child(format!(
                                 "Delete playlist \"{title_del}\" from your library?"
@@ -4262,7 +4262,7 @@ impl CollectionsView {
                                     .min_w_0()
                                     .flex_1()
                                     .truncate()
-                                    .text_xs()
+                                    .text_size(px(11.5))
                                     .text_color(theme.text_primary)
                                     .child(format!("{} — {}", hit.title, hit.artist)),
                             )
@@ -4318,18 +4318,18 @@ impl CollectionsView {
                     div()
                         .py_12()
                         .text_center()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .text_color(theme.text_secondary)
                         .child("Loading playlist tracks..."),
                 );
             } else if let Some(ref err) = st.error {
-                col = col.child(div().text_xs().text_color(theme.warn).child(err.clone()));
+                col = col.child(div().text_size(px(11.5)).text_color(theme.warn).child(err.clone()));
             } else {
                 col = col.child(
                     div()
                         .py_12()
                         .text_center()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .text_color(theme.text_secondary)
                         .child(
                             "Playlist is empty. Search above or right-click any track to add it.",
@@ -4500,7 +4500,7 @@ impl CollectionsView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .text_color(if is_cur {
                             theme.accent
                         } else {
@@ -4527,7 +4527,7 @@ impl CollectionsView {
                         .child(
                             div()
                                 .truncate()
-                                .text_sm()
+                                .text_size(px(13.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(if is_cur {
                                     theme.accent
@@ -4539,7 +4539,7 @@ impl CollectionsView {
                         .child(
                             div()
                                 .truncate()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_secondary)
                                 .child(tr.artist.clone()),
                         ),
@@ -4550,7 +4550,7 @@ impl CollectionsView {
                             .w(px(170.0))
                             .min_w_0()
                             .truncate()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_secondary)
                             .child(tr.album.clone()),
                     )
@@ -4565,7 +4565,7 @@ impl CollectionsView {
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
-                        .text_sm()
+                        .text_size(px(13.0))
                         .text_color(if is_liked {
                             theme.accent
                         } else {
@@ -4597,7 +4597,7 @@ impl CollectionsView {
                     div()
                         .w(px(48.0))
                         .text_right()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .text_color(theme.text_secondary)
                         .child(dur),
                 );
@@ -4613,7 +4613,7 @@ impl CollectionsView {
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .text_color(theme.text_tertiary)
                         .hover(move |s| s.bg(hover_bg).text_color(theme.danger))
                         .tooltip(|window, cx| {
@@ -4646,7 +4646,7 @@ impl CollectionsView {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .text_sm()
+                    .text_size(px(13.0))
                     .text_color(theme.text_secondary)
                     .hover(move |s| s.bg(hover_bg))
                     .on_mouse_down(

@@ -544,7 +544,7 @@ impl ModalHost {
                             .px_1p5()
                             .py_0p5()
                             .rounded(px(4.0))
-                            .text_sm()
+                            .text_size(px(13.0))
                             .text_color(theme.text_secondary)
                             .hover(|s| s.text_color(theme.text_primary))
                             .on_mouse_down(
@@ -566,7 +566,7 @@ impl ModalHost {
                         .py_2()
                         .rounded(px(6.0))
                         .bg(crate::theme::with_alpha(theme.danger, 0.14))
-                        .text_xs()
+                        .text_size(px(11.5))
                         .text_color(theme.danger)
                         .child(err),
                 )
@@ -1030,7 +1030,7 @@ impl Render for ModalHost {
                     .gap_2()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_secondary)
                             .child("Playlist name"),
                     )
@@ -1068,7 +1068,7 @@ impl Render for ModalHost {
                     .gap_2()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_secondary)
                             .child("New playlist name"),
                     )
@@ -1102,13 +1102,13 @@ impl Render for ModalHost {
                     .gap_2()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_secondary)
                             .child("Paste a YouTube Music, Spotify, or Apple Music playlist URL"),
                     )
                     .child(TextInput::new(&self.primary_input))
                     .when_some(self.import_status.clone(), |el, st| {
-                        el.child(div().text_xs().text_color(theme.accent).child(st))
+                        el.child(div().text_size(px(11.5)).text_color(theme.accent).child(st))
                     })
                     .into_any_element();
                 let busy = self.import_busy;
@@ -1151,7 +1151,7 @@ impl Render for ModalHost {
                     .flex_col()
                     .gap_2()
                     .child(
-                        div().text_xs().text_color(theme.text_secondary).child(
+                        div().text_size(px(11.5)).text_color(theme.text_secondary).child(
                             if count == 0 {
                                 "The queue is empty.".to_string()
                             } else {
@@ -1249,7 +1249,7 @@ impl Render for ModalHost {
                                                 .child(
                                                     div()
                                                         .truncate()
-                                                        .text_sm()
+                                                        .text_size(px(13.0))
                                                         .font_weight(FontWeight::SEMIBOLD)
                                                         .text_color(theme.text_primary)
                                                         .child(pl.title.clone()),
@@ -1298,7 +1298,7 @@ impl Render for ModalHost {
                     .gap_2()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_secondary)
                             .child("Minutes until playback pauses (1 - 720)"),
                     )
@@ -1407,14 +1407,14 @@ impl Render for ModalHost {
                                 .gap_0p5()
                                 .child(
                                     div()
-                                        .text_sm()
+                                        .text_size(px(13.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme.text_primary)
                                         .child(track.title.clone()),
                                 )
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(px(11.5))
                                         .text_color(theme.text_secondary)
                                         .child(track.artist.clone()),
                                 ),
@@ -1432,13 +1432,13 @@ impl Render for ModalHost {
                                     .justify_between()
                                     .gap_3()
                                     .child(
-                                        div().text_xs().text_color(theme.text_secondary).child(k),
+                                        div().text_size(px(11.5)).text_color(theme.text_secondary).child(k),
                                     )
                                     .child(
                                         div()
                                             .max_w(px(260.0))
                                             .truncate()
-                                            .text_xs()
+                                            .text_size(px(11.5))
                                             .text_color(theme.text_primary)
                                             .child(v),
                                     )
@@ -1465,7 +1465,7 @@ impl Render for ModalHost {
                     .gap_2()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_secondary)
                             .child("Shown in Home greeting and Jam rooms"),
                     )
@@ -1530,7 +1530,7 @@ impl Render for ModalHost {
                             .gap_2()
                             .child(
                                 div()
-                                    .text_xs()
+                                    .text_size(px(11.5))
                                     .text_color(theme.text_secondary)
                                     .child("Zoom"),
                             )
@@ -1785,7 +1785,7 @@ impl Render for ModalHost {
                             .child(art)
                             .child(
                                 div()
-                                    .text_xs()
+                                    .text_size(px(11.5))
                                     .text_color(theme.text_secondary)
                                     .child("Video is unavailable on this platform."),
                             )
@@ -1823,7 +1823,7 @@ impl Render for ModalHost {
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_secondary)
                                 .child(if track_title.is_empty() {
                                     caption
@@ -1842,7 +1842,7 @@ impl Render for ModalHost {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .text_color(theme.text_secondary)
                         .child("Looking up canvas / motion art…")
                         .into_any_element()
@@ -1857,7 +1857,7 @@ impl Render for ModalHost {
                         .justify_center()
                         .p_6()
                         .text_center()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .text_color(theme.text_secondary)
                         .child(
                             self.motion_error
@@ -1909,7 +1909,7 @@ impl Render for ModalHost {
                     "Preparing the sign-in window…".to_string()
                 };
                 let body = div()
-                    .text_sm()
+                    .text_size(px(13.0))
                     .text_color(theme.text_secondary)
                     .child(status)
                     .into_any_element();
@@ -1942,13 +1942,13 @@ impl Render for ModalHost {
                     .gap_2()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_secondary)
                             .child("1. Create an API account at last.fm/api/account/create\n2. Paste your API Key and Shared Secret below:"),
                     )
-                    .child(div().text_xs().text_color(theme.text_secondary).child("API Key"))
+                    .child(div().text_size(px(11.5)).text_color(theme.text_secondary).child("API Key"))
                     .child(TextInput::new(&self.primary_input))
-                    .child(div().text_xs().text_color(theme.text_secondary).child("Shared Secret"))
+                    .child(div().text_size(px(11.5)).text_color(theme.text_secondary).child("Shared Secret"))
                     .child(TextInput::new(&self.secondary_input))
                     .into_any_element();
                 let footer = div()
@@ -1977,7 +1977,7 @@ impl Render for ModalHost {
                     .gap_2()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_secondary)
                             .child("Lossless Addon Base URL (must serve /manifest.json)"),
                     )
@@ -2006,7 +2006,7 @@ impl Render for ModalHost {
                 // CommandPalette has its own dedicated overlay on LastWaveApp,
                 // keep this branch functional if invoked via ModalKind::CommandPalette.
                 let body = div()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(theme.text_secondary)
                     .child("Press Ctrl/Cmd+K to toggle Command Palette.")
                     .into_any_element();
@@ -2024,7 +2024,7 @@ impl Render for ModalHost {
             }
             ModalKind::UpdateDialog => {
                 let body = div()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(theme.text_secondary)
                     .child("Open Updates to check for the latest LastWave Desktop release and changelog.")
                     .into_any_element();

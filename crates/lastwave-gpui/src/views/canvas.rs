@@ -197,14 +197,14 @@ impl CanvasView {
             )
             .child(
                 div()
-                    .text_sm()
+                    .text_size(px(13.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.text_primary)
                     .child("No active track"),
             )
             .child(
                 div()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_center()
                     .text_color(theme.text_secondary)
                     .child("Start playing a song to view its Apple, Tidal, Spotify, or Community canvas."),
@@ -406,7 +406,7 @@ impl Render for CanvasView {
                     .child(
                         div()
                             .truncate()
-                            .text_sm()
+                            .text_size(px(13.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_primary)
                             .child(track.title.clone()),
@@ -414,7 +414,7 @@ impl Render for CanvasView {
                     .child(
                         div()
                             .truncate()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_secondary)
                             .child(if track.album.trim().is_empty() {
                                 track.artist.clone()
@@ -458,7 +458,7 @@ impl Render for CanvasView {
                         .gap_2()
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text_primary)
                                 .child(format!("{source_label} Stream")),
@@ -520,7 +520,7 @@ impl Render for CanvasView {
                                 .rounded(px(8.0))
                                 .bg(theme.accent)
                                 .text_color(theme.on_accent)
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_center()
                                 .cursor_pointer()
@@ -544,7 +544,7 @@ impl Render for CanvasView {
                                 .border_color(theme.border)
                                 .bg(theme.bg_elevated)
                                 .text_color(theme.text_primary)
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(hover_bg))
@@ -579,14 +579,14 @@ impl Render for CanvasView {
                 .gap_1()
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
                         .child("Canvas Status"),
                 )
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .text_color(theme.text_secondary)
                         .child(status_detail),
                 )

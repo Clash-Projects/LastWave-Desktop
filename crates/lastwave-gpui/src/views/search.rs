@@ -574,7 +574,7 @@ impl SearchView {
                     div()
                         .id(SharedString::from(format!("search-see-all-{title}")))
                         .cursor_pointer()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_secondary)
                         .hover(move |s| s.text_color(hover_fg))
@@ -621,7 +621,7 @@ impl SearchView {
                                 div()
                                     .id("search-clear-history")
                                     .cursor_pointer()
-                                    .text_xs()
+                                    .text_size(px(11.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(clear_color)
                                     .hover(move |s| s.text_color(clear_hover))
@@ -1185,7 +1185,7 @@ impl SearchView {
                                     .child(
                                         div()
                                             .truncate()
-                                            .text_xs()
+                                            .text_size(px(11.5))
                                             .text_color(theme.text_secondary)
                                             .child(sub),
                                     ),
@@ -1194,7 +1194,7 @@ impl SearchView {
                                 el.child(
                                     div()
                                         .flex_shrink_0()
-                                        .text_xs()
+                                        .text_size(px(11.5))
                                         .text_color(theme.text_tertiary)
                                         .child(dur),
                                 )
@@ -1685,7 +1685,7 @@ impl SearchView {
                                 .child(
                                     div()
                                         .truncate()
-                                        .text_xs()
+                                        .text_size(px(11.5))
                                         .text_color(theme.text_secondary)
                                         .child(format!(
                                             "{} • {} tracks",
@@ -1730,7 +1730,7 @@ impl SearchView {
             )
             .child(
                 div()
-                    .text_sm()
+                    .text_size(px(13.0))
                     .text_color(theme.text_secondary)
                     .child(description.to_string()),
             )
@@ -1812,7 +1812,7 @@ impl Render for SearchView {
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .text_color(theme.text_secondary)
                         .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
                         .on_mouse_down(
@@ -2113,7 +2113,7 @@ impl Render for SearchView {
                                     .flex()
                                     .items_center()
                                     .gap_1()
-                                    .text_xs()
+                                    .text_size(px(11.5))
                                     .text_color(theme.text_tertiary)
                                     .child(icon_box(
                                         theme.icon(WaveIcon::Refresh),

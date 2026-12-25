@@ -792,7 +792,7 @@ impl Render for OutputPathSheet {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(theme.text_secondary)
                     .hover(move |s| s.bg(hover_bg).text_color(text_primary))
                     .tooltip(|w, cx| Tooltip::new("Refresh output devices").build(w, cx))
@@ -920,7 +920,7 @@ impl Render for OutputPathSheet {
                             )
                             .child(
                                 div()
-                                    .text_xs()
+                                    .text_size(px(11.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.text_primary)
                                     .child(step.value),
@@ -1103,7 +1103,7 @@ impl Render for OutputPathSheet {
                     .flex_1()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
                             .child(excl_title),
@@ -1159,7 +1159,7 @@ impl Render for OutputPathSheet {
                         .bg(theme.surface_overlay)
                         .px_3()
                         .py_2p5()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .text_color(theme.text_secondary)
                         .child("No audio devices available yet."),
                 )
@@ -1221,7 +1221,7 @@ impl Render for OutputPathSheet {
                                         .child(
                                             div()
                                                 .truncate()
-                                                .text_xs()
+                                                .text_size(px(11.5))
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(theme.text_primary)
                                                 .child(dev.display_name()),

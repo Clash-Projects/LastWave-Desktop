@@ -785,7 +785,7 @@ mod caption_tests {
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .child("A long title with 日本語 and संगीत"),
                         )
-                        .child(div().w_full().truncate().text_xs().child("Artist name"))
+                        .child(div().w_full().truncate().text_size(px(11.5)).child("Artist name"))
                         .into_any_element()
                 } else {
                     rail_caption(

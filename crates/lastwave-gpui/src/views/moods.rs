@@ -375,7 +375,7 @@ impl MoodsView {
                     )
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_secondary)
                             .child("Check your internet connection and click Refresh to fetch YouTube Music moods & activities."),
                     ),
@@ -656,7 +656,7 @@ impl MoodsView {
                     )
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_secondary)
                             .child("YouTube Music didn't return this page. Check your connection and try again."),
                     ),
@@ -831,7 +831,7 @@ impl MoodsView {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_xs()
+                                    .text_size(px(11.5))
                                     .text_color(theme.text_secondary)
                                     .child(track.artist.clone()),
                             ),
@@ -886,7 +886,7 @@ impl MoodsView {
                                     .w_full()
                                     .truncate()
                                     .when(is_artist, |el| el.text_center())
-                                    .text_xs()
+                                    .text_size(px(11.5))
                                     .text_color(theme.text_secondary)
                                     .child(entity.subtitle.clone()),
                             ),

@@ -2294,13 +2294,13 @@ impl StatsView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.accent)
                             .child(icon_box(theme.icon(icon), IconSize::Xs, theme.accent)),
                     )
                     .child(
                         div()
-                            .text_sm()
+                            .text_size(px(13.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
                             .child(title.to_string()),
@@ -2354,7 +2354,7 @@ impl StatsView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.accent)
                             .child(icon_box(theme.icon(icon), IconSize::Xs, theme.accent)),
                     )
@@ -2765,7 +2765,7 @@ impl StatsView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_sm()
+                    .text_size(px(13.0))
                     .text_color(if is_other {
                         theme.text_tertiary
                     } else {
@@ -2974,7 +2974,7 @@ impl StatsView {
                             .child("Statistics"),
                     )
                     .when_some(subtitle, |el, sub| {
-                        el.child(div().text_xs().text_color(theme.text_tertiary).child(sub))
+                        el.child(div().text_size(px(11.5)).text_color(theme.text_tertiary).child(sub))
                     }),
             )
             .child(
@@ -3372,7 +3372,7 @@ impl StatsView {
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .text_xs()
+                                        .text_size(px(11.5))
                                         .text_color(theme.accent)
                                         .child(icon_box(
                                             theme.icon(p.icon),
@@ -3383,7 +3383,7 @@ impl StatsView {
                                 .child(
                                     div()
                                         .truncate()
-                                        .text_sm()
+                                        .text_size(px(13.0))
                                         .font_weight(FontWeight::BOLD)
                                         .text_color(theme.text_primary)
                                         .child(p.title.clone()),
@@ -3702,14 +3702,14 @@ impl StatsView {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().text_xs().text_color(theme.accent).child(icon_box(
+                        .child(div().text_size(px(11.5)).text_color(theme.accent).child(icon_box(
                             theme.icon(WaveIcon::Search),
                             IconSize::Xs,
                             theme.accent,
                         )))
                         .child(
                             div()
-                                .text_sm()
+                                .text_size(px(13.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text_primary)
                                 .child(sel.title.clone()),
@@ -4257,7 +4257,7 @@ impl StatsView {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_sm()
+                                    .text_size(px(13.0))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(theme.text_primary)
                                     .child(top.name.clone()),
@@ -4323,7 +4323,7 @@ impl StatsView {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_sm()
+                                    .text_size(px(13.0))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(theme.text_primary)
                                     .child(tt.name.clone()),
@@ -4385,7 +4385,7 @@ impl StatsView {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_sm()
+                                    .text_size(px(13.0))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(theme.text_primary)
                                     .child(name.clone()),
@@ -4475,7 +4475,7 @@ impl StatsView {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_sm()
+                                    .text_size(px(13.0))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(theme.text_primary)
                                     .child(relative_day_label(b_day, idx.today_day)),
@@ -4833,7 +4833,7 @@ impl StatsView {
                 div()
                     .py_6()
                     .text_center()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(theme.text_tertiary)
                     .child(format!("No new artists {scope}. Try a radio or genre mix."))
                     .into_any_element()
@@ -4976,7 +4976,7 @@ impl StatsView {
             .child(
                 div()
                     .ml_auto()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(theme.text_tertiary)
                     .child(count_text),
             );
@@ -4995,7 +4995,7 @@ impl StatsView {
                         .bg(theme.bg_elevated)
                         .py_12()
                         .text_center()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .text_color(theme.text_tertiary)
                         .child(if q.is_empty() {
                             format!("Nothing played {scope}.")
@@ -5112,7 +5112,7 @@ impl StatsView {
                 .bg(theme.bg_elevated)
                 .p_8()
                 .text_center()
-                .text_sm()
+                .text_size(px(13.0))
                 .text_color(theme.text_secondary)
                 .child("Loading Apple Music genres...")
                 .into_any_element();
@@ -5127,7 +5127,7 @@ impl StatsView {
                 .py_12()
                 .px_6()
                 .text_center()
-                .text_sm()
+                .text_size(px(13.0))
                 .text_color(theme.text_secondary)
                 .child(format!(
                     "No plays {scope}. Pick a longer period to see your genres."
@@ -5187,7 +5187,7 @@ impl StatsView {
                         )
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_secondary)
                                 .child(format!(
                                     "{} of {} songs looked up. This fills in on its own in the background, most-played first.",
@@ -5269,7 +5269,7 @@ impl StatsView {
                         )
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_secondary)
                                 .child(format!(
                                     "{} of your plays · {} plays · {} · {} {}",
@@ -5284,7 +5284,7 @@ impl StatsView {
                             el.child(
                                 div()
                                     .truncate()
-                                    .text_xs()
+                                    .text_size(px(11.5))
                                     .text_color(theme.text_tertiary)
                                     .child(format!("Mostly {}", lead.top_artists.join(", "))),
                             )
@@ -5491,7 +5491,7 @@ impl StatsView {
             .child(
                 div()
                     .ml_auto()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(theme.text_tertiary)
                     .child(format!("{} plays · {scope}", format_num(total as i64))),
             );
@@ -5510,7 +5510,7 @@ impl StatsView {
                         .bg(theme.bg_elevated)
                         .py_12()
                         .text_center()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .text_color(theme.text_tertiary)
                         .child(if q.is_empty() {
                             format!("Nothing played {scope}.")
@@ -5551,7 +5551,7 @@ impl StatsView {
                                 .px_2()
                                 .text_color(this.theme.text_primary)
                                 .child(relative_day_label(day, idx.today_day))
-                                .child(div().text_xs().text_color(this.theme.text_tertiary).child(
+                                .child(div().text_size(px(11.5)).text_color(this.theme.text_tertiary).child(
                                     format!("{count} plays · {}", format_duration(seconds, true)),
                                 ))
                                 .into_any_element(),
@@ -5646,7 +5646,7 @@ impl Render for StatsView {
                 .items_center()
                 .justify_center()
                 .gap_2()
-                .text_sm()
+                .text_size(px(13.0))
                 .text_color(theme.text_secondary)
                 .child(err.clone())
                 .child(
@@ -5663,7 +5663,7 @@ impl Render for StatsView {
             div()
                 .py_12()
                 .text_center()
-                .text_sm()
+                .text_size(px(13.0))
                 .text_color(theme.text_secondary)
                 .child("Loading listening statistics...")
                 .into_any_element()
@@ -5700,7 +5700,7 @@ impl Render for StatsView {
                     div()
                         .max_w(px(420.0))
                         .text_center()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .text_color(theme.text_secondary)
                         .child("Every song you play is logged on this device only. Come back after a few tracks to see your charts, habits and top lists."),
                 )

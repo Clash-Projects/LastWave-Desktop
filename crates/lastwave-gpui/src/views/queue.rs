@@ -361,7 +361,7 @@ impl QueueView {
                     .child(
                         div()
                             .truncate()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_secondary)
                             .child(track.artist.clone()),
                     ),
@@ -491,7 +491,7 @@ impl QueueView {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(theme.text_secondary)
                     .hover(move |s| s.bg(hover_bg).text_color(theme.text_primary))
                     .on_mouse_down(
@@ -523,7 +523,7 @@ impl QueueView {
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .text_color(theme.text_tertiary)
                         .hover(move |s| s.bg(hover_bg).text_color(theme.danger))
                         .tooltip(|w, cx| Tooltip::new("Remove from queue").build(w, cx))
@@ -994,7 +994,7 @@ impl Render for QueueView {
                 .flex()
                 .items_center()
                 .gap_2()
-                .text_xs()
+                .text_size(px(11.5))
                 .child(
                     div()
                         .min_w_0()
@@ -1078,7 +1078,7 @@ impl Render for QueueView {
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_secondary)
                                 .hover(move |s| s.bg(hover_bg).text_color(theme.text_primary))
                                 .on_mouse_down(
@@ -1133,7 +1133,7 @@ impl Render for QueueView {
                 )
                 .child(
                     div()
-                        .text_sm()
+                        .text_size(px(13.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
                         .child(if current.is_some() {
@@ -1144,7 +1144,7 @@ impl Render for QueueView {
                 )
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .text_color(theme.text_secondary)
                         .child("Add a track to listen to it next."),
                 )
@@ -1171,7 +1171,7 @@ impl Render for QueueView {
                 .gap_2p5()
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .text_color(theme.text_secondary)
                         .child(format!(
                             "No upcoming tracks match \"{}\".",

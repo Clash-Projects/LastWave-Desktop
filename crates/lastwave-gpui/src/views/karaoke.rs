@@ -2961,7 +2961,7 @@ impl KaraokeView {
                     .flex()
                     .items_center()
                     .gap_1()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .font_weight(if active {
                         FontWeight::SEMIBOLD
                     } else {
@@ -3001,7 +3001,7 @@ impl KaraokeView {
                     .min_w_0()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
                             .truncate()
@@ -3073,7 +3073,7 @@ impl KaraokeView {
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_secondary)
                             .hover(move |s| s.bg(hover_bg).text_color(text_primary))
                             .tooltip(|w, cx| Tooltip::new("Shift lyrics earlier").build(w, cx))
@@ -3089,7 +3089,7 @@ impl KaraokeView {
                     .child(
                         div()
                             .px_1()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(if offset_ms != 0 {
                                 theme.accent
@@ -3108,7 +3108,7 @@ impl KaraokeView {
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_secondary)
                             .hover(move |s| s.bg(hover_bg).text_color(text_primary))
                             .tooltip(|w, cx| Tooltip::new("Shift lyrics later").build(w, cx))
@@ -3132,7 +3132,7 @@ impl KaraokeView {
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_secondary)
                                 .hover(move |s| s.bg(hover_bg).text_color(text_primary))
                                 .tooltip(|w, cx| Tooltip::new("Reset offset to 0.0s").build(w, cx))
@@ -3173,7 +3173,7 @@ impl KaraokeView {
                                 .py_0p5()
                                 .rounded(px(5.0))
                                 .cursor_pointer()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_secondary)
                                 .hover(move |s| s.bg(hover_bg).text_color(text_primary))
                                 .tooltip(|w, cx| Tooltip::new("Smaller lyrics").build(w, cx))
@@ -3200,7 +3200,7 @@ impl KaraokeView {
                                 .py_0p5()
                                 .rounded(px(5.0))
                                 .cursor_pointer()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_secondary)
                                 .hover(move |s| s.bg(hover_bg).text_color(text_primary))
                                 .tooltip(|w, cx| Tooltip::new("Larger lyrics").build(w, cx))
@@ -3390,7 +3390,7 @@ impl KaraokeView {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .bg(if checked {
                         theme.accent_soft
                     } else {
@@ -3458,7 +3458,7 @@ impl KaraokeView {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .bg(if checked {
                                 theme.accent_soft
                             } else {
@@ -3529,7 +3529,7 @@ impl KaraokeView {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .bg(if checked {
                                 theme.accent_soft
                             } else {
@@ -3584,7 +3584,7 @@ impl KaraokeView {
             .child(
                 div()
                     .flex_1()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(theme.text_primary)
                     .child(label),
             )
@@ -3597,7 +3597,7 @@ impl KaraokeView {
                         .rounded(px(7.0))
                         .bg(theme.accent)
                         .text_color(theme.on_accent)
-                        .text_xs()
+                        .text_size(px(11.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .cursor_pointer()
                         .on_mouse_down(
@@ -3618,7 +3618,7 @@ impl KaraokeView {
                     .rounded(px(7.0))
                     .bg(theme.surface_overlay)
                     .text_color(theme.text_secondary)
-                    .text_xs()
+                    .text_size(px(11.5))
                     .cursor_pointer()
                     .on_mouse_down(
                         MouseButton::Left,
@@ -3680,7 +3680,7 @@ impl KaraokeView {
             )
             .child(
                 div()
-                    .text_sm()
+                    .text_size(px(13.0))
                     .text_color(theme.text_secondary)
                     .child(subtitle),
             )
@@ -3697,7 +3697,7 @@ impl KaraokeView {
                             .bg(theme.surface_overlay)
                             .border_1()
                             .border_color(theme.border)
-                            .text_xs()
+                            .text_size(px(11.5))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.text_primary)
                             .cursor_pointer()
@@ -4230,7 +4230,7 @@ impl Render for KaraokeView {
                     .items_center()
                     .gap_1p5()
                     .cursor_pointer()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.text_primary)
                     .hover(move |s| s.bg(hover_bg))

@@ -454,7 +454,7 @@ impl<T: Styled> StyleSized<T> for T {
     fn input_h(self, size: Size) -> Self {
         match size {
             Size::Large => self.h_11(),
-            Size::Medium => self.h_8(),
+            Size::Medium => self.h(px(36.)),
             Size::Small => self.h(px(26.)),
             Size::XSmall => self.h(px(20.)),
             _ => self.h(px(26.)),

@@ -300,7 +300,7 @@ impl NavRail {
                     div()
                         .min_w_0()
                         .truncate()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .font_weight(if is_active {
                             FontWeight::SEMIBOLD
                         } else {

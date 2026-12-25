@@ -218,13 +218,13 @@ impl RemoteCard {
                             .text_color(self.theme.text_primary)
                             .child(title),
                     )
-                    .child(div().text_xs().text_color(self.theme.text_secondary).child(subtitle)),
+                    .child(div().text_size(px(11.5)).text_color(self.theme.text_secondary).child(subtitle)),
             )
             .child(switch)
     }
 
     fn note(&self, text: impl Into<gpui::SharedString>) -> gpui::Div {
-        div().text_xs().text_color(self.theme.text_secondary).child(text.into())
+        div().text_size(px(11.5)).text_color(self.theme.text_secondary).child(text.into())
     }
 }
 
@@ -385,7 +385,7 @@ impl Render for RemoteCard {
             );
         }
         body.when_some(self.error.clone(), |el, error| {
-            el.child(div().text_xs().text_color(theme.danger).child(error))
+            el.child(div().text_size(px(11.5)).text_color(theme.danger).child(error))
         })
     }
 }

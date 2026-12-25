@@ -167,7 +167,7 @@ impl Render for ToastHost {
                                         .child(
                                             div()
                                                 .truncate()
-                                                .text_xs()
+                                                .text_size(px(11.5))
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(theme.danger)
                                                 .child("Playback Error"),
@@ -187,7 +187,7 @@ impl Render for ToastHost {
                                                     .flex()
                                                     .items_center()
                                                     .gap_1()
-                                                    .text_xs()
+                                                    .text_size(px(11.5))
                                                     .text_color(theme.text_secondary)
                                                     .hover(|s| s.text_color(theme.text_primary))
                                                     .on_mouse_down(
@@ -232,7 +232,7 @@ impl Render for ToastHost {
                                         ),
                                 ),
                         )
-                        .child(div().text_xs().text_color(theme.text_primary).child(
+                        .child(div().text_size(px(11.5)).text_color(theme.text_primary).child(
                             if self.error_expanded {
                                 err_msg
                             } else {

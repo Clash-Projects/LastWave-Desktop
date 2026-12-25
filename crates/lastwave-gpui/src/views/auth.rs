@@ -968,14 +968,14 @@ impl Render for AuthView {
                             .min_w(px(180.0))
                             .child(
                                 div()
-                                    .text_sm()
+                                    .text_size(px(13.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.text_primary)
                                     .child(display),
                             )
                             .when(!sub.is_empty(), |el| {
                                 el.child(
-                                    div().text_xs().text_color(theme.text_secondary).child(sub),
+                                    div().text_size(px(11.5)).text_color(theme.text_secondary).child(sub),
                                 )
                             }),
                     )
@@ -1024,7 +1024,7 @@ impl Render for AuthView {
                         .gap_1p5()
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text_secondary)
                                 .child("Active Channel / Brand Account"),
@@ -1067,7 +1067,7 @@ impl Render for AuthView {
                     .gap_2()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_secondary)
                             .child(format!("Saved Profiles ({})", self.yt_profiles.len())),
@@ -1124,7 +1124,7 @@ impl Render for AuthView {
                                     .child(
                                         div()
                                             .truncate()
-                                            .text_xs()
+                                            .text_size(px(11.5))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.text_primary)
                                             .child(name),
@@ -1209,7 +1209,7 @@ impl Render for AuthView {
                                 )
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(px(11.5))
                                         .text_color(theme.text_secondary)
                                         .child("Sync liked songs, playlists, personalized home shelves, and watch history."),
                                 ),
@@ -1226,7 +1226,7 @@ impl Render for AuthView {
                             .py_2()
                             .rounded(px(8.0))
                             .bg(with_alpha(theme.danger, 0.14))
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.danger)
                             .child(err),
                     )
@@ -1252,7 +1252,7 @@ impl Render for AuthView {
                         )
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text_primary)
                                 .child("Import YouTube Music Cookies"),
@@ -1351,7 +1351,7 @@ impl Render for AuthView {
                                 )
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(px(11.5))
                                         .text_color(theme.text_secondary)
                                         .child(lfm_status_text),
                                 ),
@@ -1393,7 +1393,7 @@ impl Render for AuthView {
                             .gap_2()
                             .child(
                                 div()
-                                    .text_xs()
+                                    .text_size(px(11.5))
                                     .text_color(theme.danger)
                                     .child(self.lastfm_state.message.clone()),
                             )
@@ -1431,7 +1431,7 @@ impl Render for AuthView {
                             .items_center()
                             .justify_between()
                             .gap_2()
-                            .child(div().text_xs().text_color(theme.text_primary).child(
+                            .child(div().text_size(px(11.5)).text_color(theme.text_primary).child(
                                 "1. Approve LastWave in your browser   2. Click Complete Sign-In",
                             ))
                             .child(
@@ -1597,7 +1597,7 @@ impl Render for AuthView {
                             )
                             .child(
                                 div()
-                                    .text_xs()
+                                    .text_size(px(11.5))
                                     .text_color(theme.text_secondary)
                                     .child("Manage YouTube Music profiles, Last.fm scrobbling, or continue in Guest Mode."),
                             ),

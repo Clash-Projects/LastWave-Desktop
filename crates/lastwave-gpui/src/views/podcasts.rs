@@ -607,7 +607,7 @@ impl PodcastsView {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_sm()
+                                    .text_size(px(13.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.text_primary)
                                     .child(ep.title.clone()),
@@ -616,7 +616,7 @@ impl PodcastsView {
                                 el.child(
                                     div()
                                         .truncate()
-                                        .text_xs()
+                                        .text_size(px(11.5))
                                         .text_color(theme.text_secondary)
                                         .child(subtitle),
                                 )
@@ -731,7 +731,7 @@ impl PodcastsView {
                 div()
                     .id("podcast-back-home")
                     .cursor_pointer()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.text_secondary)
                     .hover(move |s| s.text_color(hover_fg))
@@ -785,7 +785,7 @@ impl PodcastsView {
                             .when(!show.publisher.is_empty(), |el| {
                                 el.child(
                                     div()
-                                        .text_xs()
+                                        .text_size(px(11.5))
                                         .text_color(theme.text_secondary)
                                         .child(show.publisher.clone()),
                                 )
@@ -793,7 +793,7 @@ impl PodcastsView {
                             .when(!show.description.is_empty(), |el| {
                                 el.child(
                                     div()
-                                        .text_xs()
+                                        .text_size(px(11.5))
                                         .text_color(theme.text_tertiary)
                                         .child(show.description.clone()),
                                 )
@@ -806,7 +806,7 @@ impl PodcastsView {
                 div()
                     .py_8()
                     .text_center()
-                    .text_sm()
+                    .text_size(px(13.0))
                     .text_color(theme.text_secondary)
                     .child("Loading episodes..."),
             );
@@ -815,7 +815,7 @@ impl PodcastsView {
                 div()
                     .py_8()
                     .text_center()
-                    .text_sm()
+                    .text_size(px(13.0))
                     .text_color(theme.text_secondary)
                     .child("No episodes found for this show."),
             );
@@ -860,7 +860,7 @@ impl PodcastsView {
                 .border_1()
                 .border_color(theme.border)
                 .text_center()
-                .text_sm()
+                .text_size(px(13.0))
                 .text_color(theme.text_secondary)
                 .child("Loading YouTube Music podcasts...")
                 .into_any_element();
@@ -884,7 +884,7 @@ impl PodcastsView {
                         .text_color(theme.text_primary)
                         .child("No podcasts available"),
                 )
-                .child(div().text_sm().text_color(theme.text_secondary).child(
+                .child(div().text_size(px(13.0)).text_color(theme.text_secondary).child(
                     self.home_error.clone().unwrap_or_else(|| {
                         "YouTube Music podcast shelves did not return any shows or episodes."
                             .to_string()
@@ -964,7 +964,7 @@ impl PodcastsView {
                                     .child(
                                         div()
                                             .truncate()
-                                            .text_xs()
+                                            .text_size(px(11.5))
                                             .text_color(theme.text_secondary)
                                             .child(if show.publisher.is_empty() {
                                                 "Podcast".to_string()
@@ -1081,7 +1081,7 @@ impl PodcastsView {
                                     .child(
                                         div()
                                             .truncate()
-                                            .text_xs()
+                                            .text_size(px(11.5))
                                             .text_color(theme.text_secondary)
                                             .child(sub),
                                     )
@@ -1164,7 +1164,7 @@ impl Render for PodcastsView {
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_secondary)
                                 .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
                                 .on_mouse_down(
@@ -1214,7 +1214,7 @@ impl Render for PodcastsView {
                         div()
                             .id("podcasts-results-clear")
                             .cursor_pointer()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_secondary)
                             .hover(move |s| s.text_color(hover_fg))
                             .on_mouse_down(
@@ -1235,7 +1235,7 @@ impl Render for PodcastsView {
                         .bg(theme.bg_elevated)
                         .border_1()
                         .border_color(theme.border)
-                        .text_sm()
+                        .text_size(px(13.0))
                         .text_color(theme.text_secondary)
                         .child("No podcast episodes found for this query."),
                 );

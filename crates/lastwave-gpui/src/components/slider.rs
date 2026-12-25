@@ -524,7 +524,7 @@ impl RenderOnce for WaveSlider {
                     .bg(self.theme.bg_elevated)
                     .border_1()
                     .border_color(self.theme.border)
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(self.theme.text_primary)
                     .child(label),
             )

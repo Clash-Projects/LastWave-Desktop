@@ -659,7 +659,7 @@ impl PlayerDock {
             .flex()
             .items_center()
             .justify_center()
-            .text_sm()
+            .text_size(px(13.0))
             .text_color(fg)
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             // .dock-glyph:hover > .lw-glyph { scale: 1.2 }
@@ -972,7 +972,7 @@ impl PlayerDock {
             .flex()
             .items_center()
             .justify_center()
-            .text_sm()
+            .text_size(px(13.0))
             .font_weight(FontWeight::BOLD)
             .text_color(theme.on_accent)
             .tooltip(move |window, cx| Tooltip::new(play_tip).build(window, cx))
@@ -1153,7 +1153,7 @@ impl PlayerDock {
                         .flex()
                         .items_center()
                         .justify_between()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
                         .child(format!("Volume {vol_pct}%")),
@@ -1320,7 +1320,7 @@ impl PlayerDock {
                     .justify_between()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
                             .child(format!("{badge} · {codec_label}")),
@@ -1483,7 +1483,7 @@ impl PlayerDock {
             .items_center()
             .justify_between()
             .gap_2()
-            .text_xs()
+            .text_size(px(11.5))
             .text_color(theme.text_primary)
             .hover(move |s| s.bg(hover_bg))
             .on_mouse_down(
@@ -1852,7 +1852,7 @@ impl PlayerDock {
                 div()
                     .px_2()
                     .py_1()
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(theme.text_tertiary)
                     .child("Download current track (none)"),
             );

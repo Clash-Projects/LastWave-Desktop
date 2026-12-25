@@ -535,7 +535,7 @@ impl GenresView {
                     .child(
                         div()
                             .relative()
-                            .text_sm()
+                            .text_size(px(13.0))
                             .text_color(with_alpha(white, 0.82))
                             .child(if tracks.is_empty() && self.loading {
                                 format!("{subtitle} · Loading station…")
@@ -626,7 +626,7 @@ impl GenresView {
                     )
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_secondary)
                             .child("Check your internet connection and click Refresh to load this genre station."),
                     ),

@@ -935,7 +935,7 @@ impl EqualizerPanel {
                                         .child(
                                             div()
                                                 .truncate()
-                                                .text_xs()
+                                                .text_size(px(11.5))
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(theme.text_primary)
                                                 .child(peq.name.clone()),
@@ -955,7 +955,7 @@ impl EqualizerPanel {
                                         .py_1()
                                         .rounded(px(7.0))
                                         .cursor_pointer()
-                                        .text_xs()
+                                        .text_size(px(11.5))
                                         .text_color(theme.text_secondary)
                                         .hover(move |s| s.bg(hover_bg).text_color(danger))
                                         .on_mouse_down(
@@ -981,7 +981,7 @@ impl EqualizerPanel {
                                 .flex()
                                 .items_center()
                                 .justify_between()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_secondary)
                                 .hover(move |s| s.bg(hover_bg).text_color(text_primary))
                                 .on_mouse_down(
@@ -1090,12 +1090,12 @@ impl EqualizerPanel {
             )
             .child(TextInput::new(&self.autoeq_input))
             .when_some(self.autoeq_error.as_ref(), |el, err| {
-                el.child(div().text_xs().text_color(theme.danger).child(err.clone()))
+                el.child(div().text_size(px(11.5)).text_color(theme.danger).child(err.clone()))
             })
             .when(self.autoeq_error.is_none() && self.autoeq_searching, |el| {
                 el.child(
                     div()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .text_color(theme.text_tertiary)
                         .child("Searching AutoEq…"),
                 )
@@ -1108,7 +1108,7 @@ impl EqualizerPanel {
                 |el| {
                     el.child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .text_color(theme.text_tertiary)
                             .child(format!("No headphones match \"{}\".", self.autoeq_query.trim())),
                     )
@@ -1177,7 +1177,7 @@ impl EqualizerPanel {
                                         .child(
                                             div()
                                                 .truncate()
-                                                .text_xs()
+                                                .text_size(px(11.5))
                                                 .text_color(theme.text_primary)
                                                 .child(entry.name.clone()),
                                         )
@@ -1241,7 +1241,7 @@ impl EqualizerPanel {
                                 .py_0p5()
                                 .rounded(px(6.0))
                                 .cursor_pointer()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text_secondary)
                                 .hover(move |s| s.bg(hover_bg).text_color(text_primary))
@@ -1304,7 +1304,7 @@ impl EqualizerPanel {
                                         } else {
                                             theme.text_tertiary
                                         })
-                                        .text_xs()
+                                        .text_size(px(11.5))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .when(can_save, |b| {
                                             b.cursor_pointer().on_mouse_down(
@@ -1324,7 +1324,7 @@ impl EqualizerPanel {
                                         .py_1p5()
                                         .rounded(px(7.0))
                                         .cursor_pointer()
-                                        .text_xs()
+                                        .text_size(px(11.5))
                                         .text_color(theme.text_secondary)
                                         .hover(move |s| s.bg(hover_bg))
                                         .on_mouse_down(
@@ -1412,7 +1412,7 @@ impl EqualizerPanel {
                                         .cursor_pointer()
                                         .flex()
                                         .items_center()
-                                        .text_xs()
+                                        .text_size(px(11.5))
                                         .font_weight(if active {
                                             FontWeight::SEMIBOLD
                                         } else {
@@ -1520,7 +1520,7 @@ impl EqualizerPanel {
                             .flex()
                             .items_center()
                             .cursor_pointer()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .font_weight(if active {
                                 FontWeight::SEMIBOLD
                             } else {
@@ -1573,7 +1573,7 @@ impl EqualizerPanel {
                             .py_0p5()
                             .rounded(px(6.0))
                             .cursor_pointer()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.text_secondary)
                             .hover(move |s| s.bg(hover_bg).text_color(text_primary))
@@ -1717,7 +1717,7 @@ impl EqualizerPanel {
                     .flex_1()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
                             .child("Studio Master Clarity"),
@@ -1776,7 +1776,7 @@ impl EqualizerPanel {
                     } else {
                         theme.accent_soft
                     })
-                    .text_xs()
+                    .text_size(px(11.5))
                     .text_color(if is_err { theme.danger } else { theme.accent })
                     .child(msg.clone()),
             );
@@ -1801,7 +1801,7 @@ impl EqualizerPanel {
                                 .gap_1()
                                 .child(
                                     div()
-                                        .text_sm()
+                                        .text_size(px(13.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme.text_primary)
                                         .child("Personal Ear Calibration"),
@@ -1850,7 +1850,7 @@ impl EqualizerPanel {
                                                 }))
                                                 .child(
                                                     div()
-                                                        .text_xs()
+                                                        .text_size(px(11.5))
                                                         .font_weight(FontWeight::SEMIBOLD)
                                                         .text_color(if selected { theme.text_primary } else { theme.text_secondary })
                                                         .child(title),
@@ -1895,7 +1895,7 @@ impl EqualizerPanel {
                                                 .border_color(if selected { theme.accent } else { theme.border })
                                                 .bg(if selected { theme.accent_soft } else { theme.bg_elevated })
                                                 .text_center()
-                                                .text_xs()
+                                                .text_size(px(11.5))
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .text_color(if selected { theme.accent } else { theme.text_secondary })
                                                 .cursor_pointer()
@@ -1923,7 +1923,7 @@ impl EqualizerPanel {
                                     div()
                                         .child(
                                             div()
-                                                .text_xs()
+                                                .text_size(px(11.5))
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .text_color(theme.text_primary)
                                                 .child("Per-Ear Scan (L / R)"),
@@ -1953,7 +1953,7 @@ impl EqualizerPanel {
                                 .bg(theme.accent)
                                 .text_color(theme.on_accent)
                                 .text_center()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .when(!self.cal_busy, |el| {
                                     el.cursor_pointer()
@@ -2016,7 +2016,7 @@ impl EqualizerPanel {
                                                 .child(
                                                     div()
                                                         .truncate()
-                                                        .text_xs()
+                                                        .text_size(px(11.5))
                                                         .font_weight(FontWeight::MEDIUM)
                                                         .text_color(theme.text_primary)
                                                         .child(prof.name.clone()),
@@ -2111,14 +2111,14 @@ impl EqualizerPanel {
                         .gap_3()
                         .child(
                             div()
-                                .text_sm()
+                                .text_size(px(13.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text_primary)
                                 .child("Set a Comfortable Reference Volume"),
                         )
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_secondary)
                                 .child("A gentle 1 kHz reference tone is playing. Adjust your system or headphone volume until it sounds clearly audible yet comfortable, then begin."),
                         )
@@ -2136,7 +2136,7 @@ impl EqualizerPanel {
                                         .border_1()
                                         .border_color(theme.border)
                                         .cursor_pointer()
-                                        .text_xs()
+                                        .text_size(px(11.5))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme.text_primary)
                                         .hover(move |s| s.bg(hover_bg))
@@ -2159,7 +2159,7 @@ impl EqualizerPanel {
                                         .bg(theme.accent)
                                         .text_color(theme.on_accent)
                                         .text_center()
-                                        .text_xs()
+                                        .text_size(px(11.5))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .cursor_pointer()
                                         .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
@@ -2175,7 +2175,7 @@ impl EqualizerPanel {
                                 .w_full()
                                 .text_center()
                                 .cursor_pointer()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .text_color(theme.text_tertiary)
                                 .hover(move |s| s.text_color(text_primary))
                                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
@@ -2219,7 +2219,7 @@ impl EqualizerPanel {
                                     .flex()
                                     .items_center()
                                     .justify_between()
-                                    .text_xs()
+                                    .text_size(px(11.5))
                                     .text_color(theme.text_secondary)
                                     .child(format!("Band {} of {}", step.index + 1, step.total))
                                     .child(ch_lbl),
@@ -2252,7 +2252,7 @@ impl EqualizerPanel {
                                             .text_color(theme.text_primary)
                                             .child(freq_lbl),
                                     )
-                                    .child(div().text_xs().text_color(theme.text_secondary).child(
+                                    .child(div().text_size(px(11.5)).text_color(theme.text_secondary).child(
                                         format!(
                                             "Cue level: {:.1} dB · Trial {}",
                                             step.level_db,
@@ -2274,7 +2274,7 @@ impl EqualizerPanel {
                                             .border_color(with_alpha(theme.accent, 0.45))
                                             .bg(theme.accent_soft)
                                             .text_center()
-                                            .text_xs()
+                                            .text_size(px(11.5))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.accent)
                                             .cursor_pointer()
@@ -2300,7 +2300,7 @@ impl EqualizerPanel {
                                             .border_color(theme.border)
                                             .bg(theme.bg_elevated)
                                             .text_center()
-                                            .text_xs()
+                                            .text_size(px(11.5))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.text_primary)
                                             .cursor_pointer()
@@ -2326,7 +2326,7 @@ impl EqualizerPanel {
                                             .border_1()
                                             .border_color(theme.border)
                                             .text_center()
-                                            .text_xs()
+                                            .text_size(px(11.5))
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(theme.text_secondary)
                                             .cursor_pointer()
@@ -2354,7 +2354,7 @@ impl EqualizerPanel {
                                         div()
                                             .id("cal-test-replay")
                                             .cursor_pointer()
-                                            .text_xs()
+                                            .text_size(px(11.5))
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(theme.accent)
                                             .on_mouse_down(
@@ -2374,7 +2374,7 @@ impl EqualizerPanel {
                                         div()
                                             .id("cal-test-stop")
                                             .cursor_pointer()
-                                            .text_xs()
+                                            .text_size(px(11.5))
                                             .text_color(theme.text_tertiary)
                                             .hover(move |s| s.text_color(danger))
                                             .on_mouse_down(
@@ -2411,7 +2411,7 @@ impl EqualizerPanel {
                                         div()
                                             .child(
                                                 div()
-                                                    .text_sm()
+                                                    .text_size(px(13.0))
                                                     .font_weight(FontWeight::SEMIBOLD)
                                                     .text_color(theme.text_primary)
                                                     .child("Calibration Complete"),
@@ -2431,7 +2431,7 @@ impl EqualizerPanel {
                                         div()
                                             .id("cal-retest-btn")
                                             .cursor_pointer()
-                                            .text_xs()
+                                            .text_size(px(11.5))
                                             .text_color(theme.text_tertiary)
                                             .hover(move |s| s.text_color(text_primary))
                                             .on_mouse_down(
@@ -2522,7 +2522,7 @@ impl EqualizerPanel {
                                                             Rgba::default()
                                                         })
                                                         .text_center()
-                                                        .text_xs()
+                                                        .text_size(px(11.5))
                                                         .text_color(if selected {
                                                             theme.accent
                                                         } else {
@@ -2562,7 +2562,7 @@ impl EqualizerPanel {
                                     .bg(theme.accent)
                                     .text_color(theme.on_accent)
                                     .text_center()
-                                    .text_xs()
+                                    .text_size(px(11.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .when(!self.cal_busy, |el| {
                                         el.cursor_pointer().hover(|s| s.opacity(0.9)).on_mouse_down(
