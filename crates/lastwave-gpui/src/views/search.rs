@@ -42,6 +42,7 @@ const DEBOUNCE_MS: u64 = 150;
 pub enum SearchFilter {
     All,
     Songs,
+    Videos,
     Albums,
     Artists,
     Playlists,
@@ -52,6 +53,7 @@ pub enum SearchFilter {
 struct CachedSearchBundle {
     top_result: Option<YouTubeTopResult>,
     tracks: Vec<TrackSummary>,
+    videos: Vec<TrackSummary>,
     albums: Vec<SearchResultItem>,
     artists: Vec<SearchResultItem>,
     playlists: Vec<SearchResultItem>,
@@ -75,6 +77,7 @@ pub struct SearchView {
     search_seq: u64,
     searching: bool,
     top_result: Option<YouTubeTopResult>,
+    videos: Vec<TrackSummary>,
     albums: Vec<SearchResultItem>,
     artists: Vec<SearchResultItem>,
     playlists: Vec<SearchResultItem>,
@@ -157,6 +160,7 @@ impl SearchView {
             search_seq: 0,
             searching: false,
             top_result: None,
+            videos: Vec::new(),
             albums: Vec::new(),
             artists: Vec::new(),
             playlists: Vec::new(),
@@ -233,6 +237,7 @@ impl SearchView {
         self.last_searched_query.clear();
         self.top_result = None;
         self.results.clear();
+        self.videos.clear();
         self.albums.clear();
         self.artists.clear();
         self.playlists.clear();
@@ -249,6 +254,7 @@ impl SearchView {
         self.last_searched_query = query.to_string();
         self.top_result = bundle.top_result;
         self.results = bundle.tracks;
+        self.videos = bundle.videos;
         self.albums = bundle.albums;
         self.artists = bundle.artists;
         self.playlists = bundle.playlists;
@@ -322,12 +328,13 @@ impl SearchView {
             let local_q = q.clone();
             let local_fut = tokio::task::spawn_blocking(move || search_local_library(&local_state, &local_q));
 
-            let (tracks_res, albums_res, artists_res, playlists_res, top_res, local_res) = tokio::join!(
+            let (tracks_res, albums_res, artists_res, playlists_res, top_res, videos_res, local_res) = tokio::join!(
                 state.search_repo.search(SearchTab::Tracks, &q),
                 state.search_repo.search(SearchTab::Albums, &q),
                 state.search_repo.search(SearchTab::Artists, &q),
                 state.search_repo.search(SearchTab::Playlists, &q),
                 state.tube.search_top_result(&q),
+                state.tube.search_videos(&q, 30),
                 local_fut,
             );
 
@@ -346,6 +353,11 @@ impl SearchView {
             let bundle = CachedSearchBundle {
                 top_result,
                 tracks,
+                videos: videos_res
+                    .unwrap_or_default()
+                    .iter()
+                    .map(TrackSummary::from)
+                    .collect(),
                 albums: albums_res,
                 artists: artists_res
                     .into_iter()
@@ -1729,6 +1741,7 @@ impl Render for SearchView {
         let filters = [
             (SearchFilter::All, "All"),
             (SearchFilter::Songs, "Songs"),
+            (SearchFilter::Videos, "Videos"),
             (SearchFilter::Albums, "Albums"),
             (SearchFilter::Artists, "Artists"),
             (SearchFilter::Playlists, "Playlists"),
@@ -1810,6 +1823,7 @@ impl Render for SearchView {
 
         let all_empty = self.top_result.is_none()
             && self.results.is_empty()
+            && self.videos.is_empty()
             && self.albums.is_empty()
             && self.artists.is_empty()
             && self.playlists.is_empty();
@@ -1990,6 +2004,13 @@ impl Render for SearchView {
                         self.render_no_results("No songs", &format!("No songs match \"{q}\"."))
                     } else {
                         self.render_track_list("search-songs", &self.results, &self.results, cx)
+                    }
+                }
+                SearchFilter::Videos => {
+                    if self.videos.is_empty() {
+                        self.render_no_results("No videos", &format!("No videos match \"{q}\"."))
+                    } else {
+                        self.render_track_list("search-videos", &self.videos, &self.videos, cx)
                     }
                 }
                 SearchFilter::Albums => {
