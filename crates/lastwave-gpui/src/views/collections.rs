@@ -3903,8 +3903,9 @@ impl CollectionsView {
                             .child(
                                 LwButton::new("pl-add-queue", theme)
                                     .outline()
+                                    .icon()
                                     .leading(WaveIcon::AddToQueue)
-                                    .label("Add to Queue")
+                                    .tooltip("Add to queue")
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         if queue_q.is_empty() {
                                             return;
@@ -3944,8 +3945,8 @@ impl CollectionsView {
                             .child(
                                 LwButton::new("pl-download", theme)
                                     .outline()
+                                    .icon()
                                     .leading(WaveIcon::Download)
-                                    .label("Download")
                                     .tooltip("Save every track into a folder named after this playlist")
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.save_offline(&download_tracks, Some(&title_download), cx);
@@ -3982,9 +3983,10 @@ impl CollectionsView {
                                 el.child(
                                     LwButton::new("pl-rename", theme)
                                         .ghost()
-                                        .leading(WaveIcon::Edit)
-                                    .label("Rename")
-                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                        .icon()
+                                    .leading(WaveIcon::Edit)
+                                    .tooltip("Rename")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
                                             this.app_handle.open_modal(
                                                 ModalKind::RenamePlaylist {
                                                     id: numeric_id,
@@ -3998,9 +4000,10 @@ impl CollectionsView {
                                 .child(
                                     LwButton::new("pl-delete-ask", theme)
                                         .ghost()
-                                        .leading(WaveIcon::Trash)
-                                    .label("Delete")
-                                        .on_click(cx.listener(|this, _, _, cx| {
+                                        .icon()
+                                    .leading(WaveIcon::Trash)
+                                    .tooltip("Delete playlist")
+                                    .on_click(cx.listener(|this, _, _, cx| {
                                             if let Some(DetailView::Playlist(ref mut p)) =
                                                 this.detail
                                             {
