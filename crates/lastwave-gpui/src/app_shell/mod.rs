@@ -941,6 +941,31 @@ impl TitleBar {
     }
 }
 
+/// Tiling compositors place and close windows themselves and ask apps not to
+/// draw window controls.
+fn is_tiling_desktop(xdg_current_desktop: &str) -> bool {
+    const TILING: [&str; 7] = ["niri", "sway", "hyprland", "river", "i3", "qtile", "dwl"];
+    xdg_current_desktop
+        .split(':')
+        .any(|desktop| TILING.contains(&desktop.trim().to_ascii_lowercase().as_str()))
+}
+
+fn window_buttons_hidden() -> bool {
+    static HIDDEN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *HIDDEN.get_or_init(|| {
+        cfg!(target_os = "linux")
+            && std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|v| is_tiling_desktop(&v))
+    })
+}
+
+#[test]
+fn tiling_desktops_are_detected() {
+    assert!(is_tiling_desktop("sway:wlroots"));
+    assert!(is_tiling_desktop("Hyprland"));
+    assert!(!is_tiling_desktop("ubuntu:GNOME"));
+    assert!(!is_tiling_desktop("swaybar"));
+}
+
 impl Render for TitleBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(q) = self.pending_sync_query.take() {
@@ -1788,7 +1813,7 @@ impl Render for TitleBar {
             .border_b_1()
             .border_color(theme.divider);
 
-        if frameless && !controls_right {
+        if frameless && !controls_right && !window_buttons_hidden() {
             bar = bar.child(self.render_window_controls(window, cx));
         }
 
@@ -1823,7 +1848,7 @@ impl Render for TitleBar {
             )
             .child(right_actions);
 
-        if frameless && controls_right {
+        if frameless && controls_right && !window_buttons_hidden() {
             bar = bar.child(self.render_window_controls(window, cx));
         }
 
