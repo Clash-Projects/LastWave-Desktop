@@ -9,6 +9,7 @@
   import Skeletons from '$src/ui/components/Skeletons.svelte';
   import States from '$src/ui/components/States.svelte';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
+  import PlaylistDownloadDialog from './PlaylistDownloadDialog.svelte';
 
   interface Props {
     playlistId: string;
@@ -20,6 +21,7 @@
   let author = $state('');
   let artworkUrl = $state('');
   let tracks = $state<Track[]>([]);
+  let downloadOpen = $state(false);
   // Bumped when a song is added to this playlist from anywhere in the app: reload it fresh.
   let revision = $state(0);
 
@@ -104,6 +106,9 @@
           >
             <WaveIcon name="shuffle" size={14} /> Shuffle
           </Buttons>
+          <Buttons variant="secondary" disabled={tracks.length === 0} onclick={() => (downloadOpen = true)}>
+            <WaveIcon name="download" size={14} /> Save offline
+          </Buttons>
         {/snippet}
       </HeroHeader>
       <div class="lw-enter" style:--lw-rise="8px">
@@ -112,3 +117,10 @@
     {/if}
   {/key}
 </div>
+
+<PlaylistDownloadDialog
+  open={downloadOpen}
+  playlistName={title}
+  tracks={tracks}
+  onClose={() => (downloadOpen = false)}
+/>

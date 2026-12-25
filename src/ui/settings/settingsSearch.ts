@@ -149,7 +149,7 @@ export function getSettingsSearchIndex(platform: HostPlatform = 'windows'): Sett
       section: 'downloads',
       title: 'Offline',
       subtitle: 'Download behaviour, save location and folder layout',
-      keywords: 'download lyrics lrc save location folder layout artist album year reorganize directory',
+      keywords: 'download lyrics lrc save location folder layout artist album year reorganize directory playlist',
     },
     {
       id: 'library.folders',
