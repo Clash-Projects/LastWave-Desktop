@@ -159,7 +159,7 @@ const STEPS: &[Step] = &[
     ("13-jam", 3_000, |a, cx| a.navigate_to(Route::Jam, cx)),
     ("14-settings", 3_000, |a, cx| a.navigate_to(Route::Settings, cx)),
     ("15-account", 3_000, |a, cx| a.navigate_to(Route::Auth, cx)),
-    ("16-now-playing", 5_000, |a, cx| a.navigate_to(Route::NowPlaying, cx)),
+    ("16-now-playing", 6_000, |a, cx| a.navigate_to(Route::NowPlaying, cx)),
     ("17-lyrics", 5_000, |a, cx| a.navigate_to(Route::Karaoke, cx)),
     ("18-queue", 2_500, |a, cx| {
         a.navigate_to(Route::Home, cx);
