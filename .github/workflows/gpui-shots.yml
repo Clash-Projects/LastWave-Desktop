@@ -1,0 +1,56 @@
+name: GPUI screenshots
+
+# Renders every page with demo data. Runs only for commits whose message
+# contains [shots], so ordinary pushes stay cheap.
+# [shots] = every page; [shots:home,stats] = pages whose name contains a word.
+on:
+  push:
+    branches:
+      - gpui
+
+concurrency:
+  group: gpui-shots-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_RELEASE_LTO: 'off'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+
+jobs:
+  shots:
+    name: Screenshots (Windows)
+    if: contains(github.event.head_commit.message, '[shots')
+    runs-on: blacksmith-32vcpu-windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: gpui-shots-windows
+          cache-on-failure: true
+      - name: Build
+        run: cargo build --release -p lastwave-gpui --features ui-tour
+      - name: Stage libmpv
+        shell: pwsh
+        run: |
+          $url = "https://github.com/media-kit/libmpv-win32-audio-build/releases/download/2023-09-24/mpv-dev-x86_64-20230924-git-652a1dd.7z"
+          $sha = "583af5a291fc99ae2641794ede1955c368eb4c19dc05f4f0a9c7f9456edeb6a8"
+          curl.exe -fL --retry 5 --retry-all-errors $url -o libmpv.7z
+          if ((Get-FileHash libmpv.7z -Algorithm SHA256).Hash.ToLower() -ne $sha) { throw "libmpv checksum mismatch" }
+          tar -xf libmpv.7z -C target/release libmpv-2.dll
+      - name: Capture
+        shell: pwsh
+        env:
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: ./scripts/capture-tour.ps1 -Exe target/release/lastwave-gpui.exe -Out shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gpui-shots
+          path: shots/

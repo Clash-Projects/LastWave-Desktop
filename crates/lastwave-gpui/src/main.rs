@@ -11,6 +11,8 @@ mod l10n;
 mod shutdown;
 mod state;
 mod theme;
+#[cfg(feature = "ui-tour")]
+mod tour;
 mod tray;
 mod views;
 
@@ -1706,6 +1708,8 @@ fn run_app() {
     let app_support_dir = AppState::default_app_support_dir();
     let theme_path = resolve_theme_path(&app_support_dir);
     let app_state = Arc::new(AppState::new(app_support_dir));
+    #[cfg(feature = "ui-tour")]
+    tour::seed(&app_state);
     // Apply the saved Appearance prefs (glass / haze / performance) on top of
     // the persisted theme JSON, exactly like the reference CSS attributes.
     let (base_theme, startup_theme_error) = load_startup_theme(&theme_path, &app_state.prefs);
@@ -1761,6 +1765,8 @@ fn run_app() {
                 let view = cx.new(|cx| {
                     LastWaveApp::new(state, theme_for_win, err_for_win, path_for_win, window, cx)
                 });
+                #[cfg(feature = "ui-tour")]
+                tour::start(view.clone(), cx);
                 cx.new(|cx| Root::new(view.into(), window, cx))
             },
         ) {

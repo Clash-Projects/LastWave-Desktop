@@ -5,6 +5,10 @@ description = "LastWave Desktop (Native GPUI)"
 authors = ["Clash-Projects"]
 edition = "2021"
 
+[features]
+# CI screenshots: seeds demo data and walks every page (see src/tour.rs).
+ui-tour = []
+
 [dependencies]
 lastwave-core = { path = "../lastwave-core" }
 firebird-models = { path = "../firebird-models" }
