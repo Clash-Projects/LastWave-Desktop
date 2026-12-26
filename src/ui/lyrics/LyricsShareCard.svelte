@@ -322,19 +322,39 @@
     };
   });
 
-  /** Images take any lines. A clip is one stretch: a click moves its start or its end. */
-  function pickLine(i: number) {
-    if (!isClip) {
+  /** The first line of a new selection, while its last line is still to be clicked. */
+  let anchor = $state<number | null>(null);
+  let dragFrom: number | null = null;
+  let dragged = false;
+
+  function pickRange(a: number, b: number) {
+    const from = Math.min(a, b);
+    selected = Array.from({ length: Math.abs(a - b) + 1 }, (_, n) => from + n).filter((n) => lines[n].text.trim());
+  }
+
+  /** One click starts a new selection, the next one ends it. Ctrl adds or removes one line of an image. */
+  function pickLine(e: MouseEvent, i: number) {
+    if (dragged && e.detail > 0) return; // the end of a drag; detail is 0 for the keyboard
+    if (!isClip && (e.ctrlKey || e.metaKey)) {
       const next = selected.includes(i) ? selected.filter((n) => n !== i) : [...selected, i].sort((a, b) => a - b);
       if (next.length) selected = next;
+      anchor = null;
       return;
     }
-    let [a, b] = [first, clip.last];
-    if (i < a) a = i;
-    else if (i > b) b = i;
-    else if (i === a) a = Math.min(b, a + 1);
-    else b = i - 1;
-    selected = Array.from({ length: b - a + 1 }, (_, n) => a + n);
+    pickRange(anchor ?? i, i);
+    anchor = anchor === null ? i : null;
+  }
+
+  function startDrag(e: PointerEvent, i: number) {
+    dragged = false;
+    dragFrom = e.pointerType === 'mouse' && e.button === 0 ? i : null;
+  }
+
+  function dragOver(i: number) {
+    if (dragFrom === null || (i === dragFrom && !dragged)) return;
+    dragged = true;
+    anchor = null;
+    pickRange(dragFrom, i);
   }
 
   function pickGradient(g: { from: string; to: string }) {
@@ -526,6 +546,8 @@
   </button>
 {/snippet}
 
+<svelte:window onpointerup={() => (dragFrom = null)} />
+
 <dialog
   bind:this={dialogEl}
   tabindex="-1"
@@ -578,21 +600,31 @@
 
         <h3 class="share-heading">Lines</h3>
         <p class="share-hint !mt-0 mb-2" aria-live="polite">
-          {#if !isClip}
-            {shownIndices.length} of {MAX_IMAGE_LINES} lines
+          {#if anchor !== null}
+            Now click the last line.
+          {:else if !isClip}
+            {shownIndices.length} of up to {MAX_IMAGE_LINES} lines. Click the first line, then the last, or drag. Ctrl+click
+            adds or removes one line.
           {:else if clip.last < last}
             {clipSeconds} s. Clips stop at {MAX_CLIP_MS / 1000} s, so {last - clip.last === 1
               ? 'the last line is'
               : `the last ${last - clip.last} lines are`} left out.
           {:else}
-            {clipSeconds} s of up to {MAX_CLIP_MS / 1000} s. Click a line to move the start or the end.
+            {clipSeconds} s of up to {MAX_CLIP_MS / 1000} s. Click the first line, then the last, or drag.
           {/if}
         </p>
         <div bind:this={listEl} class="lw-scroll share-lines">
           {#each lines as line, i (i)}
             {#if line.text.trim()}
               {@const on = shownIndices.includes(i)}
-              <button type="button" aria-pressed={on} class="share-line" onclick={() => pickLine(i)}>{line.text}</button>
+              <button
+                type="button"
+                aria-pressed={on}
+                class="share-line"
+                onpointerdown={(e) => startDrag(e, i)}
+                onpointerenter={() => dragOver(i)}
+                onclick={(e) => pickLine(e, i)}>{line.text}</button
+              >
             {/if}
           {/each}
         </div>
