@@ -20,6 +20,19 @@ export const LAYOUTS = [
   { id: 'quote', label: 'Quote' },
 ] as const;
 
+/** The bars of the app icon (src-tauri/icons/icon.png), measured in its pixels: x, y, height. */
+const LOGO = {
+  w: 176,
+  h: 193,
+  bar: 34,
+  bars: [
+    [0, 51, 95],
+    [48, 0, 193],
+    [95, 19, 157],
+    [142, 51, 95],
+  ],
+} as const;
+
 export const BACKGROUNDS = [
   { id: 'canvas', label: 'Canvas' },
   { id: 'cover', label: 'Cover' },
@@ -437,13 +450,27 @@ export class CardRenderer {
     ctx.shadowColor = 'transparent';
     ctx.shadowBlur = 0;
     if (frame.cover) this.drawCover(ctx, k, frame.cover, tMs === null ? null : songMs);
-    if (this.style.watermark) {
-      ctx.font = this.font(26, 600);
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'alphabetic';
-      ctx.fillStyle = withAlpha(this.style.textColor, 0.6);
-      ctx.fillText('♪ LastWave', this.width / 2, this.height - (this.style.ratio === 'story' ? 150 : 40));
-    }
+    if (this.style.watermark) this.drawMark(ctx);
+  }
+
+  /** The four logo bars, then the name, centred together. */
+  private drawMark(ctx: CanvasRenderingContext2D) {
+    const size = 26;
+    const barsH = 32;
+    const gap = 11;
+    ctx.font = this.font(size, 600);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = withAlpha(this.style.textColor, 0.7);
+    const s = barsH / LOGO.h;
+    const barsW = LOGO.w * s;
+    const left = (this.width - barsW - gap - ctx.measureText('LastWave').width) / 2;
+    const baseline = this.height - (this.style.ratio === 'story' ? 150 : 40);
+    const top = baseline - size * 0.35 - barsH / 2; // level with the middle of the capitals
+    ctx.beginPath();
+    for (const [x, y, h] of LOGO.bars) ctx.roundRect(left + x * s, top + y * s, LOGO.bar * s, h * s, (LOGO.bar * s) / 2);
+    ctx.fill();
+    ctx.fillText('LastWave', left + barsW + gap, baseline);
   }
 
   private drawBackground(ctx: CanvasRenderingContext2D, k: number, songMs: number, backdrop: CanvasImageSource | null) {
