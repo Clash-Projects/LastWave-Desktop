@@ -521,6 +521,29 @@ impl AutomixAnalyzer {
         res
     }
 
+    /// `start`..`end` seconds of a source as 48 kHz stereo s16, for lyric clips.
+    pub async fn decode_clip(
+        &self,
+        url: &str,
+        headers: &HashMap<String, String>,
+        start: f64,
+        end: f64,
+    ) -> Option<Vec<i16>> {
+        // Same queue as the background decodes: one deck at a time.
+        let _queue_guard = self.queue_lock.lock().await;
+        self.decode_pcm(
+            url,
+            headers,
+            Some(format!("{start:.3}")),
+            Some(format!("{end:.3}")),
+            Self::LOUDNESS_RATE,
+            2,
+            0,
+        )
+        .await
+        .filter(|pcm| !pcm.is_empty())
+    }
+
     // ---- loudness ---------------------------------------------------------------
 
     pub fn cached_loudness(&self, key: &str) -> Option<LoudnessMeasurement> {
