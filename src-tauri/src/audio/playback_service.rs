@@ -4492,6 +4492,30 @@ impl PlaybackService {
         let _ = player.set_property("replaygain-fallback", &format!("{fallback:.2}"));
     }
 
+    /// `start`..`end` seconds of `track` as 48 kHz stereo s16, for lyric clips. Reads the stream
+    /// that is playing when it's the same song, so the clip matches the lyrics' timing.
+    pub async fn clip_pcm(
+        self: &Arc<Self>,
+        track: &PlayableTrack,
+        start: f64,
+        end: f64,
+    ) -> Option<Vec<i16>> {
+        let playing = self.data.lock().ok().and_then(|d| {
+            d.snapshot
+                .current
+                .as_ref()
+                .filter(|c| c.queue_key() == track.queue_key())
+                .and(d.snapshot.stream.clone())
+        });
+        let stream = match playing.or_else(|| self.local_stream(track)) {
+            Some(stream) => stream,
+            None => self.resolve_remote(track, false, false).await?,
+        };
+        self.analyzer()
+            .decode_clip(&stream.url, &stream.request_headers, start, end)
+            .await
+    }
+
     /// Loudness key for a stream: the same source shares one measurement.
     fn loudness_key(s: &ResolvedStream) -> String {
         AutomixAnalyzer::source_id(if s.cache_key.is_empty() { &s.url } else { &s.cache_key })

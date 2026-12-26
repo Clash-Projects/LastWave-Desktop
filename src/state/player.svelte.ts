@@ -86,7 +86,7 @@ function applyStreamQuality(track: Track, q: BackendStreamQuality) {
   if (track.qualityTier !== qualityTier) track.qualityTier = qualityTier;
 }
 
-function toPlayableTrack(track: Track): BackendPlayableTrack {
+export function toPlayableTrack(track: Track): BackendPlayableTrack {
   return {
     title: track.title,
     artist: track.artist,
