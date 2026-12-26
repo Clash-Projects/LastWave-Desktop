@@ -16,6 +16,7 @@
   import type { LyricLine } from '$src/state/types';
   import Buttons from '$src/ui/components/Buttons.svelte';
   import LyricsShareCard from '$src/ui/lyrics/LyricsShareCard.svelte';
+  import { shareRequest, type ShareRequest } from '$src/ui/lyrics/shareClip';
   import { waveTooltip } from '$src/ui/components/tooltip';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
   import KaraokeSyllable from './KaraokeSyllable.svelte';
@@ -76,7 +77,7 @@
   let following = $state(true);
   let selectMode = $state(false);
   let selectedIndices = $state<number[]>([]);
-  let shareLines = $state<string[] | null>(null);
+  let share = $state.raw<ShareRequest | null>(null);
 
   // Toolbar Menus & Auto-hide state
   let sourceMenuOpen = $state(false);
@@ -781,27 +782,15 @@
   }
 
   function shareSongExcerpt() {
-    if (!doc || doc.lines.length === 0) return;
-    const idx = activeIdx;
-    let slice: LyricLine[];
-    if (idx < 0 || idx >= doc.lines.length) {
-      slice = doc.lines.slice(0, 8);
-    } else {
-      const start = Math.max(0, idx - 2);
-      const end = Math.min(doc.lines.length, idx + 6);
-      slice = doc.lines.slice(start, end);
-    }
-    shareLines = slice.map((l) => l.text).filter(Boolean);
+    if (!track || !doc) return;
+    const start = Math.max(0, activeIdx - 2);
+    share = shareRequest(track, doc, Array.from({ length: 8 }, (_, i) => start + i), offsetMs);
     moreMenuOpen = false;
   }
 
   function shareSelectedLines() {
-    if (!doc || selectedIndices.length === 0) return;
-    const sorted = [...selectedIndices]
-      .filter((i) => i >= 0 && i < doc!.lines.length)
-      .sort((a, b) => a - b)
-      .slice(0, 12);
-    shareLines = sorted.map((i) => doc!.lines[i].text).filter(Boolean);
+    if (!track || !doc) return;
+    share = shareRequest(track, doc, selectedIndices, offsetMs);
     moreMenuOpen = false;
   }
 
@@ -1631,12 +1620,9 @@
   </div>
 </div>
 
-<!-- 1080×1080 PNG Lyrics Share Card Dialog -->
-<LyricsShareCard
-  open={shareLines !== null}
-  lines={shareLines ?? []}
-  onClose={() => (shareLines = null)}
-/>
+{#if share}
+  <LyricsShareCard request={share} onClose={() => (share = null)} />
+{/if}
 
 <style>
   .lw-karaoke-root {

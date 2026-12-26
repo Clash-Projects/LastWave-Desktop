@@ -14,6 +14,7 @@
   import { formatVideoQualityLabel } from '$src/state/videoQuality';
   import { waveTooltip } from '$src/ui/components/tooltip';
   import LyricsShareCard from '$src/ui/lyrics/LyricsShareCard.svelte';
+  import { shareRequest, type ShareRequest } from '$src/ui/lyrics/shareClip';
   import WaveIcon, { type WaveIconName } from '$src/ui/theme/WaveIcon.svelte';
   import { immersiveState } from './immersive.svelte';
   import { NOW_PLAYING_STYLES } from './nowPlayingStyle';
@@ -59,7 +60,7 @@
     resolvedSource ||
       (LYRICS_PROVIDERS.find((p) => p.id === effectiveProviderId)?.label ?? 'Auto')
   );
-  let shareLines = $state<string[] | null>(null);
+  let share = $state.raw<ShareRequest | null>(null);
   let translationLabel = $derived(
     LYRICS_TRANSLATION_OPTIONS.find((t) => t.id === featuresStore.lyricsTranslationLang)?.label ?? 'Off'
   );
@@ -153,8 +154,8 @@
   function openShareSongCard() {
     if (!track) return;
     const doc = featuresStore.getLyrics(track.id);
-    if (!doc || doc.lines.length === 0) return;
-    shareLines = doc.lines.slice(0, 8).map((l) => l.text).filter(Boolean);
+    if (!doc) return;
+    share = shareRequest(track, doc, doc.lines.slice(0, 8).map((_, i) => i), offsetMs);
     closeMenu();
   }
 
@@ -689,11 +690,9 @@
   </div>
 </div>
 
-<LyricsShareCard
-  open={shareLines !== null}
-  lines={shareLines ?? []}
-  onClose={() => (shareLines = null)}
-/>
+{#if share}
+  <LyricsShareCard request={share} onClose={() => (share = null)} />
+{/if}
 
 <style>
   /* Matches _QuickActionButton & _CircularIconButton in now_playing_overflow_menu.dart */
