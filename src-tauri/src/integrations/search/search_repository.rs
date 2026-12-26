@@ -372,6 +372,7 @@ impl SearchRepository {
                 .tube
                 .search_playlists(q, 30)
                 .await
+                .unwrap_or_default()
                 .into_iter()
                 .map(|e| {
                     let mut parts = Vec::new();

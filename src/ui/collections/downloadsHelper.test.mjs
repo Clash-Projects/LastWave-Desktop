@@ -52,6 +52,19 @@ test('mapBackendDownloadEntry maps Rust DownloadEntry fields including filePath,
   assert.equal(failed.status, 'failed');
   assert.equal(downloadStatusLabel(failed), 'Network timeout');
   assert.equal(isActiveDownload(failed), false);
+  assert.equal(failed.playlistFolder, undefined);
+
+  const failedInPlaylist = mapBackendDownloadEntry({
+    key: 'm83|midnight city',
+    title: 'Midnight City',
+    artist: 'M83',
+    status: 'error',
+    error: 'Network timeout',
+    playlistFolder: 'Synthwave',
+  });
+  assert.equal(failedInPlaylist.status, 'failed');
+  assert.equal(failedInPlaylist.playlistFolder, 'Synthwave');
+  assert.equal(mapBackendDownloadEntry({ key: 'x|y', playlistFolder: null }).playlistFolder, undefined);
 
   const active = mapBackendDownloadEntry({
     key: 'justice|genesis',

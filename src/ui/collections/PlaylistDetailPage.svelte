@@ -14,6 +14,7 @@
   import States from '$src/ui/components/States.svelte';
   import { matchesTrackFilter } from '$src/ui/search/searchResults';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
+  import PlaylistDownloadDialog from './PlaylistDownloadDialog.svelte';
   import {
     formatCsvFallback,
     formatM3uFallback,
@@ -40,6 +41,7 @@
   let sortBy = $state<PlaylistSortBy>('custom');
   let sortAsc = $state(true);
   let exporting = $state<'m3u' | 'csv' | null>(null);
+  let downloadOpen = $state(false);
 
   let renameOpen = $state(false);
   let renameDraft = $state('');
@@ -60,7 +62,7 @@
   let allTracks = $derived(playlist ? libraryStore.tracksByIds(playlist.trackIds) : []);
   let coverArt = $derived(playlist ? libraryStore.playlistCoverUrl(playlist) : '');
   let fallbackTrack = $derived(
-    allTracks.find((t) => Boolean(libraryStore.trackWithMetadata(t).artworkUrl)) ?? allTracks[0] ?? null,
+    allTracks.find((t) => Boolean(t.artworkUrl)) ?? allTracks[0] ?? null,
   );
   let sortedTracks = $derived(sortPlaylistTracks(allTracks, sortBy, sortAsc));
   let tracks = $derived.by(() => {
@@ -230,6 +232,9 @@
         <Buttons variant="secondary" disabled={tracks.length === 0} onclick={shufflePlaylist}>
           <WaveIcon name="shuffle" size={14} /> Shuffle
         </Buttons>
+        <Buttons variant="secondary" disabled={allTracks.length === 0} onclick={() => (downloadOpen = true)}>
+          <WaveIcon name="download" size={14} /> Save offline
+        </Buttons>
         <Buttons variant="secondary" onclick={() => libraryStore.togglePinPlaylist(playlist.id)}>
           <WaveIcon name="pin" size={14} /> {playlist.pinned ? 'Pinned' : 'Pin'}
         </Buttons>
@@ -385,3 +390,10 @@
     </div>
   </div>
 </dialog>
+
+<PlaylistDownloadDialog
+  open={downloadOpen}
+  playlistName={playlist?.name ?? ''}
+  tracks={allTracks}
+  onClose={() => (downloadOpen = false)}
+/>

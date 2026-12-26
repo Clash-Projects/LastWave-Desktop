@@ -323,6 +323,9 @@ pub struct EqualizerState {
     /// Studio Master Clarity curve; used only while the EQ is off or flat.
     #[serde(default)]
     pub clarity: bool,
+    /// Vocal control: -100 instrumental only, 0 off, 100 vocals only.
+    #[serde(default)]
+    pub vocals: i64,
 }
 
 fn default_preset_name() -> String {
@@ -342,6 +345,7 @@ impl Default for EqualizerState {
             autoeq: None,
             user_presets: Vec::new(),
             clarity: false,
+            vocals: 0,
         }
     }
 }

@@ -1,3 +1,4 @@
+import { splitArtistNames } from '../../lib/artistNames.ts';
 import type { PlayLog } from '$src/features/stats/statsEngine';
 import type { Track } from '$src/state/types';
 
@@ -77,7 +78,7 @@ function makeFallbackTrack(
     artists:
       artists && artists.length > 0
         ? artists
-        : safeArtist.split(/,\s*/).filter(Boolean),
+        : splitArtistNames(safeArtist),
     album: album.trim(),
     durationSec: Math.max(0, Math.round(durationSec || 0)),
     artworkUrl,

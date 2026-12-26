@@ -32,7 +32,7 @@ use tokio::task::JoinHandle;
 use crate::audio::audio_graph::merge_af_chains;
 use crate::audio::automix_analyzer::{AnalysisSide, AutomixAnalyzer, LogHook, MpvSerializer, WantedHook};
 use crate::audio::clarity_analysis::ClarityProfile;
-use crate::audio::eq_dsp::{clarity_lavfi, clarity_live_commands};
+use crate::audio::eq_dsp::{clarity_lavfi, clarity_live_commands, uses_mid_side, vocal_af, MID_SIDE_MATRIX};
 
 /// Turns the real-time clarity analysis (spectrum tap) on or off.
 pub type LiveClarityHook = Arc<dyn Fn(bool) + Send + Sync>;
@@ -1036,7 +1036,6 @@ struct PlaybackData {
     mpv_log_tail: VecDeque<DeckLog>,
     unavailable: HashSet<String>,
     lossless_bypass: HashSet<String>,
-    shuffle_order: Vec<usize>,
     sleep_task: Option<JoinHandle<()>>,
     sleep_deadline: Option<Instant>,
     persist_task: Option<JoinHandle<()>>,
@@ -1155,7 +1154,6 @@ impl Default for PlaybackData {
             mpv_log_tail: VecDeque::new(),
             unavailable: HashSet::new(),
             lossless_bypass: HashSet::new(),
-            shuffle_order: Vec::new(),
             sleep_task: None,
             sleep_deadline: None,
             persist_task: None,
@@ -1510,7 +1508,7 @@ impl PlaybackService {
         if self.prefs.loudness_mode() != "off" {
             return true;
         }
-        if self.prefs.equalizer_enabled() {
+        if self.prefs.equalizer_enabled() || self.prefs.raw_prefs().vocals() != 0 {
             return true;
         }
         let snap = self.snapshot();
@@ -3118,7 +3116,7 @@ impl PlaybackService {
     }
 
     fn on_filter_graph_error(self: &Arc<Self>, text: &str) {
-        let clarity_on = self.clarity_on();
+        let extra_on = self.clarity_on() || self.prefs.raw_prefs().vocals() != 0;
         let action_needed = {
             let mut d = self.data.lock().expect("playback lock poisoned");
             if !d.filter_error_logged {
@@ -3126,7 +3124,7 @@ impl PlaybackService {
                 let clipped: String = text.chars().take(120).collect();
                 self.crumb(&format!("filter rejected (not a stream error): {clipped}"));
             }
-            if !d.processing_disabled && (!d.eq_filter.is_empty() || clarity_on) {
+            if !d.processing_disabled && (!d.eq_filter.is_empty() || extra_on) {
                 d.processing_disabled = true;
                 self.crumb("processing filter rejected -> disabled, reopening");
                 true
@@ -3291,6 +3289,11 @@ impl PlaybackService {
                 return;
             }
         }
+        let mid_side = uses_mid_side(af);
+        if mid_side != written.as_deref().is_some_and(uses_mid_side) {
+            let matrix = if mid_side { MID_SIDE_MATRIX } else { "" };
+            let _ = player.set_property("audio-swresample-o", matrix);
+        }
         if player.set_property("af", af).is_ok() {
             let mut d = self.data.lock().expect("playback lock poisoned");
             d.af_written.insert(player.id(), af.to_string());
@@ -3342,7 +3345,7 @@ impl PlaybackService {
                 .unwrap_or(0.0);
             d.beat_lock = None;
             let full_vol = Self::full_deck_volume_from(&d);
-            let playback_af = Self::playback_af_from(&d);
+            let playback_af = self.playback_af_from(&d);
 
             let sb_state = sb.state();
             d.active_queue_key = incoming_track.queue_key();
@@ -3552,9 +3555,7 @@ impl PlaybackService {
                 d.snapshot.queue.len()
             };
             d.snapshot.queue_mut().insert(at, track);
-            let cur_idx = d.snapshot.current_index;
-            let len = d.snapshot.queue.len();
-            Self::rebuild_shuffle_order_in(&mut d, len, cur_idx);
+            Self::insert_into_shuffle_order(&mut d, at, 1, true);
         }
         self.emit_snapshot(self.snapshot());
         self.schedule_persist();
@@ -3572,10 +3573,9 @@ impl PlaybackService {
             } else {
                 d.snapshot.queue.len()
             };
+            let count = tracks.len();
             d.snapshot.queue_mut().splice(at..at, tracks);
-            let cur_idx = d.snapshot.current_index;
-            let len = d.snapshot.queue.len();
-            Self::rebuild_shuffle_order_in(&mut d, len, cur_idx);
+            Self::insert_into_shuffle_order(&mut d, at, count, true);
         }
         self.emit_snapshot(self.snapshot());
         self.schedule_persist();
@@ -3585,10 +3585,9 @@ impl PlaybackService {
     pub async fn add_to_queue(self: &Arc<Self>, track: PlayableTrack) {
         {
             let mut d = self.data.lock().expect("playback lock poisoned");
+            let at = d.snapshot.queue.len();
             d.snapshot.queue_mut().push(track);
-            let cur_idx = d.snapshot.current_index;
-            let len = d.snapshot.queue.len();
-            Self::rebuild_shuffle_order_in(&mut d, len, cur_idx);
+            Self::insert_into_shuffle_order(&mut d, at, 1, false);
         }
         self.emit_snapshot(self.snapshot());
         self.schedule_persist();
@@ -3601,10 +3600,9 @@ impl PlaybackService {
         }
         {
             let mut d = self.data.lock().expect("playback lock poisoned");
+            let (at, count) = (d.snapshot.queue.len(), tracks.len());
             d.snapshot.queue_mut().extend(tracks);
-            let cur_idx = d.snapshot.current_index;
-            let len = d.snapshot.queue.len();
-            Self::rebuild_shuffle_order_in(&mut d, len, cur_idx);
+            Self::insert_into_shuffle_order(&mut d, at, count, false);
         }
         self.emit_snapshot(self.snapshot());
         self.schedule_persist();
@@ -3622,26 +3620,37 @@ impl PlaybackService {
             if index >= d.snapshot.queue.len() {
                 return;
             }
+            let after = d
+                .snapshot
+                .shuffle_enabled
+                .then(|| Self::neighbor_index_from(&d, 1))
+                .flatten()
+                .filter(|&next| next != index)
+                .unwrap_or(index);
             d.snapshot.queue_mut().remove(index);
+            let shift = |i: usize| if i > index { i - 1 } else { i };
+            let order: Vec<usize> = d
+                .snapshot
+                .shuffle_order
+                .iter()
+                .filter(|&&i| i != index)
+                .map(|&i| shift(i))
+                .collect();
+            d.snapshot.shuffle_order = Arc::new(order);
             let cur_idx = d.snapshot.current_index;
             if (index as i32) < cur_idx {
                 d.snapshot.current_index -= 1;
-                let len = d.snapshot.queue.len();
-                let new_cur = d.snapshot.current_index;
-                Self::rebuild_shuffle_order_in(&mut d, len, new_cur);
                 Action::Done
             } else if (index as i32) == cur_idx {
                 if d.snapshot.queue.is_empty() {
                     Action::StopAndClear
                 } else {
-                    let clamped = index.min(d.snapshot.queue.len() - 1);
+                    let clamped = shift(after).min(d.snapshot.queue.len() - 1);
                     d.snapshot.current_index = clamped as i32;
                     d.snapshot.current = Some(d.snapshot.queue[clamped].clone());
                     Action::ResolveCurrent(clamped)
                 }
             } else {
-                let len = d.snapshot.queue.len();
-                Self::rebuild_shuffle_order_in(&mut d, len, cur_idx);
                 Action::Done
             }
         };
@@ -3664,8 +3673,26 @@ impl PlaybackService {
             if d.snapshot.current_index < 0 {
                 return;
             }
-            let keep = (d.snapshot.current_index as usize + 1).min(d.snapshot.queue.len());
-            d.snapshot.queue_mut().truncate(keep);
+            let cur = d.snapshot.current_index as usize;
+            let order = Arc::clone(&d.snapshot.shuffle_order);
+            let played = order.iter().position(|&i| i == cur).map(|pos| &order[..=pos]);
+            if let Some(played) = played.filter(|_| d.snapshot.shuffle_enabled) {
+                // Up next is the rest of the shuffled order, wherever those songs sit in the queue.
+                let mut kept = played.to_vec();
+                kept.sort_unstable();
+                let new_index = |old: usize| kept.partition_point(|&i| i < old);
+                let queue = kept
+                    .iter()
+                    .filter_map(|&i| d.snapshot.queue.get(i).cloned())
+                    .collect();
+                let order = played.iter().map(|&i| new_index(i)).collect();
+                d.snapshot.set_queue(queue);
+                d.snapshot.current_index = new_index(cur) as i32;
+                d.snapshot.shuffle_order = Arc::new(order);
+            } else {
+                let keep = (cur + 1).min(d.snapshot.queue.len());
+                d.snapshot.queue_mut().truncate(keep);
+            }
         }
         self.emit_snapshot(self.snapshot());
         self.schedule_persist();
@@ -3693,7 +3720,15 @@ impl PlaybackService {
                 q.insert(pos, item);
                 pos
             };
-            let _ = pos;
+            let moved = |i: usize| {
+                if i == old_index {
+                    return pos;
+                }
+                let gap_closed = if i > old_index { i - 1 } else { i };
+                if gap_closed >= pos { gap_closed + 1 } else { gap_closed }
+            };
+            let order: Vec<usize> = d.snapshot.shuffle_order.iter().map(|&i| moved(i)).collect();
+            d.snapshot.shuffle_order = Arc::new(order);
             let mut current_index = cur_key
                 .as_deref()
                 .and_then(|k| d.snapshot.queue.iter().position(|t| t.queue_key() == k))
@@ -3712,11 +3747,27 @@ impl PlaybackService {
             } else {
                 None
             };
-            let qlen = d.snapshot.queue.len();
-            Self::rebuild_shuffle_order_in(&mut d, qlen, current_index);
         }
         self.emit_snapshot(self.snapshot());
         self.schedule_persist();
+    }
+
+    /// Moves a song within Up next while shuffle is on; both are offsets after the current song.
+    pub async fn move_in_shuffle_order(&self, from: usize, to: usize) {
+        {
+            let mut d = self.data.lock().expect("playback lock poisoned");
+            let cur = d.snapshot.current_index;
+            let order = Arc::make_mut(&mut d.snapshot.shuffle_order);
+            let Some(base) = order.iter().position(|&i| i as i32 == cur).map(|pos| pos + 1) else {
+                return;
+            };
+            if base + from >= order.len() || base + to >= order.len() {
+                return;
+            }
+            let item = order.remove(base + from);
+            order.insert(base + to, item);
+        }
+        self.emit_snapshot(self.snapshot());
     }
 
     // ---- Transport --------------------------------------------------------
@@ -3996,11 +4047,7 @@ impl PlaybackService {
             let mut err: Option<String> = None;
 
             if exclusive {
-                if player.set_property("af", "").is_ok() {
-                    if let Ok(mut d) = self.data.lock() {
-                        d.af_written.insert(player.id(), String::new());
-                    }
-                }
+                self.write_af(&player, "");
                 let _ = player.set_property("audio-samplerate", "0");
                 let _ = player.set_property("replaygain", "no");
                 let _ = player.set_property("replaygain-fallback", "0");
@@ -4302,14 +4349,27 @@ impl PlaybackService {
                 } else {
                     chain.replacen("format=floatp,lavfi=[", "format=floatp,@lwcl:lavfi=[", 1)
                 };
-                Self::with_tempo(d, chain)
+                Self::with_tempo(d, self.with_vocals(d, chain))
             }
-            None => Self::playback_af_from(d),
+            None => self.playback_af_from(d),
         }
     }
 
-    fn playback_af_from(d: &PlaybackData) -> String {
-        Self::with_tempo(d, d.current_audio_filter.clone())
+    fn playback_af_from(&self, d: &PlaybackData) -> String {
+        Self::with_tempo(d, self.with_vocals(d, d.current_audio_filter.clone()))
+    }
+
+    /// `base` after the vocal control, which has to see the untouched stereo mix.
+    fn with_vocals(&self, d: &PlaybackData, base: String) -> String {
+        let vocals = vocal_af(self.prefs.raw_prefs().vocals());
+        if d.processing_disabled || vocals.is_empty() {
+            return base;
+        }
+        if base.is_empty() {
+            vocals
+        } else {
+            format!("{vocals},{base}")
+        }
     }
 
     fn with_tempo(d: &PlaybackData, base: String) -> String {
@@ -5663,18 +5723,18 @@ impl PlaybackService {
         if queue.is_empty() || d.snapshot.current_index < 0 || delta == 0 {
             return None;
         }
-        if d.snapshot.shuffle_enabled && !d.shuffle_order.is_empty() {
+        if d.snapshot.shuffle_enabled && !d.snapshot.shuffle_order.is_empty() {
             let cur = d.snapshot.current_index as usize;
-            let pos = d.shuffle_order.iter().position(|&x| x == cur)? as isize;
+            let pos = d.snapshot.shuffle_order.iter().position(|&x| x == cur)? as isize;
             let next = pos + delta as isize;
-            if next >= 0 && (next as usize) < d.shuffle_order.len() {
-                return Some(d.shuffle_order[next as usize]);
+            if next >= 0 && (next as usize) < d.snapshot.shuffle_order.len() {
+                return Some(d.snapshot.shuffle_order[next as usize]);
             }
             if d.snapshot.repeat_mode == RepeatMode::All && !queue.is_empty() {
                 return if delta > 0 {
-                    d.shuffle_order.first().copied()
+                    d.snapshot.shuffle_order.first().copied()
                 } else {
-                    d.shuffle_order.last().copied()
+                    d.snapshot.shuffle_order.last().copied()
                 };
             }
             return None;
@@ -6725,15 +6785,15 @@ impl PlaybackService {
             return None;
         }
         let cur = d.snapshot.current_index as usize;
-        if d.snapshot.shuffle_enabled && !d.shuffle_order.is_empty() {
-            if let Some(pos) = d.shuffle_order.iter().position(|&x| x == cur) {
-                if pos + 1 < d.shuffle_order.len() {
-                    let cand = d.shuffle_order[pos + 1];
+        if d.snapshot.shuffle_enabled && !d.snapshot.shuffle_order.is_empty() {
+            if let Some(pos) = d.snapshot.shuffle_order.iter().position(|&x| x == cur) {
+                if pos + 1 < d.snapshot.shuffle_order.len() {
+                    let cand = d.snapshot.shuffle_order[pos + 1];
                     if cand >= queue.len() {
                         return Self::wrap_index_from(d, skip_unavailable);
                     }
                     if skip_unavailable && d.unavailable.contains(&queue[cand].queue_key()) {
-                        for &idx in &d.shuffle_order[(pos + 1)..] {
+                        for &idx in &d.snapshot.shuffle_order[(pos + 1)..] {
                             if idx < queue.len() && !d.unavailable.contains(&queue[idx].queue_key()) {
                                 return Some(idx);
                             }
@@ -6765,8 +6825,8 @@ impl PlaybackService {
             return None;
         }
         let queue = &d.snapshot.queue;
-        if d.snapshot.shuffle_enabled && !d.shuffle_order.is_empty() {
-            for &idx in &d.shuffle_order {
+        if d.snapshot.shuffle_enabled && !d.snapshot.shuffle_order.is_empty() {
+            for &idx in d.snapshot.shuffle_order.iter() {
                 if idx < queue.len()
                     && (!skip_unavailable || !d.unavailable.contains(&queue[idx].queue_key()))
                 {
@@ -6789,11 +6849,11 @@ impl PlaybackService {
         if cur < 0 {
             return None;
         }
-        if d.snapshot.shuffle_enabled && !d.shuffle_order.is_empty() {
+        if d.snapshot.shuffle_enabled && !d.snapshot.shuffle_order.is_empty() {
             let cur_u = cur as usize;
-            if let Some(pos) = d.shuffle_order.iter().position(|&x| x == cur_u) {
+            if let Some(pos) = d.snapshot.shuffle_order.iter().position(|&x| x == cur_u) {
                 if pos > 0 {
-                    let prev = d.shuffle_order[pos - 1];
+                    let prev = d.snapshot.shuffle_order[pos - 1];
                     return (prev < d.snapshot.queue.len()).then_some(prev);
                 }
             }
@@ -6812,6 +6872,28 @@ impl PlaybackService {
         items.shuffle(&mut rng);
     }
 
+    /// Keeps the shuffled order across an insertion of `count` songs at queue index `at`:
+    /// right after the current song for Play next, otherwise at the end.
+    fn insert_into_shuffle_order(d: &mut PlaybackData, at: usize, count: usize, play_next: bool) {
+        let len = d.snapshot.queue.len();
+        let cur = d.snapshot.current_index;
+        if d.snapshot.shuffle_order.len() + count != len {
+            Self::rebuild_shuffle_order_in(d, len, cur);
+            return;
+        }
+        let order = Arc::make_mut(&mut d.snapshot.shuffle_order);
+        for index in order.iter_mut() {
+            if *index >= at {
+                *index += count;
+            }
+        }
+        let slot = match order.iter().position(|&i| i as i32 == cur) {
+            Some(pos) if play_next => pos + 1,
+            _ => order.len(),
+        };
+        order.splice(slot..slot, at..at + count);
+    }
+
     fn rebuild_shuffle_order_in(d: &mut PlaybackData, len: usize, current_index: i32) {
         let mut order: Vec<usize> = (0..len).collect();
         Self::shuffle_slice(&mut order);
@@ -6820,7 +6902,7 @@ impl PlaybackService {
             order.retain(|&x| x != cur);
             order.insert(0, cur);
         }
-        d.shuffle_order = order;
+        d.snapshot.shuffle_order = Arc::new(order);
     }
 
     // ---- Endless Radio ----------------------------------------------------
@@ -6907,6 +6989,7 @@ impl PlaybackService {
                     album: t.album,
                     artwork_url: t.artwork_url,
                     video_id: t.video_id,
+                    is_explicit: t.is_explicit,
                     ..Default::default()
                 })
                 .collect();
@@ -6920,10 +7003,9 @@ impl PlaybackService {
         }
         {
             let mut d = self.data.lock().expect("playback lock poisoned");
+            let (at, count) = (d.snapshot.queue.len(), fresh.len());
             d.snapshot.queue_mut().extend(fresh);
-            let len = d.snapshot.queue.len();
-            let cur = d.snapshot.current_index;
-            Self::rebuild_shuffle_order_in(&mut d, len, cur);
+            Self::insert_into_shuffle_order(&mut d, at, count, false);
         }
         self.emit_snapshot(self.snapshot());
         self.schedule_persist();
@@ -8040,6 +8122,44 @@ mod tests {
             ..Default::default()
         };
         assert!(PlaybackService::is_radio_duplicate(&candidate, &q));
+
+        svc.dispose_player().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn shuffled_order_survives_queue_edits() {
+        let (svc, _, dir) = test_service();
+        {
+            let mut d = svc.data.lock().unwrap();
+            let queue = ["A", "B", "C", "D", "E"].map(|t| PlayableTrack::new(t, "Artist"));
+            d.snapshot.current = Some(queue[1].clone());
+            d.snapshot.set_queue(queue.to_vec());
+            d.snapshot.current_index = 1;
+            d.snapshot.shuffle_enabled = true;
+            d.snapshot.shuffle_order = Arc::new(vec![3, 1, 4, 0, 2]);
+        }
+        let played = || {
+            let s = svc.snapshot();
+            s.shuffle_order.iter().map(|&i| s.queue[i].title.clone()).collect::<String>()
+        };
+        assert_eq!(played(), "DBEAC");
+        svc.play_next(PlayableTrack::new("N", "Artist")).await;
+        assert_eq!(played(), "DBNEAC");
+        svc.add_to_queue(PlayableTrack::new("Z", "Artist")).await;
+        assert_eq!(played(), "DBNEACZ");
+        svc.move_in_queue(0, 3).await;
+        assert_eq!(played(), "DBNEACZ");
+        svc.move_in_shuffle_order(0, 2).await;
+        assert_eq!(played(), "DBEANCZ");
+        let index = svc.snapshot().queue.iter().position(|t| t.title == "A").unwrap();
+        svc.remove_at(index).await;
+        assert_eq!(played(), "DBENCZ");
+        svc.clear_upcoming().await;
+        let s = svc.snapshot();
+        assert_eq!(played(), "DB");
+        assert_eq!(s.queue.len(), 2);
+        assert_eq!(s.queue[s.current_index as usize].title, "B");
 
         svc.dispose_player().await;
         let _ = std::fs::remove_dir_all(&dir);

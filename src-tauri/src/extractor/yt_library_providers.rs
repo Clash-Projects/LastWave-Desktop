@@ -80,6 +80,10 @@ struct TrackWire {
     d: i64,
     #[serde(default)]
     ab: String,
+    #[serde(default)]
+    e: bool,
+    #[serde(default)]
+    pc: String,
 }
 
 impl From<&YouTubeMusicTrack> for TrackWire {
@@ -92,6 +96,8 @@ impl From<&YouTubeMusicTrack> for TrackWire {
             art: t.artwork_url.clone(),
             d: t.duration_seconds,
             ab: t.album_browse_id.clone(),
+            e: t.is_explicit,
+            pc: t.play_count.clone(),
         }
     }
 }
@@ -106,6 +112,8 @@ impl From<TrackWire> for YouTubeMusicTrack {
             artwork_url: w.art,
             duration_seconds: w.d,
             album_browse_id: w.ab,
+            is_explicit: w.e,
+            play_count: w.pc,
         }
     }
 }
@@ -738,6 +746,8 @@ mod tests {
             artwork_url: "https://img/1".to_string(),
             duration_seconds: 180,
             album_browse_id: "MPRE1".to_string(),
+            is_explicit: true,
+            play_count: "1M plays".to_string(),
         }];
         let decoded_tracks = decode_yt_tracks(&encode_yt_tracks(&tracks)).expect("decode tracks");
         assert_eq!(decoded_tracks, tracks);

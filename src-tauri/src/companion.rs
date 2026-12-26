@@ -58,6 +58,17 @@ const QUEUE_BODY_LIMIT: usize = 4 * 1024 * 1024;
 const MAX_QUEUE_TRACKS: usize = 5_000;
 type SecretHash = [u8; 32];
 
+const CGNAT_MASK: Ipv4Addr = Ipv4Addr::new(255, 192, 0, 0);
+
+fn is_cgnat(ip: Ipv4Addr) -> bool {
+    let [a, b, ..] = ip.octets();
+    a == 100 && (b & 0b1100_0000) == 64
+}
+
+fn is_local_ipv4(ip: Ipv4Addr) -> bool {
+    ip.is_private() || is_cgnat(ip)
+}
+
 #[derive(Clone)]
 struct LanAddress {
     ip: Ipv4Addr,
@@ -66,10 +77,23 @@ struct LanAddress {
 }
 
 impl LanAddress {
+    fn from_interface(ip: Ipv4Addr, mask: Ipv4Addr, name: String) -> Option<Self> {
+        if !is_local_ipv4(ip) || mask.is_unspecified() {
+            return None;
+        }
+        // Tailscale's tailscale0 is point-to-point (/32); widen to CGNAT /10 so tailnet peers pass contains().
+        let mask = if is_cgnat(ip) && mask == Ipv4Addr::BROADCAST {
+            CGNAT_MASK
+        } else {
+            mask
+        };
+        Some(Self { ip, mask, name })
+    }
+
     fn contains(&self, peer: IpAddr) -> bool {
         let IpAddr::V4(peer) = peer else { return false };
         let mask = u32::from(self.mask);
-        peer.is_private() && (u32::from(peer) & mask) == (u32::from(self.ip) & mask)
+        is_local_ipv4(peer) && (u32::from(peer) & mask) == (u32::from(self.ip) & mask)
     }
 }
 
@@ -78,12 +102,8 @@ fn lan_addresses() -> Result<Vec<LanAddress>, String> {
         .map_err(|e| format!("Could not list network addresses: {e}"))?
         .into_iter()
         .filter_map(|interface| match interface.addr {
-            IfAddr::V4(addr) if addr.ip.is_private() && !addr.netmask.is_unspecified() => {
-                Some(LanAddress {
-                    ip: addr.ip,
-                    mask: addr.netmask,
-                    name: interface.name,
-                })
+            IfAddr::V4(addr) => {
+                LanAddress::from_interface(addr.ip, addr.netmask, interface.name)
             }
             _ => None,
         })
@@ -1291,5 +1311,21 @@ mod tests {
         assert!(!network.contains("192.168.13.8".parse().unwrap()));
         assert!(!network.contains("127.0.0.1".parse().unwrap()));
         assert!(!network.contains("::ffff:192.168.12.8".parse().unwrap()));
+    }
+
+    #[test]
+    fn accepts_tailscale_cgnat_interface_and_peers() {
+        let network = LanAddress::from_interface(
+            Ipv4Addr::new(100, 122, 124, 88),
+            Ipv4Addr::new(255, 255, 255, 255),
+            "tailscale0".into(),
+        )
+        .expect("tailscale CGNAT address should be accepted");
+        assert!(network.contains("100.64.0.1".parse().unwrap()));
+        assert!(network.contains("100.127.255.254".parse().unwrap()));
+        assert!(!network.contains("100.63.255.255".parse().unwrap()));
+        assert!(!network.contains("100.128.0.1".parse().unwrap()));
+        assert!(!network.contains("192.168.50.75".parse().unwrap()));
+        assert!(!network.contains("8.8.8.8".parse().unwrap()));
     }
 }

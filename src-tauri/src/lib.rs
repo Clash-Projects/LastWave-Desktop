@@ -510,20 +510,51 @@ pub fn should_disable_webkit_dmabuf(
     has_wayland_display || is_wayland_session
 }
 
+/// Version-aware variant of [`should_disable_webkit_dmabuf`]. On WebKitGTK 2.52+
+/// (Skia/DMABUF compositor), forcing `WEBKIT_DISABLE_DMABUF_RENDERER=1` breaks
+/// transparent window damage tracking and disables GPU compositing.
+pub fn should_disable_webkit_dmabuf_for_version(
+    wayland_display: Option<&str>,
+    xdg_session_type: Option<&str>,
+    existing_disable_dmabuf: Option<&str>,
+    allow_dmabuf: Option<&str>,
+    webkit_version: Option<(u32, u32)>,
+) -> bool {
+    if let Some((major, minor)) = webkit_version {
+        if (major, minor) >= (2, 52) {
+            return false;
+        }
+    }
+    should_disable_webkit_dmabuf(
+        wayland_display,
+        xdg_session_type,
+        existing_disable_dmabuf,
+        allow_dmabuf,
+    )
+}
+
 /// Applies the WebKitGTK DMABUF workaround on Linux Wayland before GTK/WebKit initializes.
 /// Users can opt out by setting `LASTWAVE_ALLOW_DMABUF=1` or explicitly setting
-/// `WEBKIT_DISABLE_DMABUF_RENDERER`.
+/// `WEBKIT_DISABLE_DMABUF_RENDERER`. Skipped on WebKitGTK 2.52+ where disabling DMABUF
+/// causes transparent window repaint glitches and slow software compositing.
 #[cfg(target_os = "linux")]
 pub fn apply_linux_wayland_webkit_workaround() {
     let wayland_display = std::env::var("WAYLAND_DISPLAY").ok();
     let xdg_session_type = std::env::var("XDG_SESSION_TYPE").ok();
     let existing = std::env::var("WEBKIT_DISABLE_DMABUF_RENDERER").ok();
     let allow_dmabuf = std::env::var("LASTWAVE_ALLOW_DMABUF").ok();
-    if should_disable_webkit_dmabuf(
+    let webkit_version = unsafe {
+        (
+            webkit2gtk::ffi::webkit_get_major_version(),
+            webkit2gtk::ffi::webkit_get_minor_version(),
+        )
+    };
+    if should_disable_webkit_dmabuf_for_version(
         wayland_display.as_deref(),
         xdg_session_type.as_deref(),
         existing.as_deref(),
         allow_dmabuf.as_deref(),
+        Some(webkit_version),
     ) {
         std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
     }
@@ -850,7 +881,7 @@ pub fn run() {
                     });
                 }
                 let jam_active = jam_sync.is_active();
-                let (prev, queue_changed, current_changed) = match prev_player_snap.lock() {
+                let (prev, queue_changed, current_changed, order_changed) = match prev_player_snap.lock() {
                     Ok(mut guard) => {
                         let q_changed = guard.as_ref().is_none_or(|p| {
                             p.queue_version != snap.queue_version
@@ -860,6 +891,9 @@ pub fn run() {
                         });
                         let c_changed =
                             q_changed || guard.as_ref().is_none_or(|p| p.current != snap.current);
+                        let o_changed = guard.as_ref().is_none_or(|p| {
+                            !std::sync::Arc::ptr_eq(&p.shuffle_order, &snap.shuffle_order)
+                        });
                         let mut prev_for_jam = if jam_active {
                             guard.as_ref().map(|p| p.clone_without_queue())
                         } else {
@@ -872,6 +906,9 @@ pub fn run() {
                                     cached.queue_version = snap.queue_version;
                                     cached.current_index = snap.current_index;
                                 }
+                                if o_changed {
+                                    cached.shuffle_order = Arc::clone(&snap.shuffle_order);
+                                }
                                 if c_changed {
                                     cached.current = snap.current.clone();
                                 }
@@ -882,9 +919,9 @@ pub fn run() {
                                 prev_for_jam = None;
                             }
                         }
-                        (prev_for_jam, q_changed, c_changed)
+                        (prev_for_jam, q_changed, c_changed, o_changed)
                     }
-                    Err(_) => (None, true, true),
+                    Err(_) => (None, true, true, true),
                 };
                 if jam_active {
                     let jam_sync_pb = Arc::clone(&jam_sync);
@@ -902,6 +939,8 @@ pub fn run() {
                     current: Option<&'a crate::models::stream_models::PlayableTrack>,
                     #[serde(skip_serializing_if = "Option::is_none")]
                     queue: Option<&'a [crate::models::stream_models::PlayableTrack]>,
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    shuffle_order: Option<&'a [usize]>,
                     current_index: i32,
                     is_playing: bool,
                     is_buffering: bool,
@@ -936,6 +975,7 @@ pub fn run() {
                     } else {
                         None
                     },
+                    shuffle_order: order_changed.then(|| snap.shuffle_order.as_slice()),
                     current_index: snap.current_index,
                     is_playing: snap.is_playing,
                     is_buffering: snap.is_buffering,
@@ -1056,6 +1096,7 @@ pub fn run() {
             commands::player::player_remove_at,
             commands::player::player_clear_upcoming,
             commands::player::player_move_in_queue,
+            commands::player::player_move_in_shuffle_order,
             commands::player::player_toggle,
             commands::player::player_resume,
             commands::player::player_pause,
@@ -1084,6 +1125,7 @@ pub fn run() {
             commands::player::eq_set_preset,
             commands::player::eq_set_band_gain,
             commands::player::eq_set_clarity,
+            commands::player::eq_set_vocals,
             commands::player::eq_reset,
             commands::player::eq_presets,
             commands::player::autoeq_search,
@@ -1148,6 +1190,7 @@ pub fn run() {
             // commands::extractor
             commands::extractor::yt_search_songs,
             commands::extractor::yt_search_mixed,
+            commands::extractor::yt_song_moments,
             commands::extractor::yt_search_artists,
             commands::extractor::yt_search_albums,
             commands::extractor::yt_search_playlists,
@@ -1347,6 +1390,7 @@ pub fn run() {
             commands::integrations::artwork_resolve_artist,
             commands::integrations::artwork_lookup_animated,
             commands::integrations::artwork_lookup_artist_banner,
+            commands::integrations::artwork_lookup_album_years,
             commands::integrations::home_load_feed,
             commands::integrations::home_load_new_albums,
             commands::integrations::home_load_personal_mix,
@@ -1401,7 +1445,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod wayland_workaround_tests {
-    use super::should_disable_webkit_dmabuf;
+    use super::{should_disable_webkit_dmabuf, should_disable_webkit_dmabuf_for_version};
 
     #[test]
     fn enables_on_wayland_display_when_unset() {
@@ -1448,6 +1492,31 @@ mod wayland_workaround_tests {
             None,
             None,
             Some("0"),
+        ));
+    }
+
+    #[test]
+    fn skips_disable_dmabuf_on_webkitgtk_2_52_and_newer() {
+        assert!(should_disable_webkit_dmabuf_for_version(
+            Some("wayland-0"),
+            Some("wayland"),
+            None,
+            None,
+            Some((2, 46)),
+        ));
+        assert!(!should_disable_webkit_dmabuf_for_version(
+            Some("wayland-0"),
+            Some("wayland"),
+            None,
+            None,
+            Some((2, 52)),
+        ));
+        assert!(!should_disable_webkit_dmabuf_for_version(
+            Some("wayland-0"),
+            Some("wayland"),
+            None,
+            None,
+            Some((2, 54)),
         ));
     }
 }

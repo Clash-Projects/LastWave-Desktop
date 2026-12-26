@@ -230,6 +230,11 @@ pub struct YouTubeMusicTrack {
     pub duration_seconds: i64,
     #[serde(default)]
     pub album_browse_id: String,
+    #[serde(default)]
+    pub is_explicit: bool,
+    /// As YouTube Music words it for the app language, e.g. "227M plays". Empty when not shown.
+    #[serde(default)]
+    pub play_count: String,
 }
 
 #[derive(Debug, Clone)]
@@ -2908,6 +2913,10 @@ impl InnerTubeMusicApi {
                         }
                         let parsed = serde_json::from_str::<Value>(&text)
                             .map_err(|_| InnerTubeError::UnexpectedResponse)?;
+                        if clean_context_retry && client_name == "WEB_REMIX" {
+                            // YouTube Music isn't offered in this region: every call would 400 first.
+                            self.set_gl("US");
+                        }
                         return if parsed.is_object() {
                             Ok(parsed)
                         } else {
@@ -3020,6 +3029,9 @@ impl InnerTubeMusicApi {
     /// player call (anonymous bases are accepted but filed nowhere); it is pinged once
     /// with `ver=2&c=WEB_REMIX&cpn=…`. Falls back to the forged web `watchtime` GET.
     /// Fail-soft: never disturbs playback. True when YouTube answered 2xx.
+    /// Files a play in the account's YouTube history. User uploads and non-music videos are left
+    /// out: LastWave picks those itself when a song has no official upload, and YouTube would
+    /// build recommendations from videos the listener never chose.
     pub async fn record_watch_history(
         &self,
         video_id: &str,
@@ -3046,7 +3058,7 @@ impl InnerTubeMusicApi {
             "contentCheckOk": true,
             "racyCheckOk": true,
         });
-        let base = self
+        let player = self
             .post_json(
                 &player_url,
                 &body,
@@ -3062,7 +3074,19 @@ impl InnerTubeMusicApi {
                 None,
             )
             .await
-            .ok()
+            .ok();
+        let video_type = match player
+            .as_ref()
+            .and_then(|root| root.pointer("/videoDetails/musicVideoType"))
+            .and_then(Value::as_str)
+        {
+            Some(kind) => Some(kind.to_string()),
+            None => self.fetch_music_video_type(video_id).await,
+        };
+        if !counts_as_music(video_type.as_deref()) {
+            return false;
+        }
+        let base = player
             .and_then(|root| {
                 let raw = root.get("playbackTracking")?.get("videostatsPlaybackUrl")?;
                 let s = raw
@@ -3659,6 +3683,56 @@ impl InnerTubeMusicApi {
             .await
     }
 
+    /// One search request. An error or an answer without results is asked once more, as the
+    /// signed-in account when there is one: YouTube can refuse anonymous search on a network
+    /// where the account's own Home still loads.
+    async fn search_root(&self, query: &str, params: Option<&str>) -> Result<Value, InnerTubeError> {
+        let first = self.search_attempt(query, params, false).await;
+        if first.as_ref().is_ok_and(has_search_results) {
+            return first;
+        }
+        if let Err(err) = &first {
+            DiagnosticsLog::info(&format!("search failed, retrying: {err}"));
+        }
+        match self.search_attempt(query, params, true).await {
+            Ok(root) if first.is_err() || has_search_results(&root) => Ok(root),
+            _ => first,
+        }
+    }
+
+    async fn search_attempt(
+        &self,
+        query: &str,
+        params: Option<&str>,
+        retry: bool,
+    ) -> Result<Value, InnerTubeError> {
+        self.ensure_config().await;
+        let (api_key, client_ver, visitor) = self.current_web_config();
+        let url = format!("{MUSIC_API}/search?key={api_key}&prettyPrint=false");
+        let mut body = json!({
+            "context": self.web_context(&client_ver, visitor.as_deref().filter(|_| !retry)),
+            "query": query,
+        });
+        if let Some(params) = params {
+            body["params"] = json!(params);
+        }
+        self.post_json(
+            &url,
+            &body,
+            "WEB_REMIX",
+            &client_ver,
+            WEB_USER_AGENT,
+            retry && self.connection().connected,
+            None,
+            None,
+            None,
+            1,
+            Some(Duration::from_secs(8)),
+            None,
+        )
+        .await
+    }
+
     async fn search_with_filter(
         &self,
         query: &str,
@@ -3669,30 +3743,7 @@ impl InnerTubeMusicApi {
         if q.is_empty() {
             return Ok(Vec::new());
         }
-        self.ensure_config().await;
-        let (api_key, client_ver, visitor) = self.current_web_config();
-        let url = format!("{MUSIC_API}/search?key={api_key}&prettyPrint=false");
-        let body = json!({
-            "context": self.web_context(&client_ver, visitor.as_deref()),
-            "query": q,
-            "params": params,
-        });
-        let root = self
-            .post_json(
-                &url,
-                &body,
-                "WEB_REMIX",
-                &client_ver,
-                WEB_USER_AGENT,
-                false,
-                None,
-                None,
-                None,
-                2,
-                None,
-                None,
-            )
-            .await?;
+        let root = self.search_root(q, Some(params)).await?;
         Ok(self
             .parse_song_renderers(&root)
             .into_iter()
@@ -3709,29 +3760,7 @@ impl InnerTubeMusicApi {
         if q.is_empty() {
             return Ok(Vec::new());
         }
-        self.ensure_config().await;
-        let (api_key, client_ver, visitor) = self.current_web_config();
-        let url = format!("{MUSIC_API}/search?key={api_key}&prettyPrint=false");
-        let body = json!({
-            "context": self.web_context(&client_ver, visitor.as_deref()),
-            "query": q,
-        });
-        let root = self
-            .post_json(
-                &url,
-                &body,
-                "WEB_REMIX",
-                &client_ver,
-                WEB_USER_AGENT,
-                false,
-                None,
-                None,
-                None,
-                2,
-                None,
-                None,
-            )
-            .await?;
+        let root = self.search_root(q, None).await?;
         Ok(self
             .parse_song_renderers(&root)
             .into_iter()
@@ -3748,29 +3777,7 @@ impl InnerTubeMusicApi {
         if q.is_empty() {
             return Ok(None);
         }
-        self.ensure_config().await;
-        let (api_key, client_ver, visitor) = self.current_web_config();
-        let url = format!("{MUSIC_API}/search?key={api_key}&prettyPrint=false");
-        let body = json!({
-            "context": self.web_context(&client_ver, visitor.as_deref()),
-            "query": q,
-        });
-        let root = self
-            .post_json(
-                &url,
-                &body,
-                "WEB_REMIX",
-                &client_ver,
-                WEB_USER_AGENT,
-                false,
-                None,
-                None,
-                None,
-                2,
-                None,
-                None,
-            )
-            .await?;
+        let root = self.search_root(q, None).await?;
         Ok(parse_top_result(&root))
     }
 
@@ -3808,30 +3815,7 @@ impl InnerTubeMusicApi {
         if q.is_empty() {
             return Ok(Vec::new());
         }
-        self.ensure_config().await;
-        let (api_key, client_ver, visitor) = self.current_web_config();
-        let url = format!("{MUSIC_API}/search?key={api_key}&prettyPrint=false");
-        let body = json!({
-            "context": self.web_context(&client_ver, visitor.as_deref()),
-            "query": q,
-            "params": filter,
-        });
-        let root = self
-            .post_json(
-                &url,
-                &body,
-                "WEB_REMIX",
-                &client_ver,
-                WEB_USER_AGENT,
-                false,
-                None,
-                None,
-                None,
-                2,
-                None,
-                None,
-            )
-            .await?;
+        let root = self.search_root(q, Some(filter)).await?;
         Ok(self
             .parse_entity_renderers(&root, kind)
             .into_iter()
@@ -3839,42 +3823,21 @@ impl InnerTubeMusicApi {
             .collect())
     }
 
-    pub async fn search_playlists(&self, query: &str, limit: usize) -> Vec<YouTubePlaylistSummary> {
+    pub async fn search_playlists(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<YouTubePlaylistSummary>, InnerTubeError> {
         let q = query.trim();
         if q.is_empty() {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        self.ensure_config().await;
-        let (api_key, client_ver, visitor) = self.current_web_config();
-        let url = format!("{MUSIC_API}/search?key={api_key}&prettyPrint=false");
-        let body = json!({
-            "context": self.web_context(&client_ver, visitor.as_deref()),
-            "query": q,
-            "params": PLAYLIST_SEARCH_FILTER,
-        });
-        let Ok(root) = self
-            .post_json(
-                &url,
-                &body,
-                "WEB_REMIX",
-                &client_ver,
-                WEB_USER_AGENT,
-                false,
-                None,
-                None,
-                None,
-                2,
-                None,
-                None,
-            )
-            .await
-        else {
-            return Vec::new();
-        };
-        self.parse_playlist_renderers(&root)
+        let root = self.search_root(q, Some(PLAYLIST_SEARCH_FILTER)).await?;
+        Ok(self
+            .parse_playlist_renderers(&root)
             .into_iter()
             .take(limit)
-            .collect()
+            .collect())
     }
 
     pub async fn get_suggestions(&self, query: &str) -> Vec<String> {
@@ -4308,6 +4271,9 @@ impl InnerTubeMusicApi {
         section: &Map<String, Value>,
         max_items_per_shelf: usize,
     ) -> Option<YtHomeShelf> {
+        let mut section = Value::Object(section.clone());
+        drop_adult_uploads(&mut section);
+        let section = section.as_object()?;
         if let Some(song_shelf) = section.get("musicShelfRenderer").filter(|v| v.is_object()) {
             let tracks: Vec<YouTubeMusicTrack> = self
                 .parse_song_renderers(song_shelf)
@@ -4654,6 +4620,8 @@ impl InnerTubeMusicApi {
                 },
                 duration_seconds: t.duration_seconds,
                 album_browse_id: t.album_browse_id,
+                is_explicit: t.is_explicit,
+                play_count: t.play_count,
             })
             .collect();
 
@@ -4802,7 +4770,7 @@ impl InnerTubeMusicApi {
             "params": "wAEB",
             "isAudioOnly": true,
         });
-        let root = self
+        let mut root = self
             .post_json(
                 &url,
                 &body,
@@ -4818,6 +4786,7 @@ impl InnerTubeMusicApi {
                 None,
             )
             .await?;
+        drop_adult_uploads(&mut root);
         Ok(self
             .parse_song_renderers(&root)
             .into_iter()
@@ -6635,7 +6604,7 @@ impl InnerTubeMusicApi {
                             album: row.album,
                             artwork_url: row.artwork_url,
                             duration_seconds: row.duration_seconds,
-                            album_browse_id: String::new(),
+                            ..Default::default()
                         };
                         if row.duration_seconds > 0
                             && Self::cached_row_still_faithful(
@@ -7781,6 +7750,35 @@ impl InnerTubeMusicApi {
             }
         }
         out
+    }
+
+    /// The part of a song people replay most and its view count, from the YouTube page of the
+    /// same upload. Sent signed out, so it adds nothing to the listener's history.
+    pub async fn song_moments(&self, video_id: &str) -> Result<SongMoments, InnerTubeError> {
+        const VERSION: &str = "2.20261210.01.00";
+        let body = json!({
+            "context": {"client": {
+                "clientName": "WEB", "clientVersion": VERSION, "hl": "en", "gl": "US",
+            }},
+            "videoId": video_id,
+        });
+        let root = self
+            .post_json(
+                &format!("{YOUTUBE_API}/next?prettyPrint=false"),
+                &body,
+                "WEB",
+                VERSION,
+                WEB_USER_AGENT,
+                false,
+                Some(YOUTUBE_ORIGIN),
+                Some(&format!("{YOUTUBE_ORIGIN}/")),
+                None,
+                1,
+                Some(Duration::from_secs(8)),
+                None,
+            )
+            .await?;
+        Ok(parse_song_moments(&root))
     }
 
     async fn fetch_video_player_meta(
@@ -9771,6 +9769,7 @@ impl InnerTubeMusicApi {
                 video_id,
                 extract_thumbnails_url(&Value::Object(r.clone())).unwrap_or_default(),
             ),
+            is_explicit: is_explicit_renderer(r),
             ..Default::default()
         })
     }
@@ -10056,6 +10055,8 @@ impl InnerTubeMusicApi {
             artwork_url,
             duration_seconds: duration,
             album_browse_id,
+            is_explicit: is_explicit_renderer(r),
+            ..Default::default()
         })
     }
 
@@ -10129,6 +10130,28 @@ impl InnerTubeMusicApi {
             }
         }
 
+        let is_count = |run: &&Map<String, Value>| {
+            let text = run.get("text").and_then(Value::as_str).unwrap_or("").trim();
+            !run.contains_key("navigationEndpoint")
+                && text != artist
+                && text.contains(|c: char| c.is_ascii_digit())
+                && Self::parse_duration(text).is_none()
+        };
+        // Songs show plays in their own column; videos show views beside the uploader.
+        let count_run = if find_string(&Value::Object(r.clone()), "musicVideoType")
+            .is_some_and(|kind| kind != "MUSIC_VIDEO_TYPE_ATV")
+        {
+            details.iter().copied().rev().find(is_count)
+        } else {
+            col_text(2)
+                .and_then(|t| t.pointer("/runs/0"))
+                .and_then(Value::as_object)
+                .filter(is_count)
+        };
+        let play_count = count_run
+            .map(|run| val_str(run.get("text")).trim().to_string())
+            .unwrap_or_default();
+
         let artwork_url = video_frame_artwork(r, &video_id, renderer_artwork(r));
         Some(YouTubeMusicTrack {
             video_id,
@@ -10138,6 +10161,8 @@ impl InnerTubeMusicApi {
             artwork_url,
             duration_seconds: duration_from_renderer(r),
             album_browse_id,
+            is_explicit: is_explicit_renderer(r),
+            play_count,
         })
     }
 
@@ -10726,6 +10751,135 @@ fn mark_smallest_stream(stream: &ResolvedStream) -> ResolvedStream {
     let mut cloned = stream.clone();
     cloned.cache_key = key;
     cloned
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SongMoments {
+    pub best_part_sec: Option<f64>,
+    /// Length of the upload the best part was measured on.
+    pub duration_sec: f64,
+    pub view_count: u64,
+}
+
+fn parse_song_moments(root: &Value) -> SongMoments {
+    let mut moments = SongMoments::default();
+    let mut views = Vec::new();
+    collect_objects(root, "videoViewCountRenderer", &mut views);
+    if let Some(text) = views
+        .first()
+        .and_then(|v| v.get("viewCount")?.get("simpleText")?.as_str())
+    {
+        let digits: String = text.chars().filter(char::is_ascii_digit).collect();
+        moments.view_count = digits.parse().unwrap_or(0);
+    }
+
+    let mut lists = Vec::new();
+    collect_objects(root, "markersList", &mut lists);
+    let markers = lists
+        .iter()
+        .find(|list| {
+            list.get("markerType").and_then(Value::as_str) == Some("MARKER_TYPE_HEATMAP")
+        })
+        .and_then(|list| list.get("markers")?.as_array());
+    let points: Vec<(f64, f64, f64)> = markers
+        .into_iter()
+        .flatten()
+        .filter_map(|m| {
+            let ms = |key: &str| {
+                let v = m.get(key)?;
+                v.as_f64().or_else(|| v.as_str()?.parse().ok())
+            };
+            let intensity = m.get("intensityScoreNormalized").and_then(Value::as_f64);
+            Some((ms("startMillis")? / 1000.0, ms("durationMillis").unwrap_or(0.0) / 1000.0, intensity.unwrap_or(0.0)))
+        })
+        .collect();
+    let Some((last_start, last_len, _)) = points.last() else {
+        return moments;
+    };
+    moments.duration_sec = last_start + last_len;
+    // Every video peaks at its start, where people begin watching.
+    let intro = (moments.duration_sec * 0.1).max(20.0);
+    moments.best_part_sec = points
+        .iter()
+        .filter(|(start, _, intensity)| *start >= intro && *intensity > 0.0)
+        .max_by(|a, b| a.2.total_cmp(&b.2))
+        .map(|(start, _, _)| *start);
+    moments
+}
+
+/// Official songs and music videos; not user uploads, nor videos YouTube Music has no type for.
+fn counts_as_music(video_type: Option<&str>) -> bool {
+    video_type.is_some_and(|kind| kind != "MUSIC_VIDEO_TYPE_UGC")
+}
+
+/// Removes user uploads with sexual titles from recommendations. Official releases always stay.
+/// shortcut: English words only, extend the list if other languages get through.
+fn drop_adult_uploads(value: &mut Value) {
+    match value {
+        Value::Array(items) => {
+            items.retain(|item| !is_adult_upload(item));
+            items.iter_mut().for_each(drop_adult_uploads);
+        }
+        Value::Object(map) => map.values_mut().for_each(drop_adult_uploads),
+        _ => {}
+    }
+}
+
+fn is_adult_upload(item: &Value) -> bool {
+    static ADULT: OnceLock<Regex> = OnceLock::new();
+    let Some(row) = [
+        "musicResponsiveListItemRenderer",
+        "musicTwoRowItemRenderer",
+        "playlistPanelVideoRenderer",
+    ]
+    .iter()
+    .find_map(|key| item.get(*key)) else {
+        return false;
+    };
+    if find_string(row, "musicVideoType").as_deref() != Some("MUSIC_VIDEO_TYPE_UGC") {
+        return false;
+    }
+    let title = row
+        .pointer("/title/runs")
+        .or_else(|| {
+            row.pointer("/flexColumns/0/musicResponsiveListItemFlexColumnRenderer/text/runs")
+        })
+        .and_then(runs_text)
+        .unwrap_or_default();
+    ADULT
+        .get_or_init(|| {
+            Regex::new(r"(?i)\b(?:nsfw|porno?|hentai|xxx|onlyfans|nudes?|naked|sexy|sexual|erotic|bikini|lingerie|twerk(?:ing)?|stripper|striptease|boobs?|milf)\b|\b18\s?\+").unwrap()
+        })
+        .is_match(&title)
+}
+
+/// The "E" YouTube Music shows on a row or card.
+fn is_explicit_renderer(r: &Map<String, Value>) -> bool {
+    ["badges", "subtitleBadges"]
+        .iter()
+        .filter_map(|key| r.get(*key)?.as_array())
+        .flatten()
+        .any(|badge| {
+            badge
+                .pointer("/musicInlineBadgeRenderer/icon/iconType")
+                .and_then(Value::as_str)
+                == Some("MUSIC_EXPLICIT_BADGE")
+        })
+}
+
+/// Whether a search answer holds any result row or a top-result card.
+fn has_search_results(root: &Value) -> bool {
+    match root {
+        Value::Object(map) => map.iter().any(|(key, child)| {
+            matches!(
+                key.as_str(),
+                "musicResponsiveListItemRenderer" | "musicCardShelfRenderer"
+            ) || has_search_results(child)
+        }),
+        Value::Array(items) => items.iter().any(has_search_results),
+        _ => false,
+    }
 }
 
 fn collect_objects(element: &Value, key: &str, out: &mut Vec<Map<String, Value>>) {
@@ -11879,6 +12033,67 @@ mod tests {
         assert_eq!(r.subtitle, "Dhanda Nyoliwala • 3:46");
 
         assert!(parse_top_result(&json!({"contents": []})).is_none());
+
+        assert!(has_search_results(&artist));
+
+        let point = |second: u64, intensity: f64| {
+            json!({"startMillis": (second * 1000).to_string(), "durationMillis": "30000",
+                "intensityScoreNormalized": intensity})
+        };
+        let moments = parse_song_moments(&json!({
+            "a": {"videoViewCountRenderer": {"viewCount": {"simpleText": "1,234,567 views"}}},
+            "b": {"markersList": {"markerType": "MARKER_TYPE_HEATMAP", "markers": [
+                point(0, 1.0), point(30, 0.2), point(60, 0.9), point(90, 0.4)]}},
+        }));
+        assert_eq!(moments, SongMoments {
+            best_part_sec: Some(60.0), duration_sec: 120.0, view_count: 1_234_567,
+        });
+        assert_eq!(parse_song_moments(&json!({})), SongMoments::default());
+
+        assert!(counts_as_music(Some("MUSIC_VIDEO_TYPE_ATV")));
+        assert!(!counts_as_music(Some("MUSIC_VIDEO_TYPE_UGC")));
+        assert!(!counts_as_music(None));
+        let card = |title: &str, kind: &str| {
+            json!({"musicTwoRowItemRenderer": {"title": {"runs": [{"text": title}]},
+                "navigationEndpoint": {"watchEndpoint": {"musicVideoType": kind}}}})
+        };
+        let mut shelf = json!({"contents": [
+            card("Sexy bikini dance 18+", "MUSIC_VIDEO_TYPE_UGC"),
+            card("Sexy And I Know It", "MUSIC_VIDEO_TYPE_OMV"),
+            card("Essex live set", "MUSIC_VIDEO_TYPE_UGC"),
+        ]});
+        drop_adult_uploads(&mut shelf);
+        assert_eq!(shelf["contents"].as_array().unwrap().len(), 2);
+
+        let song_row = |video_type: &str, badge: &str, details: Value, third: Value| {
+            json!({"musicResponsiveListItemRenderer": {
+                "playlistItemData": {"videoId": "abc"},
+                "navigationEndpoint": {"watchEndpoint": {"videoId": "abc",
+                    "watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": video_type}}}},
+                "badges": [{"musicInlineBadgeRenderer": {"icon": {"iconType": badge}}}],
+                "flexColumns": [
+                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Song"}]}}},
+                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": details}}},
+                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [third]}}}
+                ]
+            }})
+        };
+        let api = test_api();
+        let artist_run = json!({"text": "blink-182", "navigationEndpoint": {"browseEndpoint": {"browseId": "UC1"}}});
+        let audio = song_row("MUSIC_VIDEO_TYPE_ATV", "MUSIC_EXPLICIT_BADGE",
+            json!([artist_run.clone(), {"text": " • "}, {"text": "3:47"}]), json!({"text": "227M plays"}));
+        let audio = &api.parse_song_renderers(&audio)[0];
+        assert!(audio.is_explicit);
+        assert_eq!(audio.play_count, "227M plays");
+        let album = json!({"text": "1989", "navigationEndpoint": {"browseEndpoint": {"browseId": "MPRE1"}}});
+        let video = song_row("MUSIC_VIDEO_TYPE_OMV", "OTHER",
+            json!([artist_run, {"text": " • "}, {"text": "359M views"}, {"text": " • "}, {"text": "3:47"}]), album.clone());
+        let video = &api.parse_song_renderers(&video)[0];
+        assert!(!video.is_explicit);
+        assert_eq!(video.play_count, "359M views");
+        let plain = song_row("MUSIC_VIDEO_TYPE_ATV", "OTHER", json!([{"text": "blink-182"}]), album);
+        assert_eq!(api.parse_song_renderers(&plain)[0].play_count, "");
+        assert!(!has_search_results(&json!({"contents": [{"messageRenderer": {}}]})));
     }
 
     #[test]

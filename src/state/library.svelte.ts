@@ -9,6 +9,8 @@ import {
   type BackendDownloadEntry,
 } from '$src/ui/collections/downloadsHelper';
 import { mergeTrackMetadata, prefetchTrackMetadata, trackMetadataCache } from './trackMetadata';
+import { splitArtistNames } from '$src/lib/artistNames';
+import { rememberSongFacts } from './songFacts';
 import type {
   Album,
   Artist,
@@ -33,6 +35,8 @@ interface BackendYtTrack {
   artworkUrl?: string;
   durationSeconds?: number;
   albumBrowseId?: string;
+  isExplicit?: boolean;
+  playCount?: string;
 }
 
 interface BackendYtEntity {
@@ -100,12 +104,13 @@ export function mapYtShelf(shelf: BackendYtHomeShelf): HomeShelfItem {
 
 export function mapYtTrack(t: BackendYtTrack): Track {
   const id = t.videoId || `${t.title}-${t.artist}`;
+  rememberSongFacts(t.videoId, t.isExplicit, t.playCount);
   return {
     id,
     videoId: t.videoId,
     title: t.title || 'Unknown Title',
     artist: t.artist || 'Unknown Artist',
-    artists: t.artist ? t.artist.split(/,\s*/).filter(Boolean) : ['Unknown Artist'],
+    artists: t.artist ? splitArtistNames(t.artist) : ['Unknown Artist'],
     album: t.album?.trim() || '',
     albumId: t.albumBrowseId || undefined,
     durationSec: Math.max(0, Number(t.durationSeconds) || 0),
@@ -116,6 +121,8 @@ export function mapYtTrack(t: BackendYtTrack): Track {
     bitDepth: 16,
     codec: 'OPUS',
     bitrateKbps: 256,
+    ...(t.isExplicit ? { isExplicit: true } : {}),
+    ...(t.playCount ? { playCount: t.playCount } : {}),
   };
 }
 
@@ -156,7 +163,7 @@ function mapStoredTrack(t: BackendStoredTrack, idx: number): Track {
     videoId: t.videoId || '',
     title: t.name || 'Unknown Title',
     artist: t.artist || 'Unknown Artist',
-    artists: t.artist ? t.artist.split(/,\s*/).filter(Boolean) : ['Unknown Artist'],
+    artists: t.artist ? splitArtistNames(t.artist) : ['Unknown Artist'],
     album: t.album?.trim() || '',
     durationSec: Math.max(0, Number(t.durationSeconds) || 0),
     artworkUrl: t.artworkUrl || '',
@@ -188,9 +195,10 @@ export function toBackendStoredTrack(track: Track): BackendStoredTrack {
 }
 
 class LibraryStore {
-  tracks = $state<Track[]>([]);
+  tracks = $state.raw<Track[]>([]);
   private tracksById = $derived(new Map(this.tracks.map((track) => [track.id, track])));
   albums = $state<Album[]>([]);
+  private albumsById = $derived(new Map(this.albums.map((a) => [a.id, a])));
   artists = $state<Artist[]>([]);
   playlists = $state<Playlist[]>([]);
   genres = $state<GenreItem[]>([]);
@@ -396,7 +404,7 @@ class LibraryStore {
     const cached = track.videoId ? trackMetadataCache.get(track.videoId) : undefined;
     const merged = mergeTrackMetadata(mergeTrackMetadata(track, known), cached);
     if (merged.album || !merged.albumId) return merged;
-    const album = this.albums.find((item) => item.id === merged.albumId);
+    const album = this.albumsById.get(merged.albumId);
     return album ? { ...merged, album: album.title } : merged;
   }
 
@@ -676,10 +684,8 @@ class LibraryStore {
   playlistCoverUrl(playlist: Playlist): string {
     if (playlist.customCoverUrl) return playlist.customCoverUrl;
     for (const id of playlist.trackIds) {
-      const track = this.trackById(id);
-      if (!track) continue;
-      const art = this.trackWithMetadata(track).artworkUrl;
-      if (art) return art;
+      const track = this.tracksById.get(id);
+      if (track?.artworkUrl) return track.artworkUrl;
     }
     return playlist.artworkUrl || '';
   }
@@ -948,9 +954,10 @@ class LibraryStore {
     }
   }
 
-  enqueueDownload(track: Track) {
+  enqueueDownload(track: Track, playlistFolder?: string): boolean {
     const key = downloadEntryKey(track.title, track.artist);
-    if (this.downloads.some((d) => d.trackId === track.id || (d.key && d.key === key))) return;
+    if (this.downloads.some((d) => d.trackId === track.id || (d.key && d.key === key))) return false;
+    const folder = playlistFolder?.trim();
     this.downloads = [
       {
         trackId: track.id,
@@ -968,6 +975,7 @@ class LibraryStore {
           .filter(Boolean)
           .join(' / '),
         localPath: '',
+        ...(folder ? { playlistFolder: folder } : {}),
       },
       ...this.downloads,
     ];
@@ -978,8 +986,10 @@ class LibraryStore {
         album: track.album,
         artworkUrl: track.artworkUrl,
         videoId: track.videoId,
+        ...(folder ? { playlistFolder: folder } : {}),
       },
     }).then(() => this.refreshDownloads());
+    return true;
   }
 
   cancelDownload(itemOrKey: DownloadItem | string) {
@@ -1016,7 +1026,7 @@ class LibraryStore {
       bitrateKbps: 256,
     };
     this.downloads = this.downloads.filter((d) => d.trackId !== item.trackId && (!item.key || d.key !== item.key));
-    this.enqueueDownload(track);
+    this.enqueueDownload(track, item.playlistFolder);
   }
 
   removeDownload(trackIdOrKey: string) {

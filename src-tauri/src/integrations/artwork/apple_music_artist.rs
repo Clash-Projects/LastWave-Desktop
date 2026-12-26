@@ -97,6 +97,54 @@ async fn resolve_artist_id(client: &reqwest::Client, artist: &str, titles: &[Str
     confirmed.into_iter().find(|id| candidates.contains(id))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct AlbumYear {
+    pub title: String,
+    pub year: i32,
+}
+
+fn album_years(lookup: &Value) -> Vec<AlbumYear> {
+    let Some(items) = lookup.get("results").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let title = item.get("collectionName")?.as_str()?.to_string();
+            let year = item.get("releaseDate")?.as_str()?.get(..4)?.parse().ok()?;
+            Some(AlbumYear { title, year })
+        })
+        .collect()
+}
+
+/// Release years of the artist's albums. iTunes keeps the original dates that YouTube Music
+/// replaces with the upload date.
+pub(super) async fn lookup_album_years(
+    client: &reqwest::Client,
+    artist: &str,
+    titles: &[String],
+) -> Option<Vec<AlbumYear>> {
+    let artist_id = resolve_artist_id(client, artist, titles).await?;
+    let lookup = client
+        .get("https://itunes.apple.com/lookup")
+        .header("User-Agent", CANVAS_USER_AGENT)
+        .query(&[
+            ("id", artist_id.to_string().as_str()),
+            ("entity", "album"),
+            ("country", "US"),
+            ("limit", "200"),
+        ])
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?
+        .json::<Value>()
+        .await
+        .ok()?;
+    Some(album_years(&lookup))
+}
+
 fn banner_from_page(html: &str, artist_id: u64) -> Option<Url> {
     let json: Value = serde_json::from_str(PAGE_DATA.captures(html)?.get(1)?.as_str()).ok()?;
     let hero = json.pointer("/data/0/data/sections/0/items/0")?;
@@ -153,6 +201,18 @@ mod tests {
         assert_eq!(
             matching_ids(&items, "future", Some("Low Life")),
             HashSet::from([1])
+        );
+    }
+
+    #[test]
+    fn reads_album_years_from_a_lookup() {
+        let lookup = serde_json::json!({"results": [
+            { "wrapperType": "artist", "artistName": "Miles Davis" },
+            { "collectionName": "Kind of Blue", "releaseDate": "1959-08-17T07:00:00Z" }
+        ]});
+        assert_eq!(
+            album_years(&lookup),
+            vec![AlbumYear { title: "Kind of Blue".into(), year: 1959 }]
         );
     }
 
