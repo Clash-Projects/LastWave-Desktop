@@ -158,3 +158,19 @@ export function sungChars(word: CardWord, tMs: number): number {
   }
   return done;
 }
+
+/** The part of a picture that shows: its middle (0-1 of the picture) and how far it is zoomed in (1 = as much as fits). */
+export interface Crop {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
+/** `crop` in pixels of a `w` x `h` picture, in the card's shape and never past an edge. */
+export function cropRect(w: number, h: number, ratio: number, crop: Crop) {
+  const cw = Math.min(w, h * ratio) / crop.zoom;
+  const ch = cw / ratio;
+  const x = Math.max(0, Math.min(w - cw, crop.x * w - cw / 2));
+  const y = Math.max(0, Math.min(h - ch, crop.y * h - ch / 2));
+  return { x, y, w: cw, h: ch };
+}

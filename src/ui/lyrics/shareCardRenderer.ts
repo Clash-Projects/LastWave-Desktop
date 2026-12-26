@@ -1,6 +1,6 @@
 import { isJoinedScript, isRtlText } from '$src/features/lyrics/lyricAdapter';
 import { onAccentFor, withAlpha } from '$src/ui/theme/tokens';
-import { sungChars, type CardLine, type CardWord } from './shareClip';
+import { cropRect, sungChars, type CardLine, type CardWord, type Crop } from './shareClip';
 
 export const RATIOS = [
   { id: 'story', label: '9:16', w: 1080, h: 1920 },
@@ -25,6 +25,7 @@ export const BACKGROUNDS = [
   { id: 'cover', label: 'Cover' },
   { id: 'aurora', label: 'Aurora' },
   { id: 'gradient', label: 'Gradient' },
+  { id: 'image', label: 'Your image' },
 ] as const;
 
 export const KARAOKE_STYLES = [
@@ -77,6 +78,8 @@ export interface CardSong {
   artist: string;
   durationMs: number;
   cover: HTMLImageElement | null;
+  /** The user's own picture and the part of it to show. */
+  image: { source: HTMLCanvasElement; crop: Crop } | null;
   /** Four colours from the cover, most vivid first. */
   palette: string[];
 }
@@ -161,9 +164,14 @@ function sourceSize(src: CanvasImageSource): [number, number] {
   return [c.width, c.height];
 }
 
-function drawFilling(ctx: CanvasRenderingContext2D, src: CanvasImageSource, w: number, h: number, zoom: number) {
+function drawFilling(ctx: CanvasRenderingContext2D, src: CanvasImageSource, w: number, h: number, zoom: number | Crop) {
   const [sw, sh] = sourceSize(src);
   if (!sw || !sh) return;
+  if (typeof zoom !== 'number') {
+    const r = cropRect(sw, sh, w / h, zoom);
+    ctx.drawImage(src, r.x, r.y, r.w, r.h, 0, 0, w, h);
+    return;
+  }
   const k = Math.max(w / sw, h / sh) * zoom;
   ctx.drawImage(src, (w - sw * k) / 2, (h - sh * k) / 2, sw * k, sh * k);
 }
@@ -412,7 +420,7 @@ export class CardRenderer {
     this.drawBackground(ctx, k, songMs, backdrop);
     const { frame } = this;
     if (frame.panel) this.drawPanel(ctx, k, frame.panel);
-    if (this.style.background === 'canvas' || this.style.background === 'cover') {
+    if (this.style.background !== 'aurora' && this.style.background !== 'gradient') {
       ctx.shadowColor = 'rgba(0,0,0,0.4)';
       ctx.shadowBlur = 22 * k; // shadows ignore the transform
     }
@@ -440,14 +448,16 @@ export class CardRenderer {
 
   private drawBackground(ctx: CanvasRenderingContext2D, k: number, songMs: number, backdrop: CanvasImageSource | null) {
     const { width: W, height: H, style, song } = this;
-    const src = style.background === 'canvas' ? (backdrop ?? song.cover) : style.background === 'cover' ? song.cover : null;
+    const own = style.background === 'image' ? song.image : null;
+    const pictured = style.background !== 'aurora' && style.background !== 'gradient';
+    const src = pictured ? (own?.source ?? (style.background === 'canvas' ? backdrop : null) ?? song.cover) : null;
     const [srcW] = src ? sourceSize(src) : [0];
     if (src && srcW) {
       ctx.fillStyle = '#000';
       ctx.fillRect(0, 0, W, H);
       // A still cover drifts slowly so a clip is never frozen behind the words.
       const zoom = src === backdrop ? 1 : 1.08 + 0.06 * Math.sin(songMs / 7000);
-      this.drawBlurred(ctx, k, src, zoom);
+      this.drawBlurred(ctx, k, src, own?.crop ?? zoom);
     } else if (style.background === 'gradient') {
       const g = ctx.createLinearGradient(0, 0, W, H);
       g.addColorStop(0, style.from);
@@ -475,7 +485,7 @@ export class CardRenderer {
   }
 
   /** Blur by shrinking and growing in small steps: unlike `ctx.filter`, every webview has it. */
-  private drawBlurred(ctx: CanvasRenderingContext2D, k: number, src: CanvasImageSource, zoom: number, amount = this.style.blur) {
+  private drawBlurred(ctx: CanvasRenderingContext2D, k: number, src: CanvasImageSource, zoom: number | Crop, amount = this.style.blur) {
     const { width: W, height: H } = this;
     const depth = 6 * Math.pow(amount / 100, 0.8);
     const steps = Math.ceil(depth);

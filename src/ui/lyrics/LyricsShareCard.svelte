@@ -1,3 +1,14 @@
+<script module lang="ts">
+  import type { Crop } from './shareClip';
+
+  interface OwnImage {
+    source: HTMLCanvasElement;
+    url: string;
+  }
+  // shortcut: the picture is kept until the app closes, save it to disk if people want it back after a restart
+  let kept: { image: OwnImage; crop: Crop } | null = null;
+</script>
+
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core';
   import { revealItemInDir } from '@tauri-apps/plugin-opener';
@@ -26,7 +37,7 @@
     RATIOS,
     type CardStyle,
   } from './shareCardRenderer';
-  import { cardLine, clipFor, MAX_CLIP_MS, type ShareRequest } from './shareClip';
+  import { cardLine, clipFor, cropRect, MAX_CLIP_MS, type ShareRequest } from './shareClip';
 
   interface Props {
     request: ShareRequest;
@@ -62,6 +73,8 @@
   const INK = '#1C1B19';
   const STORE_KEY = 'lw_lyric_card';
   const MAX_IMAGE_LINES = 12;
+  const MAX_ZOOM = 5;
+  const MAX_OWN_PX = 3200;
 
   const DEFAULTS: CardStyle = {
     ratio: 'story',
@@ -123,6 +136,11 @@
   let fontsReady = $state(0);
   let picking = $state<ColorSlot | null>(null);
 
+  let own = $state.raw<OwnImage | null>(kept?.image ?? null);
+  let crop = $state<Crop>({ ...(kept?.crop ?? { x: 0.5, y: 0.5, zoom: 1 }) });
+  let fileEl = $state<HTMLInputElement | null>(null);
+  let cropImgEl = $state<HTMLImageElement | null>(null);
+
   let progress = $state<number | null>(null);
   let job: AbortController | null = null;
   let error = $state('');
@@ -166,6 +184,7 @@
     artist: track.artist,
     durationMs: track.durationSec * 1000,
     cover,
+    image: own ? { source: own.source, crop: { ...crop } } : null,
     palette: palette
       ? [palette.vibrant, palette.primary, palette.light, palette.darkMuted]
       : ['#8E5CF0', '#2B7DE9', '#FF7A59', '#0B2F6B'],
@@ -173,6 +192,13 @@
   let renderer = $derived.by(() => {
     void fontsReady;
     return new CardRenderer(song, shownStyle, shownIndices.map((i) => cardLine(lines, i)), isClip);
+  });
+
+  let cardRatio = $derived(renderer.width / renderer.height);
+  let cropBox = $derived(own ? cropRect(own.source.width, own.source.height, cardRatio, crop) : null);
+
+  $effect(() => {
+    if (own) kept = { image: own, crop: { ...crop } };
   });
 
   $effect(() => {
@@ -376,9 +402,81 @@
     }
   }
 
+  async function openOwnImage(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = ''; // so the same file can be picked again
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.src = url;
+    try {
+      await img.decode();
+      const k = Math.min(1, MAX_OWN_PX / Math.max(img.naturalWidth, img.naturalHeight));
+      const source = document.createElement('canvas');
+      source.width = Math.round(img.naturalWidth * k);
+      source.height = Math.round(img.naturalHeight * k);
+      if (!source.width || !source.height) throw new Error('empty picture');
+      source.getContext('2d')!.drawImage(img, 0, 0, source.width, source.height);
+      if (own) URL.revokeObjectURL(own.url);
+      own = { source, url };
+      crop = { x: 0.5, y: 0.5, zoom: 1 };
+      pickBackground('image');
+    } catch {
+      URL.revokeObjectURL(url);
+      error = 'Could not open that picture';
+    }
+  }
+
+  function chooseBackground(id: CardStyle['background']) {
+    if (id === 'image' && !own) fileEl?.click();
+    else pickBackground(id);
+  }
+
+  let grab: { px: number; py: number; box: ReturnType<typeof cropRect>; resize: boolean } | null = null;
+
+  function startCrop(e: PointerEvent) {
+    if (!cropBox || e.button !== 0) return;
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    const resize = (e.target as HTMLElement).classList.contains('share-crop-handle');
+    grab = { px: e.clientX, py: e.clientY, box: cropBox, resize };
+  }
+
+  function placeCrop(x: number, y: number, w: number) {
+    if (!own) return;
+    const { width, height } = own.source;
+    const full = Math.min(width, height * cardRatio);
+    const zoom = Math.max(1, Math.min(MAX_ZOOM, full / w));
+    // Back from the clamped box, so the box never sticks after being pushed past an edge.
+    const r = cropRect(width, height, cardRatio, { x: (x + w / 2) / width, y: (y + w / cardRatio / 2) / height, zoom });
+    crop = { x: (r.x + r.w / 2) / width, y: (r.y + r.h / 2) / height, zoom };
+  }
+
+  function moveCrop(e: PointerEvent) {
+    if (!grab || !own || !cropImgEl) return;
+    const { box } = grab;
+    const perPx = own.source.width / cropImgEl.clientWidth;
+    const dx = (e.clientX - grab.px) * perPx;
+    const dy = (e.clientY - grab.py) * perPx;
+    if (!grab.resize) return placeCrop(box.x + dx, box.y + dy, box.w);
+    // The top left corner stays where it is.
+    const room = Math.min(own.source.width - box.x, (own.source.height - box.y) * cardRatio);
+    const least = Math.min(own.source.width, own.source.height * cardRatio) / MAX_ZOOM;
+    placeCrop(box.x, box.y, Math.max(least, Math.min(room, box.w + Math.max(dx, dy * cardRatio))));
+  }
+
+  function nudgeCrop(e: KeyboardEvent) {
+    const dx = Number(e.key === 'ArrowRight') - Number(e.key === 'ArrowLeft');
+    const dy = Number(e.key === 'ArrowDown') - Number(e.key === 'ArrowUp');
+    if (!cropBox || (!dx && !dy)) return;
+    e.preventDefault();
+    const step = cropBox.w * 0.05;
+    placeCrop(cropBox.x + dx * step, cropBox.y + dy * step, cropBox.w);
+  }
+
   function surprise() {
     const any = <T,>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)];
-    pickBackground(any(BACKGROUNDS).id);
+    pickBackground(any(BACKGROUNDS.filter((b) => b.id !== 'image' || own)).id);
     if (style.background === 'gradient') pickGradient(any(GRADIENTS));
     else style.highlight = any([...HIGHLIGHTS, coverAccent ?? '#FFFFFF']);
     style.layout = any(LAYOUTS).id;
@@ -630,7 +728,8 @@
         </div>
 
         <h3 class="share-heading">Background</h3>
-        {@render chips('Type', BACKGROUNDS, style.background, pickBackground)}
+        {@render chips('Type', BACKGROUNDS, style.background, chooseBackground)}
+        <input bind:this={fileEl} type="file" accept="image/*" class="hidden" onchange={(e) => void openOwnImage(e)} />
         {#if style.background === 'canvas'}
           {#if motions.length > 1}
             {@render chips(
@@ -665,7 +764,38 @@
             </div>
           </div>
         {/if}
-        {#if style.background === 'canvas' || style.background === 'cover'}
+        {#if style.background === 'image'}
+          {#if own && cropBox}
+            <p class="share-hint mb-2">Drag the box to choose the part that shows. Pull its corner to resize it.</p>
+            <div class="share-crop">
+              <img bind:this={cropImgEl} src={own.url} alt="" draggable="false" />
+              <button
+                type="button"
+                class="share-crop-box"
+                aria-label="Part of the picture that shows. Move it with the arrow keys."
+                style:left="{(cropBox.x / own.source.width) * 100}%"
+                style:top="{(cropBox.y / own.source.height) * 100}%"
+                style:width="{(cropBox.w / own.source.width) * 100}%"
+                style:height="{(cropBox.h / own.source.height) * 100}%"
+                onpointerdown={startCrop}
+                onpointermove={moveCrop}
+                onlostpointercapture={() => (grab = null)}
+                onkeydown={nudgeCrop}
+              >
+                <span class="share-crop-handle"></span>
+              </button>
+            </div>
+            {@render slider('Zoom', Math.round(crop.zoom * 100), 100, MAX_ZOOM * 100, (v) => (crop.zoom = v / 100))}
+          {:else}
+            <p class="share-hint">No picture chosen, so the cover is used.</p>
+          {/if}
+          <div class="mt-1 mb-2">
+            <Buttons variant="secondary" size="sm" onclick={() => fileEl?.click()}>
+              {own ? 'Change picture' : 'Choose picture'}
+            </Buttons>
+          </div>
+        {/if}
+        {#if style.background !== 'aurora' && style.background !== 'gradient'}
           {@render slider('Blur', style.blur, 0, 100, (v) => (style.blur = v))}
         {/if}
         {@render slider('Darken', style.dim, 0, 100, (v) => (style.dim = v))}
@@ -865,6 +995,39 @@
   .share-icon:hover {
     background: var(--lw-wash-hover);
     color: var(--lw-text-primary);
+  }
+  .share-crop {
+    position: relative;
+    width: fit-content;
+    margin-inline: auto;
+    overflow: hidden;
+    border-radius: 8px;
+    user-select: none;
+  }
+  .share-crop img {
+    display: block;
+    max-width: 100%;
+    max-height: 240px;
+  }
+  .share-crop-box {
+    position: absolute;
+    cursor: move;
+    touch-action: none;
+    border: 2px solid #fff;
+    box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.55);
+  }
+  .share-crop-box:focus-visible {
+    border-color: var(--lw-accent);
+  }
+  .share-crop-handle {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 18px;
+    height: 18px;
+    cursor: nwse-resize;
+    border-top-left-radius: 6px;
+    background: #fff;
   }
   .share-lines {
     position: relative;

@@ -17,7 +17,7 @@ function load(from, to) {
 }
 load('../../features/lyrics/lyricAdapter.ts', 'lyricAdapter.mjs');
 load('./shareClip.ts', 'shareClip.mjs');
-const { cardLine, clipFor, lineEndMs, sungChars } = await import(pathToFileURL(join(dir, 'shareClip.mjs')).href);
+const { cardLine, clipFor, cropRect, lineEndMs, sungChars } = await import(pathToFileURL(join(dir, 'shareClip.mjs')).href);
 
 const L = (text, startMs, endMs, words) => ({ text, startMs, endMs, words });
 const every = (n, step, length) => Array.from({ length: n }, (_, i) => L(`line ${i}`, i * step, i * step + length));
@@ -75,4 +75,9 @@ test('text without spaces can wrap at every character', () => {
   const line = cardLine([L('君の名は', 0, 400, [{ text: '君の名は', startMs: 0, endMs: 400 }])], 0);
   assert.deepEqual(line.words.map((w) => w.text), ['君', 'の', '名', 'は']);
   assert.equal(line.words[3].parts[0].endMs, 400);
+});
+
+test('the chosen part of a picture keeps the card shape and stays inside it', () => {
+  assert.deepEqual(cropRect(1000, 1000, 0.5, { x: 0.5, y: 0.5, zoom: 1 }), { x: 250, y: 0, w: 500, h: 1000 });
+  assert.deepEqual(cropRect(1000, 1000, 2, { x: 1, y: 0, zoom: 2 }), { x: 500, y: 0, w: 500, h: 250 });
 });
