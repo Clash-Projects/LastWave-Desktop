@@ -24,6 +24,7 @@ pub mod playback_service;
 pub mod app_identity;
 pub mod smtc_service;
 pub mod spectrum_stream;
+pub mod system_volume;
 pub mod taskbar_controls;
 pub mod wasapi_engine;
 pub mod windows_memory;

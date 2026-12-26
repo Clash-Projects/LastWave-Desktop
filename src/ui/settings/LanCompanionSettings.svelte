@@ -42,6 +42,33 @@
       ctx.fillRect(x * scale, y * scale, scale, scale);
     });
   });
+  let volumeOutput = $state('');
+  let volumeOutputs = $state<[id: string, name: string][]>([]);
+
+  async function loadVolumeOutputs() {
+    try {
+      const next = await ipcInvokeOrThrow<{ selected: string; outputs: [string, string][] }>('companion_volume_outputs');
+      if (!next) return;
+      volumeOutput = next.selected;
+      // Keep an unplugged choice visible instead of showing an empty picker.
+      volumeOutputs = !next.selected || next.outputs.some(([id]) => id === next.selected)
+        ? next.outputs
+        : [...next.outputs, [next.selected, `${next.selected} (not connected)`]];
+    } catch (reason) {
+      error = String(reason);
+    }
+  }
+
+  async function chooseVolumeOutput() {
+    error = '';
+    try {
+      await ipcInvokeOrThrow('companion_set_volume_output', { output: volumeOutput });
+    } catch (reason) {
+      error = String(reason);
+      await loadVolumeOutputs();
+    }
+  }
+
   let busy = $state(false);
   let copied = $state(false);
   let firewallAllowed = $state(false);
@@ -68,6 +95,7 @@
 
   onMount(() => {
     void refresh();
+    void loadVolumeOutputs();
     const interval = setInterval(() => void refresh(), 3000);
     return () => {
       clearInterval(interval);
@@ -191,6 +219,23 @@
       </div>
       <Switch label="Allow library sync" checked={status.librarySyncEnabled} disabled={busy} onchange={allowLibrarySync} />
     </div>
+    {#if volumeOutputs.length}
+      <div class="flex items-center justify-between gap-3">
+        <div>
+          <label class="text-[13.5px] font-semibold" for="companion-volume-output">Phone volume controls</label>
+          <div class="text-[12px] text-[var(--lw-text-secondary)]">
+            Choose an audio output, such as a Sonar or PipeWire channel, to change its system volume instead of LastWave's.
+          </div>
+        </div>
+        <select class="companion-input min-w-0 max-w-[45%]" id="companion-volume-output"
+          bind:value={volumeOutput} onchange={chooseVolumeOutput}>
+          <option value="">LastWave volume</option>
+          {#each volumeOutputs as [id, name] (id)}
+            <option value={id}>{name}</option>
+          {/each}
+        </select>
+      </div>
+    {/if}
     <div class="flex flex-wrap gap-2">
       <button class="companion-button" disabled={busy} onclick={pair}>
         {status.paired ? 'Show replacement QR code' : 'Show pairing QR code'}

@@ -69,6 +69,13 @@ pub(crate) enum TrackLoad {
     Background,
 }
 
+/// One row of a queue sent by the paired phone.
+pub(crate) enum QueueEntry {
+    /// Position in the queue version the phone last saw.
+    Keep(usize),
+    New(PlayableTrack),
+}
+
 // ---- Injection Traits & Adapters ------------------------------------------
 
 #[derive(Debug, Clone)]
@@ -4750,6 +4757,86 @@ impl PlaybackService {
         true
     }
 
+    /// Replaces the queue with the one edited on the paired phone and returns its version.
+    /// `play` loads that entry; otherwise the current song carries on if it is still queued.
+    /// `None` means the edit was based on another version of the queue.
+    pub(crate) async fn replace_queue(
+        self: &Arc<Self>,
+        queue_version: u64,
+        entries: Vec<QueueEntry>,
+        play: Option<(usize, Duration)>,
+        endless_radio: bool,
+    ) -> Option<u64> {
+        if entries.is_empty() {
+            if self.snapshot().queue_version != queue_version {
+                return None;
+            }
+            self.stop_and_clear().await;
+            return Some(self.snapshot().queue_version);
+        }
+        if play.is_some() {
+            self.cancel_crossfade();
+        }
+        let (load, version) = {
+            let mut d = self.data.lock().expect("playback lock poisoned");
+            let all_new = entries.iter().all(|e| matches!(e, QueueEntry::New(_)));
+            // A whole new queue replaces whatever is there, so only edits can conflict.
+            if !(all_new && play.is_some()) && d.snapshot.queue_version != queue_version {
+                return None;
+            }
+            let current = usize::try_from(d.snapshot.current_index).ok();
+            let kept_current = entries
+                .iter()
+                .position(|e| matches!(e, QueueEntry::Keep(i) if Some(*i) == current));
+            let queue = entries
+                .into_iter()
+                .map(|entry| match entry {
+                    QueueEntry::Keep(i) => d.snapshot.queue.get(i).cloned(),
+                    QueueEntry::New(track) => Some(track),
+                })
+                .collect::<Option<Vec<_>>>()?;
+            let load = match (play, kept_current, current) {
+                (Some((index, _)), _, _) if index >= queue.len() => return None,
+                (Some(play), _, _) => Some(play),
+                (None, None, Some(removed)) => Some((removed.min(queue.len() - 1), Duration::ZERO)),
+                (None, _, _) => None,
+            };
+            if all_new && play.is_some() {
+                d.endless_radio = endless_radio;
+                d.radio_seeds.clear();
+                d.unavailable.clear();
+                d.lossless_bypass.clear();
+                d.prefetch_seed_key.clear();
+                d.snapshot.source_label = "LastWave".to_string();
+            }
+            let len = queue.len();
+            d.snapshot.set_queue(queue);
+            if let Some((index, _)) = load {
+                let track = d.snapshot.queue[index].clone();
+                d.unavailable.remove(&track.queue_key());
+                d.snapshot.current_index = index as i32;
+                d.snapshot.current = Some(track);
+                d.snapshot.is_buffering = true;
+                d.snapshot.error = None;
+                d.snapshot.position_ms = 0;
+                d.snapshot.duration_ms = 0;
+            } else if let Some(index) = kept_current {
+                d.snapshot.current_index = index as i32;
+            }
+            let current_index = d.snapshot.current_index;
+            Self::rebuild_shuffle_order_in(&mut d, len, current_index);
+            (load, d.snapshot.queue_version)
+        };
+        self.emit_snapshot(self.snapshot());
+        self.schedule_persist();
+        if let Some((index, position)) = load {
+            tokio::spawn(self.resolve_and_open_at(index, false, false, 0, Some(position)));
+        } else {
+            self.prefetch_neighbors(false);
+        }
+        Some(version)
+    }
+
     async fn load_queue_selection(self: &Arc<Self>, index: usize, load: TrackLoad) {
         let resolution = self.resolve_and_open(index, false, false, 0);
         match load {
@@ -4775,14 +4862,19 @@ impl PlaybackService {
     }
 
     pub async fn cycle_repeat(&self) {
+        self.set_repeat(match self.snapshot().repeat_mode {
+            RepeatMode::Off => RepeatMode::All,
+            RepeatMode::All => RepeatMode::One,
+            RepeatMode::One => RepeatMode::Off,
+        })
+        .await;
+    }
+
+    pub(crate) async fn set_repeat(&self, mode: RepeatMode) {
         self.cancel_crossfade();
         let (clear_player, is_repeat_one) = {
             let mut d = self.data.lock().expect("playback lock poisoned");
-            d.snapshot.repeat_mode = match d.snapshot.repeat_mode {
-                RepeatMode::Off => RepeatMode::All,
-                RepeatMode::All => RepeatMode::One,
-                RepeatMode::One => RepeatMode::Off,
-            };
+            d.snapshot.repeat_mode = mode;
             let one = d.snapshot.repeat_mode == RepeatMode::One;
             let cleared = if one && d.gapless_next.take().is_some() {
                 d.player.clone()
@@ -4972,6 +5064,8 @@ impl PlaybackService {
             d.prefetch_seed_key.clear();
             let mut fresh = PlayerSnapshot::default();
             fresh.volume = d.snapshot.volume;
+            // Never reuse a version: the phone remote takes an equal one to mean the same queue.
+            fresh.queue_version = d.snapshot.queue_version.wrapping_add(1);
             d.snapshot = fresh;
             d.player.clone()
         };
@@ -8152,6 +8246,71 @@ mod tests {
         svc.data.lock().unwrap().accumulated_seconds = 100.0;
         svc.flush_scrobble(true);
         assert_eq!(svc.sessions.db.load_play_log().track.len(), 1);
+
+        svc.dispose_player().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn phone_queue_edits_keep_the_current_song_and_reject_stale_versions() {
+        let (svc, _factory, dir) = test_service();
+        let tracks: Vec<_> = ["a", "b", "c"]
+            .map(|name| {
+                let path = dir.join(format!("{name}.flac"));
+                std::fs::write(&path, b"fLaCmock").unwrap();
+                let mut track = PlayableTrack::new(name, "Artist");
+                track.playback_url = path.to_string_lossy().into_owned();
+                track
+            })
+            .into();
+        {
+            let mut d = svc.data.lock().unwrap();
+            d.snapshot.set_queue(tracks.clone());
+            d.snapshot.current_index = 1;
+            d.snapshot.current = Some(tracks[1].clone());
+        }
+        let titles = |svc: &PlaybackService| {
+            svc.snapshot().queue.iter().map(|t| t.title.clone()).collect::<Vec<_>>()
+        };
+        let old = svc.snapshot().queue_version;
+
+        // Reorder and insert: "b" keeps playing at its new place, desktop-only file paths survive.
+        let edit = || {
+            vec![
+                QueueEntry::Keep(2),
+                QueueEntry::New(PlayableTrack::new("new", "Artist")),
+                QueueEntry::Keep(1),
+            ]
+        };
+        let version = svc.replace_queue(old, edit(), None, false).await.unwrap();
+        assert_eq!(titles(&svc), ["c", "new", "b"]);
+        assert_eq!(svc.snapshot().current_index, 2);
+        assert_eq!(svc.snapshot().queue[2].playback_url, tracks[1].playback_url);
+        assert!(!svc.companion_snapshot().is_playing);
+
+        assert!(svc.replace_queue(old, edit(), None, false).await.is_none());
+        let bad_index = vec![QueueEntry::Keep(9)];
+        assert!(svc.replace_queue(version, bad_index, None, false).await.is_none());
+        assert_eq!(titles(&svc), ["c", "new", "b"]);
+
+        // Removing the current song moves on to what took its place.
+        let removed = vec![QueueEntry::Keep(0), QueueEntry::Keep(1)];
+        svc.replace_queue(version, removed, None, false).await.unwrap();
+        assert_eq!(svc.snapshot().current.unwrap().title, "new");
+
+        // A whole new queue wins even when the phone's version is stale.
+        let fresh = vec![
+            QueueEntry::New(tracks[0].clone()),
+            QueueEntry::New(tracks[2].clone()),
+        ];
+        svc.replace_queue(old, fresh, Some((1, Duration::ZERO)), true).await.unwrap();
+        assert_eq!(svc.snapshot().current.unwrap().title, "c");
+        assert!(svc.data.lock().unwrap().endless_radio);
+
+        let last = svc.snapshot().queue_version;
+        let cleared = svc.replace_queue(last, vec![], None, false).await.unwrap();
+        assert!(svc.snapshot().queue.is_empty());
+        assert_ne!(cleared, last);
 
         svc.dispose_player().await;
         let _ = std::fs::remove_dir_all(&dir);
