@@ -12,7 +12,7 @@ use crate::models::artist_parser::split_artist_credits;
 
 use super::diagnostics_log::DiagnosticsLog;
 
-pub const SCHEMA_VERSION: i64 = 13;
+pub const SCHEMA_VERSION: i64 = 14;
 pub const DEFAULT_CACHE_CAP: i64 = 100;
 // Rows are ~100 bytes: 500k plays (~50MB) keeps decades of history for all-time stats.
 pub const LOCAL_PLAYS_CAP: i64 = 500_000;
@@ -389,6 +389,27 @@ impl AppDatabase {
                  ALTER TABLE saved_playlists ADD COLUMN companion_id TEXT;
                  CREATE UNIQUE INDEX idx_saved_playlists_companion_id ON saved_playlists(companion_id);
                  PRAGMA user_version=13;
+                 COMMIT;",
+            )?;
+        }
+        if version < 14 {
+            conn.execute_batch(
+                "BEGIN;
+                 CREATE TABLE IF NOT EXISTS track_behavior_signals (
+                     track_key TEXT PRIMARY KEY,
+                     title TEXT NOT NULL DEFAULT '',
+                     artist TEXT NOT NULL DEFAULT '',
+                     completions INTEGER NOT NULL DEFAULT 0,
+                     replays INTEGER NOT NULL DEFAULT 0,
+                     early_skips INTEGER NOT NULL DEFAULT 0,
+                     liked INTEGER NOT NULL DEFAULT 0,
+                     last_early_skip_at_ms INTEGER NOT NULL DEFAULT 0,
+                     last_completed_at_ms INTEGER NOT NULL DEFAULT 0,
+                     updated_at_ms INTEGER NOT NULL DEFAULT 0
+                 );
+                 CREATE INDEX IF NOT EXISTS idx_track_behavior_updated
+                 ON track_behavior_signals(updated_at_ms DESC);
+                 PRAGMA user_version=14;
                  COMMIT;",
             )?;
         }
@@ -1951,6 +1972,124 @@ impl AppDatabase {
         });
     }
 
+    // -- Track behavioral signals (Hybrid Recommendation Ranker) -------------
+
+    /// Records a track completion (and optional replay) for local behavioral ranking.
+    pub fn record_track_completion(&self, title: &str, artist: &str, is_replay: bool, now_ms: i64) {
+        let key = crate::integrations::feed::hybrid_ranker::normalized_track_key(title, artist);
+        if key == "|" {
+            return;
+        }
+        let replay_inc: i64 = if is_replay { 1 } else { 0 };
+        let ts = if now_ms > 0 { now_ms } else { now_millis() };
+        self.with_conn(|conn| {
+            let _ = conn.execute(
+                "INSERT INTO track_behavior_signals
+                 (track_key, title, artist, completions, replays, early_skips, liked,
+                  last_early_skip_at_ms, last_completed_at_ms, updated_at_ms)
+                 VALUES (?1, ?2, ?3, 1, ?4, 0, 0, 0, ?5, ?5)
+                 ON CONFLICT(track_key) DO UPDATE SET
+                     completions = completions + 1,
+                     replays = replays + excluded.replays,
+                     last_completed_at_ms = excluded.last_completed_at_ms,
+                     updated_at_ms = excluded.updated_at_ms;",
+                params![key, title.trim(), artist.trim(), replay_inc, ts],
+            );
+        });
+    }
+
+    /// Records an early skip when `played_ms < 30_000`. Returns `true` if recorded.
+    pub fn record_track_early_skip(
+        &self,
+        title: &str,
+        artist: &str,
+        played_ms: i64,
+        now_ms: i64,
+    ) -> bool {
+        if played_ms >= crate::integrations::feed::hybrid_ranker::EARLY_SKIP_THRESHOLD_MS {
+            return false;
+        }
+        let key = crate::integrations::feed::hybrid_ranker::normalized_track_key(title, artist);
+        if key == "|" {
+            return false;
+        }
+        let ts = if now_ms > 0 { now_ms } else { now_millis() };
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO track_behavior_signals
+                 (track_key, title, artist, completions, replays, early_skips, liked,
+                  last_early_skip_at_ms, last_completed_at_ms, updated_at_ms)
+                 VALUES (?1, ?2, ?3, 0, 0, 1, 0, ?4, 0, ?4)
+                 ON CONFLICT(track_key) DO UPDATE SET
+                     early_skips = early_skips + 1,
+                     last_early_skip_at_ms = excluded.last_early_skip_at_ms,
+                     updated_at_ms = excluded.updated_at_ms;",
+                params![key, title.trim(), artist.trim(), ts],
+            )
+            .is_ok()
+        })
+    }
+
+    /// Updates the liked flag on a track's behavioral signal row.
+    pub fn set_track_behavior_liked(&self, title: &str, artist: &str, liked: bool, now_ms: i64) {
+        let key = crate::integrations::feed::hybrid_ranker::normalized_track_key(title, artist);
+        if key == "|" {
+            return;
+        }
+        let liked_int: i64 = if liked { 1 } else { 0 };
+        let ts = if now_ms > 0 { now_ms } else { now_millis() };
+        self.with_conn(|conn| {
+            let _ = conn.execute(
+                "INSERT INTO track_behavior_signals
+                 (track_key, title, artist, completions, replays, early_skips, liked,
+                  last_early_skip_at_ms, last_completed_at_ms, updated_at_ms)
+                 VALUES (?1, ?2, ?3, 0, 0, 0, ?4, 0, 0, ?5)
+                 ON CONFLICT(track_key) DO UPDATE SET
+                     liked = excluded.liked,
+                     updated_at_ms = excluded.updated_at_ms;",
+                params![key, title.trim(), artist.trim(), liked_int, ts],
+            );
+        });
+    }
+
+    /// Loads up to `limit` most recently updated behavioral signals keyed by normalized track key.
+    pub fn load_track_behavior_signals(
+        &self,
+        limit: usize,
+    ) -> HashMap<String, crate::integrations::feed::hybrid_ranker::TrackBehaviorSignal> {
+        use crate::integrations::feed::hybrid_ranker::TrackBehaviorSignal;
+        let mut out = HashMap::new();
+        self.with_conn(|conn| {
+            let Ok(mut stmt) = conn.prepare(
+                "SELECT track_key, completions, replays, early_skips, liked,
+                        last_early_skip_at_ms, last_completed_at_ms
+                 FROM track_behavior_signals
+                 ORDER BY updated_at_ms DESC
+                 LIMIT ?1;",
+            ) else {
+                return;
+            };
+            if let Ok(rows) = stmt.query_map([limit as i64], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    TrackBehaviorSignal {
+                        completions: row.get(1)?,
+                        replays: row.get(2)?,
+                        early_skips: row.get(3)?,
+                        liked: row.get::<_, i64>(4)? != 0,
+                        last_early_skip_at_ms: row.get(5)?,
+                        last_completed_at_ms: row.get(6)?,
+                    },
+                ))
+            }) {
+                for row in rows.flatten() {
+                    out.insert(row.0, row.1);
+                }
+            };
+        });
+        out
+    }
+
     /// Flush WAL log to disk and truncate it to reduce file handles and memory.
     pub fn checkpoint(&self) {
         self.with_conn(|conn| {
@@ -2164,5 +2303,36 @@ mod tests {
             .unwrap()
         });
         assert_eq!(local_dur, 195_000);
+    }
+
+    #[test]
+    fn track_behavior_signals_record_skips_completions_and_likes() {
+        let db = AppDatabase::in_memory();
+        let key = crate::integrations::feed::hybrid_ranker::normalized_track_key(
+            "Instant Crush (feat. Julian Casablancas)",
+            "Daft Punk",
+        );
+
+        // Skips >= 30s should not be recorded as early skips.
+        assert!(!db.record_track_early_skip("Instant Crush", "Daft Punk", 35_000, 1000));
+        // Skips < 30s should be recorded.
+        assert!(db.record_track_early_skip("Instant Crush", "Daft Punk", 12_000, 2000));
+
+        db.record_track_completion(
+            "Instant Crush (feat. Julian Casablancas)",
+            "Daft Punk",
+            true,
+            3000,
+        );
+        db.set_track_behavior_liked("Instant Crush", "Daft Punk", true, 4000);
+
+        let signals = db.load_track_behavior_signals(100);
+        let sig = signals.get(&key).expect("signal row should exist");
+        assert_eq!(sig.early_skips, 1);
+        assert_eq!(sig.last_early_skip_at_ms, 2000);
+        assert_eq!(sig.completions, 1);
+        assert_eq!(sig.replays, 1);
+        assert_eq!(sig.last_completed_at_ms, 3000);
+        assert!(sig.liked);
     }
 }

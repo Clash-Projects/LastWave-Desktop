@@ -140,6 +140,7 @@ class SettingsStore {
   spotifyCanvasEnabled = $state(true);
   preferSpotifyCanvas = $state(false);
   recommendationSource = $state<'youtube' | 'spotify'>('youtube');
+  recommendationMode = $state<'hybrid' | 'youtube' | 'spotify' | 'lastfm'>('hybrid');
 
   lastfmConnected = $state(false);
   lastfmUser = $state('');
@@ -360,6 +361,14 @@ class SettingsStore {
       if (typeof all.preferSpotifyCanvas === 'boolean') this.preferSpotifyCanvas = all.preferSpotifyCanvas;
       if (all.recommendationSource === 'spotify' || all.recommendationSource === 'youtube') {
         this.recommendationSource = all.recommendationSource;
+      }
+      if (
+        all.recommendationMode === 'hybrid' ||
+        all.recommendationMode === 'youtube' ||
+        all.recommendationMode === 'spotify' ||
+        all.recommendationMode === 'lastfm'
+      ) {
+        this.recommendationMode = all.recommendationMode;
       }
       if (all.hazeMaterial === 'automatic' || all.hazeMaterial === 'haze' || all.hazeMaterial === 'solid') {
         this.hazeMaterial = all.hazeMaterial;
