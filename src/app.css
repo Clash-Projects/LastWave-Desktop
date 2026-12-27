@@ -524,6 +524,9 @@
 
   dialog[open] {
     opacity: 1;
+    /* A dialog opened from the auto-hiding player controls must not go dead when they hide. */
+    pointer-events: auto;
+    cursor: default;
     transform: none;
     transition-duration: var(--lw-motion-normal);
   }
