@@ -351,6 +351,9 @@
   /** The first line of a new selection, while its last line is still to be clicked. */
   let anchor = $state<number | null>(null);
   let dragFrom: number | null = null;
+  let dragTo = 0;
+  let dragStartY = 0;
+  let dragY = 0;
   let dragged = false;
 
   function pickRange(a: number, b: number) {
@@ -373,12 +376,31 @@
 
   function startDrag(e: PointerEvent, i: number) {
     dragged = false;
-    dragFrom = e.pointerType === 'mouse' && e.button === 0 ? i : null;
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
+    dragFrom = dragTo = i;
+    dragStartY = dragY = e.clientY;
+    requestAnimationFrame(dragStep);
   }
 
-  function dragOver(i: number) {
-    if (dragFrom === null || (i === dragFrom && !dragged)) return;
+  function moveDrag(e: PointerEvent) {
+    dragY = e.clientY;
+    if (e.buttons === 0) dragFrom = null; // let go outside the window
+  }
+
+  /** Picks up to the line beside the pointer, and scrolls the list while it is held at an edge. */
+  function dragStep() {
+    if (dragFrom === null || !listEl) return;
+    requestAnimationFrame(dragStep);
+    if (!dragged && Math.abs(dragY - dragStartY) < 6) return;
+    const box = listEl.getBoundingClientRect();
+    const past = Math.min(0, dragY - box.top - 20) + Math.max(0, dragY - box.bottom + 20);
+    if (past) listEl.scrollTop += Math.sign(past) * Math.min(12, Math.ceil(Math.abs(past) / 5));
+    const y = Math.max(box.top + 8, Math.min(box.bottom - 8, dragY));
+    const row = document.elementFromPoint(box.left + box.width / 2, y)?.closest<HTMLElement>('[data-line]');
+    const i = Number(row?.dataset.line ?? dragTo);
+    if (i === dragTo) return;
     dragged = true;
+    dragTo = i;
     anchor = null;
     pickRange(dragFrom, i);
   }
@@ -644,7 +666,11 @@
   </button>
 {/snippet}
 
-<svelte:window onpointerup={() => (dragFrom = null)} />
+<svelte:window
+  onpointermove={moveDrag}
+  onpointerup={() => (dragFrom = null)}
+  onpointercancel={() => (dragFrom = null)}
+/>
 
 <dialog
   bind:this={dialogEl}
@@ -719,8 +745,8 @@
                 type="button"
                 aria-pressed={on}
                 class="share-line"
+                data-line={i}
                 onpointerdown={(e) => startDrag(e, i)}
-                onpointerenter={() => dragOver(i)}
                 onclick={(e) => pickLine(e, i)}>{line.text}</button
               >
             {/if}
