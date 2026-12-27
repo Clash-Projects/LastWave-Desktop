@@ -682,12 +682,8 @@ pub async fn jam_create_room(
     state: State<'_, AppState>,
     display_name: String,
     collaborative: bool,
-    browser_guests: bool,
 ) -> Result<(), String> {
-    state
-        .jam
-        .create_room(&display_name, collaborative, browser_guests)
-        .await;
+    state.jam.create_room(&display_name, collaborative).await;
     Ok(())
 }
 
@@ -750,15 +746,6 @@ pub async fn jam_broadcast_queue(
     queue: Vec<JamTrack>,
 ) -> Result<(), String> {
     state.jam.broadcast_queue(queue).await;
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn jam_set_web_guests(
-    state: State<'_, AppState>,
-    enabled: bool,
-) -> Result<(), String> {
-    state.jam.set_web_guests(enabled).await;
     Ok(())
 }
 

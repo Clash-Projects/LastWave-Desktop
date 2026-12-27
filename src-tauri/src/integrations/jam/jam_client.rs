@@ -67,15 +67,6 @@ pub struct JamPerson {
     pub is_web: bool,
 }
 
-/// WebRTC signaling relayed by the server between the host and one
-/// browser guest. `data["kind"]` is hello / offer / answer / bye.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct JamRtcSignal {
-    pub from: String,
-    pub data: Value,
-}
-
 /// Snapshot of the message a chat line replies to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -214,8 +205,6 @@ pub struct JamSnapshot {
     pub notice: String,
     /// Wall-clock ms when the playback cooldown ends; 0 when none.
     pub retry_at_ms: i64,
-    /// The main host allows browser guests (listen page) in this room.
-    pub web_guests: bool,
 }
 
 impl Default for JamSnapshot {
@@ -242,7 +231,6 @@ impl Default for JamSnapshot {
             cooldown_until_ms: 0,
             notice: String::new(),
             retry_at_ms: 0,
-            web_guests: false,
         }
     }
 }
@@ -280,32 +268,23 @@ pub struct JamController {
     http: reqwest::Client,
     state: Arc<RwLock<JamSnapshot>>,
     remote_tx: broadcast::Sender<JamRemote>,
-    rtc_tx: broadcast::Sender<JamRtcSignal>,
     snapshot_tx: broadcast::Sender<JamSnapshot>,
     generation: Arc<AtomicU64>,
     outbound_tx: Arc<Mutex<Option<mpsc::UnboundedSender<String>>>>,
-    signal_queue: Arc<Mutex<Vec<String>>>,
-    signal_pump_running: Arc<Mutex<bool>>,
-    pending_web_guests: Arc<Mutex<bool>>,
 }
 
 impl JamController {
     pub fn new(prefs: Arc<Prefs>, http: reqwest::Client) -> Self {
         let (remote_tx, _) = broadcast::channel(64);
-        let (rtc_tx, _) = broadcast::channel(64);
         let (snapshot_tx, _) = broadcast::channel(64);
         Self {
             prefs,
             http,
             state: Arc::new(RwLock::new(JamSnapshot::default())),
             remote_tx,
-            rtc_tx,
             snapshot_tx,
             generation: Arc::new(AtomicU64::new(0)),
             outbound_tx: Arc::new(Mutex::new(None)),
-            signal_queue: Arc::new(Mutex::new(Vec::new())),
-            signal_pump_running: Arc::new(Mutex::new(false)),
-            pending_web_guests: Arc::new(Mutex::new(false)),
         }
     }
 
@@ -326,10 +305,6 @@ impl JamController {
 
     pub fn subscribe_remote(&self) -> broadcast::Receiver<JamRemote> {
         self.remote_tx.subscribe()
-    }
-
-    pub fn subscribe_rtc(&self) -> broadcast::Receiver<JamRtcSignal> {
-        self.rtc_tx.subscribe()
     }
 
     pub fn server_url(&self) -> String {
@@ -372,73 +347,12 @@ impl JamController {
             .to_uppercase()
     }
 
-    /// Main host only: allow or stop browser guests.
-    pub async fn set_web_guests(&self, enabled: bool) {
-        self.send("set_web_guests", Some(json!({ "enabled": enabled })))
-            .await;
-    }
-
-    /// Relays WebRTC signaling to one browser guest. Paced at 5/s: the server
-    /// drops (and eventually disconnects) clients above 10 messages/s.
-    pub async fn send_rtc_signal(&self, to: &str, data: Value) {
-        let msg = json!({
-            "type": "rtc_signal",
-            "payload": { "to": to, "data": data },
-        })
-        .to_string();
-        {
-            let mut q = self.signal_queue.lock().await;
-            q.push(msg);
-        }
-        let mut running = self.signal_pump_running.lock().await;
-        if *running {
-            return;
-        }
-        *running = true;
-        drop(running);
-
-        let queue = Arc::clone(&self.signal_queue);
-        let pump_flag = Arc::clone(&self.signal_pump_running);
-        let tx_holder = Arc::clone(&self.outbound_tx);
-        tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(Duration::from_millis(200)).await;
-                let next = {
-                    let mut q = queue.lock().await;
-                    if q.is_empty() {
-                        None
-                    } else {
-                        Some(q.remove(0))
-                    }
-                };
-                match next {
-                    Some(text) => {
-                        if let Some(ref tx) = *tx_holder.lock().await {
-                            let _ = tx.send(text);
-                        }
-                    }
-                    None => {
-                        let mut flag = pump_flag.lock().await;
-                        *flag = false;
-                        break;
-                    }
-                }
-            }
-        });
-    }
-
-    pub async fn create_room(
-        &self,
-        display_name: &str,
-        collaborative: bool,
-        browser_guests: bool,
-    ) {
+    pub async fn create_room(&self, display_name: &str, collaborative: bool) {
         let name = if display_name.trim().is_empty() {
             "Listener"
         } else {
             display_name.trim()
         };
-        *self.pending_web_guests.lock().await = browser_guests;
         let open_msg = json!({
             "type": "create_room",
             "payload": {
@@ -679,10 +593,7 @@ impl JamController {
         let gen_ref = Arc::clone(&self.generation);
         let state_ref = Arc::clone(&self.state);
         let remote_tx = self.remote_tx.clone();
-        let rtc_tx = self.rtc_tx.clone();
         let snapshot_tx = self.snapshot_tx.clone();
-        let pending_wg = Arc::clone(&self.pending_web_guests);
-        let out_tx_clone = tx.clone();
 
         // Writer + 25s ping task
         tokio::spawn(async move {
@@ -715,15 +626,7 @@ impl JamController {
                 }
                 match msg_res {
                     Ok(Message::Text(text)) => {
-                        handle_message(
-                            &text,
-                            &state_ref,
-                            &remote_tx,
-                            &rtc_tx,
-                            &pending_wg,
-                            &out_tx_clone,
-                        )
-                        .await;
+                        handle_message(&text, &state_ref, &remote_tx).await;
                         let snap = state_ref.read().await.clone();
                         let _ = snapshot_tx.send(snap);
                     }
@@ -766,7 +669,6 @@ impl JamController {
     }
 
     async fn close(&self, clear: bool) {
-        self.signal_queue.lock().await.clear();
         *self.outbound_tx.lock().await = None;
         if clear {
             let mut st = self.state.write().await;
@@ -780,9 +682,6 @@ async fn handle_message(
     text: &str,
     state_ref: &Arc<RwLock<JamSnapshot>>,
     remote_tx: &broadcast::Sender<JamRemote>,
-    rtc_tx: &broadcast::Sender<JamRtcSignal>,
-    pending_web_guests: &Arc<Mutex<bool>>,
-    outbound_tx: &mpsc::UnboundedSender<String>,
 ) {
     let Ok(Value::Object(decoded)) = serde_json::from_str::<Value>(text) else {
         return;
@@ -831,16 +730,6 @@ async fn handle_message(
                     ..Default::default()
                 };
             }
-            let mut pwg = pending_web_guests.lock().await;
-            if *pwg {
-                *pwg = false;
-                let msg = json!({
-                    "type": "set_web_guests",
-                    "payload": { "enabled": true },
-                })
-                .to_string();
-                let _ = outbound_tx.send(msg);
-            }
         }
         "sync_state" => {
             let playback = map
@@ -877,7 +766,6 @@ async fn handle_message(
                     track: track.clone(),
                     is_playing,
                     queue: parse_tracks(playback.get("queue")),
-                    web_guests: map.get("web_guests").and_then(Value::as_bool) == Some(true),
                     ..Default::default()
                 };
             }
@@ -905,32 +793,11 @@ async fn handle_message(
         }
         "user_left" => {
             let id = val_to_string(map.get("user_id"));
-            {
-                let mut st = state_ref.write().await;
-                if st.phase != JamPhase::Active {
-                    return;
-                }
-                st.people.retain(|p| p.user_id != id);
-            }
-            let _ = rtc_tx.send(JamRtcSignal {
-                from: id,
-                data: json!({ "kind": "bye" }),
-            });
-        }
-        "web_guests_changed" => {
             let mut st = state_ref.write().await;
             if st.phase != JamPhase::Active {
                 return;
             }
-            st.web_guests = map.get("enabled").and_then(Value::as_bool) == Some(true);
-        }
-        "rtc_signal" => {
-            if let Some(data) = map.get("data").filter(|v| v.is_object()) {
-                let _ = rtc_tx.send(JamRtcSignal {
-                    from: val_to_string(map.get("from")),
-                    data: data.clone(),
-                });
-            }
+            st.people.retain(|p| p.user_id != id);
         }
         "host_changed" => {
             let mut st = state_ref.write().await;
@@ -1194,9 +1061,6 @@ mod tests {
     async fn handle_room_created_and_chat() {
         let state = Arc::new(RwLock::new(JamSnapshot::default()));
         let (remote_tx, _) = broadcast::channel(8);
-        let (rtc_tx, _) = broadcast::channel(8);
-        let pending = Arc::new(Mutex::new(false));
-        let (tx, _rx) = mpsc::unbounded_channel();
 
         let created = json!({
             "type": "room_created",
@@ -1208,7 +1072,7 @@ mod tests {
             }
         })
         .to_string();
-        handle_message(&created, &state, &remote_tx, &rtc_tx, &pending, &tx).await;
+        handle_message(&created, &state, &remote_tx).await;
         {
             let st = state.read().await;
             assert_eq!(st.phase, JamPhase::Active);
@@ -1228,7 +1092,7 @@ mod tests {
             }
         })
         .to_string();
-        handle_message(&chat, &state, &remote_tx, &rtc_tx, &pending, &tx).await;
+        handle_message(&chat, &state, &remote_tx).await;
         let st = state.read().await;
         assert_eq!(st.chat.len(), 1);
         assert_eq!(st.chat[0].text, "hello");
