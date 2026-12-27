@@ -1377,6 +1377,11 @@ impl Prefs {
         self.get_int("lw_vocals").unwrap_or(0).clamp(-100, 100)
     }
 
+    /// Reverb mix: 0 off, 100 full.
+    pub fn reverb(&self) -> i64 {
+        self.get_int("lw_reverb").unwrap_or(0).clamp(0, 100)
+    }
+
     /// Active AutoEq profile as JSON, empty when none.
     pub fn equalizer_autoeq(&self) -> String {
         self.get_string("lw_eq_autoeq").unwrap_or_default()

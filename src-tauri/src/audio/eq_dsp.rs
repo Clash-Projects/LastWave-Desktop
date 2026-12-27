@@ -426,6 +426,23 @@ pub fn vocal_af(level: i64) -> String {
     format!("format=format=floatp:channels=stereo,{MID_SIDE},lavfi=[{stages}],{MID_SIDE}")
 }
 
+/// The `af` for the reverb slider: 0 is off, 100 is full room/hall tail.
+pub fn reverb_af(level: i64) -> String {
+    let level = level.clamp(0, 100);
+    if level == 0 {
+        return String::new();
+    }
+    let s = level as f64 / 100.0;
+    let in_gain = 1.0 - 0.25 * s;
+    let d1 = (0.35 * s).max(0.01);
+    let d2 = (0.28 * s).max(0.01);
+    let d3 = (0.20 * s).max(0.01);
+    let d4 = (0.12 * s).max(0.01);
+    format!(
+        "format=format=floatp,lavfi=[aecho={in_gain:.2}:0.88:60|120|220|360:{d1:.2}|{d2:.2}|{d3:.2}|{d4:.2}]"
+    )
+}
+
 /// The clarity stage values in an `af` string, and the string with those
 /// values blanked (its shape).
 fn clarity_values(af: &str) -> (String, Vec<(String, String, String)>) {

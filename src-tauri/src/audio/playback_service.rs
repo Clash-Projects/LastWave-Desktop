@@ -32,7 +32,9 @@ use tokio::task::JoinHandle;
 use crate::audio::audio_graph::merge_af_chains;
 use crate::audio::automix_analyzer::{AnalysisSide, AutomixAnalyzer, LogHook, MpvSerializer, WantedHook};
 use crate::audio::clarity_analysis::ClarityProfile;
-use crate::audio::eq_dsp::{clarity_lavfi, clarity_live_commands, uses_mid_side, vocal_af, MID_SIDE_MATRIX};
+use crate::audio::eq_dsp::{
+    clarity_lavfi, clarity_live_commands, reverb_af, uses_mid_side, vocal_af, MID_SIDE_MATRIX,
+};
 
 /// Turns the real-time clarity analysis (spectrum tap) on or off.
 pub type LiveClarityHook = Arc<dyn Fn(bool) + Send + Sync>;
@@ -1508,7 +1510,10 @@ impl PlaybackService {
         if self.prefs.loudness_mode() != "off" {
             return true;
         }
-        if self.prefs.equalizer_enabled() || self.prefs.raw_prefs().vocals() != 0 {
+        if self.prefs.equalizer_enabled()
+            || self.prefs.raw_prefs().vocals() != 0
+            || self.prefs.raw_prefs().reverb() != 0
+        {
             return true;
         }
         let snap = self.snapshot();
@@ -3116,7 +3121,9 @@ impl PlaybackService {
     }
 
     fn on_filter_graph_error(self: &Arc<Self>, text: &str) {
-        let extra_on = self.clarity_on() || self.prefs.raw_prefs().vocals() != 0;
+        let extra_on = self.clarity_on()
+            || self.prefs.raw_prefs().vocals() != 0
+            || self.prefs.raw_prefs().reverb() != 0;
         let action_needed = {
             let mut d = self.data.lock().expect("playback lock poisoned");
             if !d.filter_error_logged {
@@ -4349,14 +4356,17 @@ impl PlaybackService {
                 } else {
                     chain.replacen("format=floatp,lavfi=[", "format=floatp,@lwcl:lavfi=[", 1)
                 };
-                Self::with_tempo(d, self.with_vocals(d, chain))
+                Self::with_tempo(d, self.with_reverb(d, self.with_vocals(d, chain)))
             }
             None => self.playback_af_from(d),
         }
     }
 
     fn playback_af_from(&self, d: &PlaybackData) -> String {
-        Self::with_tempo(d, self.with_vocals(d, d.current_audio_filter.clone()))
+        Self::with_tempo(
+            d,
+            self.with_reverb(d, self.with_vocals(d, d.current_audio_filter.clone())),
+        )
     }
 
     /// `base` after the vocal control, which has to see the untouched stereo mix.
@@ -4369,6 +4379,18 @@ impl PlaybackService {
             vocals
         } else {
             format!("{vocals},{base}")
+        }
+    }
+
+    fn with_reverb(&self, d: &PlaybackData, base: String) -> String {
+        let reverb = reverb_af(self.prefs.raw_prefs().reverb());
+        if d.processing_disabled || reverb.is_empty() {
+            return base;
+        }
+        if base.is_empty() {
+            reverb
+        } else {
+            format!("{base},{reverb}")
         }
     }
 

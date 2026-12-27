@@ -32,6 +32,7 @@ interface BackendPlayerSnapshot {
   shuffleEnabled?: boolean;
   repeatMode?: RepeatMode;
   speed?: number;
+  pitch?: number;
   sleepMinutes?: number | null;
   error?: string | null;
   /** Live ticks: what is actually playing. */
@@ -149,6 +150,7 @@ class PlayerStore {
   private shuffleOrder = $state.raw<number[]>([]);
   repeat = $state<RepeatMode>('off');
   speed = $state(1.0);
+  pitch = $state(1.0);
   crossfadeSec = $state(4);
   automixEnabled = $state(true);
   skipSilence = $state(false);
@@ -247,6 +249,7 @@ class PlayerStore {
       if (typeof snap.shuffleEnabled === 'boolean') this.shuffle = snap.shuffleEnabled;
       if (Array.isArray(snap.shuffleOrder)) this.shuffleOrder = snap.shuffleOrder;
       if (typeof snap.speed === 'number' && snap.speed > 0) this.speed = snap.speed;
+      if (typeof snap.pitch === 'number' && snap.pitch > 0) this.pitch = snap.pitch;
       if (snap.sleepMinutes !== undefined) this.sleepTimerMin = snap.sleepMinutes;
       if (
         typeof snap.currentIndex === 'number' &&
@@ -613,6 +616,12 @@ class PlayerStore {
     const clamped = Math.max(0.5, Math.min(2.5, Math.round(nextSpeed * 100) / 100));
     this.speed = clamped;
     void ipcInvoke('player_set_speed', { speed: clamped });
+  }
+
+  setPitch(nextPitch: number) {
+    const clamped = Math.max(0.5, Math.min(1.5, Math.round(nextPitch * 100) / 100));
+    this.pitch = clamped;
+    void ipcInvoke('player_set_pitch', { pitch: clamped });
   }
 
   setSleepTimer(minutes: number | null) {

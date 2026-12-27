@@ -347,6 +347,12 @@ pub fn eq_set_vocals(state: State<'_, AppState>, level: i64) -> EqualizerState {
 }
 
 #[tauri::command]
+pub fn eq_set_reverb(state: State<'_, AppState>, level: i64) -> EqualizerState {
+    state.equalizer.set_reverb(level);
+    state.equalizer.state()
+}
+
+#[tauri::command]
 pub fn eq_reset(state: State<'_, AppState>) -> EqualizerState {
     state.equalizer.reset();
     state.equalizer.state()

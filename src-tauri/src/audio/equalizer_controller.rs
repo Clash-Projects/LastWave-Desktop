@@ -81,6 +81,7 @@ impl EqualizerController {
                 user_presets,
                 clarity: self.prefs.studio_clarity_enabled(),
                 vocals: self.prefs.vocals(),
+                reverb: self.prefs.reverb(),
             };
         }
 
@@ -274,6 +275,16 @@ impl EqualizerController {
             guard.vocals = level;
         }
         self.prefs.set_int("lw_vocals", level);
+        self.apply_to_player();
+    }
+
+    /// Reverb mix, 0..=100. Like vocals, playback builds the chain itself.
+    pub fn set_reverb(&self, level: i64) {
+        let level = level.clamp(0, 100);
+        if let Ok(mut guard) = self.state.write() {
+            guard.reverb = level;
+        }
+        self.prefs.set_int("lw_reverb", level);
         self.apply_to_player();
     }
 
