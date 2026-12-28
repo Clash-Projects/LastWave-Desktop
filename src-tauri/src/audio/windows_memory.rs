@@ -261,4 +261,11 @@ mod tests {
         let tree = collect_process_tree(&entries, &[0, 10]);
         assert_eq!(tree, vec![10]);
     }
+
+    #[cfg(windows)]
+    #[test]
+    fn trim_process_trees_safe_on_current_process() {
+        let current_pid = unsafe { windows::Win32::System::Threading::GetCurrentProcessId() };
+        super::trim_process_trees(&[current_pid, 0]);
+    }
 }

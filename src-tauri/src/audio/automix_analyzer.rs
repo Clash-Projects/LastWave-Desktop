@@ -1384,4 +1384,47 @@ mod tests {
         assert_eq!(set.len(), 1);
         assert!(set.contains("overflow"));
     }
+
+    #[test]
+    fn temp_pcm_guard_removes_file_on_drop() {
+        let dir = std::env::temp_dir().join(format!("lw_pcm_guard_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("temp.pcm");
+        std::fs::write(&path, [1u8, 2, 3, 4]).unwrap();
+        assert!(path.exists());
+
+        {
+            let _guard = TempPcmGuard(path.clone());
+        }
+        assert!(!path.exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mpv_deck_handle_drop_is_idempotent_and_cleans_up_without_explicit_stop() {
+        let dir = std::env::temp_dir().join(format!("lw_mpv_drop_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Explicit stop_and_destroy() followed by Drop must be a safe no-op (no double-free).
+        let out1 = dir.join("drop1.pcm");
+        {
+            let deck = MpvDeckHandle::create(&out1.to_string_lossy(), 48_000, 2)
+                .expect("libmpv loads");
+            deck.stop_and_destroy();
+            assert!(deck.ctx.lock().unwrap().is_null());
+        }
+
+        // Dropping directly without calling stop_and_destroy() must run Drop cleanly.
+        let out2 = dir.join("drop2.pcm");
+        {
+            let deck = MpvDeckHandle::create(&out2.to_string_lossy(), 48_000, 2)
+                .expect("libmpv loads");
+            assert!(!deck.ctx.lock().unwrap().is_null());
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
