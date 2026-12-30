@@ -3,6 +3,7 @@
   import { playTrackNow } from '$src/app/trackActions';
   import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
   import { libraryStore } from '$src/state/library.svelte';
+  import { playerStore } from '$src/state/player.svelte';
   import type { Track } from '$src/state/types';
   import Buttons from '$src/ui/components/Buttons.svelte';
   import DesktopTable from '$src/ui/components/DesktopTable.svelte';
@@ -12,6 +13,7 @@
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
   import PlaylistDetailPage from './PlaylistDetailPage.svelte';
   import PlaylistDownloadDialog from './PlaylistDownloadDialog.svelte';
+  import { resolveSpotifyTrack } from './spotifyPlayback';
 
   interface Props {
     playlistId: string;
@@ -37,6 +39,36 @@
   let artworkUrl = $state('');
   let tracks = $state<Track[]>([]);
   let downloadOpen = $state(false);
+  let pendingPlay = $state.raw<Promise<Track> | null>(null);
+
+  function cancelPendingPlay() {
+    pendingPlay = null;
+  }
+
+  async function play(track: Track, list: Track[]) {
+    cancelPendingPlay();
+    let selected = resolveSpotifyTrack(
+      track,
+      libraryStore.tracks,
+      (query) => ipcInvoke('yt_search_songs', { query, limit: 10 }),
+      list,
+    );
+    if (selected instanceof Promise) {
+      pendingPlay = selected;
+      const resolved = await selected;
+      if (pendingPlay !== selected) return;
+      pendingPlay = null;
+      selected = resolved;
+    }
+    if (selected !== track) {
+      // The table can pass a sorted queue. Keep both orders and the active row in sync.
+      const replace = (item: Track) => item.id === track.id && item.durationSec === track.durationSec
+        && item.album === track.album ? selected : item;
+      tracks = tracks.map(replace);
+      list = list.map(replace);
+    }
+    playTrackNow(selected, list);
+  }
 
   /** Spotify rows carry no YouTube id: the player finds each song by title and artist, as Flutter did. */
   function toTrack(row: SpotifyTrackRow): Track {
@@ -66,6 +98,9 @@
     const id = playlistId;
     if (!id || synced || !isTauriRuntime()) return;
     let cancelled = false;
+    const offTrack = playerStore.on('trackChange', cancelPendingPlay);
+    const offState = playerStore.on('playState', cancelPendingPlay);
+    const offQueue = playerStore.on('queueUpdate', cancelPendingPlay);
     loading = true;
     failed = false;
     tracks = [];
@@ -89,6 +124,10 @@
       });
     return () => {
       cancelled = true;
+      cancelPendingPlay();
+      offTrack();
+      offState();
+      offQueue();
     };
   });
 </script>
@@ -107,7 +146,7 @@
     {:else}
       <HeroHeader overline="Spotify Playlist" {title} subtitle={owner} meta="{tracks.length} {tracks.length === 1 ? 'track' : 'tracks'}" {artworkUrl}>
         {#snippet actions()}
-          <Buttons variant="primary" disabled={tracks.length === 0} onclick={() => tracks[0] && playTrackNow(tracks[0], tracks)}>
+          <Buttons variant="primary" disabled={tracks.length === 0} onclick={() => tracks[0] && play(tracks[0], tracks)}>
             <WaveIcon name="play" size={15} filled /> Play
           </Buttons>
           <Buttons
@@ -115,7 +154,7 @@
             disabled={tracks.length === 0}
             onclick={() => {
               const shuffled = [...tracks].sort(() => Math.random() - 0.5);
-              playTrackNow(shuffled[0], shuffled);
+              void play(shuffled[0], shuffled);
             }}
           >
             <WaveIcon name="shuffle" size={14} /> Shuffle
@@ -123,10 +162,13 @@
           <Buttons variant="secondary" disabled={tracks.length === 0} onclick={() => (downloadOpen = true)}>
             <WaveIcon name="download" size={14} /> Save offline
           </Buttons>
+          {#if pendingPlay}
+            <span role="status" class="text-[13px] text-[var(--lw-text-secondary)]">Looking for a YouTube Music match...</span>
+          {/if}
         {/snippet}
       </HeroHeader>
       {#if tracks.length}
-        <DesktopTable {tracks} />
+        <DesktopTable {tracks} onPlay={play} />
       {:else}
         <States icon="playlists" title="This playlist is empty" />
       {/if}
