@@ -14,7 +14,15 @@
   import ProfileAvatar from '$src/ui/components/ProfileAvatar.svelte';
   import { contextMenu } from '$src/ui/components/contextMenuState.svelte';
   import { waveTooltip } from '$src/ui/components/tooltip';
-  import { fetchSearchResults, openSearchResult, rememberSearchResults, searchMatches, searchResultDetails, type SearchResults } from '$src/ui/search/searchResults';
+  import {
+    fetchSearchResults,
+    openSearchResult,
+    peekSearchResults,
+    rememberSearchResults,
+    searchMatches,
+    searchResultDetails,
+    type SearchResults,
+  } from '$src/ui/search/searchResults';
   import WaveHaze from '$src/ui/theme/WaveHaze.svelte';
   import BrandIcon from '$src/ui/theme/BrandIcon.svelte';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
@@ -56,37 +64,26 @@
   let avatarFileInput: HTMLInputElement | undefined = $state();
 
   let remoteSearch = $state<{ query: string; results: SearchResults } | null>(null);
-  const queryLru = new Map<string, SearchResults>();
-  let pendingSearch: { query: string; promise: Promise<SearchResults> } | null = null;
+  const suggestionLimits = { tracks: 6, albums: 4, artists: 5 };
+  let pendingSearch: { query: string } | null = null;
   let submitRevision = 0;
 
-  function requestSearch(query: string): Promise<SearchResults> {
-    const cached = queryLru.get(query);
-    if (cached) {
-      queryLru.delete(query);
-      queryLru.set(query, cached);
-      remoteSearch = { query, results: cached };
-      return Promise.resolve(cached);
-    }
-    if (pendingSearch?.query === query) return pendingSearch.promise;
+  async function requestSearch(query: string) {
+    if (pendingSearch?.query === query) return;
+    const request = { query };
+    pendingSearch = request;
+    const isCurrent = () =>
+      pendingSearch === request && searchFocused && !searchComposing && searchQuery.trim() === query;
 
-    const promise = fetchSearchResults(query, { tracks: 6, albums: 4, artists: 5 }).then((results) => {
-      if (queryLru.size >= 64) {
-        const oldest = queryLru.keys().next().value;
-        if (oldest !== undefined) queryLru.delete(oldest);
-      }
-      queryLru.set(query, results);
-      if (pendingSearch?.promise === promise) {
-        pendingSearch = null;
-        if (searchQuery.trim() === query) {
-          rememberSearchResults(results);
-          remoteSearch = { query, results };
-        }
-      }
-      return results;
-    });
-    pendingSearch = { query, promise };
-    return promise;
+    // Show songs without waiting for albums or artists. Only update the library once.
+    const results = await fetchSearchResults(query, suggestionLimits, (part) => {
+      if (isCurrent()) remoteSearch = { query, results: part };
+    }).catch(() => null);
+    if (isCurrent()) {
+      remoteSearch = results ? { query, results } : null;
+      if (results) rememberSearchResults(results);
+    }
+    if (pendingSearch === request) pendingSearch = null;
   }
 
   // Keep the box showing the query of the results page (genre tiles and history open it too).
@@ -99,7 +96,12 @@
   $effect(() => {
     const query = searchQuery.trim();
     selectedKey = null;
-    if (searchComposing || !query || !isTauriRuntime()) return;
+    if (!searchFocused || searchComposing || !query || !isTauriRuntime()) return;
+    const cached = peekSearchResults(query, suggestionLimits);
+    if (cached) {
+      remoteSearch = { query, results: cached };
+      return;
+    }
     const timer = setTimeout(() => void requestSearch(query), 120);
     return () => clearTimeout(timer);
   });
