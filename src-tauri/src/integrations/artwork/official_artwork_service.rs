@@ -15,7 +15,10 @@ use tokio::sync::{Mutex, Semaphore};
 use crate::models::artist_parser::{primary_artist_name, split_artist_credits};
 use crate::storage::app_database::AppDatabase;
 
-use super::{confirmed_album_match, confirmed_artist_match, confirmed_track_match, known_cover_album};
+use super::{
+    acquire_inflight, confirmed_album_match, confirmed_artist_match, confirmed_track_match,
+    known_cover_album, InflightMap, InflightSlot,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -150,7 +153,7 @@ pub struct OfficialArtworkService {
     db: Mutex<Option<Arc<AppDatabase>>>,
     state: Mutex<ServiceState>,
     semaphore: Semaphore,
-    inflight: Mutex<HashMap<String, Arc<tokio::sync::Notify>>>,
+    inflight: InflightMap,
 }
 
 impl OfficialArtworkService {
@@ -167,7 +170,7 @@ impl OfficialArtworkService {
             db: Mutex::new(db),
             state: Mutex::new(ServiceState::default()),
             semaphore: Semaphore::new(MAX_PARALLEL),
-            inflight: Mutex::new(HashMap::new()),
+            inflight: InflightMap::new(HashMap::new()),
             spotify_auth: std::sync::OnceLock::new(),
         }
     }
@@ -431,25 +434,13 @@ impl OfficialArtworkService {
         }
 
         // Dedup concurrent requests for the same key
-        loop {
-            let maybe_notify = {
-                let mut map = self.inflight.lock().await;
-                if let Some(n) = map.get(&cache_key) {
-                    Some(Arc::clone(n).notified_owned())
-                } else {
-                    map.insert(cache_key.clone(), Arc::new(tokio::sync::Notify::new()));
-                    None
-                }
-            };
-            if let Some(wait) = maybe_notify {
+        let _inflight_guard = match acquire_inflight(&self.inflight, &cache_key) {
+            InflightSlot::Waiter(wait) => {
                 wait.await;
-                if let Some(res) = self.state.lock().await.cache.get(&cache_key).cloned() {
-                    return Some(res);
-                }
-                return None;
+                return self.state.lock().await.cache.get(&cache_key).cloned();
             }
-            break;
-        }
+            InflightSlot::Owner(guard) => guard,
+        };
 
         let _permit = self.semaphore.acquire().await.ok();
         let result = resolve().await;
@@ -467,9 +458,6 @@ impl OfficialArtworkService {
             }
         }
 
-        if let Some(notify) = self.inflight.lock().await.remove(&cache_key) {
-            notify.notify_waiters();
-        }
         valid
     }
 

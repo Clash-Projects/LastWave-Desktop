@@ -8,7 +8,7 @@ pub mod official_artwork_service;
 pub mod tidal_canvas;
 
 use std::collections::HashMap;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock, Mutex};
 
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
@@ -246,5 +246,124 @@ pub async fn canvas_get_json(
     match serde_json::from_str::<Value>(&text).ok()? {
         Value::Object(map) => Some(map),
         _ => None,
+    }
+}
+
+pub(super) type InflightMap = Mutex<HashMap<String, Arc<tokio::sync::Notify>>>;
+
+pub(super) enum InflightSlot<'a> {
+    Owner(InflightGuard<'a>),
+    Waiter(tokio::sync::futures::OwnedNotified),
+}
+
+pub(super) struct InflightGuard<'a> {
+    map: &'a InflightMap,
+    key: String,
+    notify: Arc<tokio::sync::Notify>,
+}
+
+impl Drop for InflightGuard<'_> {
+    fn drop(&mut self) {
+        let mut guard = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(current) = guard.get(&self.key) {
+            if Arc::ptr_eq(current, &self.notify) {
+                guard.remove(&self.key);
+            }
+        }
+        drop(guard);
+        self.notify.notify_waiters();
+    }
+}
+
+/// Deduplicates concurrent async work for the same key.
+///
+/// Waiters register `notified_owned()` while holding the mutex so a finishing
+/// owner cannot drop its `InflightGuard` and call `notify_waiters()` in the
+/// gap before the waiter starts awaiting. Owners release the key and wake all
+/// waiters on `Drop`, including on cancellation or panic.
+pub(super) fn acquire_inflight<'a>(map: &'a InflightMap, key: &str) -> InflightSlot<'a> {
+    let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(existing) = guard.get(key) {
+        InflightSlot::Waiter(Arc::clone(existing).notified_owned())
+    } else {
+        let notify = Arc::new(tokio::sync::Notify::new());
+        guard.insert(key.to_string(), Arc::clone(&notify));
+        InflightSlot::Owner(InflightGuard {
+            map,
+            key: key.to_string(),
+            notify,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn acquire_inflight_wakes_waiter_even_when_owner_drops_before_await() {
+        let map = InflightMap::new(HashMap::new());
+        let owner = match acquire_inflight(&map, "track-1") {
+            InflightSlot::Owner(guard) => guard,
+            InflightSlot::Waiter(_) => panic!("first caller must own the slot"),
+        };
+        let wait = match acquire_inflight(&map, "track-1") {
+            InflightSlot::Waiter(wait) => wait,
+            InflightSlot::Owner(_) => panic!("second caller must wait on the slot"),
+        };
+
+        // Drop the owner BEFORE the waiter polls `wait.await`.
+        drop(owner);
+        tokio::time::timeout(Duration::from_secs(1), wait)
+            .await
+            .expect("waiter must not lose wakeup when owner finishes before .await");
+        assert!(map.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn acquire_inflight_cleans_up_on_cancellation_and_allows_retry() {
+        let map = InflightMap::new(HashMap::new());
+        {
+            let _owner = match acquire_inflight(&map, "track-2") {
+                InflightSlot::Owner(guard) => guard,
+                InflightSlot::Waiter(_) => panic!("first caller must own the slot"),
+            };
+            assert_eq!(map.lock().unwrap().len(), 1);
+            // Simulate owner task cancellation by dropping guard early.
+        }
+        assert!(map.lock().unwrap().is_empty());
+        let _retry = match acquire_inflight(&map, "track-2") {
+            InflightSlot::Owner(guard) => guard,
+            InflightSlot::Waiter(_) => panic!("cancelled key must not block subsequent callers"),
+        };
+    }
+
+    #[tokio::test]
+    async fn acquire_inflight_wakes_all_waiters_on_owner_drop() {
+        let map = InflightMap::new(HashMap::new());
+        let owner1 = match acquire_inflight(&map, "track-3") {
+            InflightSlot::Owner(guard) => guard,
+            InflightSlot::Waiter(_) => panic!("first caller must own the slot"),
+        };
+        let wait1 = match acquire_inflight(&map, "track-3") {
+            InflightSlot::Waiter(wait) => wait,
+            InflightSlot::Owner(_) => panic!("expected waiter 1"),
+        };
+        let wait2 = match acquire_inflight(&map, "track-3") {
+            InflightSlot::Waiter(wait) => wait,
+            InflightSlot::Owner(_) => panic!("expected waiter 2"),
+        };
+        let h1 = tokio::spawn(wait1);
+        let h2 = tokio::spawn(wait2);
+        tokio::task::yield_now().await;
+        drop(owner1);
+        tokio::time::timeout(Duration::from_secs(1), async {
+            h1.await.expect("waiter 1 panicked");
+            h2.await.expect("waiter 2 panicked");
+        })
+        .await
+        .expect("all waiters must wake when owner drops");
+        assert!(map.lock().unwrap().is_empty());
     }
 }
