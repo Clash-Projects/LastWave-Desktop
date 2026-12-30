@@ -53,8 +53,12 @@
   let draft = $state('');
   let searchComposing = $state(false);
   let searchInput = $state<HTMLInputElement>();
+  let lastRoutedQuery = '';
   $effect(() => {
-    if (!searchComposing) draft = query;
+    // Finishing IME composition should only apply a route change that was deferred.
+    if (query === lastRoutedQuery || searchComposing) return;
+    lastRoutedQuery = query;
+    draft = query;
   });
   $effect(() => {
     searchInput?.focus();
