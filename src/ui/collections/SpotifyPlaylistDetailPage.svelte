@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { splitArtistNames } from '$src/lib/artistNames';
+  import { spotifyPlaylistTracks, type SpotifyTrackRow } from './spotifyPlaylistTracks';
   import { playTrackNow } from '$src/app/trackActions';
   import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
   import { libraryStore } from '$src/state/library.svelte';
@@ -17,14 +17,6 @@
     playlistId: string;
   }
 
-  interface SpotifyTrackRow {
-    name: string;
-    artist: string;
-    album: string;
-    artworkUrl: string;
-    durationSeconds: number;
-  }
-
   let { playlistId }: Props = $props();
 
   // Spotify playlists already synced into the library keep their library page.
@@ -37,30 +29,6 @@
   let artworkUrl = $state('');
   let tracks = $state<Track[]>([]);
   let downloadOpen = $state(false);
-
-  /** Spotify rows carry no YouTube id: the player finds each song by title and artist, as Flutter did. */
-  function toTrack(row: SpotifyTrackRow): Track {
-    const existing = libraryStore.tracks.find(
-      (t) => t.title.toLowerCase() === row.name.toLowerCase() && t.artist.toLowerCase() === row.artist.toLowerCase()
-    );
-    if (existing) return existing;
-    return {
-      id: `sp:${row.name}|${row.artist}`,
-      videoId: '',
-      title: row.name,
-      artist: row.artist,
-      artists: splitArtistNames(row.artist),
-      album: row.album,
-      durationSec: row.durationSeconds,
-      artworkUrl: row.artworkUrl,
-      accentColor: '#1db954',
-      qualityTier: 'high',
-      sampleRateHz: 48000,
-      bitDepth: 16,
-      codec: 'OPUS',
-      bitrateKbps: 256,
-    };
-  }
 
   $effect(() => {
     const id = playlistId;
@@ -79,7 +47,7 @@
         title = res.title || (id === 'liked' ? 'Liked Songs' : 'Playlist');
         owner = res.owner || 'Spotify';
         artworkUrl = res.artworkUrl || res.tracks[0]?.artworkUrl || '';
-        tracks = res.tracks.map(toTrack);
+        tracks = spotifyPlaylistTracks(res.tracks, libraryStore.tracks);
       })
       .catch(() => {
         if (!cancelled) failed = true;
