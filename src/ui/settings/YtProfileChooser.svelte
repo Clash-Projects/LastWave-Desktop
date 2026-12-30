@@ -47,6 +47,8 @@
   let channels = $state<YtChannelItem[]>([]);
   let profiles = $state<YtProfileItem[]>([]);
   let isStale = $state(false);
+  let profileRequest = 0;
+  let authRevision = 0;
   let cookieFileInput: HTMLInputElement | undefined = $state();
   let cookieDialog = $state<HTMLDialogElement | null>(null);
   let addDialog = $state<HTMLDialogElement | null>(null);
@@ -64,12 +66,15 @@
 
   async function refreshProfiles() {
     if (!isTauriRuntime()) return;
-    const [list, stale] = await Promise.all([
-      ipcInvoke<YtProfileItem[]>('yt_list_profiles').catch(() => []),
-      ipcInvoke<boolean>('yt_is_auth_stale').catch(() => false),
-    ]);
-    if (Array.isArray(list)) profiles = list;
-    isStale = Boolean(stale);
+    const request = ++profileRequest;
+    const list = await ipcInvoke<YtProfileItem[]>('yt_list_profiles');
+    if (request === profileRequest && Array.isArray(list)) profiles = list;
+  }
+
+  async function refreshAuthStatus() {
+    const revision = ++authRevision;
+    const stale = await ipcInvoke<boolean>('yt_is_auth_stale');
+    if (revision === authRevision && typeof stale === 'boolean') isStale = stale;
   }
 
   async function refreshChannels() {
@@ -93,14 +98,18 @@
     let mounted = true;
     let unlistenStale: (() => void) | undefined;
     if (isTauriRuntime()) {
+      // Subscribe before reading. Startup recovery can change the status while the read is pending.
       void ipcListen<boolean>('yt-auth-stale', (stale) => {
-        isStale = Boolean(stale);
+        if (!mounted) return;
+        authRevision++;
+        isStale = stale;
       }).then((fn) => {
         if (!mounted) {
           fn?.();
           return;
         }
         unlistenStale = fn ?? undefined;
+        void refreshAuthStatus();
       });
       void ipcInvoke<YtConnectionResult>('yt_get_connection').then((conn) => {
         if (conn?.connected) {
@@ -127,6 +136,8 @@
     }
     return () => {
       mounted = false;
+      profileRequest++;
+      authRevision++;
       unlistenStale?.();
     };
   });
@@ -147,6 +158,7 @@
     cookiesInput = '';
     cookieError = '';
     isStale = false;
+    void refreshAuthStatus();
     void libraryStore.loadHomeFeed(true);
     void libraryStore.loadLocalStorage();
     void libraryStore.loadYtLikedSongs(true);
@@ -227,6 +239,7 @@
           '';
         settingsStore.ytAccountAvatar = activePhotoUrl;
         isStale = false;
+        void refreshAuthStatus();
         void libraryStore.loadHomeFeed(true);
         void libraryStore.loadLocalStorage();
         void libraryStore.loadYtLikedSongs(true);
@@ -272,6 +285,8 @@
       activePageId = '';
       activePhotoUrl = '';
       channels = [];
+      authRevision++;
+      isStale = false;
       void refreshProfiles();
     } catch (error) {
       featuresStore.showToast({ title: 'Could not remove account', subtitle: String(error), severity: 'error' });
