@@ -467,6 +467,8 @@ fn shutdown_audio_and_resources(app: &tauri::AppHandle) {
         .name("lw-shutdown".to_string())
         .spawn(move || {
             prefs.flush_sync();
+            // The last volume change of a drag may not be saved yet.
+            playback.persist_now();
             // Let an in-flight cookie rotation finish writing before exit
             // (close, quit, or handing over to the updater).
             tauri::async_runtime::block_on(async {
