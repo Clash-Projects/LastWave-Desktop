@@ -1,3 +1,4 @@
+import { untrack } from 'svelte';
 import { setBoundedMap } from '$src/lib/boundedCache';
 import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
 import { settingsStore } from './settings.svelte';
@@ -30,7 +31,7 @@ const HIT_TTL_MS = 2 * 60 * 60 * 1000;
 const MISS_TTL_MS = 5 * 60 * 1000;
 
 class MusicVideoStore {
-  trackId = $state<string | null>(null);
+  private resolveKey: string | null = null;
   streams = $state<MusicVideoStreamOption[]>([]);
   loading = $state(false);
   resolved = $state(false);
@@ -83,75 +84,60 @@ class MusicVideoStore {
     this.activeStream ? formatVideoQualityLabel(this.activeStream.height) : formatVideoQualityLabel(this.targetHeight)
   );
 
-  resolveForTrack(track: Track | null) {
-    const nextId = track?.id ?? null;
-    const enabled = settingsStore.musicVideoEnabled;
-
-    if (!track || !enabled) {
-      this.resolveSeq += 1;
-      this.trackId = nextId;
-      this.streams = [];
-      this.loading = false;
-      this.resolved = false;
-      this.selectedHeight = null;
-      this.failedUrls = [];
-      this.playingUrl = '';
-      this.videoDimensions = null;
-      this.letterboxCrop = 0;
+  resolveForTrack(track: Track | null, { retry = false } = {}) {
+    if (!track || track.isPodcast || !settingsStore.musicVideoEnabled) {
+      this.reset();
       return;
     }
 
-    const cacheKey = `${track.id}|${track.videoId || ''}`;
-    if (this.trackId === nextId && (this.loading || this.resolved)) {
-      return;
-    }
-
-    this.trackId = nextId;
-    this.selectedHeight = null;
-    this.failedUrls = [];
-    this.playingUrl = '';
-    this.videoDimensions = null;
-    this.letterboxCrop = 0;
-    this.streams = [];
-    this.resolved = false;
-
-    const cached = this.cache.get(cacheKey);
-    if (cached) {
-      const ttl = cached.streams.length > 0 ? HIT_TTL_MS : MISS_TTL_MS;
-      if (Date.now() - cached.at < ttl) {
-        this.streams = cached.streams;
-        this.loading = false;
-        this.resolved = true;
-        return;
-      }
-      this.cache.delete(cacheKey);
-    }
-
-    if (!isTauriRuntime()) {
-      this.loading = false;
-      this.resolved = true;
-      return;
-    }
-
-    const seq = ++this.resolveSeq;
-    this.loading = true;
-
-    void ipcInvoke<MusicVideoStreamOption[]>('yt_resolve_music_video', {
+    const args = {
       videoId: track.videoId || '',
       title: track.title || null,
       artist: track.artist || null,
       durationSec: track.durationSec > 0 ? Math.round(track.durationSec) : null,
-    })
+    };
+    // Tracks without a video ID or playback URL can share a queue position ID.
+    const cacheKey = JSON.stringify([track.id, args]);
+    // A lookup finishing should not trigger the Now Playing effect again.
+    if (this.resolveKey === cacheKey && untrack(() => this.loading)) return;
+
+    let cached = this.cache.get(cacheKey);
+    if (cached) {
+      const ttl = cached.streams.length > 0 ? HIT_TTL_MS : MISS_TTL_MS;
+      if (retry || Date.now() - cached.at >= ttl) {
+        this.cache.delete(cacheKey);
+        cached = undefined;
+      } else if (this.resolveKey === cacheKey) {
+        return;
+      }
+    }
+
+    // Even a cache hit must supersede a lookup that is still in flight.
+    this.reset();
+    this.resolveKey = cacheKey;
+    if (cached || !isTauriRuntime()) {
+      this.streams = cached?.streams ?? [];
+      this.resolved = true;
+      return;
+    }
+
+    const seq = this.resolveSeq;
+    this.loading = true;
+
+    void ipcInvoke<MusicVideoStreamOption[]>('yt_resolve_music_video', args)
       .then((res) => {
-        if (seq !== this.resolveSeq || this.trackId !== nextId) return;
+        if (seq !== this.resolveSeq) return;
         const list = Array.isArray(res) ? res.filter((s) => Boolean(s?.url)) : [];
-        setBoundedMap(this.cache, cacheKey, { streams: list, at: Date.now() }, MAX_CACHE_ENTRIES);
+        // ipcInvoke returns null on failure. Only cache completed searches.
+        if (Array.isArray(res)) {
+          setBoundedMap(this.cache, cacheKey, { streams: list, at: Date.now() }, MAX_CACHE_ENTRIES);
+        }
         this.streams = list;
         this.loading = false;
         this.resolved = true;
       })
       .catch(() => {
-        if (seq !== this.resolveSeq || this.trackId !== nextId) return;
+        if (seq !== this.resolveSeq) return;
         this.streams = [];
         this.loading = false;
         this.resolved = true;
@@ -221,7 +207,7 @@ class MusicVideoStore {
 
   reset() {
     this.resolveSeq += 1;
-    this.trackId = null;
+    this.resolveKey = null;
     this.streams = [];
     this.loading = false;
     this.resolved = false;
