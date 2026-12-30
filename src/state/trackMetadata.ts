@@ -3,7 +3,8 @@ import { pruneExpiredAndCap } from '$src/lib/boundedCache';
 import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
 import type { Track } from './types';
 
-type TrackMetadata = Pick<Track, 'album' | 'albumId' | 'durationSec'>;
+type Release = Pick<Track, 'album' | 'albumId'>;
+type TrackMetadata = Release & Pick<Track, 'durationSec'>;
 interface SongSearchResult {
   videoId: string;
   title: string;
@@ -14,7 +15,7 @@ interface SongSearchResult {
   durationSeconds?: number;
 }
 
-interface AlbumRequest {
+interface MetadataRequest {
   track: Track;
   consumers: number;
   prefetched: boolean;
@@ -43,7 +44,7 @@ function readCache(): [string, TrackMetadata][] {
 }
 
 export const trackMetadataCache = new SvelteMap(readCache());
-const pending = new Map<string, AlbumRequest>();
+const pending = new Map<string, MetadataRequest>();
 const attempted = new Map<string, number>();
 let active = 0;
 let backgroundActive = 0;
@@ -91,7 +92,7 @@ let applyTimer: ReturnType<typeof setTimeout> | null = null;
 function applyQueued() {
   applyTimer = null;
   for (const [videoId, metadata] of queued) {
-    if (trackMetadataCache.size >= cacheLimit) {
+    if (trackMetadataCache.size >= cacheLimit && !trackMetadataCache.has(videoId)) {
       const oldest = trackMetadataCache.keys().next().value;
       if (oldest !== undefined) trackMetadataCache.delete(oldest);
     }
@@ -130,10 +131,10 @@ function artworkKey(source = '') {
   return '';
 }
 
-function identifyRelease(track: Track, results: SongSearchResult[]): TrackMetadata | undefined {
+function identifyRelease(track: Track, results: SongSearchResult[]): Release | undefined {
   const exact = results.find((song) => song.videoId === track.videoId && song.album?.trim());
   if (exact?.album) {
-    return { album: exact.album.trim(), albumId: exact.albumBrowseId || undefined, durationSec: Math.max(0, exact.durationSeconds ?? 0) };
+    return { album: exact.album.trim(), albumId: exact.albumBrowseId || undefined };
   }
 
   const title = titleWithoutCredits(track.title);
@@ -149,14 +150,30 @@ function identifyRelease(track: Track, results: SongSearchResult[]): TrackMetada
   const album = releases[0]?.album?.trim();
   if (!album || !releases.every((song) => normalize(song.album ?? '') === normalize(album))) return;
   const releaseIds = new Set(releases.map((song) => song.albumBrowseId).filter(Boolean));
-  // An alternate upload can identify a release without proving its own runtime.
-  return { album, albumId: releaseIds.size === 1 ? releaseIds.values().next().value : undefined, durationSec: 0 };
+  return { album, albumId: releaseIds.size === 1 ? releaseIds.values().next().value : undefined };
 }
 
-async function resolveAlbum(track: Track) {
-  const results = await ipcInvoke<SongSearchResult[]>('yt_search_songs', { query: `${track.title} ${track.artist}`.trim(), limit: 12 });
-  const metadata = Array.isArray(results) ? identifyRelease(track, results) : undefined;
-  if (metadata) remember(track.videoId, metadata);
+async function resolveMetadata(track: Track) {
+  const { videoId } = track;
+  const cached = trackMetadataCache.get(videoId);
+  let release: Release | undefined;
+  let durationSec = 0;
+  if (!track.album && !cached?.album) {
+    const results = await ipcInvoke<SongSearchResult[]>('yt_search_songs', { query: `${track.title} ${track.artist}`.trim(), limit: 12 });
+    if (Array.isArray(results)) {
+      release = identifyRelease(track, results);
+      // An alternate upload can identify a release, but only the same video can supply its runtime.
+      const exact = results.find((song) => song.videoId === videoId && (song.durationSeconds ?? 0) > 0);
+      durationSec = exact?.durationSeconds ?? 0;
+    }
+  }
+  if (!track.durationSec && !cached?.durationSec && !durationSec) {
+    const details = await ipcInvoke<SongSearchResult>('yt_fetch_song_details', { videoId });
+    if (details?.videoId === videoId) durationSec = Math.max(0, details.durationSeconds ?? 0);
+  }
+  if (release || durationSec) {
+    remember(videoId, { album: '', ...cached, ...release, durationSec: cached?.durationSec || durationSec });
+  }
 }
 
 function startPendingLookups() {
@@ -172,7 +189,7 @@ function startPendingLookups() {
     attempted.set(videoId, now);
     active += 1;
     if (background) backgroundActive += 1;
-    void resolveAlbum(track).finally(() => {
+    void resolveMetadata(track).finally(() => {
       active -= 1;
       if (background) backgroundActive -= 1;
       startPendingLookups();
@@ -182,14 +199,17 @@ function startPendingLookups() {
 
 function canLookup(track: Track) {
   const { videoId } = track;
-  if (!videoId || track.album || track.isLocal || trackMetadataCache.has(videoId) || queued.has(videoId) || !isTauriRuntime()) return false;
+  if (!videoId || track.isLocal || queued.has(videoId) || !isTauriRuntime()) return false;
+  const cached = trackMetadataCache.get(videoId);
+  if ((track.album || cached?.album) && (track.durationSec || cached?.durationSec)) return false;
   const previous = attempted.get(videoId);
   return previous === undefined || Date.now() - previous >= retryAfterMs;
 }
 
 export function prefetchTrackMetadata(tracks: Track[]) {
   for (const track of tracks) {
-    if (!canLookup(track)) continue;
+    // Leave duration-only lookups to visible rows instead of fetching them at startup.
+    if (track.album || !canLookup(track)) continue;
     const existing = pending.get(track.videoId);
     if (existing) existing.prefetched = true;
     else pending.set(track.videoId, { track, consumers: 0, prefetched: true });
