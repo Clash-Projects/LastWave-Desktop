@@ -68,7 +68,7 @@ function spectrumTick(now: number) {
   });
 }
 
-function subscribeSpectrum(fn: (frame: SpectrumFrame) => void): () => void {
+export function subscribeSpectrum(fn: (frame: SpectrumFrame) => void): () => void {
   spectrumListeners.add(fn);
   if (isTauriRuntime() && spectrumLoopId === null) {
     spectrumLoopId = requestAnimationFrame(spectrumTick);

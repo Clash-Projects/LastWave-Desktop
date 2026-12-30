@@ -8,6 +8,7 @@
   import Artwork from '$src/ui/components/Artwork.svelte';
   import ExplicitBadge from '$src/ui/components/ExplicitBadge.svelte';
   import WaveSlider from '$src/ui/components/WaveSlider.svelte';
+  import AutoMixWaveform from '$src/ui/player_dock/AutoMixWaveform.svelte';
   import { waveTooltip } from '$src/ui/components/tooltip';
   import { waveModeTransition, waveSlide } from '$src/ui/theme/motion';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
@@ -82,7 +83,8 @@
 {#snippet seekSlider()}
   <div class="mini-seek flex min-w-0 flex-1 items-center gap-1.5 text-[10px] text-white/75 tabular-nums">
     <span class="lw-live-text">{formatDuration(seekPosition)}</span>
-    <div role="group" class="min-w-0 flex-1" onpointercancel={() => (seekPreview = null)} onfocusout={() => (seekPreview = null)}>
+    <div role="group" class="relative min-w-0 flex-1" onpointercancel={() => (seekPreview = null)} onfocusout={() => (seekPreview = null)}>
+      <AutoMixWaveform scrubbing={seekPreview !== null} />
       <WaveSlider
         label="Seek track position"
         valuetext={formatDuration(seekPosition)}
