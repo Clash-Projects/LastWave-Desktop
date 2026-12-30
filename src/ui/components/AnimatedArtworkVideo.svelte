@@ -4,6 +4,7 @@
   import { playerStore } from '$src/state/player.svelte';
   import { renderGovernor } from '$src/app/renderGovernor.svelte';
   import { settingsStore } from '$src/state/settings.svelte';
+  import { videoClockSec, videoSyncTarget } from '$src/state/videoSync';
   import Artwork from './Artwork.svelte';
 
   interface Props {
@@ -47,6 +48,8 @@
   let boxW = $state(0);
   let boxH = $state(0);
   let lastSeekRevision = -1;
+  let lastOffsetMs = 0;
+  let lastSyncTick = 0;
   let docHidden = $state(typeof document !== 'undefined' ? document.hidden : false);
   let playbackActive = $derived(active && !docHidden);
   let lastPlaybackActive = true;
@@ -189,22 +192,21 @@
     musicVideoStore.markPlaying(url, el.videoWidth, el.videoHeight);
   }
 
+  let videoClock = $derived(isSyncedVideo ? videoClockSec(playerStore.positionSec, settingsStore.videoSyncOffsetMs) : 0);
+
   function syncVideoWithPlayer(el: HTMLVideoElement, forceSeek = false) {
     if (!isSyncedVideo) return;
     const rate = playerStore.speed > 0 ? playerStore.speed : 1;
     if (Math.abs(el.playbackRate - rate) > 0.01) {
       el.playbackRate = rate;
     }
-    const targetSec = Math.max(0, playerStore.positionSec);
-    const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0;
-    const pastEnd = dur > 0 && targetSec >= Math.max(0, dur - 0.15);
+    const { timeSec, hold } = videoSyncTarget(videoClock, el.duration);
 
     if (el.readyState >= 1) {
-      const clampedTarget = dur > 0 ? Math.min(targetSec, Math.max(0, dur - 0.1)) : targetSec;
-      const drift = Math.abs(el.currentTime - clampedTarget);
+      const drift = Math.abs(el.currentTime - timeSec);
       if (forceSeek || drift > 0.55) {
         try {
-          el.currentTime = clampedTarget;
+          el.currentTime = timeSec;
         } catch {
           // Ignore seek errors before media buffer is ready.
         }
@@ -213,7 +215,7 @@
 
     // Video decode is the costliest thing on screen: hold the frame while nobody is looking.
     const shouldPlay =
-      playbackActive && playerStore.isPlaying && !playerStore.isBuffering && !pastEnd && renderGovernor.focused && renderGovernor.visible;
+      playbackActive && playerStore.isPlaying && !playerStore.isBuffering && !hold && renderGovernor.focused && renderGovernor.visible;
     if (shouldPlay) {
       if (el.paused) {
         void el.play().catch(() => {});
@@ -224,8 +226,8 @@
   }
 
   // Drift check at 1 Hz, not on every 100 ms clock tick; seeks still sync at once via seekRevision.
-  // Looping artwork never reads the clock at all.
-  let syncTick = $derived(isSyncedVideo ? Math.floor(playerStore.positionSec) : 0);
+  // Tick on the shifted clock so a delayed video starts as soon as it crosses zero.
+  let syncTick = $derived(Math.floor(videoClock));
 
   $effect(() => {
     const el = videoEl;
@@ -234,7 +236,7 @@
     const playing = playerStore.isPlaying;
     const buffering = playerStore.isBuffering;
     const speed = playerStore.speed;
-    const pos = syncTick;
+    const tick = syncTick;
     const seekRev = playerStore.seekRevision;
     const activeNow = playbackActive;
     void renderGovernor.focused;
@@ -242,12 +244,16 @@
     void playing;
     void buffering;
     void speed;
-    void pos;
     const resumed = activeNow && !lastPlaybackActive;
     lastPlaybackActive = activeNow;
     if (!el || !synced || !url) return;
-    const forceSeek = seekRev !== lastSeekRevision || resumed;
+    // A small adjustment or the first tick after a delay can fall inside the drift tolerance.
+    const offsetMs = settingsStore.videoSyncOffsetMs;
+    const delayElapsed = lastSyncTick < 0 && tick >= 0;
+    const forceSeek = seekRev !== lastSeekRevision || resumed || offsetMs !== lastOffsetMs || delayElapsed;
     lastSeekRevision = seekRev;
+    lastOffsetMs = offsetMs;
+    lastSyncTick = tick;
     untrack(() => syncVideoWithPlayer(el, forceSeek));
   });
 
@@ -328,7 +334,7 @@
         use:releaseVideo
         src={activeUrl}
         crossorigin={isSyncedVideo ? 'anonymous' : undefined}
-        autoplay={!isSyncedVideo || (playbackActive && playerStore.isPlaying && !playerStore.isBuffering)}
+        autoplay={!isSyncedVideo}
         loop={!isSyncedVideo}
         muted
         playsinline

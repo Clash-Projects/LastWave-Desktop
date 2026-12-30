@@ -48,6 +48,7 @@
     settingsStore,
     VIDEO_LYRICS_SCRIM_OPTIONS,
     VIDEO_QUALITY_OPTIONS,
+    VIDEO_SYNC_LIMIT_MS,
     type AccentSource,
     type AmbientStyle,
     type MiniPlayerStyle,
@@ -872,6 +873,42 @@
                 settingsStore.videoQuality = v;
                 settingsStore.saveIntPref('lw_video_quality', v);
               }}
+            />
+          </div>
+        </div>
+
+        <div class="settings-behaviour-row">
+          <div class="min-w-0 flex-1">
+            <div class="text-[13.5px] font-semibold">Video sync offset</div>
+            <div class="text-[12px] text-[var(--lw-text-secondary)]">
+              Increase if the video is late. Decrease if it is early.
+            </div>
+          </div>
+          <div class="w-[200px] shrink-0">
+            <div class="mb-1.5 flex items-center justify-between text-[12px]">
+              <span class="font-semibold tabular-nums">
+                {settingsStore.videoSyncOffsetMs > 0 ? '+' : ''}{settingsStore.videoSyncOffsetMs} ms
+              </span>
+              <button
+                type="button"
+                class="cursor-pointer text-[var(--lw-accent-ink)] hover:underline disabled:cursor-default disabled:opacity-45"
+                aria-label="Reset video sync offset"
+                disabled={!settingsStore.musicVideoEnabled || settingsStore.videoSyncOffsetMs === 0}
+                onclick={() => {
+                  settingsStore.videoSyncOffsetMs = 0;
+                  settingsStore.saveIntPref('lw_video_sync_offset_ms', 0);
+                }}
+              >Reset</button>
+            </div>
+            <WaveSlider
+              min={-VIDEO_SYNC_LIMIT_MS}
+              max={VIDEO_SYNC_LIMIT_MS}
+              step={50}
+              disabled={!settingsStore.musicVideoEnabled}
+              label="Video sync offset"
+              valuetext={`${settingsStore.videoSyncOffsetMs} milliseconds`}
+              bind:value={settingsStore.videoSyncOffsetMs}
+              onchange={(v) => settingsStore.saveIntPref('lw_video_sync_offset_ms', v)}
             />
           </div>
         </div>
