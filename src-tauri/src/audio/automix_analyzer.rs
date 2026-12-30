@@ -71,6 +71,89 @@ impl MpvSerializer for MutexMpvSerializer {
     }
 }
 
+const MAX_SESSION_SET_ENTRIES: usize = 512;
+/// Hard ceiling for a single decoded PCM temp file (60s 48kHz stereo s16 is ~11.5 MiB).
+const MAX_PCM_FILE_BYTES: u64 = 64 * 1024 * 1024;
+
+fn insert_bounded(set: &mut HashSet<String>, key: String) -> bool {
+    if set.len() >= MAX_SESSION_SET_ENTRIES && !set.contains(&key) {
+        set.clear();
+    }
+    set.insert(key)
+}
+
+/// Streams raw little-endian s16 PCM from `path` directly into `Vec<i16>`,
+/// avoiding the temporary full-file `Vec<u8>` copy and rejecting files above
+/// `max_bytes`. Drops any trailing bytes that do not form a complete frame.
+fn read_pcm_i16_capped(
+    path: &Path,
+    sample_rate: u32,
+    channels: usize,
+    min_secs: usize,
+    max_bytes: u64,
+) -> Option<Vec<i16>> {
+    use std::io::Read;
+
+    if channels == 0 {
+        return None;
+    }
+    let meta = std::fs::metadata(path).ok()?;
+    let file_len = meta.len();
+    if file_len > max_bytes {
+        return None;
+    }
+    let frame_bytes = 2usize.checked_mul(channels)?;
+    let min_bytes = (sample_rate as usize)
+        .checked_mul(frame_bytes)?
+        .checked_mul(min_secs)?;
+    let usable_bytes = (file_len as usize) / frame_bytes * frame_bytes;
+    if usable_bytes < min_bytes {
+        return None;
+    }
+
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut out = Vec::with_capacity(usable_bytes / 2);
+    let mut buf = [0u8; 64 * 1024];
+    let mut carry: Option<u8> = None;
+    let mut total_read: u64 = 0;
+
+    loop {
+        let n = file.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        total_read = total_read.saturating_add(n as u64);
+        if total_read > max_bytes {
+            return None;
+        }
+        let mut slice = &buf[..n];
+        if let Some(prev) = carry.take() {
+            out.push(i16::from_le_bytes([prev, slice[0]]));
+            slice = &slice[1..];
+        }
+        let mut chunks = slice.chunks_exact(2);
+        for chunk in &mut chunks {
+            out.push(i16::from_le_bytes([chunk[0], chunk[1]]));
+        }
+        carry = chunks.remainder().first().copied();
+    }
+
+    let usable_samples = (total_read as usize) / frame_bytes * channels;
+    if usable_samples * 2 < min_bytes {
+        return None;
+    }
+    out.truncate(usable_samples);
+    Some(out)
+}
+
+struct TempPcmGuard(PathBuf);
+
+impl Drop for TempPcmGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 struct MemCache {
     map: HashMap<String, TrackAnalysis>,
     order: VecDeque<String>,
@@ -288,7 +371,7 @@ impl AutomixAnalyzer {
                         }
                     } else if !skipped {
                         if let Ok(mut failed) = this.failed.lock() {
-                            failed.insert(job_key.clone());
+                            insert_bounded(&mut failed, job_key.clone());
                         }
                     }
                     if let Ok(mut inflight) = this.inflight.lock() {
@@ -413,6 +496,7 @@ impl AutomixAnalyzer {
         let pcm_path = self
             .cache_dir
             .join(format!("job-{}-{}.pcm", std::process::id(), seq));
+        let _pcm_guard = TempPcmGuard(pcm_path.clone());
         let pcm_path_str = pcm_path.to_string_lossy().into_owned();
 
         let mut play_url = url.to_string();
@@ -497,27 +581,30 @@ impl AutomixAnalyzer {
         let _ = tokio::time::timeout(Duration::from_secs(5), dispose_fut).await;
 
         if !completed {
-            let _ = tokio::fs::remove_file(&pcm_path).await;
             return None;
         }
 
-        let res = match tokio::fs::read(&pcm_path).await {
-            Ok(bytes) => {
-                let frame_bytes = 2 * channels;
-                let usable = bytes.len() / frame_bytes * frame_bytes;
-                if usable < sample_rate as usize * frame_bytes * min_secs {
-                    None
-                } else {
-                    let mut out = Vec::with_capacity(usable / 2);
-                    for chunk in bytes[..usable].chunks_exact(2) {
-                        out.push(i16::from_le_bytes([chunk[0], chunk[1]]));
-                    }
-                    Some(out)
-                }
+        let read_path = pcm_path.clone();
+        let res = tokio::task::spawn_blocking(move || {
+            read_pcm_i16_capped(
+                &read_path,
+                sample_rate,
+                channels,
+                min_secs,
+                MAX_PCM_FILE_BYTES,
+            )
+        })
+        .await
+        .ok()
+        .flatten();
+        if res.is_none() {
+            let oversize = std::fs::metadata(&pcm_path)
+                .map(|m| m.len() > MAX_PCM_FILE_BYTES)
+                .unwrap_or(false);
+            if oversize {
+                (self.log)("automix analysis rejected oversized pcm file");
             }
-            Err(_) => None,
-        };
-        let _ = tokio::fs::remove_file(&pcm_path).await;
+        }
         res
     }
 
@@ -575,7 +662,7 @@ impl AutomixAnalyzer {
         if !self
             .loudness_tried
             .lock()
-            .is_ok_and(|mut tried| tried.insert(key.to_string()))
+            .is_ok_and(|mut tried| insert_bounded(&mut tried, key.to_string()))
         {
             return false;
         }
@@ -1007,6 +1094,12 @@ impl MpvDeckHandle {
     }
 }
 
+impl Drop for MpvDeckHandle {
+    fn drop(&mut self) {
+        self.stop_and_destroy();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1216,6 +1309,121 @@ mod tests {
             assert!(r.is_none());
         }
         assert!(analyzer.disabled());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_pcm_i16_capped_decodes_valid_pcm_and_drops_trailing_odd_frame_bytes() {
+        let dir = std::env::temp_dir().join(format!("lw_pcm_cap_ok_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sample.pcm");
+
+        // 2 stereo frames (8 bytes) + 3 trailing incomplete bytes
+        let mut raw = Vec::new();
+        for s in [1_i16, -2, 300, -400] {
+            raw.extend_from_slice(&s.to_le_bytes());
+        }
+        raw.extend_from_slice(&[0xAA, 0xBB, 0xCC]);
+        std::fs::write(&path, &raw).unwrap();
+
+        let decoded = read_pcm_i16_capped(&path, 1, 2, 1, 1024).expect("valid pcm");
+        assert_eq!(decoded, vec![1, -2, 300, -400]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_pcm_i16_capped_rejects_oversized_file() {
+        let dir = std::env::temp_dir().join(format!("lw_pcm_cap_big_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("oversized.pcm");
+        std::fs::write(&path, vec![0u8; 64]).unwrap();
+
+        assert!(read_pcm_i16_capped(&path, 1, 1, 0, 32).is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_pcm_i16_capped_handles_chunk_boundary_carry() {
+        let dir = std::env::temp_dir().join(format!("lw_pcm_cap_chunk_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("chunk.pcm");
+        // Larger than the 64 KiB read buffer to exercise multi-read streaming
+        let sample_count = 40_000usize;
+        let expected: Vec<i16> = (0..sample_count).map(|i| (i as i16).wrapping_mul(3)).collect();
+        let mut bytes = Vec::with_capacity(sample_count * 2);
+        for &s in &expected {
+            bytes.extend_from_slice(&s.to_le_bytes());
+        }
+        std::fs::write(&path, &bytes).unwrap();
+
+        let decoded =
+            read_pcm_i16_capped(&path, 1, 1, 1, (bytes.len() as u64) + 16).expect("valid pcm");
+        assert_eq!(decoded, expected);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn insert_bounded_clears_at_cap_and_preserves_existing_membership() {
+        let mut set = HashSet::new();
+        for i in 0..MAX_SESSION_SET_ENTRIES {
+            assert!(insert_bounded(&mut set, format!("k{i}")));
+        }
+        assert_eq!(set.len(), MAX_SESSION_SET_ENTRIES);
+        // Existing member returns false and does not clear the set
+        assert!(!insert_bounded(&mut set, "k0".to_string()));
+        assert_eq!(set.len(), MAX_SESSION_SET_ENTRIES);
+        // New member beyond cap clears and inserts only itself
+        assert!(insert_bounded(&mut set, "overflow".to_string()));
+        assert_eq!(set.len(), 1);
+        assert!(set.contains("overflow"));
+    }
+
+    #[test]
+    fn temp_pcm_guard_removes_file_on_drop() {
+        let dir = std::env::temp_dir().join(format!("lw_pcm_guard_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("temp.pcm");
+        std::fs::write(&path, [1u8, 2, 3, 4]).unwrap();
+        assert!(path.exists());
+
+        {
+            let _guard = TempPcmGuard(path.clone());
+        }
+        assert!(!path.exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mpv_deck_handle_drop_is_idempotent_and_cleans_up_without_explicit_stop() {
+        let dir = std::env::temp_dir().join(format!("lw_mpv_drop_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Explicit stop_and_destroy() followed by Drop must be a safe no-op (no double-free).
+        let out1 = dir.join("drop1.pcm");
+        {
+            let deck = MpvDeckHandle::create(&out1.to_string_lossy(), 48_000, 2)
+                .expect("libmpv loads");
+            deck.stop_and_destroy();
+            assert!(deck.ctx.lock().unwrap().is_null());
+        }
+
+        // Dropping directly without calling stop_and_destroy() must run Drop cleanly.
+        let out2 = dir.join("drop2.pcm");
+        {
+            let deck = MpvDeckHandle::create(&out2.to_string_lossy(), 48_000, 2)
+                .expect("libmpv loads");
+            assert!(!deck.ctx.lock().unwrap().is_null());
+        }
 
         let _ = std::fs::remove_dir_all(&dir);
     }

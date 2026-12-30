@@ -289,29 +289,38 @@ fn apply_low_memory_mode(window: &tauri::Window, purge_webkit_cache: bool) {
             crate::audio::windows_memory::suspend_webview(&wv, true);
             crate::audio::allocator_tuning::clear_linux_webview_cache(&wv);
         }
+        crate::audio::windows_memory::trim_windows_working_set_for_webview(&wv);
+    } else {
+        crate::audio::windows_memory::trim_windows_working_set();
     }
-    crate::audio::windows_memory::trim_windows_working_set();
     if purge_webkit_cache {
         crate::audio::allocator_tuning::trim_linux_heap();
     } else {
         crate::audio::allocator_tuning::trim_linux_heap_default();
     }
-    let delayed_app = if purge_webkit_cache {
-        Some(window.app_handle().clone())
-    } else {
-        None
-    };
+    let delayed_app = window.app_handle().clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_millis(250)).await;
-        if let Some(app) = delayed_app {
-            if let Some(wv) = app.get_webview_window("main") {
+        if purge_webkit_cache {
+            if let Some(wv) = delayed_app.get_webview_window("main") {
                 if !wv.is_visible().unwrap_or(true) || wv.is_minimized().unwrap_or(false) {
                     crate::audio::windows_memory::suspend_webview(&wv, true);
                 }
             }
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
-        crate::audio::windows_memory::trim_windows_working_set();
+        if let Some(wv) = delayed_app.get_webview_window("main") {
+            let inactive = !wv.is_visible().unwrap_or(true)
+                || wv.is_minimized().unwrap_or(false)
+                || !wv.is_focused().unwrap_or(false);
+            if inactive {
+                crate::audio::windows_memory::trim_windows_working_set_for_webview(&wv);
+            } else {
+                crate::audio::windows_memory::trim_windows_working_set();
+            }
+        } else {
+            crate::audio::windows_memory::trim_windows_working_set();
+        }
         if purge_webkit_cache {
             crate::audio::allocator_tuning::trim_linux_heap();
         }
@@ -332,7 +341,7 @@ fn configure_webview2_args(ui_scale: f64) {
     let raster = if all_monitors_whole_scale(ui_scale) { "" } else { "--disable-gpu-rasterization " };
     std::env::set_var(
         "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-        format!("{raster}--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,SkiaGraphite,DelegatedCompositing,SpareRendererForSitePerProcess"),
+        format!("{raster}--disk-cache-size=104857600 --media-cache-size=67108864 --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,SkiaGraphite,DelegatedCompositing,SpareRendererForSitePerProcess"),
     );
     DiagnosticsLog::info(&format!("webview2 gpu rasterization {}", if raster.is_empty() { "on" } else { "off (fractional scale)" }));
 }
@@ -1008,12 +1017,24 @@ pub fn run() {
             }
 
             show_or_recreate_main_window(&handle);
-            tauri::async_runtime::spawn(async {
+            let mem_handle = handle.clone();
+            tauri::async_runtime::spawn(async move {
                 let mut interval = tokio::time::interval(Duration::from_secs(60));
                 interval.tick().await;
                 loop {
                     interval.tick().await;
-                    crate::audio::windows_memory::trim_windows_working_set_default();
+                    if let Some(wv) = mem_handle.get_webview_window("main") {
+                        let inactive = !wv.is_visible().unwrap_or(true)
+                            || wv.is_minimized().unwrap_or(false)
+                            || !wv.is_focused().unwrap_or(false);
+                        if inactive {
+                            crate::audio::windows_memory::trim_windows_working_set_for_webview_default(&wv);
+                        } else {
+                            crate::audio::windows_memory::trim_windows_working_set_default();
+                        }
+                    } else {
+                        crate::audio::windows_memory::trim_windows_working_set_default();
+                    }
                     crate::audio::allocator_tuning::trim_linux_heap_default();
                 }
             });
@@ -1057,6 +1078,7 @@ pub fn run() {
                 tauri::WindowEvent::Focused(false) => {
                     if let Some(wv) = window.app_handle().get_webview_window("main") {
                         crate::audio::windows_memory::set_webview_memory_usage_low(&wv, true);
+                        crate::audio::windows_memory::trim_windows_working_set_for_webview_default(&wv);
                     }
                 }
                 tauri::WindowEvent::Focused(true) => {
