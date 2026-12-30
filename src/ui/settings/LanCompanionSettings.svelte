@@ -74,14 +74,32 @@
   let firewallAllowed = $state(false);
   let error = $state('');
   let expiry: ReturnType<typeof setTimeout> | undefined;
+  let pendingRefresh: Promise<HostStatus | null> | undefined;
+
+  function beginAction() {
+    // A poll started before this action can finish after busy is false again.
+    pendingRefresh = undefined;
+    busy = true;
+    error = '';
+  }
+
+  function applyStatus(next: HostStatus | null, resetPairing = false) {
+    // A replacement code is issued while paired is already true.
+    if (resetPairing || next?.listening !== status?.listening || next?.paired !== status?.paired) {
+      clearTimeout(expiry);
+      pairing = null;
+    }
+    status = next;
+  }
 
   async function refresh() {
-    if (busy) return;
+    if (busy || pendingRefresh) return;
+    const request = ipcInvokeOrThrow<HostStatus>('companion_status');
+    pendingRefresh = request;
     try {
-      const next = await ipcInvokeOrThrow<HostStatus>('companion_status');
-      if (!next || busy) return;
-      if (next.listening !== status?.listening) pairing = null;
-      status = next;
+      const next = await request;
+      if (!next || pendingRefresh !== request) return;
+      applyStatus(next);
       const available = next.addresses.map((option) => option.ip);
       if (!available.includes(address)) {
         address = next.listening?.split(':')[0]
@@ -89,7 +107,9 @@
         if (!available.includes(address)) address = available[0] ?? '';
       }
     } catch (reason) {
-      error = String(reason);
+      if (pendingRefresh === request) error = String(reason);
+    } finally {
+      if (pendingRefresh === request) pendingRefresh = undefined;
     }
   }
 
@@ -98,19 +118,19 @@
     void loadVolumeOutputs();
     const interval = setInterval(() => void refresh(), 3000);
     return () => {
+      pendingRefresh = undefined;
       clearInterval(interval);
       clearTimeout(expiry);
     };
   });
 
   async function configure(enabled: boolean) {
-    busy = true;
-    error = '';
+    beginAction();
     try {
-      status = await ipcInvokeOrThrow<HostStatus>('companion_configure', {
+      const next = await ipcInvokeOrThrow<HostStatus>('companion_configure', {
         address: enabled ? address : null,
       });
-      pairing = null;
+      applyStatus(next, true);
     } catch (reason) {
       error = String(reason);
     } finally {
@@ -119,9 +139,8 @@
   }
 
   async function pair() {
-    busy = true;
+    beginAction();
     copied = false;
-    error = '';
     try {
       const result = await ipcInvokeOrThrow<PairingCode>(
         'companion_pair_code',
@@ -138,10 +157,9 @@
   }
 
   async function allowLibrarySync(allowed: boolean) {
-    busy = true;
-    error = '';
+    beginAction();
     try {
-      status = await ipcInvokeOrThrow<HostStatus>('companion_allow_library_sync', { allowed });
+      applyStatus(await ipcInvokeOrThrow<HostStatus>('companion_allow_library_sync', { allowed }));
     } catch (reason) {
       error = String(reason);
     } finally {
@@ -150,8 +168,7 @@
   }
 
   async function allowFirewall() {
-    busy = true;
-    error = '';
+    beginAction();
     try {
       await ipcInvokeOrThrow('companion_allow_firewall');
       firewallAllowed = true;
@@ -173,11 +190,9 @@
   }
 
   async function revoke() {
-    busy = true;
-    error = '';
+    beginAction();
     try {
-      status = await ipcInvokeOrThrow<HostStatus>('companion_revoke');
-      pairing = null;
+      applyStatus(await ipcInvokeOrThrow<HostStatus>('companion_revoke'), true);
     } catch (reason) {
       error = String(reason);
     } finally {
