@@ -114,21 +114,22 @@
   let active = $derived(snap.phase === 'active');
   let busy = $derived(snap.phase === 'connecting');
   let isMainHost = $derived(Boolean(snap.userId) && snap.userId === snap.hostId);
-  let sharedQueue = $derived(
-    snap.queue.length > 0
-      ? snap.queue
-      : snap.isHost && !snap.radio
-        ? playerStore.upcoming
-            .map(({ track: t }) => ({
-              id: t.videoId || t.id,
-              title: t.title,
-              artist: t.artist,
-              album: t.album,
-              artwork_url: t.artworkUrl,
-              duration_ms: t.durationSec ? t.durationSec * 1000 : null,
-            }))
-        : []
+  // The room echoes a short preview. Only the main host has the live play order.
+  let usePlayerQueue = $derived(isMainHost && !snap.radio);
+  let upNext = $derived(usePlayerQueue ? playerStore.upcoming.map(({ track }) => track) : snap.queue);
+  let queueLabel = $derived(
+    snap.radio ? 'Up next on the station' : usePlayerQueue ? 'Up next in your queue' : 'Up next from the host'
   );
+
+  // WebKit needs a focus target for keyboard scrolling. Skip short lists in the tab order.
+  function focusWhenScrollable(node: HTMLOListElement) {
+    const observer = new ResizeObserver(() => {
+      if (node.scrollHeight > node.clientHeight) node.tabIndex = 0;
+      else node.removeAttribute('tabindex');
+    });
+    observer.observe(node);
+    return { destroy: () => observer.disconnect() };
+  }
 
   function syncFeaturesStore(s: JamSnapshot) {
     featuresStore.jamConnected = s.phase === 'active' && Boolean(s.roomCode);
@@ -549,33 +550,32 @@
 
         <!-- Up next -->
         <div class="jam-card">
-          <div class="jam-label">
-            {snap.radio && snap.stationAuto
-              ? 'Up next on the station'
-              : isMainHost
-                ? 'Up next · your queue is shared'
-                : 'Up next · admin queue'}
+          <div class="jam-label flex items-center justify-between gap-2">
+            {queueLabel}
+            {#if upNext.length}
+              <span class="tabular-nums">{upNext.length}</span>
+            {/if}
           </div>
-          {#if sharedQueue.length === 0}
+          {#if upNext.length === 0}
             <p class="mt-2.5 text-[12px] text-[var(--lw-text-secondary)]">Nothing queued.</p>
           {:else}
-            <div class="mt-2.5 space-y-1.5">
-              {#each sharedQueue.slice(0, 5) as qt, i (`${qt.id}-${i}`)}
-                <div class="flex items-center text-[13px]">
-                  <span class="w-[22px] shrink-0 text-[12px] text-[var(--lw-text-secondary)] tabular-nums">
+            <ol
+              use:waveSmoothScroll
+              use:focusWhenScrollable
+              aria-label={queueLabel}
+              class="lw-scroll mt-2.5 max-h-32 space-y-1.5 pr-2"
+            >
+              {#each upNext as qt, i (`${qt.id}-${i}`)}
+                <li class="flex h-5 items-center gap-2 text-[13px]">
+                  <span class="min-w-[2ch] shrink-0 text-right text-[12px] text-[var(--lw-text-secondary)] tabular-nums">
                     {i + 1}
                   </span>
                   <span class="min-w-0 flex-1 truncate text-[var(--lw-text-primary)]">
                     {qt.artist ? `${qt.title} · ${qt.artist}` : qt.title}
                   </span>
-                </div>
+                </li>
               {/each}
-              {#if sharedQueue.length > 5}
-                <div class="pt-1 text-[12px] text-[var(--lw-text-secondary)]">
-                  +{sharedQueue.length - 5} more
-                </div>
-              {/if}
-            </div>
+            </ol>
           {/if}
         </div>
 
