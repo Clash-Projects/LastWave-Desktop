@@ -371,6 +371,7 @@ class PlayerStore {
   }
 
   private resetPlaybackState(track: Track) {
+    this.lastError = null;
     this.positionSec = 0;
     this.backendDurationSec = track.durationSec || 0;
     this.snapAnchorMs = 0;
