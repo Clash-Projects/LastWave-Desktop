@@ -433,10 +433,16 @@ fn score_candidate(
             }
         }
     }
+    // Subtitles are "artists - album". An album like "Babies Go Radiohead"
+    // must not count as a Radiohead credit when matching a cover.
+    let subtitle = s(song, "subtitle");
+    let subtitle_artists = subtitle
+        .split_once(" - ")
+        .map_or(subtitle, |(artists, _)| artists);
     for v in [
         info(song, "singers"),
         info(song, "primary_artists"),
-        s(song, "subtitle"),
+        subtitle_artists,
         s(song, "artist"),
     ] {
         if !v.is_empty() {
@@ -564,6 +570,38 @@ async fn resolve_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn album_in_subtitle_cannot_credit_the_original_artist() {
+        let results = [serde_json::json!({
+            "id": "jCquDv3X",
+            "title": "Creep",
+            "subtitle": "Sweet Little Band - Babies Go Radiohead",
+            "more_info": {
+                "album": "Babies Go Radiohead",
+                "duration": "236",
+                "artistMap": { "primary_artists": [{ "name": "Sweet Little Band" }] }
+            }
+        })];
+
+        let selected = best(&results, "Creep", "Radiohead", "Pablo Honey", Some(238));
+        assert_eq!(selected.map(|song| song.id), None);
+        let cover = best(&results, "Creep", "Sweet Little Band", "", Some(236));
+        assert_eq!(cover.unwrap().id, "jCquDv3X");
+    }
+
+    #[test]
+    fn subtitle_fallback_only_matches_the_artist_before_the_album() {
+        let results = [serde_json::json!({
+            "id": "piano",
+            "title": "Hello",
+            "subtitle": "Molotov Cocktail Piano - MCP Performs Adele: 25"
+        })];
+
+        assert!(best(&results, "Hello", "Adele", "25", None).is_none());
+        let piano = best(&results, "Hello", "Molotov Cocktail Piano", "", None);
+        assert_eq!(piano.unwrap().id, "piano");
+    }
 
     #[test]
     fn scoring_matches_native() {
