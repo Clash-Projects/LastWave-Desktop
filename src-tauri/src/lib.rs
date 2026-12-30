@@ -1217,6 +1217,7 @@ pub fn run() {
             commands::settings::audio_cache_clear,
             // commands::extractor
             commands::extractor::yt_search_songs,
+            commands::extractor::yt_search_videos,
             commands::extractor::yt_search_mixed,
             commands::extractor::yt_song_moments,
             commands::extractor::yt_search_artists,
