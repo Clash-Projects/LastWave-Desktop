@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { test } from 'node:test';
+import { metadataTrackId } from './trackIdentity.ts';
 import { compileModule } from 'svelte/compiler';
 import * as runtime from 'svelte/internal/client';
 
@@ -36,6 +37,7 @@ function createHarness({ desktop = true, ytConnected = true, onInvoke } = {}) {
     trackMetadataCache: new Map(),
     rememberSongFacts: () => {},
     splitArtistNames: (credit) => credit.split(', '),
+    metadataTrackId,
     downloadEntryKey: (title, artist) => `${artist.toLowerCase().trim()}|${title.toLowerCase().trim()}`,
   };
   const exports = new Function(
@@ -100,6 +102,53 @@ test('switching YouTube identity invalidates an in-flight liked-song response', 
   complete([{ videoId: 'account-one-track', title: 'Old account', artist: 'Test' }]);
   await loading;
   assert.deepEqual(libraryStore.ytLikedIds, []);
+});
+
+test('saved playlists keep different artists with the same title at the same position', async () => {
+  const first = { name: 'Home', artist: 'First artist', album: 'Blue', durationSeconds: 171 };
+  const second = { name: 'Home', artist: 'Second artist', album: 'Red', durationSeconds: 295 };
+  const { libraryStore, calls } = createHarness({
+    onInvoke: (command) => command === 'library_playlists_all' ? [
+      { id: 1, title: 'Favorites', tracks: [first] },
+      { id: 2, title: 'Liked Songs', mode: 'liked', tracks: [second] },
+    ] : null,
+  });
+  await libraryStore.loadLocalStorage();
+  const [song, liked] = libraryStore.playlists.map((p) => libraryStore.tracksByIds(p.trackIds)[0]);
+  assert.equal(song.artist, first.artist);
+  assert.equal(song.durationSec, first.durationSeconds);
+  assert.equal(liked.artist, second.artist);
+  assert.equal(libraryStore.isLiked(song.id), false);
+  assert.equal(libraryStore.isLiked(liked.id), true);
+
+  libraryStore.removeTrackFromPlaylist('pl-1', song.id);
+  assert.deepEqual(calls.at(-1).args, { id: 1, trackKey: 'home|first artist' });
+});
+
+test('a saved track without a video or path keeps its identity when the playlist is reordered', async () => {
+  const studio = { name: 'Home', artist: 'Band', album: 'Studio' };
+  const live = { ...studio, album: 'Live' };
+  const tracks = [studio, live];
+  const { libraryStore } = createHarness({
+    onInvoke: (command) => command === 'library_playlists_all' ? [{ id: 1, title: 'Mix', tracks }] : null,
+  });
+  await libraryStore.loadLocalStorage();
+  const [studioId, liveId] = libraryStore.playlists[0].trackIds;
+  assert.notEqual(studioId, liveId);
+  tracks.reverse();
+  await libraryStore.loadLocalStorage();
+  assert.deepEqual(libraryStore.playlists[0].trackIds, [liveId, studioId]);
+  assert.equal(libraryStore.trackById(studioId).album, 'Studio');
+});
+
+test('saved tracks still prefer video IDs and local paths over metadata', async () => {
+  const song = { name: 'Home', artist: 'Band' };
+  const tracks = [{ ...song, videoId: 'video' }, { ...song, playbackUrl: '/music/home.flac' }];
+  const { libraryStore } = createHarness({
+    onInvoke: (command) => command === 'library_playlists_all' ? [{ id: 1, title: 'Mix', tracks }] : null,
+  });
+  await libraryStore.loadLocalStorage();
+  assert.deepEqual(libraryStore.playlists[0].trackIds, ['video', '/music/home.flac']);
 });
 
 test('removeTrackFromPlaylist persists trackKey to library_playlists_remove_track', () => {
