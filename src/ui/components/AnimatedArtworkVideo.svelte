@@ -49,12 +49,17 @@
   let lastSeekRevision = -1;
   let docHidden = $state(typeof document !== 'undefined' ? document.hidden : false);
   let playbackActive = $derived(active && !docHidden);
+  let watched = $derived(playbackActive && renderGovernor.focused && renderGovernor.visible);
   let lastPlaybackActive = true;
   let pendingSeekTimer: ReturnType<typeof setTimeout> | null = null;
   let canvasAllowed = $derived(settingsStore.canvasEnabled && !settingsStore.performanceMode && playbackActive);
   let isSyncedVideo = $derived(Boolean(musicVideoUrl));
+  let endedVideo = $state<{ url: string; at: number } | null>(null);
+  let pastVideoEnd = $derived(
+    endedVideo && endedVideo.url === musicVideoUrl && playerStore.positionSec >= endedVideo.at
+  );
   let activeUrl = $derived(
-    !playbackActive
+    !playbackActive || pastVideoEnd
       ? undefined
       : isSyncedVideo
         ? musicVideoUrl!
@@ -173,8 +178,23 @@
     }
   }
 
+  // Drop a short clip until a seek or repeat brings the song back into its range.
+  function finishShortVideo(el: HTMLVideoElement) {
+    const url = el.getAttribute('src');
+    if (!isSyncedVideo || el !== videoEl || !url || url !== activeUrl) return false;
+    const end = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : el.currentTime;
+    // Avoid flashing the cover during the normal transition to the next song.
+    if (end <= 0 || (playerStore.durationSec > 0 && playerStore.durationSec <= end + 0.55)) return false;
+    if (!el.paused) el.pause();
+    clearPendingReveal();
+    endedVideo = { url, at: Math.min(playerStore.positionSec, end) };
+    playingUrl = '';
+    musicVideoStore.clearPlaybackVisual();
+    return true;
+  }
+
   function revealSyncedVideo(el: HTMLVideoElement, url: string, force = false) {
-    if (!url || activeUrl !== url || !isSyncedVideo) return;
+    if (!url || activeUrl !== url || !isSyncedVideo || el !== videoEl || !watched) return;
     if (el.readyState < 2) return;
     if (el.seeking && !force) {
       clearPendingReveal();
@@ -190,7 +210,13 @@
   }
 
   function syncVideoWithPlayer(el: HTMLVideoElement, forceSeek = false) {
-    if (!isSyncedVideo) return;
+    if (!isSyncedVideo || el !== videoEl || !activeUrl) return;
+    // Seeking a paused video still decodes frames. Catch up once focus returns.
+    if (!watched) {
+      if (!el.paused) el.pause();
+      return;
+    }
+    if (el.duration > 0 && playerStore.positionSec >= el.duration && finishShortVideo(el)) return;
     const rate = playerStore.speed > 0 ? playerStore.speed : 1;
     if (Math.abs(el.playbackRate - rate) > 0.01) {
       el.playbackRate = rate;
@@ -236,9 +262,7 @@
     const speed = playerStore.speed;
     const pos = syncTick;
     const seekRev = playerStore.seekRevision;
-    const activeNow = playbackActive;
-    void renderGovernor.focused;
-    void renderGovernor.visible;
+    const activeNow = watched;
     void playing;
     void buffering;
     void speed;
@@ -254,7 +278,6 @@
   // Looping (non-synced) artwork: hold the current frame while nobody is looking.
   $effect(() => {
     const el = videoEl;
-    const watched = renderGovernor.focused && renderGovernor.visible;
     if (!el || isSyncedVideo || !activeUrl) return;
     if (!watched) el.pause();
     else if (el.paused) void el.play().catch(() => {});
@@ -328,14 +351,18 @@
         use:releaseVideo
         src={activeUrl}
         crossorigin={isSyncedVideo ? 'anonymous' : undefined}
-        autoplay={!isSyncedVideo || (playbackActive && playerStore.isPlaying && !playerStore.isBuffering)}
+        autoplay={!isSyncedVideo}
         loop={!isSyncedVideo}
         muted
         playsinline
         preload="auto"
         onloadstart={() => {
           clearPendingReveal();
+          endedVideo = null;
           playingUrl = '';
+        }}
+        onended={({ currentTarget }) => {
+          if (currentTarget.ended) finishShortVideo(currentTarget);
         }}
         onloadedmetadata={({ currentTarget }) => {
           const url = currentTarget.getAttribute('src') ?? '';
