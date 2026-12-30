@@ -3954,6 +3954,7 @@ impl PlaybackService {
                 d.crossfade_target_volume = full / 100.0;
                 drop(d);
                 self.emit_snapshot(self.snapshot());
+                self.schedule_persist();
                 return;
             }
             if let Some(p) = &d.player {
@@ -3961,6 +3962,7 @@ impl PlaybackService {
             }
         }
         self.emit_snapshot(self.snapshot());
+        self.schedule_persist();
     }
 
     async fn recover_audio_device(&self) {
@@ -7429,6 +7431,7 @@ impl PlaybackService {
                 RepeatMode::One => 2,
             };
             map.insert("repeat".into(), Value::from(repeat_idx));
+            map.insert("volume".into(), Value::from(d.snapshot.volume));
             map.insert("speed".into(), Value::from(d.snapshot.speed));
             map.insert("pitch".into(), Value::from(d.snapshot.pitch));
             map
@@ -7466,6 +7469,11 @@ impl PlaybackService {
             2 => RepeatMode::One,
             _ => RepeatMode::Off,
         };
+        let volume = data
+            .get("volume")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(1.0)
+            .clamp(0.0, 1.0);
         let speed = data
             .get("speed")
             .and_then(|v| v.as_f64())
@@ -7498,6 +7506,7 @@ impl PlaybackService {
             d.snapshot.source_label = source_label;
             d.snapshot.shuffle_enabled = shuffle;
             d.snapshot.repeat_mode = repeat_mode;
+            d.snapshot.volume = volume;
             d.snapshot.speed = speed;
             d.snapshot.pitch = pitch;
             d.snapshot.position_ms = pos_ms;
@@ -8053,6 +8062,7 @@ mod tests {
         );
         assert!(!factory.decks.lock().unwrap().is_empty());
 
+        svc.set_volume(0.3, true).await;
         svc.set_speed(1.25).await;
         svc.seek(Duration::from_secs(42)).await;
         svc.persist_now();
@@ -8091,6 +8101,7 @@ mod tests {
         let restored = svc2.snapshot();
         assert_eq!(restored.queue.len(), 2);
         assert_eq!(restored.source_label, "Local Test");
+        assert!((restored.volume - 0.3).abs() < 1e-6);
         assert!((restored.speed - 1.25).abs() < 1e-6);
         assert_eq!(restored.position_ms, 42_000);
 
