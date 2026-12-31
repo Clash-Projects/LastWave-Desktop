@@ -1,6 +1,8 @@
 <script lang="ts">
   import { dismissDialogOnBackdrop } from '$src/app/accessibility';
   import { enqueuePlaylistDownload } from '$src/app/playlistActions';
+  import { libraryStore } from '$src/state/library.svelte';
+  import { settingsStore } from '$src/state/settings.svelte';
   import type { Track } from '$src/state/types';
   import Buttons from '$src/ui/components/Buttons.svelte';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
@@ -16,6 +18,7 @@
   const id = $props.id();
   let dialogEl = $state<HTMLDialogElement | null>(null);
   let createFolder = $state(false);
+  let checking = $state(false);
 
   let count = $derived(tracks.length);
   let label = $derived(playlistName.trim() || 'Playlist');
@@ -25,6 +28,13 @@
     if (open && !dialogEl.open) {
       createFolder = false;
       dialogEl.showModal();
+      // A queued track can fail while the Downloads page is closed.
+      let cancelled = false;
+      checking = true;
+      void libraryStore.refreshDownloads().finally(() => {
+        if (!cancelled) checking = false;
+      });
+      return () => { cancelled = true; };
     } else if (!open && dialogEl.open) {
       dialogEl.close();
     }
@@ -36,7 +46,7 @@
 
   function submit(e: SubmitEvent) {
     e.preventDefault();
-    if (count === 0) return;
+    if (checking || count === 0) return;
     enqueuePlaylistDownload(playlistName, tracks, createFolder);
     onClose();
   }
@@ -58,20 +68,23 @@
       </header>
       <p class="download-dialog-summary">
         {count} {count === 1 ? 'track' : 'tracks'} from <strong>{label}</strong>.
+        {#if settingsStore.downloadDir}
+          <br />Download folder <strong class="select-text">{settingsStore.downloadDir}</strong>
+        {/if}
       </p>
       <label class="download-folder-option">
         <input type="checkbox" bind:checked={createFolder} />
         <span>
           <strong>Create a folder for this playlist</strong>
           <small>
-            New downloads go directly into one folder named after the playlist.
+            New downloads go into a folder named after the playlist. Existing files stay where they are.
           </small>
         </span>
       </label>
     </div>
     <div class="download-dialog-actions">
       <Buttons variant="ghost" onclick={close}>Cancel</Buttons>
-      <Buttons type="submit" variant="primary" disabled={count === 0}>Save offline</Buttons>
+      <Buttons type="submit" variant="primary" disabled={checking || count === 0}>Save offline</Buttons>
     </div>
   </form>
 </dialog>
@@ -113,6 +126,7 @@
     line-height: 1.5;
   }
   .download-dialog-summary strong {
+    overflow-wrap: anywhere;
     color: var(--lw-text-primary);
     font-weight: 600;
   }

@@ -10,6 +10,7 @@
   import States from '$src/ui/components/States.svelte';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
   import PlaylistDownloadDialog from './PlaylistDownloadDialog.svelte';
+  import PlaylistExportButtons from './PlaylistExportButtons.svelte';
 
   interface Props {
     playlistId: string;
@@ -109,6 +110,7 @@
           <Buttons variant="secondary" disabled={tracks.length === 0} onclick={() => (downloadOpen = true)}>
             <WaveIcon name="download" size={14} /> Save offline
           </Buttons>
+          <PlaylistExportButtons {title} {tracks} />
         {/snippet}
       </HeroHeader>
       <div class="lw-enter" style:--lw-rise="8px">

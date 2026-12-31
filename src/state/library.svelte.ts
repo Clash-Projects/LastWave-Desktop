@@ -957,7 +957,8 @@ class LibraryStore {
 
   enqueueDownload(track: Track, playlistFolder?: string): boolean {
     const key = downloadEntryKey(track.title, track.artist);
-    if (this.downloads.some((d) => d.trackId === track.id || (d.key && d.key === key))) return false;
+    const existing = this.downloads.find((d) => d.trackId === track.id || d.key === key);
+    if (existing && existing.status !== 'failed') return false;
     const folder = playlistFolder?.trim();
     this.downloads = [
       {
@@ -978,7 +979,7 @@ class LibraryStore {
         localPath: '',
         ...(folder ? { playlistFolder: folder } : {}),
       },
-      ...this.downloads,
+      ...(existing ? this.downloads.filter((d) => d !== existing) : this.downloads),
     ];
     void ipcInvoke('library_downloads_enqueue', {
       args: {
