@@ -51,25 +51,18 @@ export function activeLineIndex(
   if (positionMs < lines[0].startMs) return -1;
   if (lyricsAreUntimed(lines)) return -1;
 
+  // Keep the first opening line highlighted even when a cached hint lands on a duplicate.
+  const index = lastStartedLineIndex(lines, positionMs, hintIdx);
+  return lines[index].startMs === lines[0].startMs ? 0 : index;
+}
+
+function lastStartedLineIndex(lines: LyricLine[], positionMs: number, hintIdx: number): number {
   // O(1) fast path for sequential forward playback
   if (hintIdx >= 0 && hintIdx < lines.length && lines[hintIdx].startMs <= positionMs) {
     const next = hintIdx + 1;
     if (next >= lines.length || positionMs < lines[next].startMs) return hintIdx;
     const afterNext = next + 1;
     if (afterNext >= lines.length || positionMs < lines[afterNext].startMs) return next;
-  }
-
-  if (lines.length > 1 && lines[0].startMs === lines[1].startMs) {
-    let nextDistinctTime = -1;
-    for (let i = 2; i < lines.length; i++) {
-      if (lines[i].startMs !== lines[0].startMs) {
-        nextDistinctTime = lines[i].startMs;
-        break;
-      }
-    }
-    if (nextDistinctTime >= 0 && positionMs < nextDistinctTime) {
-      return 0;
-    }
   }
 
   let low = 0;
@@ -85,6 +78,13 @@ export function activeLineIndex(
     }
   }
   return result;
+}
+
+/** The next cue to schedule, or lines.length after the final cue. */
+export function nextDistinctLineIndex(lines: LyricLine[], activeIdx: number): number {
+  let next = activeIdx + 1;
+  while (next < lines.length && lines[next].startMs === lines[activeIdx]?.startMs) next++;
+  return next;
 }
 
 export function wordProgress(startMs: number, endMs: number, positionMs: number): number {

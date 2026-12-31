@@ -29,6 +29,7 @@
     isRtlText,
     lyricFollowAlignment,
     lyricsAreUntimed,
+    nextDistinctLineIndex,
     romanizedWordsForKaraoke,
   } from './lyricAdapter';
 
@@ -219,6 +220,7 @@
   let activeIdx = $derived(
     doc ? (prevActiveHint = activeLineIndex(doc.lines, posMs, doc.synced, prevActiveHint)) : -1
   );
+  let nextLineIdx = $derived(doc ? nextDistinctLineIndex(doc.lines, activeIdx) : 0);
 
   let timedWordEnds = $derived(
     doc?.lines.map(
@@ -233,9 +235,8 @@
   );
   let breakIdx = $derived.by(() => {
     if (untimed) return -1;
-    const next = activeIdx + 1;
-    const gap = instrumentalBreaks[next];
-    return gap && posMs >= gap.start && posMs < gap.end ? next : -1;
+    const gap = instrumentalBreaks[nextLineIdx];
+    return gap && posMs >= gap.start && posMs < gap.end ? nextLineIdx : -1;
   });
   let breakProgress = $derived.by(() => {
     const gap = instrumentalBreaks[breakIdx];
@@ -265,14 +266,14 @@
     );
     if (pos > lastEnd + 500) return false;
 
-    if (activeIdx >= 0 && activeIdx < lastIdx) {
+    if (activeIdx >= 0 && nextLineIdx <= lastIdx) {
       const curLine = lines[activeIdx];
       const wordEnd = timedWordEnds[activeIdx] ?? curLine.startMs;
       const singEndMs = curLine.words?.length
         ? Math.max(wordEnd, curLine.startMs + 200)
         : Math.max(curLine.endMs, curLine.startMs + 800);
       const curEnd = Math.max(singEndMs, curLine.startMs + 600);
-      const nextStart = lines[activeIdx + 1].startMs;
+      const nextStart = lines[nextLineIdx].startMs;
       if (nextStart - curEnd > 400 && pos > curEnd + 150 && pos < nextStart - 100) {
         return false;
       }
@@ -336,7 +337,6 @@
     if (needsContinuousTicker || !active || !playbackAdvancing || !doc?.synced || untimed) return;
     const lines = doc.lines;
     const curPos = liveAudioMs - offsetMs;
-    const nextLineIdx = activeIdx + 1;
     const preWake =
       isWordKaraoke ||
       (!reduceMotion && (animStyle === 'hyper_warp' || animStyle === 'chaos_vortex'));
