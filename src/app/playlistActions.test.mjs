@@ -11,6 +11,7 @@ function harness({ downloaded = [] } = {}) {
   const calls = [];
   const saved = new Set(downloaded);
   const bindings = {
+    router: { navigate: (path) => calls.push(['navigate', path]) },
     featuresStore: { showToast: (toast) => calls.push(['toast', toast]) },
     libraryStore: {
       enqueueDownload: (track, folder) => {
@@ -96,6 +97,10 @@ test('tracks already downloaded from another playlist are skipped, new tracks ge
     ],
   );
   assert.equal(calls.at(-1)[1].title, 'Queued 1 track for offline playback');
+  assert.match(calls.at(-1)[1].subtitle, /1 already offline or in progress/);
+  assert.equal(calls.at(-1)[1].actionLabel, 'View downloads');
+  calls.at(-1)[1].onAction();
+  assert.deepEqual(calls.at(-1), ['navigate', '/downloads']);
 });
 
 test('a playlist whose tracks are all downloaded reports that nothing new was queued', () => {
@@ -104,6 +109,7 @@ test('a playlist whose tracks are all downloaded reports that nothing new was qu
   assert.deepEqual(result, { queued: 0, skipped: 2, folder: 'Rock Classics' });
   assert.equal(calls.filter(([kind]) => kind === 'toast').length, 1);
   assert.equal(calls.at(-1)[1].title, 'No new downloads queued');
+  assert.match(calls.at(-1)[1].subtitle, /2 already offline or in progress/);
   assert.equal(calls.at(-1)[1].severity, 'info');
 });
 
