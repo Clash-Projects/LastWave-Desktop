@@ -29,6 +29,7 @@ type PageListener = (page: ArtistPageResponse | null, complete: boolean) => void
 interface ArtistRequest {
   page: ArtistPageResponse | null;
   listeners: Set<PageListener>;
+  subscribed?: boolean;
 }
 
 const CACHE_TTL = 5 * 60 * 1000;
@@ -38,6 +39,21 @@ const cache = new Map<string, { page: ArtistPageResponse; expiresAt: number }>()
 const pending = new Map<string, ArtistRequest>();
 const nameCache = new Map<string, string>();
 const motionCache = new Map<string, { result: Promise<string | null>; expiresAt: number }>();
+
+export async function setArtistSubscribed(browseId: string, accountScope: string, channelId: string, subscribed: boolean): Promise<boolean> {
+  const ok = await ipcInvoke<boolean>('yt_set_artist_subscribed', { channelId, subscribed }).catch(() => false);
+  if (!ok) return false;
+
+  const key = JSON.stringify([accountScope, browseId]);
+  const cached = cache.get(key);
+  if (cached) cached.page = { ...cached.page, subscribed };
+  const active = pending.get(key);
+  if (active) {
+    active.subscribed = subscribed;
+    if (active.page) active.page = { ...active.page, subscribed };
+  }
+  return true;
+}
 
 export async function resolveArtistBrowseId(name: string): Promise<string | null> {
   const clean = name.trim();
@@ -105,19 +121,21 @@ export function subscribeToArtistPage(browseId: string, accountScope: string, li
       request.page = { ...request.page, shelves };
     }
     if (request.page) {
+      if (request.subscribed !== undefined) request.page = { ...request.page, subscribed: request.subscribed };
       for (const notify of request.listeners) notify(request.page, false);
     }
   });
 
   void ipcInvoke<ArtistPageResponse>('yt_fetch_artist_page', { browseId, updates }).then((result) => {
     pending.delete(key);
-    const page = result ?? request.page;
-    if (result) {
+    let page = result ?? request.page;
+    if (page && request.subscribed !== undefined) page = { ...page, subscribed: request.subscribed };
+    if (result && page) {
       if (cache.size >= CACHE_LIMIT) {
         const oldest = cache.keys().next().value;
         if (oldest !== undefined) cache.delete(oldest);
       }
-      cache.set(key, { page: result, expiresAt: Date.now() + CACHE_TTL });
+      cache.set(key, { page, expiresAt: Date.now() + CACHE_TTL });
     }
     for (const notify of request.listeners) notify(page, true);
     request.listeners.clear();
