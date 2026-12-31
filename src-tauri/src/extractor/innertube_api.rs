@@ -9745,12 +9745,7 @@ impl InnerTubeMusicApi {
                 .unwrap_or_default();
             let parts: Vec<&str> = text.split('•').map(str::trim).collect();
             if !parts.is_empty() {
-                let first_low = parts[0].to_lowercase();
-                let is_type = matches!(
-                    first_low.as_str(),
-                    "song" | "video" | "single" | "ep" | "album"
-                );
-                if parts.len() > 1 && is_type {
+                if parts.len() > 1 && !is_likely_artist_detail(parts[0]) {
                     artist = parts[1].to_string();
                 } else {
                     artist = parts[0].to_string();
@@ -11236,11 +11231,8 @@ fn album_header_artist(header: Option<&Map<String, Value>>) -> Option<String> {
             if text.is_empty() {
                 continue;
             }
-            let lower = text.to_lowercase();
-            if matches!(
-                lower.as_str(),
-                "album" | "single" | "ep" | "song" | "playlist" | "•"
-            ) || (text.len() == 4 && text.chars().all(|c| c.is_ascii_digit()))
+            if !is_likely_artist_detail(text)
+                || (text.len() == 4 && text.chars().all(|c| c.is_ascii_digit()))
             {
                 continue;
             }
@@ -11599,6 +11591,9 @@ fn is_likely_artist_detail(value: &str) -> bool {
             | "single"
             | "ep"
             | "playlist"
+            | "albüm"
+            | "tekli"
+            | "oynatma listesi"
             | "álbum"
             | "sencillo"
             | "专辑"
@@ -12031,6 +12026,17 @@ mod tests {
         assert_eq!(r.artist, "Dhanda Nyoliwala");
         assert_eq!(r.artist_browse_id, "UCxyz");
         assert_eq!(r.subtitle, "Dhanda Nyoliwala • 3:46");
+
+        let tr_song = json!({"musicCardShelfRenderer": {
+            "title": {"runs": [{"text": "Sebebi Yar", "navigationEndpoint": {"watchEndpoint": {
+                "videoId": "tr123XYZ00",
+                "watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": "MUSIC_VIDEO_TYPE_ATV"}}}}}]},
+            "subtitle": {"runs": [{"text": "Şarkı"}, {"text": " • "},
+                {"text": "BLOK3", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCtr1"}}},
+                {"text": " • "}, {"text": "3:06"}]}
+        }});
+        let tr_r = parse_top_result(&tr_song).expect("turkish song card");
+        assert_eq!(tr_r.artist, "BLOK3");
 
         assert!(parse_top_result(&json!({"contents": []})).is_none());
 
