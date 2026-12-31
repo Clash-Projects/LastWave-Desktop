@@ -767,7 +767,7 @@
       </div>
 
       <div id="settings-group-integrations.spotify" class="lw-settings-group" data-spotlight={highlightId === 'integrations.spotify'}>
-        {@render groupHeader('Spotify', 'Your playlists, Liked Songs and Canvas')}
+        {@render groupHeader('Spotify', 'Choose a recommendation provider for Home, mixes and radio. Playback sources stay the same.')}
         <div class="lw-settings-group-body">
           <SpotifyConnect />
         </div>

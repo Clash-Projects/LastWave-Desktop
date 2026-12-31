@@ -71,12 +71,6 @@
     </header>
   </WaveEntrance>
 
-  {#snippet spotlight()}
-    <WaveEntrance index={1}>
-      <HomeSpotlight track={featured} queue={heroPool} kicker={heroKicker} />
-    </WaveEntrance>
-  {/snippet}
-
   <!-- Flutter _HomeSkeleton: still ledger shapes (no shimmer) until the feed lands; the entrance
        cascade then plays once, as the real sections mount. -->
   {#snippet homeSkeleton()}
@@ -99,11 +93,13 @@
   {/snippet}
 
   {#if spotifyHome}
-    <SpotifyHome loading={homeSkeleton} hero={featured ? spotlight : undefined} />
+    <SpotifyHome loading={homeSkeleton} />
   {:else if !featured && libraryStore.loadingHome}
     {@render homeSkeleton()}
   {:else}
-    {@render spotlight()}
+    <WaveEntrance index={1}>
+      <HomeSpotlight track={featured} queue={heroPool} kicker={heroKicker} />
+    </WaveEntrance>
 
     {#if !featured && shelves.length === 0 && libraryStore.albums.length === 0 && libraryStore.artists.length === 0}
       <WaveEntrance index={2}>
