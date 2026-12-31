@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onRowKey } from '$src/app/accessibility';
   import { windowState } from '$src/app/window.svelte';
+  import { uiSlots } from '$src/lib/plugins/uiSlots.svelte';
   import { formatDuration, playerStore } from '$src/state/player.svelte';
   import type { Track } from '$src/state/types';
   import ArtistLine from '$src/ui/components/ArtistLine.svelte';
@@ -27,6 +28,7 @@
   let listEl = $state<HTMLDivElement | null>(null);
 
   let current = $derived(playerStore.currentTrack);
+  let display = $derived(uiSlots.displayMetadata);
   let upcoming = $derived(playerStore.upcoming.map((item) => item.track));
   let visibleTracks = $derived(current ? [current, ...upcoming] : upcoming);
   let isFiltering = $derived(filterQuery.trim().length > 0);
@@ -235,7 +237,7 @@
     </div>
   {/if}
 
-  {#if current}
+  {#if current && display}
     <div class="mt-2 px-4">
       <div class="text-[9.5px] font-bold tracking-[1px] text-[var(--lw-text-tertiary)] uppercase">Now playing</div>
       <div
@@ -246,8 +248,8 @@
       >
         <Artwork src={current.artworkUrl} label={current.title} artist={current.artist} kind="track" size={38} radius={8} />
         <div class="min-w-0 flex-1">
-          <div class="truncate text-[13px] font-semibold text-[var(--lw-accent-ink)]">{current.title}<ExplicitBadge track={current} /></div>
-          <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]"><ArtistLine artists={current.artists} class="" /></div>
+          <div class="truncate text-[13px] font-semibold text-[var(--lw-accent-ink)]">{display.title}<ExplicitBadge track={current} /></div>
+          <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]"><ArtistLine artists={display.artists} class="" /></div>
         </div>
         <!-- Same indicator as track rows: bars, frozen while paused (Flutter WaveEqDots). -->
         <span class="lw-eq-bars mr-1.5" class:paused={!playerStore.isPlaying} role="img" aria-label={playerStore.isPlaying ? 'Playing' : 'Paused'}>

@@ -3,6 +3,7 @@
   import { router } from '$src/app/router.svelte';
   import KaraokeLyricsView from '$src/features/lyrics/KaraokeLyricsView.svelte';
   import { ipcInvoke } from '$src/lib/ipc';
+  import { uiSlots } from '$src/lib/plugins/uiSlots.svelte';
   import { featuresStore } from '$src/state/features.svelte';
   import { musicVideoStore } from '$src/state/musicVideo.svelte';
   import { playerStore } from '$src/state/player.svelte';
@@ -25,6 +26,7 @@
   let { active = true }: { active?: boolean } = $props();
 
   let track = $derived(playerStore.currentTrack);
+  let display = $derived(uiSlots.displayMetadata);
   let nextTrack = $derived(playerStore.nextTrack);
   let plays = $derived((track && playCountText(track)) || songMoments.plays);
   let doc = $derived(track ? featuresStore.getLyrics(track.id) : null);
@@ -158,7 +160,7 @@
   onpointermove={(e) => immersiveState.pingPointerMove(e)}
   onpointerdown={() => immersiveState.ping()}
 >
-  {#if !track}
+  {#if !track || !display}
     <div class="now-empty">
       <span class="now-empty-icon"><WaveIcon name="music" size={32} /></span>
       <h1>Nothing playing</h1>
@@ -237,8 +239,8 @@
                 />
               </div>
               <div class="now-meta">
-                <h1>{track.title}<ExplicitBadge {track} /></h1>
-                <p><ArtistLine artists={track.artists} class="" />{#if plays} · {plays}{/if}</p>
+                <h1>{display.title}<ExplicitBadge {track} /></h1>
+                <p><ArtistLine artists={display.artists} class="" />{#if plays} · {plays}{/if}</p>
                 {#if nextTrack}
                   <p class="now-next">
                     <strong>Up next</strong> <span>{nextTrack.title} · {nextTrack.artist}</span>

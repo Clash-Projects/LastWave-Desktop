@@ -157,8 +157,20 @@ export interface SpectrumFrame {
   readonly rms: number;
 }
 
+export type DisplayMetadata = Pick<Track, 'title' | 'artist' | 'album'>;
+export type DisplayTransform = (metadata: Readonly<DisplayMetadata>) => Partial<DisplayMetadata> | void;
+
 export interface LastWaveAPI {
   readonly version: string;
+  readonly metadata: {
+    /**
+     * Register one synchronous rule per plugin for the current player's labels.
+     * Rules run in registration order. Return only the fields to change.
+     * The queue, playback and scrobbling keep the original track.
+     * @example LastWave.metadata.onBeforeDisplay(({ artist }) => ({ artist: artist.replace(/ - Topic$/, '') }), pluginId)
+     */
+    readonly onBeforeDisplay: (transform: DisplayTransform, pluginId: string) => () => void;
+  };
   readonly player: {
     readonly play: () => void;
     readonly pause: () => void;

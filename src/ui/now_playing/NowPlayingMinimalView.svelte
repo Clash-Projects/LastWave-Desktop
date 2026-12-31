@@ -1,5 +1,6 @@
 <script lang="ts">
   import KaraokeLyricsView from '$src/features/lyrics/KaraokeLyricsView.svelte';
+  import { uiSlots } from '$src/lib/plugins/uiSlots.svelte';
   import { featuresStore } from '$src/state/features.svelte';
   import { musicVideoStore } from '$src/state/musicVideo.svelte';
   import { playerStore } from '$src/state/player.svelte';
@@ -26,6 +27,7 @@
   let { active = true, lyricsVisible = true, videoUrls, ambientArtworkUrl, onArtworkLoad, onToggleLyrics, onClose }: Props = $props();
 
   let track = $derived(playerStore.currentTrack);
+  let display = $derived(uiSlots.displayMetadata);
   let doc = $derived(track ? featuresStore.getLyrics(track.id) : null);
   let lyricsMissing = $derived(
     !featuresStore.lyricsLoading &&
@@ -38,7 +40,7 @@
   let landscapeVideo = $derived(musicVideoStore.isLandscape);
 </script>
 
-{#if track}
+{#if track && display}
   <div class="relative h-full w-full overflow-hidden">
     <!-- 1. Backdrop -->
     {#if ambientEnabled && active}
@@ -92,10 +94,10 @@
           </div>
 
           <h1 class="mt-[18px] line-clamp-2 text-center text-[18px] font-bold tracking-[-0.2px] text-[var(--lw-text-primary)]">
-            {track.title}<ExplicitBadge {track} />
+            {display.title}<ExplicitBadge {track} />
           </h1>
           <p class="mt-1 truncate text-center text-[13.5px] text-[var(--lw-text-secondary)]">
-            <ArtistLine artists={track.artists} class="" />
+            <ArtistLine artists={display.artists} class="" />
           </p>
         </div>
 
