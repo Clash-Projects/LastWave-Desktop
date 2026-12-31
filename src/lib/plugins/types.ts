@@ -228,6 +228,27 @@ export interface LastWaveAPI {
   };
 }
 
+export interface ExternalTrack {
+  /** Absolute HTTP or HTTPS audio URL. Kept in memory for this queue only. */
+  url: string;
+  mimeType?: string;
+  title?: string;
+  artist?: string;
+  album?: string;
+  artworkUrl?: string;
+  durationMs?: number;
+}
+
+/** Only the LastWave argument of a running script can start external playback. */
+export interface PluginScriptAPI extends LastWaveAPI {
+  readonly player: LastWaveAPI['player'] & {
+    /** Replace the queue with one stream. Resolves when playback starts. */
+    readonly playExternal: (track: ExternalTrack) => Promise<void>;
+    /** Validate the entire list before replacing the queue. The first index is zero. */
+    readonly playQueue: (tracks: readonly ExternalTrack[], startIndex?: number) => Promise<void>;
+  };
+}
+
 declare global {
   interface Window {
     LastWave?: LastWaveAPI;

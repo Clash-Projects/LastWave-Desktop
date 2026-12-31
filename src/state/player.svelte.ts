@@ -1,5 +1,6 @@
 import { untrack } from 'svelte';
-import { ipcInvoke, ipcListen, isTauriRuntime } from '$src/lib/ipc';
+import { ipcInvoke, ipcInvokeOrThrow, ipcListen, isTauriRuntime } from '$src/lib/ipc';
+import type { ExternalTrack } from '$src/lib/plugins/types';
 import type { RepeatMode, Track } from './types';
 import { renderGovernor } from '$src/app/renderGovernor.svelte';
 import { splitArtistNames } from '$src/lib/artistNames';
@@ -133,6 +134,13 @@ function fromPlayableTrack(item: BackendPlayableTrack, fallbackIdx: number): Tra
 export type PlayerEventType = 'trackChange' | 'playState' | 'progress' | 'queueUpdate';
 type Listener<T = unknown> = (payload: T) => void;
 
+interface ExternalQueue {
+  owner: AbortSignal;
+  urls: Map<string, string>;
+  audio: HTMLAudioElement | null;
+  native: { queue: Track[]; index: number; position: number; duration: number; order: number[] };
+}
+
 class PlayerStore {
   queue = $state<Track[]>([]);
   currentIndex = $state(0);
@@ -159,6 +167,8 @@ class PlayerStore {
   private snapAnchorMs = 0;
   private snapAnchorTime = 0;
   private listeners = new Map<PlayerEventType, Set<Listener>>();
+  private external: ExternalQueue | null = null;
+  private playbackRequest = 0;
 
   currentTrack = $derived<Track | null>(this.queue[this.currentIndex] ?? null);
   /** Songs after the current one, in the order they will play (shuffled when shuffle is on). */
@@ -191,6 +201,18 @@ class PlayerStore {
     let syncSmoothTimer: (() => void) | undefined;
     const applySnap = (snap: BackendPlayerSnapshot | null) => {
       if (!snap) return;
+      // The paused native deck still sends ticks. A native resume (e.g. a media key)
+      // can omit the queue, so keep its last known rows separate from the streams.
+      if (this.external) {
+        const native = this.external.native;
+        if (snap.queue) native.queue = snap.queue.map(fromPlayableTrack);
+        if (snap.shuffleOrder) native.order = snap.shuffleOrder;
+        if (typeof snap.currentIndex === 'number') native.index = Math.max(0, snap.currentIndex);
+        if (typeof snap.positionMs === 'number') native.position = snap.positionMs / 1000;
+        if (typeof snap.durationMs === 'number') native.duration = snap.durationMs / 1000;
+        if (!snap.isPlaying) return;
+        this.releaseExternal();
+      }
       // Plugin events must also fire for changes the backend makes on its own (a song ending,
       // media keys, the OS media flyout), not only for actions taken in the UI. Compare before/after
       // so UI actions that already emitted optimistically don't fire twice.
@@ -296,7 +318,7 @@ class PlayerStore {
 
     let lastUnfocusedSync = 0;
     const syncInterpolatedPosition = () => {
-      if (!this.isPlaying || this.isBuffering || this.seeking || this.snapAnchorTime === 0) return;
+      if (this.external || !this.isPlaying || this.isBuffering || this.seeking || this.snapAnchorTime === 0) return;
       // Unfocused: the seek bar is glanced at, not watched; 1 Hz instead of 10 Hz.
       if (!renderGovernor.focused) {
         const now = performance.now();
@@ -380,7 +402,169 @@ class PlayerStore {
     this.emit('playState', { isPlaying: true });
   }
 
+  // Native playbackUrl is a filesystem path. Sending an HTTP URL there would
+  // search for a different recording by title. Keep URLs out of Track and IPC.
+  async playExternalQueue(entries: Required<ExternalTrack>[], startIndex: number, owner: AbortSignal) {
+    owner.throwIfAborted();
+    const audio = new Audio();
+    if (entries.some(entry => entry.mimeType && !audio.canPlayType(entry.mimeType))) {
+      throw new TypeError('Unsupported stream MIME type.');
+    }
+    const urls = new Map<string, string>();
+    const queue = entries.map(({ url, mimeType, ...metadata }, index) => {
+      const track = fromPlayableTrack({ ...metadata, videoId: '', playbackUrl: '', playbackMimeType: mimeType }, index);
+      track.id = 'external:' + crypto.randomUUID();
+      track.durationSec = metadata.durationMs / 1000;
+      urls.set(track.id, url);
+      return track;
+    });
+    const request = ++this.playbackRequest;
+    const checkRequest = () => {
+      owner.throwIfAborted();
+      if (request !== this.playbackRequest) throw new DOMException('Playback superseded', 'AbortError');
+    };
+    // A failed script startup revokes its handle before it can pause the native deck.
+    await Promise.resolve();
+    checkRequest();
+    if (!this.external && isTauriRuntime()) {
+      await ipcInvokeOrThrow('player_pause');
+      checkRequest();
+    }
+
+    const native = this.external?.native ?? {
+      queue: this.queue, index: this.currentIndex, position: this.positionSec,
+      duration: this.backendDurationSec, order: this.shuffleOrder,
+    };
+    this.releaseExternal(false);
+    this.external = { owner, urls, native, audio: null };
+    owner.addEventListener('abort', this.onOwnerStopped, { once: true });
+    this.queue = queue;
+    this.currentIndex = startIndex;
+    this.shuffleExternal();
+    this.emit('queueUpdate', this.queue);
+    checkRequest();
+    await this.openExternal(startIndex, audio);
+  }
+
+  private onOwnerStopped = () => this.releaseExternal();
+
+  private closeAudio() {
+    const session = this.external;
+    if (!session?.audio) return;
+    const audio = session.audio;
+    session.audio = null;
+    audio.pause();
+    audio.removeAttribute('src');
+    audio.load();
+  }
+
+  private releaseExternal(restore = true) {
+    if (!this.external) return;
+    const { owner, native } = this.external;
+    owner.removeEventListener('abort', this.onOwnerStopped);
+    this.closeAudio();
+    this.external = null;
+    this.isBuffering = false;
+    this.lastError = null;
+    this.shuffleOrder = native.order;
+    if (!restore) return;
+    this.queue = native.queue;
+    this.currentIndex = native.index;
+    this.positionSec = native.position;
+    this.backendDurationSec = native.duration;
+    this.isPlaying = false;
+    this.emit('queueUpdate', this.queue);
+    this.emit('trackChange', this.currentTrack);
+    this.emit('playState', { isPlaying: false });
+  }
+
+  private async openExternal(index: number, audio = new Audio()) {
+    const session = this.external;
+    const track = this.queue[index];
+    const url = track && session?.urls.get(track.id);
+    if (!session || !url) throw new DOMException('Stream no longer available', 'AbortError');
+    this.closeAudio();
+    session.audio = audio;
+    this.currentIndex = index;
+    this.snapAnchorTime = 0;
+    this.positionSec = 0;
+    this.backendDurationSec = track.durationSec;
+    this.isPlaying = false;
+    this.isBuffering = true;
+    this.lastError = null;
+    const active = () => session.audio === audio;
+    audio.onplaying = () => {
+      if (!active()) return;
+      this.isBuffering = false;
+      if (!this.isPlaying) {
+        this.isPlaying = true;
+        this.emit('playState', { isPlaying: true });
+      }
+    };
+    audio.onwaiting = () => { if (active() && !audio.paused) this.isBuffering = true; };
+    audio.onpause = () => { if (active()) this.externalPaused(); };
+    audio.ondurationchange = () => {
+      if (active() && Number.isFinite(audio.duration)) this.backendDurationSec = audio.duration;
+    };
+    audio.ontimeupdate = () => {
+      if (!active()) return;
+      this.positionSec = audio.currentTime;
+      this.emit('progress', { positionSec: this.positionSec, durationSec: this.durationSec });
+    };
+    audio.onended = () => {
+      if (!active()) return;
+      if (this.repeat === 'one') this.playTrack(track);
+      else this.next();
+    };
+    audio.onerror = () => { if (active()) this.streamFailed(); };
+    audio.volume = this.muted ? 0 : this.volume;
+    audio.src = url;
+    audio.playbackRate = this.speed;
+    this.emit('trackChange', track);
+    if (!active()) throw new DOMException('Playback superseded', 'AbortError');
+    await this.resumeExternal(audio);
+  }
+
+  private externalPaused() {
+    this.isBuffering = false;
+    if (!this.isPlaying) return;
+    this.isPlaying = false;
+    this.emit('playState', { isPlaying: false });
+  }
+
+  private streamFailed() {
+    const message = 'Unable to play the external audio stream.';
+    this.lastError = message;
+    this.externalPaused();
+    return message;
+  }
+
+  private async resumeExternal(audio: HTMLAudioElement) {
+    this.lastError = null;
+    try {
+      await audio.play();
+    } catch (error) {
+      if (this.external?.audio !== audio || (error instanceof DOMException && error.name === 'AbortError')) {
+        throw new DOMException('Playback cancelled', 'AbortError');
+      }
+      throw new Error(this.streamFailed());
+    }
+    if (this.external?.audio !== audio) throw new DOMException('Playback superseded', 'AbortError');
+  }
+
   playTrack(track: Track, list?: Track[]) {
+    this.playbackRequest++;
+    const session = this.external;
+    if (session) {
+      const index = this.queue.findIndex(item => item.id === track.id);
+      if (index >= 0 && session.urls.has(track.id)) {
+        void this.openExternal(index).catch(() => {});
+        return;
+      }
+      // A library song added after the plugin queue hands control back to the native deck.
+      if (!list && index >= 0) list = this.queue.filter(item => !session.urls.has(item.id));
+      this.releaseExternal(false);
+    }
     if (list && list.length > 0) {
       this.queue = [...list];
       const idx = this.queue.findIndex((t) => t.id === track.id);
@@ -405,6 +589,8 @@ class PlayerStore {
   }
 
   playRadio(track: Track, sourceLabel = 'Radio') {
+    this.playbackRequest++;
+    this.releaseExternal(false);
     this.queue = [track];
     this.currentIndex = 0;
     this.emit('queueUpdate', this.queue);
@@ -417,6 +603,7 @@ class PlayerStore {
   }
 
   togglePlay() {
+    if (this.external) return this.isPlaying || this.isBuffering ? this.pause() : this.play();
     this.isPlaying = !this.isPlaying;
     void ipcInvoke('player_toggle');
     this.emit('playState', { isPlaying: this.isPlaying });
@@ -424,12 +611,21 @@ class PlayerStore {
 
   play() {
     if (this.isPlaying) return;
+    if (this.external?.audio) {
+      void this.resumeExternal(this.external.audio).catch(() => {});
+      return;
+    }
     this.isPlaying = true;
     void ipcInvoke('player_resume');
     this.emit('playState', { isPlaying: true });
   }
 
   pause() {
+    if (this.external?.audio) {
+      this.external.audio.pause();
+      this.externalPaused();
+      return;
+    }
     if (!this.isPlaying) return;
     this.isPlaying = false;
     void ipcInvoke('player_pause');
@@ -442,29 +638,32 @@ class PlayerStore {
     this.seekRevision += 1;
     this.snapAnchorMs = Math.round(clamped * 1000);
     this.snapAnchorTime = performance.now();
-    void ipcInvoke('player_seek', { positionMs: this.snapAnchorMs });
+    if (this.external?.audio) this.external.audio.currentTime = clamped;
+    else void ipcInvoke('player_seek', { positionMs: this.snapAnchorMs });
     this.emit('progress', { positionSec: this.positionSec, durationSec: this.durationSec });
   }
 
   next() {
     if (this.queue.length === 0) return;
-    void ipcInvoke('player_next');
+    if (!this.external) void ipcInvoke('player_next');
     const next = this.upcoming[0]?.queueIndex;
     if (next !== undefined) {
       this.currentIndex = next;
     } else if (this.repeat === 'all') {
       this.currentIndex = (this.shuffle ? this.shuffleOrder[0] : 0) ?? 0;
     } else {
+      if (this.external) return this.pause();
       this.isPlaying = false;
       this.emit('playState', { isPlaying: false });
       return;
     }
+    if (this.external) return this.playTrack(this.queue[this.currentIndex]);
     this.positionSec = 0;
     this.emit('trackChange', this.currentTrack);
   }
 
   previous() {
-    void ipcInvoke('player_previous');
+    if (!this.external) void ipcInvoke('player_previous');
     if (this.positionSec > 3) {
       this.seek(0);
       return;
@@ -475,6 +674,7 @@ class PlayerStore {
     } else {
       this.currentIndex = this.currentIndex > 0 ? this.currentIndex - 1 : this.queue.length - 1;
     }
+    if (this.external) return this.playTrack(this.queue[this.currentIndex]);
     this.positionSec = 0;
     this.emit('trackChange', this.currentTrack);
   }
@@ -486,6 +686,7 @@ class PlayerStore {
     const clamped = Math.max(0, Math.min(1, val));
     this.volume = clamped;
     this.muted = clamped === 0;
+    if (this.external?.audio) this.external.audio.volume = clamped;
     if (clamped > 0) this.preMuteVolume = clamped;
     this.volumeTouchedAt = Date.now();
     // A drag fires hundreds of moves; each backend write rebuilds the audio
@@ -507,7 +708,21 @@ class PlayerStore {
 
   toggleShuffle() {
     this.shuffle = !this.shuffle;
+    if (this.external) this.shuffleExternal();
     void ipcInvoke('player_toggle_shuffle');
+  }
+
+  private shuffleExternal() {
+    if (!this.shuffle) {
+      this.shuffleOrder = [];
+      return;
+    }
+    const order = this.queue.map((_, i) => i).filter(i => i !== this.currentIndex);
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+    this.shuffleOrder = [this.currentIndex, ...order];
   }
 
   cycleRepeat() {
@@ -519,13 +734,15 @@ class PlayerStore {
     const copy = [...this.queue];
     copy.splice(this.currentIndex + 1, 0, track);
     this.queue = copy;
-    void ipcInvoke('player_play_next', { track: toPlayableTrack(track) });
+    if (this.external) this.insertInExternalOrder(1, true);
+    else void ipcInvoke('player_play_next', { track: toPlayableTrack(track) });
     this.emit('queueUpdate', this.queue);
   }
 
   addToQueue(track: Track) {
     this.queue = [...this.queue, track];
-    void ipcInvoke('player_add_to_queue', { track: toPlayableTrack(track) });
+    if (this.external) this.insertInExternalOrder(1, false);
+    else void ipcInvoke('player_add_to_queue', { track: toPlayableTrack(track) });
     this.emit('queueUpdate', this.queue);
   }
 
@@ -534,25 +751,41 @@ class PlayerStore {
     const copy = [...this.queue];
     copy.splice(this.currentIndex + 1, 0, ...tracks);
     this.queue = copy;
-    void ipcInvoke('player_play_next_all', { tracks: tracks.map(toPlayableTrack) });
+    if (this.external) this.insertInExternalOrder(tracks.length, true);
+    else void ipcInvoke('player_play_next_all', { tracks: tracks.map(toPlayableTrack) });
     this.emit('queueUpdate', this.queue);
   }
 
   addToQueueAll(tracks: Track[]) {
     if (tracks.length === 0) return;
     this.queue = [...this.queue, ...tracks];
-    void ipcInvoke('player_add_to_queue_all', { tracks: tracks.map(toPlayableTrack) });
+    if (this.external) this.insertInExternalOrder(tracks.length, false);
+    else void ipcInvoke('player_add_to_queue_all', { tracks: tracks.map(toPlayableTrack) });
     this.emit('queueUpdate', this.queue);
+  }
+
+  private insertInExternalOrder(count: number, next: boolean) {
+    if (!this.shuffle) return;
+    const start = next ? this.currentIndex + 1 : this.queue.length - count;
+    const order = this.shuffleOrder.map(i => i >= start ? i + count : i);
+    const at = next ? order.indexOf(this.currentIndex) + 1 : order.length;
+    order.splice(at, 0, ...Array.from({ length: count }, (_, i) => start + i));
+    this.shuffleOrder = order;
   }
 
   removeFromQueue(index: number) {
     if (index < 0 || index >= this.queue.length) return;
+    const wasCurrent = index === this.currentIndex;
     const copy = [...this.queue];
     copy.splice(index, 1);
     this.queue = copy;
     if (index < this.currentIndex) this.currentIndex -= 1;
     if (this.currentIndex >= this.queue.length) this.currentIndex = Math.max(0, this.queue.length - 1);
-    void ipcInvoke('player_remove_at', { index });
+    if (this.external) {
+      this.shuffleOrder = this.shuffleOrder.filter(i => i !== index).map(i => i > index ? i - 1 : i);
+      if (!this.queue.length) return this.releaseExternal();
+      if (wasCurrent) this.playTrack(this.queue[this.currentIndex]);
+    } else void ipcInvoke('player_remove_at', { index });
     this.emit('queueUpdate', this.queue);
   }
 
@@ -566,7 +799,7 @@ class PlayerStore {
     // Backend takes a Flutter-style insertion point counted before removal, so a move down
     // to final slot `to` is "insert before to + 1" (sending `to` was a no-op for +1 moves and
     // one short otherwise, and the next snapshot snapped the queue back).
-    void ipcInvoke('player_move_in_queue', { oldIndex: from, newIndex: to > from ? to + 1 : to });
+    if (!this.external) void ipcInvoke('player_move_in_queue', { oldIndex: from, newIndex: to > from ? to + 1 : to });
     this.emit('queueUpdate', this.queue);
   }
 
@@ -580,7 +813,7 @@ class PlayerStore {
     const order = [...this.shuffleOrder];
     order.splice(base + to, 0, ...order.splice(base + from, 1));
     this.shuffleOrder = order;
-    void ipcInvoke('player_move_in_shuffle_order', { from, to });
+    if (!this.external) void ipcInvoke('player_move_in_shuffle_order', { from, to });
     this.emit('queueUpdate', this.queue);
   }
 
@@ -589,7 +822,11 @@ class PlayerStore {
     const clearedBefore = [...cleared].filter((index) => index < this.currentIndex).length;
     this.queue = this.queue.filter((_, index) => !cleared.has(index));
     this.currentIndex -= clearedBefore;
-    void ipcInvoke('player_clear_upcoming');
+    if (this.external) {
+      const kept = this.shuffleOrder.filter(i => !cleared.has(i));
+      const sorted = [...kept].sort((a, b) => a - b);
+      this.shuffleOrder = kept.map(i => sorted.indexOf(i));
+    } else void ipcInvoke('player_clear_upcoming');
     this.emit('queueUpdate', this.queue);
   }
 
@@ -598,9 +835,10 @@ class PlayerStore {
     if (expectedCurrentId !== undefined && this.currentTrack?.id !== expectedCurrentId) {
       return false;
     }
-    const keepCount = this.queue.length > 0 ? this.currentIndex + 1 : 0;
+    const keepCount = this.external && this.shuffle ? this.queue.length : Math.min(this.queue.length, this.currentIndex + 1);
     this.queue = [...this.queue.slice(0, keepCount), ...tracks];
-    void ipcInvoke('player_add_to_queue_all', { tracks: tracks.map(toPlayableTrack) });
+    if (this.external) this.insertInExternalOrder(tracks.length, false);
+    else void ipcInvoke('player_add_to_queue_all', { tracks: tracks.map(toPlayableTrack) });
     this.emit('queueUpdate', this.queue);
     return true;
   }
@@ -615,6 +853,7 @@ class PlayerStore {
   setSpeed(nextSpeed: number) {
     const clamped = Math.max(0.5, Math.min(2.5, Math.round(nextSpeed * 100) / 100));
     this.speed = clamped;
+    if (this.external?.audio) this.external.audio.playbackRate = clamped;
     void ipcInvoke('player_set_speed', { speed: clamped });
   }
 

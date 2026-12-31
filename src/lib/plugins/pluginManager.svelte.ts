@@ -2,7 +2,7 @@ import { untrack } from 'svelte';
 import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
 import { featuresStore } from '$src/state/features.svelte';
 import { APP_VERSION, isVersionAtLeast } from './version';
-import { installLastWaveApi } from './api';
+import { installLastWaveApi, playExternalQueue } from './api';
 import { BUILTIN_PLUGINS } from './builtins';
 import {
   normalizeAuthorObject,
@@ -19,10 +19,12 @@ import {
   parsePaletteTokens,
 } from './themeLoader';
 import type {
+  ExternalTrack,
   HydratedPluginDetails,
   MarketplacePluginEntry,
   PluginManifest,
   PluginRecord,
+  PluginScriptAPI,
   PluginSource,
   PluginType,
   PluginVariant,
@@ -176,6 +178,17 @@ function extractCssRuleProps(css: string): Map<string, string> {
     }
   }
   return map;
+}
+
+// Bind source access to this execution, even if a later version has the same plugin id.
+function createScriptApi(signal: AbortSignal): PluginScriptAPI {
+  const api = window.LastWave!;
+  const player = Object.freeze({
+    ...api.player,
+    playExternal: (track: ExternalTrack) => playExternalQueue(signal, [track]),
+    playQueue: (tracks: readonly ExternalTrack[], startIndex?: number) => playExternalQueue(signal, tracks, startIndex),
+  });
+  return Object.freeze({ ...api, player });
 }
 
 class PluginManager {
@@ -335,7 +348,8 @@ class PluginManager {
     for (const s of saved) {
       const existing = byId.get(s.manifest.id);
       if (existing) {
-        existing.enabled = s.enabled;
+        // A stale WebView registry must never reactivate a script disabled on disk.
+        existing.enabled = existing.enabled && s.enabled;
       } else if (!isTauriRuntime()) {
         const manifest = normalizeManifest(s.manifest);
         if (manifest) byId.set(manifest.id, { ...s, manifest });
@@ -451,13 +465,18 @@ class PluginManager {
     for (const p of this.plugins) {
       const id = p.manifest.id;
       if (!activeIds.has(id) || this.scriptCleanups.has(id) || !p.scriptCode) continue;
+      const lifetime = new AbortController();
       try {
         const fn = new Function('LastWave', 'pluginId', p.scriptCode);
         // Untracked: script start-up reads app state and must not become a dependency of whatever
         // effect triggered this sync.
-        const maybeCleanup = untrack(() => fn(window.LastWave, id));
-        this.scriptCleanups.set(id, typeof maybeCleanup === 'function' ? maybeCleanup : () => {});
+        const maybeCleanup = untrack(() => fn(createScriptApi(lifetime.signal), id));
+        this.scriptCleanups.set(id, () => {
+          lifetime.abort();
+          if (typeof maybeCleanup === 'function') maybeCleanup();
+        });
       } catch (err) {
+        lifetime.abort();
         console.error('[LastWave] Plugin script execution error:', id, err);
         p.error = err instanceof Error ? err.message : 'Theme script execution failed';
         // Drop anything it registered before failing so the native UI comes back instead of a half-built one.
@@ -526,6 +545,7 @@ class PluginManager {
 
   async setAllDisabled(disabled: boolean) {
     this.allDisabled = disabled;
+    if (disabled) this.syncPluginScripts();
     if (isTauriRuntime()) {
       await ipcInvoke('plugins_set_all_disabled', { disabled });
     }
@@ -547,6 +567,7 @@ class PluginManager {
         const next = rec.manifest.id === id;
         if (rec.enabled !== next) {
           rec.enabled = next;
+          if (!next) this.stopPluginScript(rec.manifest.id);
           if (!rec.builtin && isTauriRuntime()) {
             void ipcInvoke('plugins_set_enabled', { id: rec.manifest.id, enabled: next });
           }
@@ -623,6 +644,8 @@ class PluginManager {
     }
 
     rec.enabled = !rec.enabled;
+    if (!rec.enabled) this.stopPluginScript(id);
+    else if (rec.scriptCode) this.syncPluginScripts();
     if (!rec.builtin && isTauriRuntime()) {
       await ipcInvoke('plugins_set_enabled', { id, enabled: rec.enabled });
     }
@@ -703,11 +726,11 @@ class PluginManager {
     if (!rec || rec.builtin) return;
     if (rec.manifest.type === 'palette' && this.activePaletteId === id) this.activatePalette(null);
     else if (rec.manifest.type === 'theme' && this.activeThemeId === id) this.activateTheme(null);
+    rec.enabled = false;
+    this.stopPluginScript(id);
     if (isTauriRuntime()) {
       await ipcInvoke('plugins_uninstall', { id });
     }
-    this.stopPluginScript(id);
-    uiSlots.clearForPlugin(id);
     this.plugins = this.plugins.filter((p) => p.manifest.id !== id);
     if (rec.manifest.type === 'snippet') this.syncSnippets();
     savePluginRecords(this.plugins);
