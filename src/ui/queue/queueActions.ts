@@ -24,15 +24,6 @@ export function queueTrackKey(track: Pick<Track, 'title' | 'artist'>): string {
   return `${track.title.toLowerCase()}|${track.artist.toLowerCase()}`;
 }
 
-/** Visible queue tracks starting from the currently playing track onward. */
-export function visibleQueueTracks(queue: readonly Track[], currentIndex: number): Track[] {
-  if (queue.length === 0) return [];
-  if (currentIndex < 0 || currentIndex >= queue.length) {
-    return [...queue];
-  }
-  return queue.slice(currentIndex);
-}
-
 /** Deduplicates tracks by case-insensitive title|artist key, keeping queue order. */
 export function dedupeQueueTracks(tracks: readonly Track[]): Track[] {
   const seen = new Set<string>();
@@ -47,28 +38,13 @@ export function dedupeQueueTracks(tracks: readonly Track[]): Track[] {
   return out;
 }
 
-/** Filters upcoming tracks case-insensitively by title, artist, or album while preserving queue indices. */
-export function filterUpcomingTracks(
-  queue: readonly Track[],
-  currentIndex: number,
-  query: string
-): IndexedQueueTrack[] {
-  if (queue.length === 0) return [];
-  const start = currentIndex >= 0 ? Math.min(currentIndex + 1, queue.length) : 0;
+/** Filters upcoming tracks case-insensitively by title, artist, or album. */
+export function filterUpcomingTracks(upcoming: IndexedQueueTrack[], query: string): IndexedQueueTrack[] {
   const q = query.trim().toLowerCase();
-  const out: IndexedQueueTrack[] = [];
-  for (let i = start; i < queue.length; i++) {
-    const track = queue[i];
-    if (
-      !q ||
-      (track.title ?? '').toLowerCase().includes(q) ||
-      (track.artist ?? '').toLowerCase().includes(q) ||
-      (track.album ?? '').toLowerCase().includes(q)
-    ) {
-      out.push({ queueIndex: i, track });
-    }
-  }
-  return out;
+  if (!q) return upcoming;
+  return upcoming.filter(({ track }) =>
+    [track.title, track.artist, track.album].some((text) => (text ?? '').toLowerCase().includes(q))
+  );
 }
 
 /** Returns user-editable local playlists (excludes Liked Songs and the scanned Local Music view). */

@@ -1,3 +1,5 @@
+import { actionOf, comboOf, HOTKEY_ACTIONS, type HotkeyAction, type KeyBindings } from './keyBindings.ts';
+
 export const SEEK_STEP_SEC = 5;
 export const SEEK_STEP_SHIFT_SEC = 15;
 
@@ -30,16 +32,41 @@ export type HotkeyCommand =
   | { type: 'toggleMute' }
   | { type: 'toggleQueue' };
 
+interface HotkeyOptions {
+  isTyping: boolean;
+  hasTrack: boolean;
+  hasModalOpen: boolean;
+}
+
+function commandFor(action: HotkeyAction, e: HotkeyEventLike, options: HotkeyOptions): HotkeyCommand | null {
+  if (options.isTyping && !e.ctrlKey && !e.metaKey && !e.altKey) return null;
+  if (options.hasModalOpen && action !== 'toggleCommandPalette') return null;
+  if (action === 'seekForward') return { type: 'seekBy', seconds: SEEK_STEP_SEC };
+  if (action === 'seekBack') return { type: 'seekBy', seconds: -SEEK_STEP_SEC };
+  if (e.repeat || (!options.hasTrack && (action === 'togglePlay' || action === 'toggleFullscreen'))) return null;
+  return { type: action };
+}
+
 /**
  * Resolves a keyboard event into a deterministic app hotkey command.
  * Returns null when the key should pass through to focused controls or text inputs.
  */
 export function resolveHotkeyCommand(
   e: HotkeyEventLike,
-  options: { isTyping: boolean; hasTrack: boolean; hasModalOpen: boolean },
+  options: HotkeyOptions,
+  bindings: KeyBindings = {},
 ): HotkeyCommand | null {
   if (e.defaultPrevented || e.isComposing) return null;
+  const combo = comboOf(e);
+  const changed = combo && HOTKEY_ACTIONS.find((item) => bindings[item.id] === combo);
+  if (changed) return commandFor(changed.id, e, options);
 
+  const command = resolveDefault(e, options);
+  const action = command && actionOf(command);
+  return action && bindings[action] !== undefined ? null : command;
+}
+
+function resolveDefault(e: HotkeyEventLike, options: HotkeyOptions): HotkeyCommand | null {
   const lower = e.key.toLowerCase();
 
   // Ctrl+Alt+P/N/B transport works even while typing in inputs.

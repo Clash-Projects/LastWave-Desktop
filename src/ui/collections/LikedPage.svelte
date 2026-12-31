@@ -26,7 +26,7 @@
   });
   let localLikedPlaylist = $derived(libraryStore.playlists.find((p) => p.id === 'pl-liked'));
   let fallbackTrack = $derived(
-    allTracks.find((t) => Boolean(libraryStore.trackWithMetadata(t).artworkUrl)) ?? allTracks[0] ?? null,
+    allTracks.find((t) => Boolean(t.artworkUrl)) ?? allTracks[0] ?? null,
   );
   let likedArt = $derived.by(() => {
     if (!isYoutube && localLikedPlaylist) {

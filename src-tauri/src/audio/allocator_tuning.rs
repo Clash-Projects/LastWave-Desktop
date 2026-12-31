@@ -113,14 +113,22 @@ pub fn install_webkit_memory_pressure() {
     }
 }
 
-/// Enables resource caching on Linux while disabling the back/forward page cache.
+/// Enables resource caching on Linux while disabling the back/forward page cache, and turns off
+/// GTK's tooltips: those are separate windows that can appear over other apps while LastWave is
+/// in the background. The app draws its own inside the page.
 /// No-op elsewhere.
 pub fn tune_linux_webview(window: &tauri::WebviewWindow) {
     #[cfg(target_os = "linux")]
     {
         let _ = window.with_webview(|wv| {
+            use gtk::prelude::{ObjectExt, WidgetExt};
             use webkit2gtk::{CacheModel, SettingsExt, WebContextExt, WebViewExt};
             let view = wv.inner();
+            // Stopped here because WebKit turns has-tooltip back on at every hover.
+            view.connect_query_tooltip(|view, _, _, _, _| {
+                view.stop_signal_emission_by_name("query-tooltip");
+                false
+            });
             if let Some(ctx) = view.context() {
                 ctx.set_cache_model(CacheModel::DocumentViewer);
             }

@@ -11,6 +11,7 @@ export interface BackendDownloadEntry {
   filePath?: string | null;
   error?: string | null;
   artworkUrl?: string;
+  playlistFolder?: string | null;
   // Legacy optional fields kept for compatibility
   videoId?: string;
   trackKey?: string;
@@ -60,6 +61,7 @@ export function mapBackendDownloadEntry(d: BackendDownloadEntry): DownloadItem {
     sizeMb: typeof d.sizeBytes === 'number' ? d.sizeBytes / (1024 * 1024) : 0,
     format: d.badge || 'FLAC / OPUS',
     localPath: d.filePath || d.localPath || '',
+    playlistFolder: d.playlistFolder || undefined,
   };
 }
 

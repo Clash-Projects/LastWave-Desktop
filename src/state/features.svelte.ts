@@ -133,6 +133,8 @@ interface BackendEqState {
   autoeq?: ParametricEq | null;
   userPresets?: UserEqPreset[];
   clarity?: boolean;
+  vocals?: number;
+  reverb?: number;
 }
 
 /** Rust `Result::Err(String)` arrives as the rejected value. */
@@ -255,6 +257,10 @@ interface BackendPodcastShelf {
 class FeaturesStore {
   eqEnabled = $state(false);
   clarity = $state(false);
+  /** -100 instrumental only, 0 off, 100 vocals only. */
+  vocals = $state(0);
+  /** 0 off, 100 full reverb. */
+  reverb = $state(0);
   eqPreset = $state('Default');
   eqBands = $state<number[]>([...EQ_PRESETS.Default]);
   autoeq = $state<ParametricEq | null>(null);
@@ -366,6 +372,8 @@ class FeaturesStore {
     if (Array.isArray(eq.userPresets)) this.userPresets = eq.userPresets;
     if (typeof eq.enabled === 'boolean') this.eqEnabled = eq.enabled;
     if (typeof eq.clarity === 'boolean') this.clarity = eq.clarity;
+    if (typeof eq.vocals === 'number') this.vocals = eq.vocals;
+    if (typeof eq.reverb === 'number') this.reverb = eq.reverb;
     if (typeof eq.presetName === 'string' && eq.presetName) this.eqPreset = eq.presetName;
     if (Array.isArray(eq.gainsDb) && eq.gainsDb.length === this.eqBands.length) {
       this.eqBands = [...eq.gainsDb];
@@ -886,6 +894,16 @@ class FeaturesStore {
   setEqEnabled(enabled: boolean) {
     this.eqEnabled = enabled;
     void ipcInvoke('eq_set_enabled', { enabled });
+  }
+
+  setVocals(level: number) {
+    this.vocals = level;
+    void ipcInvoke('eq_set_vocals', { level });
+  }
+
+  setReverb(level: number) {
+    this.reverb = level;
+    void ipcInvoke('eq_set_reverb', { level });
   }
 
   setClarity(enabled: boolean) {

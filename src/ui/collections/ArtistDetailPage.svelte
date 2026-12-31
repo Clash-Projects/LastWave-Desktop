@@ -18,6 +18,7 @@
   import YtShelfCards from '$src/ui/components/YtShelfCards.svelte';
   import { goAlbum, goArtistPopularTracks } from '$src/ui/navigation/waveNav';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
+  import { loadAlbumYears, originalAlbumYear, type AlbumYear } from './albumYears';
   import ArtistPopularTracksPage from './ArtistPopularTracksPage.svelte';
   import { loadArtistBannerMotion, resolveArtistBrowseId, subscribeToArtistPage, type ArtistPageResponse } from './artistPageLoader';
   import { readArtistReleases, selectEssentialAlbums, selectLatestAlbum } from './artistReleases';
@@ -57,9 +58,14 @@
   let topTracks = $derived(
     remoteSongs.length ? remoteSongs : libraryStore.tracksByIds(artist?.topTrackIds ?? [])
   );
-  let discography = $derived(
-    remoteCatalog?.albums.length ? remoteCatalog.albums : libraryStore.albums.filter((album) => artist?.albumIds.includes(album.id))
-  );
+  let albumYears = $state.raw<{ artistId: string; years: AlbumYear[] } | null>(null);
+  let discography = $derived.by(() => {
+    const releases = remoteCatalog?.albums.length
+      ? remoteCatalog.albums
+      : libraryStore.albums.filter((album) => artist?.albumIds.includes(album.id));
+    const years = albumYears?.artistId === effectiveArtistId ? albumYears.years : [];
+    return releases.map((album) => ({ ...album, year: originalAlbumYear(album.title, album.year, years) }));
+  });
   let trackColumns = $derived.by(() => {
     const preview = topTracks.slice(0, TRACK_PREVIEW_COUNT).map((track) => libraryStore.trackWithMetadata(track));
     return Array.from({ length: Math.ceil(preview.length / TRACKS_PER_COLUMN) }, (_, index) => {
@@ -111,6 +117,16 @@
     }
     return src;
   }
+
+  $effect(() => {
+    const browseId = effectiveArtistId;
+    const name = artist?.name;
+    if (!browseId || !name || loading || !remoteCatalog || albumYears?.artistId === browseId) return;
+    const titles = untrack(() => topTracks.slice(0, 4).map((track) => track.title));
+    void loadAlbumYears(name, titles, ipcInvoke).then((years) => {
+      albumYears = { artistId: browseId, years };
+    });
+  });
 
   $effect(() => {
     const browseId = effectiveArtistId;

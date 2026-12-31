@@ -12,6 +12,8 @@
   import AutoEqSection from './AutoEqSection.svelte';
   import EarCalibrationWizard from './EarCalibrationWizard.svelte';
   import EqPresets from './EqPresets.svelte';
+  import VocalControl from './VocalControl.svelte';
+  import EffectsControl from './EffectsControl.svelte';
   import { autoEqDb, logFrequencies, logX, sliderDb } from './eqResponse';
 
   interface Props {
@@ -148,6 +150,9 @@
   {:else}
   <!-- Body -->
   <div use:waveSmoothScroll class="lw-scroll flex-1 space-y-4 px-4 py-4">
+    <VocalControl />
+    <EffectsControl />
+
     <!-- Response graph -->
     <div
       class="rounded-[12px] border border-[var(--lw-outline-soft)] bg-[var(--lw-surface)] px-3 pt-2.5 pb-2 transition-opacity {isProcessing

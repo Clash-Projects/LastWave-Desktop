@@ -1,0 +1,49 @@
+name: Install apt packages
+description: >-
+  apt-get install with the downloaded .deb files kept in the Actions cache.
+  Fetching them from archive.ubuntu.com took most of the install step on every
+  run; with the cache, apt downloads only packages Ubuntu updated since the
+  cache was saved.
+inputs:
+  packages:
+    description: Space-separated package names
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: key
+      shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+      run: |
+        . /etc/os-release
+        packages_hash=$(printf '%s\n' $PACKAGES | sort | sha256sum | cut -c1-12)
+        echo "prefix=apt-${ID}-${VERSION_ID}-${RUNNER_ARCH}-${packages_hash}-" >> "$GITHUB_OUTPUT"
+        # A new key each ISO week picks up package updates; restore-keys reuse last week's files.
+        echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+
+    - id: restore
+      uses: actions/cache/restore@v4
+      with:
+        path: ~/.cache/apt-archives
+        key: ${{ steps.key.outputs.prefix }}${{ steps.key.outputs.week }}
+        restore-keys: ${{ steps.key.outputs.prefix }}
+
+    - shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+      run: |
+        dir="$HOME/.cache/apt-archives"
+        mkdir -p "$dir/partial"
+        apt_opts=(-o "Dir::Cache::Archives=$dir" -o APT::Keep-Downloaded-Packages=true -o APT::Sandbox::User=root)
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends "${apt_opts[@]}" $PACKAGES
+        # Drop .debs Ubuntu no longer serves, so the cache does not grow week after week.
+        sudo apt-get autoclean "${apt_opts[@]}"
+        sudo chown -R "$(id -u):$(id -g)" "$dir"
+
+    - if: steps.restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ~/.cache/apt-archives
+        key: ${{ steps.key.outputs.prefix }}${{ steps.key.outputs.week }}

@@ -1,10 +1,13 @@
 <script lang="ts">
+  import { onRowKey } from '$src/app/accessibility';
   import { windowState } from '$src/app/window.svelte';
   import { formatDuration, playerStore } from '$src/state/player.svelte';
   import type { Track } from '$src/state/types';
+  import ArtistLine from '$src/ui/components/ArtistLine.svelte';
   import Artwork from '$src/ui/components/Artwork.svelte';
   import Buttons from '$src/ui/components/Buttons.svelte';
   import { contextMenu } from '$src/ui/components/contextMenuState.svelte';
+  import ExplicitBadge from '$src/ui/components/ExplicitBadge.svelte';
   import Input from '$src/ui/components/Input.svelte';
   import { waveTooltip } from '$src/ui/components/tooltip';
   import { goHome, goPlaylist } from '$src/ui/navigation/waveNav';
@@ -12,7 +15,7 @@
   import WaveHaze from '$src/ui/theme/WaveHaze.svelte';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
   import SaveQueueDialog from './SaveQueueDialog.svelte';
-  import { filterUpcomingTracks, visibleQueueTracks, type QueueSaveResult } from './queueActions';
+  import { filterUpcomingTracks, type QueueSaveResult } from './queueActions';
 
   let locked = $state(false);
   let filterQuery = $state('');
@@ -24,11 +27,10 @@
   let listEl = $state<HTMLDivElement | null>(null);
 
   let current = $derived(playerStore.currentTrack);
-  let upcoming = $derived(playerStore.queue.slice(playerStore.currentIndex + 1));
-  let base = $derived(playerStore.currentIndex + 1);
-  let visibleTracks = $derived(visibleQueueTracks(playerStore.queue, playerStore.currentIndex));
+  let upcoming = $derived(playerStore.upcoming.map((item) => item.track));
+  let visibleTracks = $derived(current ? [current, ...upcoming] : upcoming);
   let isFiltering = $derived(filterQuery.trim().length > 0);
-  let filtered = $derived(filterUpcomingTracks(playerStore.queue, playerStore.currentIndex, filterQuery));
+  let filtered = $derived(filterUpcomingTracks(playerStore.upcoming, filterQuery));
   let reorderDisabled = $derived(locked || isFiltering);
 
   function dismissUndo() {
@@ -151,7 +153,7 @@
     cancelAnimationFrame(autoScroll);
     const { from, to } = drag;
     drag = null;
-    if (to !== from) playerStore.moveQueueItem(base + from, base + to);
+    if (to !== from) playerStore.moveUpcoming(from, to);
   }
 
   function keyMove(offset: number, e: KeyboardEvent) {
@@ -161,7 +163,7 @@
     e.preventDefault();
     const to = offset + delta;
     if (to < 0 || to >= upcoming.length) return;
-    playerStore.moveQueueItem(base + offset, base + to);
+    playerStore.moveUpcoming(offset, to);
     // Keep focus on the moved row's handle.
     requestAnimationFrame(() => listEl?.querySelectorAll<HTMLElement>('[data-queue-grip]')[to]?.focus());
   }
@@ -244,8 +246,8 @@
       >
         <Artwork src={current.artworkUrl} label={current.title} artist={current.artist} kind="track" size={38} radius={8} />
         <div class="min-w-0 flex-1">
-          <div class="truncate text-[13px] font-semibold text-[var(--lw-accent-ink)]">{current.title}</div>
-          <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">{current.artist}</div>
+          <div class="truncate text-[13px] font-semibold text-[var(--lw-accent-ink)]">{current.title}<ExplicitBadge track={current} /></div>
+          <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]"><ArtistLine artists={current.artists} class="" /></div>
         </div>
         <!-- Same indicator as track rows: bars, frozen while paused (Flutter WaveEqDots). -->
         <span class="lw-eq-bars mr-1.5" class:paused={!playerStore.isPlaying} role="img" aria-label={playerStore.isPlaying ? 'Playing' : 'Paused'}>
@@ -380,17 +382,19 @@
             <span class="w-1.5 shrink-0"></span>
           {/if}
 
-          <button
-            type="button"
+          <div
+            role="button"
+            tabindex="0"
             onclick={() => playerStore.playTrack(track)}
+            onkeydown={onRowKey(() => playerStore.playTrack(track))}
             class="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left"
           >
             <Artwork src={track.artworkUrl} label={track.title} artist={track.artist} kind="track" size={38} radius={8} />
             <span class="min-w-0 flex-1">
-              <span class="block truncate text-[13px] font-semibold text-[var(--lw-text-primary)]">{track.title}</span>
-              <span class="block truncate text-[11.5px] text-[var(--lw-text-secondary)]">{track.artist}</span>
+              <span class="block truncate text-[13px] font-semibold text-[var(--lw-text-primary)]">{track.title}<ExplicitBadge {track} /></span>
+              <span class="block truncate text-[11.5px] text-[var(--lw-text-secondary)]"><ArtistLine artists={track.artists} class="" /></span>
             </span>
-          </button>
+          </div>
 
           <span class="relative flex h-7 w-11 shrink-0 items-center justify-end">
             {#if track.durationSec > 0}

@@ -59,19 +59,34 @@ jobs:
           shared-key: rust-check-linux-x64
           cache-on-failure: true
       - name: Install Linux system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev \
-            libappindicator3-dev \
-            librsvg2-dev \
-            patchelf \
-            libmpv-dev \
+        uses: ./.github/actions/apt-install
+        with:
+          packages: >-
+            libwebkit2gtk-4.1-dev
+            libappindicator3-dev
+            librsvg2-dev
+            patchelf
+            libmpv-dev
             libdbus-1-dev
       - name: Cargo check (workspace)
         run: cargo check --workspace
       - name: Cargo test (workspace lib)
         run: cargo test --workspace --lib
+
+  check-frontend:
+    name: Check & Test Frontend
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: bun install --frozen-lockfile
+      - name: Type check
+        run: bun run check
+      - name: Tests
+        run: node --conditions=browser --test 'src/**/*.test.mjs'
 
   check-macos:
     name: Check & Test macOS (Apple Silicon)
@@ -312,16 +327,16 @@ jobs:
           cache-on-failure: true
 
       - name: Install Linux system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev \
-            libappindicator3-dev \
-            librsvg2-dev \
-            patchelf \
-            libmpv-dev \
-            libxdo-dev \
-            libssl-dev \
+        uses: ./.github/actions/apt-install
+        with:
+          packages: >-
+            libwebkit2gtk-4.1-dev
+            libappindicator3-dev
+            librsvg2-dev
+            patchelf
+            libmpv-dev
+            libxdo-dev
+            libssl-dev
             libdbus-1-dev
 
       - name: Install frontend dependencies

@@ -3,10 +3,11 @@
 
   interface Props {
     artists: string[];
+    /** Replaces the default small secondary text style. */
     class?: string;
   }
 
-  let { artists, class: className = '' }: Props = $props();
+  let { artists, class: className = 'text-[12px] text-[var(--lw-text-secondary)]' }: Props = $props();
 
   function openArtist(name: string, e: MouseEvent) {
     e.stopPropagation();
@@ -14,7 +15,7 @@
   }
 </script>
 
-<span class="truncate text-[12px] text-[var(--lw-text-secondary)] {className}">
+<span class="truncate {className}">
   {#each artists as name, i (`${name}-${i}`)}
     {#if i > 0}<span>, </span>{/if}
     <button

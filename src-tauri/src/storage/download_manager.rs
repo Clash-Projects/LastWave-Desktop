@@ -1,11 +1,13 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::future::Future;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
+use tokio::sync::{oneshot, Semaphore};
 
 use chrono::Utc;
 use futures_util::StreamExt;
@@ -19,7 +21,7 @@ use crate::models::stream_models::{AudioQualityTiers, ResolvedStream};
 
 use super::app_database::AppDatabase;
 use super::diagnostics_log::DiagnosticsLog;
-use super::folder_layout::{download_subpath, DownloadFolderLayout};
+use super::folder_layout::{download_subpath, playlist_folder_segment, DownloadFolderLayout};
 use super::local_audio_tags::LocalAudioTags;
 use super::media_tagger::{DownloadTags, MediaTagger};
 use super::prefs::Prefs;
@@ -66,6 +68,9 @@ pub struct DownloadEntry {
     pub file_path: Option<String>,
     pub error: Option<String>,
     pub artwork_url: String,
+    /// Playlist folder chosen for this download, kept so retries stay in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playlist_folder: Option<String>,
 }
 
 impl Default for DownloadEntry {
@@ -81,6 +86,7 @@ impl Default for DownloadEntry {
             file_path: None,
             error: None,
             artwork_url: String::new(),
+            playlist_folder: None,
         }
     }
 }
@@ -93,6 +99,9 @@ pub struct DownloadTrackRequest {
     pub artwork_url: String,
     pub year: String,
     pub video_id: String,
+    /// Opt-in playlist folder. When set, the track goes directly into this
+    /// folder instead of the configured Artist/Album layout.
+    pub playlist_folder: Option<String>,
 }
 
 /// Async stream/metadata/lyrics resolver injected by higher layers (`extractor/`).
@@ -206,9 +215,15 @@ pub struct DownloadManager {
     app_support_dir: PathBuf,
     state: RwLock<Vec<DownloadEntry>>,
     active: Mutex<HashSet<String>>,
+    download_slots: Semaphore,
     cancel_generation: Mutex<HashMap<String, u64>>,
-    cancel_flags: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    cancellations: Mutex<HashMap<String, DownloadCancellation>>,
     muted: Mutex<HashSet<String>>,
+}
+
+struct DownloadCancellation {
+    flag: Arc<AtomicBool>,
+    wake_queued_download: oneshot::Sender<()>,
 }
 
 impl DownloadManager {
@@ -228,8 +243,9 @@ impl DownloadManager {
             app_support_dir: app_support_dir.into(),
             state: RwLock::new(Vec::new()),
             active: Mutex::new(HashSet::new()),
+            download_slots: Semaphore::new(3),
             cancel_generation: Mutex::new(HashMap::new()),
-            cancel_flags: Mutex::new(HashMap::new()),
+            cancellations: Mutex::new(HashMap::new()),
             muted: Mutex::new(HashSet::new()),
         };
         mgr.load_existing();
@@ -266,6 +282,7 @@ impl DownloadManager {
                         file_path: r.get::<_, Option<String>>(3)?,
                         error: None,
                         artwork_url: r.get::<_, Option<String>>(6)?.unwrap_or_default(),
+                        playlist_folder: None,
                     })
                 }) {
                     return rows.filter_map(Result::ok).collect();
@@ -288,6 +305,7 @@ impl DownloadManager {
                         file_path: r.get::<_, Option<String>>(3)?,
                         error: None,
                         artwork_url: String::new(),
+                        playlist_folder: None,
                     })
                 }) {
                     return rows.filter_map(Result::ok).collect();
@@ -317,9 +335,10 @@ impl DownloadManager {
             let next = gens.get(key).copied().unwrap_or(0) + 1;
             gens.insert(key.to_string(), next);
         }
-        if let Ok(mut flags) = self.cancel_flags.lock() {
-            if let Some(flag) = flags.remove(key) {
-                flag.store(true, Ordering::SeqCst);
+        if let Ok(mut cancellations) = self.cancellations.lock() {
+            if let Some(cancellation) = cancellations.remove(key) {
+                cancellation.flag.store(true, Ordering::SeqCst);
+                let _ = cancellation.wake_queued_download.send(());
             }
         }
     }
@@ -439,6 +458,63 @@ impl DownloadManager {
         };
         fs::create_dir_all(&dir)?;
         Ok(dir.join(filename))
+    }
+
+    /// Directory for an opted-in playlist download, e.g. `<root>/<Playlist name>/`.
+    fn playlist_folder_dir(
+        &self,
+        root: &Path,
+        playlist_name: &str,
+    ) -> std::io::Result<PathBuf> {
+        let dir = root.join(playlist_folder_segment(playlist_name));
+        fs::create_dir_all(&dir)?;
+        Ok(dir)
+    }
+
+    fn numbered_filename(filename: &str, attempt: u32) -> String {
+        if attempt <= 1 {
+            return filename.to_string();
+        }
+        match filename.rsplit_once('.') {
+            Some((stem, ext)) if !stem.is_empty() && !ext.is_empty() => {
+                format!("{stem} ({attempt}).{ext}")
+            }
+            _ => format!("{filename} ({attempt})"),
+        }
+    }
+
+    /// Writes a playlist-folder download without replacing an existing file.
+    /// The file is reserved with `create_new`, so concurrent downloads that
+    /// produce the same sanitized name get distinct numbered files.
+    fn write_unique_file(
+        dir: &Path,
+        filename: &str,
+        bytes: &[u8],
+    ) -> std::io::Result<PathBuf> {
+        const MAX_ATTEMPTS: u32 = 10_000;
+        for attempt in 1..=MAX_ATTEMPTS {
+            let candidate = dir.join(Self::numbered_filename(filename, attempt));
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&candidate)
+            {
+                Ok(mut file) => {
+                    if let Err(err) = file.write_all(bytes) {
+                        drop(file);
+                        let _ = fs::remove_file(&candidate);
+                        return Err(err);
+                    }
+                    return Ok(candidate);
+                }
+                Err(err) if err.kind() == ErrorKind::AlreadyExists => continue,
+                Err(err) => return Err(err),
+            }
+        }
+        Err(std::io::Error::new(
+            ErrorKind::AlreadyExists,
+            format!("No free filename for {filename} after {MAX_ATTEMPTS} attempts"),
+        ))
     }
 
     fn move_file(from: &Path, to: &Path) -> bool {
@@ -677,6 +753,12 @@ impl DownloadManager {
         req: DownloadTrackRequest,
     ) {
         let key = Self::key_of(&req.title, &req.artist);
+        let playlist_folder = req
+            .playlist_folder
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string);
         let generation = self
             .cancel_generation
             .lock()
@@ -693,19 +775,28 @@ impl DownloadManager {
             }
             active.insert(key.clone());
         }
-        if let Ok(mut flags) = self.cancel_flags.lock() {
-            flags.insert(key.clone(), Arc::clone(&cancel_flag));
+        let (wake_queued_download, cancelled_while_queued) = oneshot::channel();
+        if let Ok(mut cancellations) = self.cancellations.lock() {
+            cancellations.insert(
+                key.clone(),
+                DownloadCancellation {
+                    flag: Arc::clone(&cancel_flag),
+                    wake_queued_download,
+                },
+            );
         }
         if let Ok(mut m) = self.muted.lock() {
             m.remove(&key);
         }
-        self.upsert(DownloadEntry {
+        let mut entry = DownloadEntry {
             key: key.clone(),
             title: req.title.clone(),
             artist: req.artist.clone(),
-            status: DownloadStatus::Downloading,
+            status: DownloadStatus::Queued,
+            playlist_folder: playlist_folder.clone(),
             ..Default::default()
-        });
+        };
+        self.upsert(entry.clone());
 
         let mut written_path: Option<PathBuf> = None;
         let mut committed = false;
@@ -714,6 +805,15 @@ impl DownloadManager {
             if self.is_cancelled(&key, generation, &cancel_flag) {
                 return Err("Download cancelled".to_string());
             }
+            let _slot = tokio::select! {
+                _ = cancelled_while_queued => return Err("Download cancelled".to_string()),
+                slot = self.download_slots.acquire() => slot.expect("download slots remain open"),
+            };
+            if self.is_cancelled(&key, generation, &cancel_flag) {
+                return Err("Download cancelled".to_string());
+            }
+            entry.status = DownloadStatus::Downloading;
+            self.upsert(entry);
 
             let mut stream: Option<ResolvedStream> = None;
             let mut badge = String::new();
@@ -928,10 +1028,19 @@ impl DownloadManager {
                 "{}.{final_ext}",
                 Self::sanitize(&format!("{} - {}", req.artist, req.title))
             );
-            let file = self
-                .layout_file(&dir, &req.artist, &req.album, &folder_year, &filename)
-                .map_err(|e| e.to_string())?;
-            fs::write(&file, &out_bytes).map_err(|e| e.to_string())?;
+            let file = if let Some(playlist_name) = playlist_folder.as_deref() {
+                let playlist_dir = self
+                    .playlist_folder_dir(&dir, playlist_name)
+                    .map_err(|e| e.to_string())?;
+                Self::write_unique_file(&playlist_dir, &filename, &out_bytes)
+                    .map_err(|e| e.to_string())?
+            } else {
+                let file = self
+                    .layout_file(&dir, &req.artist, &req.album, &folder_year, &filename)
+                    .map_err(|e| e.to_string())?;
+                fs::write(&file, &out_bytes).map_err(|e| e.to_string())?;
+                file
+            };
             written_path = Some(file.clone());
             if self.is_cancelled(&key, generation, &cancel_flag) {
                 return Err("Download cancelled".to_string());
@@ -1014,6 +1123,7 @@ impl DownloadManager {
                 file_path: Some(file_str),
                 error: None,
                 artwork_url: req.artwork_url.clone(),
+                playlist_folder: playlist_folder.clone(),
             });
             committed = true;
             Ok(())
@@ -1036,16 +1146,17 @@ impl DownloadManager {
                     artist: req.artist,
                     status: DownloadStatus::Error,
                     error: Some(err),
+                    playlist_folder,
                     ..Default::default()
                 });
             }
         }
 
+        if let Ok(mut cancellations) = self.cancellations.lock() {
+            cancellations.remove(&key);
+        }
         if let Ok(mut active) = self.active.lock() {
             active.remove(&key);
-        }
-        if let Ok(mut flags) = self.cancel_flags.lock() {
-            flags.remove(&key);
         }
     }
 
@@ -1074,6 +1185,7 @@ mod tests {
 
     struct FakeLocalResolver {
         source_path: String,
+        gate: Option<tokio::sync::Notify>,
     }
 
     impl DownloadStreamResolver for FakeLocalResolver {
@@ -1090,6 +1202,9 @@ mod tests {
         ) -> BoxFuture<'a, Option<ResolvedStream>> {
             let url = self.source_path.clone();
             Box::pin(async move {
+                if let Some(gate) = &self.gate {
+                    gate.notified().await;
+                }
                 Some(ResolvedStream {
                     url,
                     is_lossless: true,
@@ -1169,6 +1284,7 @@ mod tests {
         let mgr = DownloadManager::new(Arc::clone(&db), Arc::clone(&prefs), dir.join("support"));
         let resolver = FakeLocalResolver {
             source_path: src_flac.to_string_lossy().into_owned(),
+            gate: None,
         };
 
         mgr.download_track(
@@ -1194,5 +1310,401 @@ mod tests {
         assert!(!Path::new(&out_path).exists());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn flac_fixture(audio_tail: [u8; 4]) -> Vec<u8> {
+        let mut raw_flac = Vec::new();
+        raw_flac.extend_from_slice(b"fLaC");
+        raw_flac.push(0x80);
+        raw_flac.extend_from_slice(&[0, 0, 34]);
+        raw_flac.extend_from_slice(&[0x12; 34]);
+        raw_flac.extend_from_slice(&audio_tail);
+        raw_flac
+    }
+
+    struct PlaylistFixture {
+        root: PathBuf,
+        downloads: PathBuf,
+        manager: DownloadManager,
+    }
+
+    impl PlaylistFixture {
+        fn new(name: &str, layout: &str) -> Self {
+            let root = std::env::temp_dir().join(format!(
+                "lastwave_playlist_test_{}_{name}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&root);
+            let downloads = root.join("downloads");
+            fs::create_dir_all(&downloads).unwrap();
+            let db = Arc::new(AppDatabase::in_memory());
+            let prefs = Arc::new(Prefs::in_memory());
+            prefs.set_download_dir(&downloads.to_string_lossy());
+            prefs.set_download_structure(layout);
+            let manager = DownloadManager::new(db, prefs, root.join("support"));
+            Self {
+                root,
+                downloads,
+                manager,
+            }
+        }
+
+        fn resolver(&self, name: &str, tail: [u8; 4]) -> FakeLocalResolver {
+            let path = self.root.join(name);
+            fs::write(&path, flac_fixture(tail)).unwrap();
+            FakeLocalResolver {
+                source_path: path.to_string_lossy().into_owned(),
+                gate: None,
+            }
+        }
+    }
+
+    impl Drop for PlaylistFixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn playlist_request(
+        title: &str,
+        artist: &str,
+        album: &str,
+        playlist_folder: Option<&str>,
+    ) -> DownloadTrackRequest {
+        DownloadTrackRequest {
+            title: title.to_string(),
+            artist: artist.to_string(),
+            album: album.to_string(),
+            playlist_folder: playlist_folder.map(str::to_string),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn playlist_downloads_wait_for_a_slot_and_can_be_cancelled_while_queued() {
+        use std::task::Poll;
+
+        let fx = PlaylistFixture::new("queued_playlist", "flat");
+        let mut resolver = fx.resolver("source.flac", [0xFF, 0xF8, 0x01, 0]);
+        resolver.gate = Some(tokio::sync::Notify::new());
+        let mut downloads: Vec<_> = ["First", "Second", "Third", "Fourth"]
+            .into_iter()
+            .map(|title| {
+                Box::pin(fx.manager.download_track(
+                    &resolver,
+                    playlist_request(title, "Artist", "Album", Some("Playlist")),
+                ))
+            })
+            .collect();
+
+        std::future::poll_fn(|cx| {
+            for download in &mut downloads {
+                assert!(download.as_mut().poll(cx).is_pending());
+            }
+            Poll::Ready(())
+        })
+        .await;
+
+        let entries = fx.manager.all();
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|entry| entry.status == DownloadStatus::Downloading)
+                .count(),
+            3,
+        );
+        let fourth = entries.iter().find(|entry| entry.title == "Fourth").unwrap();
+        assert_eq!(fourth.status, DownloadStatus::Queued);
+        fx.manager.cancel_download(&fourth.key);
+        tokio::time::timeout(Duration::from_secs(2), downloads.pop().unwrap())
+            .await
+            .expect("cancelling a queued download must not wait for a slot");
+        assert!(fx.manager.all().iter().all(|entry| entry.title != "Fourth"));
+
+        resolver.gate.as_ref().unwrap().notify_waiters();
+        for download in downloads {
+            download.await;
+        }
+        assert!(fx.manager.is_downloaded("First", "Artist"));
+        assert!(!fx.manager.is_downloaded("Fourth", "Artist"));
+    }
+
+    #[tokio::test]
+    async fn playlist_download_places_tracks_directly_in_playlist_named_folder() {
+        let fx = PlaylistFixture::new("named_folder", "artist_album");
+        let tracks = [
+            ("Track 1", "Artist A", "Album One"),
+            ("Track 2", "Artist B", "Album Two"),
+        ];
+        for (i, (title, artist, album)) in tracks.iter().enumerate() {
+            let resolver = fx.resolver(&format!("source_{i}.flac"), [0xFF, 0xF8, 0x01, i as u8]);
+            fx.manager
+                .download_track(
+                    &resolver,
+                    playlist_request(title, artist, album, Some("Rock Classics")),
+                )
+                .await;
+        }
+
+        let folder = fx.downloads.join("Rock Classics");
+        let expected = [
+            folder.join("Artist A - Track 1.flac"),
+            folder.join("Artist B - Track 2.flac"),
+        ];
+        for path in &expected {
+            assert!(path.is_file(), "missing {}", path.display());
+        }
+        // The configured Artist/Album layout is ignored for this download.
+        assert_eq!(fs::read_dir(&fx.downloads).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 2);
+        assert!(!fx.downloads.join("Artist A").exists());
+
+        let first = PathBuf::from(
+            fx.manager
+                .local_path_for("Track 1", "Artist A")
+                .expect("playlist track path"),
+        );
+        assert_eq!(first, expected[0]);
+        let tags = LocalAudioTags::read(&first, "");
+        assert_eq!(tags.title, "Track 1");
+        assert_eq!(tags.artist, "Artist A");
+        assert!(tags.album.contains("Album One"));
+    }
+
+    #[tokio::test]
+    async fn non_playlist_downloads_keep_existing_layout_behavior() {
+        let fx = PlaylistFixture::new("standard_layout", "artist_album");
+        let resolver = fx.resolver("album.flac", [0xFF, 0xF8, 0x01, 0]);
+        fx.manager
+            .download_track(
+                &resolver,
+                DownloadTrackRequest {
+                    title: "Around the World".to_string(),
+                    artist: "Daft Punk".to_string(),
+                    album: "Homework".to_string(),
+                    year: "1997".to_string(),
+                    ..Default::default()
+                },
+            )
+            .await;
+        let expected = fx
+            .downloads
+            .join("Daft Punk")
+            .join("Homework")
+            .join("Daft Punk - Around the World.flac");
+        assert!(expected.is_file());
+        assert_eq!(
+            PathBuf::from(fx.manager.local_path_for("Around the World", "Daft Punk").unwrap()),
+            expected
+        );
+
+        // A blank playlist folder is not an opt-in.
+        let blank = fx.resolver("blank.flac", [0xFF, 0xF8, 0x01, 1]);
+        fx.manager
+            .download_track(
+                &blank,
+                playlist_request("One More Time", "Daft Punk", "Discovery", Some("   ")),
+            )
+            .await;
+        assert!(fx
+            .downloads
+            .join("Daft Punk")
+            .join("Discovery")
+            .join("Daft Punk - One More Time.flac")
+            .is_file());
+        assert!(!fx.downloads.join(crate::storage::folder_layout::PLAYLIST_FOLDER_FALLBACK).exists());
+    }
+
+    #[tokio::test]
+    async fn playlist_folders_handle_equal_names_and_filename_collisions_without_overwriting() {
+        let fx = PlaylistFixture::new("collisions", "flat");
+
+        // Two spellings that sanitize to the same folder share it.
+        let first_playlist = fx.resolver("one.flac", [0xFF, 0xF8, 0x01, 0x01]);
+        fx.manager
+            .download_track(
+                &first_playlist,
+                playlist_request("Song One", "Artist X", "", Some("Rock: Classics?")),
+            )
+            .await;
+        let second_playlist = fx.resolver("two.flac", [0xFF, 0xF8, 0x01, 0x02]);
+        fx.manager
+            .download_track(
+                &second_playlist,
+                playlist_request("Song Two", "Artist Y", "", Some("Rock_ Classics")),
+            )
+            .await;
+        let shared_folder = fx.downloads.join("Rock_ Classics");
+        assert!(shared_folder.join("Artist X - Song One.flac").is_file());
+        assert!(shared_folder.join("Artist Y - Song Two.flac").is_file());
+
+        // Distinct track keys whose sanitized artist/title produce the same filename.
+        let original_source = fx.resolver("collision_a.flac", [0xFF, 0xF8, 0x01, 0x0A]);
+        fx.manager
+            .download_track(
+                &original_source,
+                playlist_request("Back in Black", "AC/DC", "Album A", Some("Rock Classics")),
+            )
+            .await;
+        let rock = fx.downloads.join("Rock Classics");
+        let original_path = rock.join("AC_DC - Back in Black.flac");
+        let original_bytes = fs::read(&original_path).unwrap();
+
+        let colliding_source = fx.resolver("collision_b.flac", [0xFF, 0xF8, 0x01, 0x0B]);
+        fx.manager
+            .download_track(
+                &colliding_source,
+                playlist_request("Back in Black", "AC_DC", "Album B", Some("Rock Classics")),
+            )
+            .await;
+        let numbered_path = rock.join("AC_DC - Back in Black (2).flac");
+        assert!(numbered_path.is_file());
+        assert_eq!(
+            fs::read(&original_path).unwrap(),
+            original_bytes,
+            "existing track must not be overwritten"
+        );
+        assert_ne!(fs::read(&numbered_path).unwrap(), original_bytes);
+        assert_eq!(
+            PathBuf::from(fx.manager.local_path_for("Back in Black", "AC/DC").unwrap()),
+            original_path
+        );
+        assert_eq!(
+            PathBuf::from(fx.manager.local_path_for("Back in Black", "AC_DC").unwrap()),
+            numbered_path
+        );
+
+        // A pre-existing untracked file stays untouched and the download takes the next name.
+        let stray = rock.join("Artist X - Stray.flac");
+        fs::write(&stray, b"keep me").unwrap();
+        let stray_source = fx.resolver("collision_c.flac", [0xFF, 0xF8, 0x01, 0x0C]);
+        fx.manager
+            .download_track(
+                &stray_source,
+                playlist_request("Stray", "Artist X", "", Some("Rock Classics")),
+            )
+            .await;
+        assert_eq!(fs::read(&stray).unwrap(), b"keep me");
+        assert!(rock.join("Artist X - Stray (2).flac").is_file());
+
+        // Unsafe playlist names stay inside the download root.
+        let unsafe_source = fx.resolver("unsafe.flac", [0xFF, 0xF8, 0x01, 0x0D]);
+        fx.manager
+            .download_track(
+                &unsafe_source,
+                playlist_request("Safe Song", "Artist Z", "", Some("..")),
+            )
+            .await;
+        let fallback = fx
+            .downloads
+            .join(crate::storage::folder_layout::PLAYLIST_FOLDER_FALLBACK);
+        assert!(fallback.join("Artist Z - Safe Song.flac").is_file());
+    }
+
+    #[tokio::test]
+    async fn shared_track_stays_in_its_first_playlist_folder() {
+        let fx = PlaylistFixture::new("shared_track", "artist_album");
+        let shared_source = fx.resolver("shared.flac", [0xFF, 0xF8, 0x01, 0x11]);
+        fx.manager
+            .download_track(
+                &shared_source,
+                playlist_request("Shared Song", "Shared Artist", "Album", Some("Rock Classics")),
+            )
+            .await;
+        let original = PathBuf::from(
+            fx.manager
+                .local_path_for("Shared Song", "Shared Artist")
+                .expect("first playlist download"),
+        );
+        assert_eq!(
+            original,
+            fx.downloads
+                .join("Rock Classics")
+                .join("Shared Artist - Shared Song.flac")
+        );
+
+        // The same track from a different playlist is already downloaded: keep the
+        // first library entry and do not copy or overwrite anything.
+        let shared_again = fx.resolver("shared_again.flac", [0xFF, 0xF8, 0x01, 0x12]);
+        fx.manager
+            .download_track(
+                &shared_again,
+                playlist_request("Shared Song", "Shared Artist", "Album", Some("Jazz Essentials")),
+            )
+            .await;
+        assert!(!fx.downloads.join("Jazz Essentials").exists());
+        assert_eq!(
+            PathBuf::from(fx.manager.local_path_for("Shared Song", "Shared Artist").unwrap()),
+            original
+        );
+        assert!(original.is_file());
+
+        // A new track from the second playlist still lands in its own folder.
+        let new_source = fx.resolver("jazz.flac", [0xFF, 0xF8, 0x01, 0x13]);
+        fx.manager
+            .download_track(
+                &new_source,
+                playlist_request("New Song", "New Artist", "Album", Some("Jazz Essentials")),
+            )
+            .await;
+        assert!(fx
+            .downloads
+            .join("Jazz Essentials")
+            .join("New Artist - New Song.flac")
+            .is_file());
+    }
+
+    #[tokio::test]
+    async fn failed_playlist_download_keeps_folder_for_retry() {
+        let fx = PlaylistFixture::new("retry_folder", "artist_album");
+        let missing = FakeLocalResolver {
+            gate: None,
+            source_path: fx
+                .root
+                .join("missing.flac")
+                .to_string_lossy()
+                .into_owned(),
+        };
+        fx.manager
+            .download_track(
+                &missing,
+                playlist_request("Retry Me", "Artist R", "", Some("  Rock Classics  ")),
+            )
+            .await;
+        let entry = fx
+            .manager
+            .all()
+            .into_iter()
+            .find(|e| e.key == DownloadManager::key_of("Retry Me", "Artist R"))
+            .expect("failed download entry");
+        assert_eq!(entry.status, DownloadStatus::Error);
+        assert_eq!(entry.playlist_folder.as_deref(), Some("Rock Classics"));
+        let json = serde_json::to_value(&entry).unwrap();
+        assert_eq!(json["playlistFolder"], "Rock Classics");
+
+        // A failure without an opt-in folder serializes without the optional field.
+        let missing_plain = FakeLocalResolver {
+            gate: None,
+            source_path: fx
+                .root
+                .join("missing_plain.flac")
+                .to_string_lossy()
+                .into_owned(),
+        };
+        fx.manager
+            .download_track(
+                &missing_plain,
+                playlist_request("Plain Fail", "Artist P", "", Some("   ")),
+            )
+            .await;
+        let plain = fx
+            .manager
+            .all()
+            .into_iter()
+            .find(|e| e.key == DownloadManager::key_of("Plain Fail", "Artist P"))
+            .expect("failed plain entry");
+        assert_eq!(plain.playlist_folder, None);
+        let json = serde_json::to_value(&plain).unwrap();
+        assert!(json.get("playlistFolder").is_none());
     }
 }

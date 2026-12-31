@@ -2,6 +2,7 @@
   import { windowState } from '$src/app/window.svelte';
   import { playerStore } from '$src/state/player.svelte';
   import AnimatedArtworkVideo from '$src/ui/components/AnimatedArtworkVideo.svelte';
+  import ArtistLine from '$src/ui/components/ArtistLine.svelte';
   import { waveTooltip } from '$src/ui/components/tooltip';
   import WaveHaze from '$src/ui/theme/WaveHaze.svelte';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
@@ -42,7 +43,7 @@
       {/key}
       <div class="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent p-4 text-white">
         <div class="text-[15px] font-bold">{track.title}</div>
-        <div class="text-[12.5px] text-white/80">{track.artist}</div>
+        <div class="text-[12.5px] text-white/80"><ArtistLine artists={track.artists} class="" /></div>
       </div>
     </div>
   {/if}

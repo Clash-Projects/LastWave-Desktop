@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { splitArtistNames } from '$src/lib/artistNames';
   import { playTrackNow } from '$src/app/trackActions';
   import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
   import { libraryStore } from '$src/state/library.svelte';
@@ -10,6 +11,7 @@
   import States from '$src/ui/components/States.svelte';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
   import PlaylistDetailPage from './PlaylistDetailPage.svelte';
+  import PlaylistDownloadDialog from './PlaylistDownloadDialog.svelte';
 
   interface Props {
     playlistId: string;
@@ -34,6 +36,7 @@
   let owner = $state('');
   let artworkUrl = $state('');
   let tracks = $state<Track[]>([]);
+  let downloadOpen = $state(false);
 
   /** Spotify rows carry no YouTube id: the player finds each song by title and artist, as Flutter did. */
   function toTrack(row: SpotifyTrackRow): Track {
@@ -46,7 +49,7 @@
       videoId: '',
       title: row.name,
       artist: row.artist,
-      artists: row.artist.split(/,\s*/).filter(Boolean),
+      artists: splitArtistNames(row.artist),
       album: row.album,
       durationSec: row.durationSeconds,
       artworkUrl: row.artworkUrl,
@@ -117,6 +120,9 @@
           >
             <WaveIcon name="shuffle" size={14} /> Shuffle
           </Buttons>
+          <Buttons variant="secondary" disabled={tracks.length === 0} onclick={() => (downloadOpen = true)}>
+            <WaveIcon name="download" size={14} /> Save offline
+          </Buttons>
         {/snippet}
       </HeroHeader>
       {#if tracks.length}
@@ -124,6 +130,12 @@
       {:else}
         <States icon="playlists" title="This playlist is empty" />
       {/if}
+      <PlaylistDownloadDialog
+        open={downloadOpen}
+        playlistName={title}
+        tracks={tracks}
+        onClose={() => (downloadOpen = false)}
+      />
     {/if}
   </div>
 {/if}

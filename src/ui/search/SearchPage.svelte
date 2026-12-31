@@ -1,13 +1,18 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
+  import { onRowKey } from '$src/app/accessibility';
   import { router } from '$src/app/router.svelte';
   import { resolveUiLanguage, t, tFmt } from '$src/core/l10n/appLocalizations.svelte';
   import { isTauriRuntime } from '$src/lib/ipc';
   import { libraryStore } from '$src/state/library.svelte';
+  import { playCountText } from '$src/state/songFacts';
   import type { Track } from '$src/state/types';
+  import ArtistLine from '$src/ui/components/ArtistLine.svelte';
   import Artwork from '$src/ui/components/Artwork.svelte';
   import Buttons from '$src/ui/components/Buttons.svelte';
   import { contextMenu } from '$src/ui/components/contextMenuState.svelte';
   import DesktopTable from '$src/ui/components/DesktopTable.svelte';
+  import ExplicitBadge from '$src/ui/components/ExplicitBadge.svelte';
   import Shelf from '$src/ui/components/Shelf.svelte';
   import States from '$src/ui/components/States.svelte';
   import { goArtist, goPlaylist } from '$src/ui/navigation/waveNav';
@@ -85,21 +90,24 @@
   // The last finished search stays on screen while a new one loads, so results never flash away.
   let remote = $state<RemoteResults | null>(null);
   let searching = $state(false);
+  let failedQuery = $state('');
+  let attempt = $state(0);
 
   let q = $derived(query.trim());
 
   $effect(() => {
     const trimmed = q;
+    void attempt;
     if (!trimmed || !isTauriRuntime()) {
       searching = false;
       return;
     }
-    if (remote?.query === trimmed) return;
     const limits = { tracks: 40, albums: 20, artists: 20 };
     const cached = peekSearchResults(trimmed, limits);
     let current = true;
     if (cached) {
-      rememberSearchResults(cached);
+      // Untracked: this reads the library it writes, which would re-run the effect.
+      untrack(() => rememberSearchResults(cached));
       const cachedTop = peekTopResult(trimmed);
       const cachedPlaylists = peekPlaylistResults(trimmed, 20);
       remote = {
@@ -123,15 +131,32 @@
       };
     }
     searching = true;
+    failedQuery = '';
     const timer = setTimeout(async () => {
-      const [results, top, playlists] = await Promise.all([
-        fetchSearchResults(trimmed, limits),
-        fetchTopResult(trimmed).catch(() => null),
-        fetchPlaylistResults(trimmed, 20).catch(() => []),
+      const next: RemoteResults = {
+        query: trimmed,
+        results: { tracks: [], albums: [], artists: [] },
+        top: null,
+        playlists: [],
+      };
+      // Each group shows as soon as it lands; the last search stays up until then.
+      const show = (part: Partial<RemoteResults>) => {
+        Object.assign(next, part);
+        if (current) remote = { ...next };
+      };
+      const [main] = await Promise.allSettled([
+        fetchSearchResults(trimmed, limits, (results) => show({ results })),
+        fetchTopResult(trimmed).then((top) => top && show({ top })),
+        fetchPlaylistResults(trimmed, 20).then((playlists) => playlists.length && show({ playlists })),
       ]);
       if (!current) return;
-      rememberSearchResults(results);
-      remote = { query: trimmed, results, top, playlists };
+      if (main.status === 'fulfilled') {
+        rememberSearchResults(main.value);
+        show({ results: main.value });
+      } else if (!next.top && !next.playlists.length) {
+        remote = null;
+        failedQuery = trimmed;
+      }
       searching = false;
     }, 140);
     return () => {
@@ -163,6 +188,9 @@
   let top = $derived(shown.top);
   let topEntity = $derived(top ? topResultEntity(top, shown.results) : null);
   let stale = $derived(searching && shown.query !== q);
+  let sectionEmpty = $derived(
+    filter !== 'all' && { songs: tracks, albums, artists, playlists }[filter].length === 0
+  );
   let empty = $derived(!top && tracks.length + albums.length + artists.length + playlists.length === 0);
 
   /** Songs beside the top result: skip the top song itself so nothing repeats. */
@@ -325,13 +353,19 @@
         </div>
       </Shelf>
     {/if}
-  {:else if searching && empty}
+  {:else if searching && (empty || sectionEmpty)}
     <div class="grid gap-5 lg:grid-cols-[minmax(0,420px)_1fr]" role="status" aria-label={tFmt('searchSearchingFor', { query: q }, `Searching for ${q}`)}>
       <div class="lw-skeleton h-[200px] rounded-[16px]"></div>
       <div class="space-y-2">
         {#each Array(4) as _, i (i)}<div class="lw-skeleton h-[52px] rounded-[10px]"></div>{/each}
       </div>
     </div>
+  {:else if empty && failedQuery === q}
+    <States icon="search" title={t('searchFailed', "Couldn't search")} description={t('searchFailedDesc', 'YouTube Music did not answer. Check your connection and try again.')}>
+      {#snippet action()}
+        <Buttons variant="secondary" onclick={() => (attempt += 1)}>{t('searchRetry', 'Try again')}</Buttons>
+      {/snippet}
+    </States>
   {:else if empty}
     <States icon="search" title={t('searchNoResults', 'No results')} description={tFmt('searchNoResultsDesc', { query: q }, `Nothing found for “${q}”. Check the spelling or try fewer words.`)} />
   {:else}
@@ -393,10 +427,12 @@
                 </div>
                 <div class="space-y-0.5">
                   {#each sideSongs as track (track.id)}
-                    <button
-                      type="button"
+                    <div
+                      role="button"
+                      tabindex="0"
                       class="song-row group"
                       onclick={() => playSong(track, tracks)}
+                      onkeydown={onRowKey(() => playSong(track, tracks))}
                       oncontextmenu={(e) => (e.preventDefault(), contextMenu.showForTrack(e, track))}
                     >
                       <span class="relative shrink-0">
@@ -404,13 +440,13 @@
                         <span class="song-play"><WaveIcon name="play" size={16} filled /></span>
                       </span>
                       <span class="min-w-0 flex-1">
-                        <span class="block truncate text-[13.5px] font-semibold">{track.title}</span>
+                        <span class="block truncate text-[13.5px] font-semibold">{track.title}<ExplicitBadge {track} /></span>
                         <span class="block truncate text-[12px] text-[var(--lw-text-secondary)]">
-                          {[track.artist, track.album].filter(Boolean).join(' • ')}
+                          <ArtistLine artists={track.artists} />{[track.album, playCountText(track)].filter(Boolean).map((part) => ` • ${part}`).join('')}
                         </span>
                       </span>
                       <span class="shrink-0 text-[12px] text-[var(--lw-text-tertiary)] tabular-nums">{formatDuration(track.durationSec)}</span>
-                    </button>
+                    </div>
                   {/each}
                 </div>
               </section>

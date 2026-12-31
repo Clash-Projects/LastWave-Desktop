@@ -19,6 +19,9 @@ pub struct PlayerSnapshot {
     pub queue_version: u64,
     #[serde(default = "default_current_index")]
     pub current_index: i32,
+    /// Queue indices in the order shuffle plays them.
+    #[serde(default)]
+    pub shuffle_order: Arc<Vec<usize>>,
     #[serde(default)]
     pub source_label: String,
     #[serde(default)]
@@ -77,6 +80,7 @@ impl Default for PlayerSnapshot {
             queue: Arc::new(Vec::new()),
             queue_version: 0,
             current_index: default_current_index(),
+            shuffle_order: Arc::new(Vec::new()),
             source_label: String::new(),
             is_playing: false,
             is_buffering: false,
@@ -134,6 +138,7 @@ impl PlayerSnapshot {
             queue: Arc::new(Vec::new()),
             queue_version: self.queue_version,
             current_index: self.current_index,
+            shuffle_order: Arc::clone(&self.shuffle_order),
             source_label: self.source_label.clone(),
             is_playing: self.is_playing,
             is_buffering: self.is_buffering,

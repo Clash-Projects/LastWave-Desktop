@@ -1,3 +1,12 @@
+/** Enter/Space for a clickable row that holds its own buttons, so it can't be a <button> itself. */
+export function onRowKey(run: () => void) {
+  return (e: KeyboardEvent) => {
+    if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
+    e.preventDefault();
+    run();
+  };
+}
+
 export function announcePolite(message: string) {
   let region = document.getElementById('lw-live-region');
   if (!region) {

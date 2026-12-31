@@ -18,9 +18,7 @@ export function goArtistByName(name: string) {
   const clean = name.trim();
   if (!clean) return;
   const lower = clean.toLowerCase();
-  const match =
-    libraryStore.artists.find((a) => a.name.toLowerCase() === lower) ??
-    libraryStore.artists.find((a) => a.name.toLowerCase().includes(lower));
+  const match = libraryStore.artists.find((a) => a.name.toLowerCase() === lower);
   goArtist(match?.id ?? `name:${encodeURIComponent(clean)}`);
 }
 

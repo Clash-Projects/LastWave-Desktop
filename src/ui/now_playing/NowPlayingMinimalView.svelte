@@ -5,6 +5,8 @@
   import { playerStore } from '$src/state/player.svelte';
   import AmbientStage from '$src/ui/components/AmbientStage.svelte';
   import AnimatedArtworkVideo from '$src/ui/components/AnimatedArtworkVideo.svelte';
+  import ArtistLine from '$src/ui/components/ArtistLine.svelte';
+  import ExplicitBadge from '$src/ui/components/ExplicitBadge.svelte';
   import { waveTooltip } from '$src/ui/components/tooltip';
   import { waveSmoothScroll } from '$src/ui/theme/smoothScroll';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
@@ -90,10 +92,10 @@
           </div>
 
           <h1 class="mt-[18px] line-clamp-2 text-center text-[18px] font-bold tracking-[-0.2px] text-[var(--lw-text-primary)]">
-            {track.title}
+            {track.title}<ExplicitBadge {track} />
           </h1>
           <p class="mt-1 truncate text-center text-[13.5px] text-[var(--lw-text-secondary)]">
-            {track.artist}
+            <ArtistLine artists={track.artists} class="" />
           </p>
         </div>
 

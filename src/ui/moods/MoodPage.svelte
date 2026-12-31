@@ -1,7 +1,10 @@
 <script lang="ts">
   import { playTrackNow } from '$src/app/trackActions';
   import type { HomeShelfItem } from '$src/state/types';
+  import { onRowKey } from '$src/app/accessibility';
+  import ArtistLine from '$src/ui/components/ArtistLine.svelte';
   import Artwork from '$src/ui/components/Artwork.svelte';
+  import ExplicitBadge from '$src/ui/components/ExplicitBadge.svelte';
   import Buttons from '$src/ui/components/Buttons.svelte';
   import DesktopTable from '$src/ui/components/DesktopTable.svelte';
   import Shelf from '$src/ui/components/Shelf.svelte';
@@ -61,11 +64,11 @@
         {#if shelf.trackCards.length || shelf.entities.length}
           <div class="card-grid">
             {#each shelf.trackCards as track (track.id)}
-              <button type="button" class="card" onclick={() => playTrackNow(track, shelf.trackCards)}>
+              <div role="button" tabindex="0" class="card" onclick={() => playTrackNow(track, shelf.trackCards)} onkeydown={onRowKey(() => playTrackNow(track, shelf.trackCards))}>
                 <Artwork src={track.artworkUrl} label={track.title} artist={track.artist} kind="track" radius={10} class="aspect-square w-full" />
-                <div class="mt-2 truncate text-[13px] font-semibold">{track.title}</div>
-                <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">{track.artist}</div>
-              </button>
+                <div class="mt-2 truncate text-[13px] font-semibold">{track.title}<ExplicitBadge {track} /></div>
+                <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]"><ArtistLine artists={track.artists} class="" /></div>
+              </div>
             {/each}
             {#each shelf.entities as entity (entity.id)}
               <button type="button" class="card" class:text-center={entity.kind === 'artist'} onclick={() => openHomeEntity(entity)}>

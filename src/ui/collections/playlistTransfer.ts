@@ -84,6 +84,67 @@ export function toSafePlaylistFilename(title: string, ext: 'm3u' | 'csv'): strin
   return `${base}.${ext}`;
 }
 
+export type PlaylistExportFormat = 'm3u' | 'csv';
+
+type SavePickerWindow = Window & {
+  showSaveFilePicker?: (options: {
+    id: string;
+    startIn: 'music';
+    suggestedName: string;
+    types: { description: string; accept: Record<string, string[]> }[];
+  }) => Promise<FileSystemFileHandle>;
+};
+
+export async function savePlaylistFile(
+  title: string,
+  format: PlaylistExportFormat,
+  getContent: () => Promise<string>,
+): Promise<{ name: string; saved: boolean } | null> {
+  const name = toSafePlaylistFilename(title, format);
+  const mime = format === 'csv' ? 'text/csv' : 'audio/x-mpegurl';
+  const picker = window as SavePickerWindow;
+  if (typeof picker.showSaveFilePicker === 'function') {
+    let file: FileSystemFileHandle;
+    try {
+      // Ask during the click, before waiting for IPC. Both formats remember the same directory.
+      file = await picker.showSaveFilePicker({
+        id: 'lastwave-playlists',
+        startIn: 'music',
+        suggestedName: name,
+        types: [{
+          description: format === 'csv' ? 'CSV spreadsheet' : 'M3U playlist',
+          accept: { [mime]: ['.' + format] },
+        }],
+      });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return null;
+      throw err;
+    }
+    const content = await getContent();
+    const stream = await file.createWritable();
+    try {
+      await stream.write(content);
+      await stream.close();
+    } catch (err) {
+      await stream.abort().catch(() => {});
+      throw err;
+    }
+    return { name: file.name, saved: true };
+  }
+
+  const blob = new Blob([await getContent()], { type: mime + ';charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  try {
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = name;
+    anchor.click();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+  return { name, saved: false };
+}
+
 export function toPlaylistFileRows(tracks: readonly Track[]): PlaylistFileRow[] {
   return tracks.map((track) => ({
     title: track.title,

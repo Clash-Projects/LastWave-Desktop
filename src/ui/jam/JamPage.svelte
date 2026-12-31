@@ -70,15 +70,12 @@
     cooldownUntilMs: number;
     notice: string;
     retryAtMs: number;
-    webGuests: boolean;
   }
 
   const JAM_STATIONS = [
     { code: 'INDIA', title: 'India', blurb: 'Always-on room for India' },
     { code: 'WORLD', title: 'International', blurb: 'Always-on room for everyone else' },
   ] as const;
-
-  const BROWSER_GUEST_WARN_AT = 8;
 
   let snap = $state<JamSnapshot>({
     phase: 'disconnected',
@@ -102,14 +99,12 @@
     cooldownUntilMs: 0,
     notice: '',
     retryAtMs: 0,
-    webGuests: false,
   });
 
   let nameInput = $state(settingsStore.jamDisplayName || '');
   let codeInput = $state('');
   let chatInput = $state('');
   let collaborative = $state(true);
-  let allowBrowser = $state(true);
   let copied = $state(false);
   let counts = $state<Record<string, number>>({});
   let replyTo = $state<JamChatLine | null>(null);
@@ -119,14 +114,12 @@
   let active = $derived(snap.phase === 'active');
   let busy = $derived(snap.phase === 'connecting');
   let isMainHost = $derived(Boolean(snap.userId) && snap.userId === snap.hostId);
-  let webGuestCount = $derived(snap.people.filter((p) => p.isWeb).length);
   let sharedQueue = $derived(
     snap.queue.length > 0
       ? snap.queue
       : snap.isHost && !snap.radio
-        ? playerStore.queue
-            .slice(playerStore.currentIndex + 1)
-            .map((t) => ({
+        ? playerStore.upcoming
+            .map(({ track: t }) => ({
               id: t.videoId || t.id,
               title: t.title,
               artist: t.artist,
@@ -230,7 +223,6 @@
     void ipcInvoke('jam_create_room', {
       displayName: name,
       collaborative,
-      browserGuests: allowBrowser,
     });
   }
 
@@ -412,16 +404,7 @@
               </span>
               <Switch bind:checked={collaborative} label="Collaborative playback" />
             </div>
-
-            <div class="flex items-center justify-between gap-3">
-              <span class="text-[13px] text-[var(--lw-text-primary)]">Allow browser guests</span>
-              <Switch bind:checked={allowBrowser} label="Allow browser guests" />
-            </div>
           </div>
-
-          <p class="mt-2 text-[11.5px] leading-relaxed text-[var(--lw-text-secondary)]">
-            Your invite link also plays in any browser, no app needed. They hear the YouTube version (~128 kbps) streamed from this PC.
-          </p>
 
           <div class="mt-3.5">
             <Buttons variant="primary" disabled={busy} onclick={startRoom}>
@@ -541,24 +524,6 @@
             </Buttons>
           </div>
         </div>
-
-        <!-- Browser guests card (main host + enabled) -->
-        {#if isMainHost && snap.webGuests}
-          <div class="jam-card">
-            <div class="jam-label">Browser guests · {webGuestCount} listening</div>
-            <p class="mt-1.5 text-[12px] leading-relaxed text-[var(--lw-text-secondary)]">
-              The invite link plays in any browser. Guests get the YouTube version (~128 kbps) straight from this PC.
-            </p>
-            {#if webGuestCount >= BROWSER_GUEST_WARN_AT}
-              <div class="mt-2 flex items-start gap-2 rounded-[10px] border border-[color-mix(in_srgb,var(--lw-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--lw-warning)_12%,transparent)] px-3 py-2 text-[12px] text-[var(--lw-text-primary)]">
-                <WaveIcon name="info" size={14} class="mt-0.5 shrink-0 text-[var(--lw-warning)]" />
-                <span>
-                  {webGuestCount} browser guests use about {webGuestCount * 4} MB of your upload per song. If they stutter, ask some to get the app.
-                </span>
-              </div>
-            {/if}
-          </div>
-        {/if}
 
         <!-- Now playing -->
         <div class="jam-card">

@@ -11,6 +11,7 @@
 </script>
 
 <script lang="ts">
+  import { splitArtistNames } from '$src/lib/artistNames';
   import { playTrackNow } from '$src/app/trackActions';
   import {
     PERIODS,
@@ -312,7 +313,7 @@
       videoId: '',
       title,
       artist,
-      artists: artist.split(/,\s*/).filter(Boolean),
+      artists: splitArtistNames(artist),
       album,
       durationSec: 0,
       artworkUrl,

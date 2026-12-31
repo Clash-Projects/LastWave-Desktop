@@ -107,6 +107,7 @@ pub struct AddonTrack {
     pub audio_mode: String,
     pub audio_modes: Vec<String>,
     pub quality: String,
+    pub explicit: Option<bool>,
 }
 
 impl AddonTrack {
@@ -155,6 +156,14 @@ impl AddonTrack {
                 }
             }
         };
+        let explicit = obj
+            .and_then(|o| o.get("explicit").or_else(|| o.get("isExplicit")))
+            .and_then(|v| v.as_bool())
+            .or_else(|| match str_field("contentRating").trim().to_lowercase().as_str() {
+                "explicit" => Some(true),
+                "clean" => Some(false),
+                _ => None,
+            });
         Self {
             id: str_field("id"),
             title: str_field("title"),
@@ -170,6 +179,7 @@ impl AddonTrack {
             audio_mode: str_field("audioMode"),
             audio_modes,
             quality,
+            explicit,
         }
     }
 
@@ -293,6 +303,13 @@ static VERSION_CLAUSE_RE: LazyLock<Regex> = LazyLock::new(|| {
 static TRAILING_VERSION_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\s+(?:-\s+)?(?:explicit|clean|single version|single|radio edit|club mix|dub mix|extended mix|radio|edit|live|unplugged|acoustic|demo|remaster(?:ed)?(?: \d{4})?|mono|stereo|slowed|reverb|spee?d up|nightcore|lo[\s-]?fi|remix(?:es|ed)?|rmx|instrumental|karaoke|mashup)\s*$")
         .expect("trailing version regex")
+});
+static EXPLICIT_TAG_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\bexplicit(?:\s+version)?\b").expect("explicit tag regex")
+});
+static CLEAN_TAG_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)[\(\[]\s*clean(?:\s+version)?\s*[\)\]]|\s*[-–—]\s*clean(?:\s+version)?\s*$")
+        .expect("clean tag regex")
 });
 static FROM_CLAUSE_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?i)(?:[\(\[]\s*(?:music |songs |original motion picture soundtrack |original soundtrack )?from\b[^\)\]]*[\)\]]|\s+-\s+from\b.*$)"#)
@@ -1363,11 +1380,13 @@ impl AddonApi {
             track: AddonTrack,
             title: i32,
             feat: i32,
+            explicit_rank: i32,
             raw: i32,
             album: i32,
             extra: usize,
         }
 
+        let want_clean = Self::explicit_preference(title, album, None) == Some(false);
         let want_album = Self::clean(album);
         let mut scored: Vec<Scored> = Vec::new();
         let mut relaxed: Vec<Scored> = Vec::new();
@@ -1411,10 +1430,16 @@ impl AddonApi {
                 continue;
             }
             let diff = (c.duration_seconds - expected_duration_seconds).abs();
+            let explicit_rank = match Self::explicit_preference(&c.title, &c.album, c.explicit) {
+                Some(is_explicit) if (!is_explicit) == want_clean => 1,
+                Some(_) => -1,
+                None => 0,
+            };
             let entry = Scored {
                 track: c.clone(),
                 title: title_score,
                 feat,
+                explicit_rank,
                 raw: raw_score,
                 album: album_bonus,
                 extra: Self::extra_credits(c, artist),
@@ -1466,6 +1491,7 @@ impl AddonApi {
             b.title
                 .cmp(&a.title)
                 .then_with(|| b.feat.cmp(&a.feat))
+                .then_with(|| b.explicit_rank.cmp(&a.explicit_rank))
                 .then_with(|| b.album.cmp(&a.album))
                 .then_with(|| a.extra.cmp(&b.extra))
                 .then_with(|| dur_score(&b.track).cmp(&dur_score(&a.track)))
@@ -1474,6 +1500,20 @@ impl AddonApi {
         });
 
         scored.into_iter().map(|s| s.track).collect()
+    }
+
+    fn explicit_preference(title: &str, album: &str, flag: Option<bool>) -> Option<bool> {
+        if flag.is_some() {
+            return flag;
+        }
+        let combined = format!("{title} {album}");
+        if EXPLICIT_TAG_RE.is_match(&combined) {
+            Some(true)
+        } else if CLEAN_TAG_RE.is_match(title) || CLEAN_TAG_RE.is_match(album) {
+            Some(false)
+        } else {
+            None
+        }
     }
 
     pub fn search_queries(title: &str, artist: &str, album: &str) -> Vec<String> {

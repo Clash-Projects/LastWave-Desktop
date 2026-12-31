@@ -6,9 +6,11 @@
   import { waveTooltip } from '$src/ui/components/tooltip';
   import { goAlbum } from '$src/ui/navigation/waveNav';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
+  import { playCountText } from '$src/state/songFacts';
   import ArtistLine from './ArtistLine.svelte';
   import Artwork from './Artwork.svelte';
   import { contextMenu } from './contextMenuState.svelte';
+  import ExplicitBadge from './ExplicitBadge.svelte';
   import { observeTrackMetadata } from './observeTrackMetadata';
 
   interface Props {
@@ -44,6 +46,7 @@
   let isCurrent = $derived(playerStore.currentTrack?.id === track.id);
   let isPlayingCurrent = $derived(isCurrent && playerStore.isPlaying);
   let liked = $derived(libraryStore.isLiked(track.id, track));
+  let plays = $derived(playCountText(track));
   let artistRow = $derived(presentation === 'artist');
 </script>
 
@@ -94,13 +97,11 @@
   />
 
   <div class="ml-3 min-w-0 flex-[5]">
-    <div class="flex items-center gap-1.5">
+    <div class="flex items-center">
       <span class="truncate {artistRow ? 'text-[15px]' : 'text-[13.5px]'} font-semibold leading-[1.3] {isCurrent ? 'text-[var(--lw-accent-ink)]' : 'text-[var(--lw-text-primary)]'}">
         {track.title}
       </span>
-      {#if track.isExplicit}
-        <span class="rounded-[4px] bg-[var(--lw-surface-overlay)] px-1 text-[9.5px] font-bold text-[var(--lw-text-secondary)]">E</span>
-      {/if}
+      <ExplicitBadge {track} />
     </div>
     <div class="flex items-center text-[12px] text-[var(--lw-text-secondary)]">
       {#if artistRow && track.album}
@@ -118,6 +119,9 @@
         {/if}
       {:else}
         <ArtistLine artists={track.artists} />
+      {/if}
+      {#if plays}
+        <span class="ml-1.5 shrink-0 text-[var(--lw-text-tertiary)]">· {plays}</span>
       {/if}
     </div>
   </div>

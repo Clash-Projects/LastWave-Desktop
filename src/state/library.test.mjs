@@ -5,6 +5,7 @@ import { stripTypeScriptTypes } from 'node:module';
 import { test } from 'node:test';
 import { compileModule } from 'svelte/compiler';
 import * as runtime from 'svelte/internal/client';
+import { downloadEntryKey, mapBackendDownloadEntry } from '../ui/collections/downloadsHelper.ts';
 
 const librarySource = stripTypeScriptTypes(
   readFileSync(new URL('./library.svelte.ts', import.meta.url), 'utf8'),
@@ -34,6 +35,10 @@ function createHarness({ desktop = true, ytConnected = true, onInvoke } = {}) {
     mergeTrackMetadata: (track, known) => (known ? { ...known, ...track } : track),
     prefetchTrackMetadata: () => {},
     trackMetadataCache: new Map(),
+    rememberSongFacts: () => {},
+    splitArtistNames: (credit) => credit.split(', '),
+    downloadEntryKey,
+    mapBackendDownloadEntry,
   };
   const exports = new Function(
     '$',
@@ -376,4 +381,94 @@ test('local liked songs works independently when YouTube Music is disconnected',
   assert.deepEqual(libraryStore.likedIds, [ytTrack.id]);
   assert.deepEqual(libraryStore.ytLikedIds, []);
   assert.equal(calls.some((c) => c.command.startsWith('yt_')), false);
+});
+
+test('enqueueDownload sends playlistFolder only for opted-in playlist downloads', async () => {
+  const { libraryStore, calls } = createHarness();
+  const first = makeTrack({ id: 'playlist-1', title: 'Track 1', artist: 'Artist A' });
+  const second = makeTrack({ id: 'playlist-2', title: 'Track 2', artist: 'Artist B' });
+  const third = makeTrack({ id: 'single-3', title: 'Track 3', artist: 'Artist C' });
+
+  assert.equal(libraryStore.enqueueDownload(first, 'Rock Classics'), true);
+  assert.equal(libraryStore.enqueueDownload(second, undefined), true);
+  assert.equal(libraryStore.enqueueDownload(third, '   '), true);
+  assert.equal(libraryStore.enqueueDownload(first, 'Jazz Essentials'), false);
+  await new Promise((r) => setTimeout(r, 0));
+
+  const enqueued = calls
+    .filter((c) => c.command === 'library_downloads_enqueue')
+    .map((c) => c.args.args);
+  assert.equal(enqueued.length, 3);
+  assert.equal(enqueued[0].playlistFolder, 'Rock Classics');
+  assert.equal('playlistFolder' in enqueued[1], false);
+  assert.equal('playlistFolder' in enqueued[2], false);
+  const optimistic = libraryStore.downloads.find((d) => d.trackId === 'playlist-1');
+  assert.equal(optimistic.playlistFolder, 'Rock Classics');
+  const single = libraryStore.downloads.find((d) => d.trackId === 'single-3');
+  assert.equal('playlistFolder' in single, false);
+});
+
+test('saving a playlist again retries a failed backend entry using the current track and folder', async () => {
+  const { libraryStore, calls } = createHarness({
+    onInvoke: (cmd) => cmd === 'library_downloads_all' ? [{
+      key: 'the midnight|night drive', title: 'Night Drive', artist: 'The Midnight',
+      status: 'error', error: 'No stream', playlistFolder: 'Old playlist',
+    }] : null,
+  });
+  await libraryStore.refreshDownloads();
+  const track = makeTrack({ id: 'video-1', videoId: 'video-1' });
+  assert.equal(libraryStore.enqueueDownload(track, 'New playlist'), true);
+  assert.equal(libraryStore.enqueueDownload(track, 'Other playlist'), false);
+  assert.deepEqual(libraryStore.downloads.map(d => [d.trackId, d.status, d.playlistFolder, d.error]), [
+    ['video-1', 'queued', 'New playlist', undefined],
+  ]);
+  assert.deepEqual(calls.filter(c => c.command === 'library_downloads_enqueue').map(c => c.args.args), [{
+    title: track.title, artist: track.artist, album: track.album, artworkUrl: track.artworkUrl,
+    videoId: 'video-1', playlistFolder: 'New playlist',
+  }]);
+});
+
+test('retrying by id without a playlist folder leaves unrelated failures alone', () => {
+  const { libraryStore, calls } = createHarness();
+  const track = makeTrack();
+  libraryStore.downloads = [
+    { trackId: track.id, status: 'failed', playlistFolder: 'Old playlist' },
+    { trackId: 'other', status: 'failed', error: 'Offline' },
+  ];
+  assert.equal(libraryStore.enqueueDownload(track), true);
+  assert.equal('playlistFolder' in calls[0].args.args, false);
+  assert.deepEqual(libraryStore.downloads.map(d => [d.trackId, d.status]), [
+    [track.id, 'queued'], ['other', 'failed'],
+  ]);
+});
+
+test('a playlist never queues a second copy of a pending or completed download', () => {
+  for (const status of ['queued', 'downloading', 'completed']) {
+    const { libraryStore, calls } = createHarness();
+    const entry = { trackId: 'other-id', key: 'the midnight|night drive', status, playlistFolder: 'First' };
+    libraryStore.downloads = [entry];
+    assert.equal(libraryStore.enqueueDownload(makeTrack(), 'Second'), false);
+    assert.deepEqual(libraryStore.downloads, [entry]);
+    assert.equal(calls.length, 0);
+  }
+});
+
+test('retryDownload keeps the playlist folder', async () => {
+  const { libraryStore, calls } = createHarness();
+  const track = makeTrack({ id: 'retry-1', title: 'Retry Me', artist: 'Artist R' });
+  libraryStore.enqueueDownload(track, 'Rock Classics');
+  await new Promise((r) => setTimeout(r, 0));
+  const queued = libraryStore.downloads.find((d) => d.trackId === 'retry-1');
+  assert.equal(queued.playlistFolder, 'Rock Classics');
+  calls.length = 0;
+
+  libraryStore.retryDownload({ ...queued, status: 'failed', error: 'Network timeout' });
+  await new Promise((r) => setTimeout(r, 0));
+  const retried = calls
+    .filter((c) => c.command === 'library_downloads_enqueue')
+    .map((c) => c.args.args);
+  assert.equal(retried.length, 1);
+  assert.equal(retried[0].playlistFolder, 'Rock Classics');
+  const requeued = libraryStore.downloads.find((d) => d.trackId === 'retry-1');
+  assert.equal(requeued.playlistFolder, 'Rock Classics');
 });

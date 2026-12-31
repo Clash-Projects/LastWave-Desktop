@@ -1,6 +1,6 @@
 import { playTrackRadio } from '$src/app/trackActions';
 import { t } from '$src/core/l10n/appLocalizations.svelte';
-import { ipcInvoke } from '$src/lib/ipc';
+import { ipcInvokeOrThrow } from '$src/lib/ipc';
 import { libraryStore, mapYtAlbum, mapYtArtist, mapYtTrack } from '$src/state/library.svelte';
 import type { Album, Artist, SearchResult, Track } from '$src/state/types';
 import { goAlbum, goArtist } from '$src/ui/navigation/waveNav';
@@ -177,8 +177,9 @@ export function peekPlaylistResults(query: string, limit: number): PlaylistResul
 export async function fetchTopResult(query: string): Promise<TopResult | null> {
   const hit = touchLru(topResultCache, query);
   if (hit !== undefined) return hit;
-  const res = (await ipcInvoke<TopResult | null>('yt_search_top_result', { query })) ?? null;
-  setLru(topResultCache, query, res);
+  const res = await ipcInvokeOrThrow<TopResult | null>('yt_search_top_result', { query });
+  // Only real answers are remembered: a failed or empty one must be asked again.
+  if (res) setLru(topResultCache, query, res);
   return res;
 }
 
@@ -186,9 +187,9 @@ export async function fetchPlaylistResults(query: string, limit: number): Promis
   const key = `${query}|${limit}`;
   const hit = touchLru(playlistResultCache, key);
   if (hit !== undefined) return hit;
-  const res = await ipcInvoke<PlaylistResult[]>('yt_search_playlists', { query, limit });
+  const res = await ipcInvokeOrThrow<PlaylistResult[]>('yt_search_playlists', { query, limit });
   const mapped = Array.isArray(res) ? res.filter((p) => p.id) : [];
-  setLru(playlistResultCache, key, mapped);
+  if (mapped.length) setLru(playlistResultCache, key, mapped);
   return mapped;
 }
 
@@ -222,21 +223,36 @@ export function peekSearchResults(query: string, limits: Record<keyof SearchResu
   return touchLru(searchResultsCache, `${query}|${limits.tracks}|${limits.albums}|${limits.artists}`);
 }
 
-export async function fetchSearchResults(query: string, limits: Record<keyof SearchResults, number>): Promise<SearchResults> {
+/**
+ * Songs, albums and artists for a query. `onPart` gets each group as it arrives, so one slow
+ * request never holds back the others. Rejects only when all three fail.
+ */
+export async function fetchSearchResults(
+  query: string,
+  limits: Record<keyof SearchResults, number>,
+  onPart?: (results: SearchResults) => void,
+): Promise<SearchResults> {
   const key = `${query}|${limits.tracks}|${limits.albums}|${limits.artists}`;
   const hit = touchLru(searchResultsCache, key);
   if (hit !== undefined) return hit;
-  const [tracks, albums, artists] = await Promise.all([
-    ipcInvoke<Parameters<typeof mapYtTrack>[0][]>('yt_search_songs', { query, limit: limits.tracks }),
-    ipcInvoke<Parameters<typeof mapYtAlbum>[0][]>('yt_search_albums', { query, limit: limits.albums }),
-    ipcInvoke<Parameters<typeof mapYtArtist>[0][]>('yt_search_artists', { query, limit: limits.artists }),
-  ]);
-  const mapped: SearchResults = {
-    tracks: Array.isArray(tracks) ? tracks.map(mapYtTrack) : [],
-    albums: Array.isArray(albums) ? albums.map(mapYtAlbum) : [],
-    artists: Array.isArray(artists) ? artists.filter((artist) => artist.browseId).map(mapYtArtist) : [],
+  let mapped: SearchResults = { tracks: [], albums: [], artists: [] };
+  const add = (part: Partial<SearchResults>) => {
+    mapped = { ...mapped, ...part };
+    onPart?.(mapped);
   };
-  setLru(searchResultsCache, key, mapped);
+  const settled = await Promise.allSettled([
+    ipcInvokeOrThrow<Parameters<typeof mapYtTrack>[0][]>('yt_search_songs', { query, limit: limits.tracks })
+      .then((tracks) => add({ tracks: (tracks ?? []).map(mapYtTrack) })),
+    ipcInvokeOrThrow<Parameters<typeof mapYtAlbum>[0][]>('yt_search_albums', { query, limit: limits.albums })
+      .then((albums) => add({ albums: (albums ?? []).map(mapYtAlbum) })),
+    ipcInvokeOrThrow<Parameters<typeof mapYtArtist>[0][]>('yt_search_artists', { query, limit: limits.artists })
+      .then((artists) => add({ artists: (artists ?? []).filter((artist) => artist.browseId).map(mapYtArtist) })),
+  ]);
+  const failed = settled.filter((part) => part.status === 'rejected');
+  if (failed.length === settled.length) throw failed[0].reason;
+  if (!failed.length && mapped.tracks.length + mapped.albums.length + mapped.artists.length) {
+    setLru(searchResultsCache, key, mapped);
+  }
   return mapped;
 }
 

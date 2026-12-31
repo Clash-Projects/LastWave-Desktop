@@ -127,6 +127,7 @@ test('nested scrollable element with overscroll-behavior contain prevents outer 
     scrollTop: 0, scrollHeight: 520, clientHeight: 380, scrollLeft: 0, scrollWidth: 220, clientWidth: 220,
   };
   const action = runInNewContext(source + '\nwaveSmoothScroll', {
+    Element: Object,
     document: { documentElement: { hasAttribute: () => false } },
     window: { devicePixelRatio: 1, matchMedia: () => ({ matches: false }),
       addEventListener() {}, removeEventListener() {}, clearTimeout() {} },

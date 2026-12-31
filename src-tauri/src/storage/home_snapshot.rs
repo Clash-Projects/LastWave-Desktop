@@ -189,6 +189,8 @@ fn yt_track_to_json(t: &YouTubeMusicTrack) -> Value {
         "art": t.artwork_url,
         "d": t.duration_seconds,
         "ab": t.album_browse_id,
+        "e": t.is_explicit,
+        "pc": t.play_count,
     })
 }
 
@@ -201,6 +203,8 @@ fn yt_track_from_json(m: &Map<String, Value>) -> YouTubeMusicTrack {
         artwork_url: str_field(m, "art"),
         duration_seconds: int_field(m, "d"),
         album_browse_id: str_field(m, "ab"),
+        is_explicit: m.get("e").and_then(Value::as_bool).unwrap_or(false),
+        play_count: str_field(m, "pc"),
     }
 }
 
@@ -773,6 +777,8 @@ mod tests {
                 artwork_url: "https://img/a.jpg".to_string(),
                 duration_seconds: 210,
                 album_browse_id: "MPREb_a".to_string(),
+                is_explicit: true,
+                play_count: "1M plays".to_string(),
             }],
             track_cards: vec![],
             entities: vec![YouTubeMusicEntity {

@@ -4,7 +4,10 @@
   import { libraryStore } from '$src/state/library.svelte';
   import { formatDuration, playerStore } from '$src/state/player.svelte';
   import { settingsStore } from '$src/state/settings.svelte';
+  import { onRowKey } from '$src/app/accessibility';
+  import ArtistLine from '$src/ui/components/ArtistLine.svelte';
   import Artwork from '$src/ui/components/Artwork.svelte';
+  import ExplicitBadge from '$src/ui/components/ExplicitBadge.svelte';
   import ShelfRail from '$src/ui/components/ShelfRail.svelte';
   import YtShelfCards from '$src/ui/components/YtShelfCards.svelte';
   import { contextMenu } from '$src/ui/components/contextMenuState.svelte';
@@ -158,9 +161,11 @@
             <div class="quick-picks-grid">
               {#each shelf.tracks.slice(0, gridCount) as track (`${shelf.title}-${track.id}`)}
                 {@const playing = playerStore.currentTrack?.id === track.id}
-                <button
-                  type="button"
+                <div
+                  role="button"
+                  tabindex="0"
                   onclick={() => playTrackRadio(track)}
+                  onkeydown={onRowKey(() => playTrackRadio(track))}
                   oncontextmenu={(e) => contextMenu.showForTrack(e, track)}
                   class="group flex h-[56px] w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-1.5 py-1 text-left transition-colors {playing
                     ? 'bg-[var(--lw-accent-subtle)]'
@@ -178,16 +183,16 @@
                   </div>
                   <div class="min-w-0 flex-1">
                     <div class="truncate text-[13px] font-semibold {playing ? 'text-[var(--lw-accent-ink)]' : ''}">
-                      {track.title}
+                      {track.title}<ExplicitBadge {track} />
                     </div>
-                    <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">{track.artist}</div>
+                    <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]"><ArtistLine artists={track.artists} class="" /></div>
                   </div>
                   {#if track.durationSec > 0}
                     <span class="pr-2 text-[11px] text-[var(--lw-text-tertiary)] tabular-nums">
                       {formatDuration(track.durationSec)}
                     </span>
                   {/if}
-                </button>
+                </div>
               {/each}
             </div>
           {/if}
@@ -223,9 +228,11 @@
             <div class="quick-picks-grid">
               {#each quickPicks as track (track.id)}
                 {@const playing = playerStore.currentTrack?.id === track.id}
-                <button
-                  type="button"
+                <div
+                  role="button"
+                  tabindex="0"
                   onclick={() => playTrackRadio(track)}
+                  onkeydown={onRowKey(() => playTrackRadio(track))}
                   oncontextmenu={(e) => contextMenu.showForTrack(e, track)}
                   class="group flex h-[56px] w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-1.5 py-1 text-left transition-colors {playing
                     ? 'bg-[var(--lw-accent-subtle)]'
@@ -243,16 +250,16 @@
                   </div>
                   <div class="min-w-0 flex-1">
                     <div class="truncate text-[13px] font-semibold {playing ? 'text-[var(--lw-accent-ink)]' : ''}">
-                      {track.title}
+                      {track.title}<ExplicitBadge {track} />
                     </div>
-                    <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]">{track.artist}</div>
+                    <div class="truncate text-[11.5px] text-[var(--lw-text-secondary)]"><ArtistLine artists={track.artists} class="" /></div>
                   </div>
                   {#if track.durationSec > 0}
                     <span class="pr-2 text-[11px] text-[var(--lw-text-tertiary)] tabular-nums">
                       {formatDuration(track.durationSec)}
                     </span>
                   {/if}
-                </button>
+                </div>
               {/each}
             </div>
           </section>
@@ -309,9 +316,11 @@
 
             <div class="space-y-0.5">
               {#each charts as track, i (track.id)}
-                <button
-                  type="button"
+                <div
+                  role="button"
+                  tabindex="0"
                   onclick={() => playTrackRadio(track)}
+                  onkeydown={onRowKey(() => playTrackRadio(track))}
                   oncontextmenu={(e) => contextMenu.showForTrack(e, track)}
                   class="group flex h-[54px] w-full cursor-pointer items-center gap-3.5 rounded-[10px] px-2 text-left transition-colors hover:bg-[var(--lw-wash-hover)]"
                 >
@@ -320,13 +329,13 @@
                   </span>
                   <Artwork src={track.artworkUrl} alt={track.title} size={40} radius={8} />
                   <div class="min-w-0 flex-1">
-                    <div class="truncate text-[13.5px] font-semibold">{track.title}</div>
-                    <div class="truncate text-[12px] text-[var(--lw-text-secondary)]">{track.artist}</div>
+                    <div class="truncate text-[13.5px] font-semibold">{track.title}<ExplicitBadge {track} /></div>
+                    <div class="truncate text-[12px] text-[var(--lw-text-secondary)]"><ArtistLine artists={track.artists} class="" /></div>
                   </div>
                   <span class="w-11 text-right text-[12px] text-[var(--lw-text-tertiary)] tabular-nums">
                     {formatDuration(track.durationSec)}
                   </span>
-                </button>
+                </div>
               {/each}
             </div>
           </section>

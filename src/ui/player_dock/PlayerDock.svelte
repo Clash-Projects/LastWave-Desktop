@@ -9,7 +9,11 @@
   import { libraryStore } from '$src/state/library.svelte';
   import { formatDuration, playerStore } from '$src/state/player.svelte';
   import { settingsStore } from '$src/state/settings.svelte';
+  import { comboFor, comboLabel, type HotkeyAction } from '$src/ui/app_shell/keyBindings';
+  import ArtistLine from '$src/ui/components/ArtistLine.svelte';
   import Artwork from '$src/ui/components/Artwork.svelte';
+  import BestPartButton from './BestPartButton.svelte';
+  import ExplicitBadge from '$src/ui/components/ExplicitBadge.svelte';
   import Buttons from '$src/ui/components/Buttons.svelte';
   import Input from '$src/ui/components/Input.svelte';
   import WaveSlider from '$src/ui/components/WaveSlider.svelte';
@@ -22,7 +26,10 @@
   let track = $derived(playerStore.currentTrack);
   let liked = $derived(track ? libraryStore.isLiked(track.id, track) : false);
   let glass = $derived(!settingsStore.performanceMode && settingsStore.glassmorphism);
-  let shortcutMod = $derived(settingsStore.platform === 'macos' ? 'Cmd' : 'Ctrl');
+  const shortcutHint = (action: HotkeyAction) => {
+    const combo = comboFor(action, settingsStore.keyBindings);
+    return combo ? ` (${comboLabel(combo, settingsStore.platform === 'macos')})` : '';
+  };
 
   let seekDragging = $state(false);
   let seekDragSec = $state<number | null>(null);
@@ -213,6 +220,7 @@
     enableBlur={glass}
     class="dock-backdrop"
   />
+  <BestPartButton />
   <!-- LEFT: Track Identity (290px matching player_dock.dart, 48px artwork radius 12) -->
   <div class="dock-left">
     {#if track}
@@ -230,14 +238,14 @@
         {/key}
       </button>
 
-      <button
-        type="button"
-        class="dock-identity"
-        onclick={() => router.navigate(router.path === '/now-playing' ? '/home' : '/now-playing')}
-      >
-        <span class="dock-title">{track.title}</span>
-        <span class="dock-artist">{track.artist}</span>
-      </button>
+      <div class="dock-identity">
+        <button
+          type="button"
+          class="dock-title"
+          onclick={() => router.navigate(router.path === '/now-playing' ? '/home' : '/now-playing')}
+        >{track.title}<ExplicitBadge {track} /></button>
+        <div class="dock-artist"><ArtistLine artists={track.artists} class="" /></div>
+      </div>
 
       <button
         type="button"
@@ -292,7 +300,7 @@
         type="button"
         class="dock-glyph dock-large dock-press"
         onclick={() => playerStore.previous()}
-        use:waveTooltip={`Previous (${shortcutMod}+←)`}
+        use:waveTooltip={`Previous${shortcutHint('previous')}`}
         aria-label="Previous"
         aria-keyshortcuts={settingsStore.platform === 'macos' ? 'Meta+ArrowLeft' : 'Control+ArrowLeft'}
         disabled={!track}
@@ -319,7 +327,7 @@
         type="button"
         class="dock-glyph dock-large dock-press"
         onclick={() => playerStore.next()}
-        use:waveTooltip={`Next (${shortcutMod}+→)`}
+        use:waveTooltip={`Next${shortcutHint('next')}`}
         aria-label="Next"
         aria-keyshortcuts={settingsStore.platform === 'macos' ? 'Meta+ArrowRight' : 'Control+ArrowRight'}
         disabled={!track}
@@ -975,6 +983,10 @@
   .dock-identity {
     min-width: 0;
     flex: 1;
+    text-align: left;
+  }
+  .dock-identity .dock-title {
+    max-width: 100%;
     cursor: pointer;
     text-align: left;
   }

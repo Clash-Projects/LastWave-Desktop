@@ -8,8 +8,8 @@ import {
   filterUpcomingTracks,
   saveQueueToNewPlaylist,
   uniqueQueuePlaylistTitle,
-  visibleQueueTracks,
 } from './queueActions.ts';
+import { upcomingIndices } from '../../state/upNext.ts';
 
 function track(id, title, artist, album = 'Album') {
   return {
@@ -30,12 +30,14 @@ function track(id, title, artist, album = 'Album') {
   };
 }
 
-test('visibleQueueTracks slices from currentIndex onward and handles out-of-range indices', () => {
-  const list = [track('1', 'A', 'X'), track('2', 'B', 'Y'), track('3', 'C', 'Z')];
-  assert.deepEqual(visibleQueueTracks([], 0), []);
-  assert.deepEqual(visibleQueueTracks(list, 1).map((t) => t.id), ['2', '3']);
-  assert.deepEqual(visibleQueueTracks(list, -1).map((t) => t.id), ['1', '2', '3']);
-  assert.deepEqual(visibleQueueTracks(list, 9).map((t) => t.id), ['1', '2', '3']);
+test('upcomingIndices follows the queue, or the shuffled order when there is one', () => {
+  assert.deepEqual(upcomingIndices(4, 1, null), [2, 3]);
+  assert.deepEqual(upcomingIndices(0, 0, null), []);
+  assert.deepEqual(upcomingIndices(3, -1, null), [0, 1, 2]);
+  assert.deepEqual(upcomingIndices(4, 1, [3, 1, 0, 2]), [0, 2]);
+  // Just before the backend's new order lands, a shortened queue never yields a missing song.
+  assert.deepEqual(upcomingIndices(2, 1, [3, 1, 0, 2]), [0]);
+  assert.deepEqual(upcomingIndices(3, 0, []), [1, 2]);
 });
 
 test('filterUpcomingTracks matches title, artist, and album while keeping real queue indices', () => {
@@ -45,15 +47,16 @@ test('filterUpcomingTracks matches title, artist, and album while keeping real q
     track('2', 'Midnight City', 'M83', 'Hurry Up'),
     track('3', 'Blinding Lights', 'The Weeknd', 'After Hours'),
   ];
+  const upcoming = list.slice(1).map((track, i) => ({ queueIndex: i + 1, track }));
   assert.deepEqual(
-    filterUpcomingTracks(list, 0, 'weeknd').map((x) => [x.queueIndex, x.track.id]),
+    filterUpcomingTracks(upcoming, 'weeknd').map((x) => [x.queueIndex, x.track.id]),
     [[1, '1'], [3, '3']]
   );
   assert.deepEqual(
-    filterUpcomingTracks(list, 0, 'hurry').map((x) => x.queueIndex),
+    filterUpcomingTracks(upcoming, 'hurry').map((x) => x.queueIndex),
     [2]
   );
-  assert.equal(filterUpcomingTracks(list, 0, 'missing').length, 0);
+  assert.equal(filterUpcomingTracks(upcoming, 'missing').length, 0);
 });
 
 test('dedupeQueueTracks and countNewTracksForPlaylist deduplicate case-insensitively by title|artist', () => {

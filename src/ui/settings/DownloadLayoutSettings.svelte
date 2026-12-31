@@ -59,6 +59,9 @@
       }}
     />
   </div>
+  <p class="mt-1 text-[12px] text-[var(--lw-text-secondary)]">
+    Saving a playlist offline offers an optional folder named after that playlist.
+  </p>
   <div class="mt-2">
     <Buttons variant="secondary" size="sm" disabled={busy} onclick={() => confirmDialog?.showModal()}>
       Reorganize existing downloads

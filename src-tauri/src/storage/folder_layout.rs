@@ -201,9 +201,28 @@ pub fn primary_download_artist(artist: &str) -> String {
     }
 }
 
+pub const PLAYLIST_FOLDER_FALLBACK: &str = "Playlist";
+
+/// Folder name for an opted-in playlist download.
+///
+/// A playlist name is a whole label, so slashes become underscores instead of
+/// keeping only the last path segment the way nested album names do.
+pub fn playlist_folder_segment(name: &str) -> String {
+    let segment = sanitize_segment(name, false);
+    if segment.is_empty() {
+        PLAYLIST_FOLDER_FALLBACK.to_string()
+    } else {
+        segment
+    }
+}
+
 pub fn sanitize_download_segment(raw: &str) -> String {
+    sanitize_segment(raw, true)
+}
+
+fn sanitize_segment(raw: &str, keep_last_path_segment: bool) -> String {
     let mut name = raw.trim().to_string();
-    if name.contains('/') || name.contains('\\') {
+    if keep_last_path_segment && (name.contains('/') || name.contains('\\')) {
         name = name
             .split(['\\', '/'])
             .next_back()
@@ -275,5 +294,25 @@ mod tests {
         );
         assert_eq!(sanitize_download_segment(".."), "");
         assert_eq!(sanitize_download_segment("foo:bar*baz?"), "foo_bar_baz");
+    }
+
+    #[test]
+    fn playlist_folder_sanitizes_like_a_single_folder_name() {
+        assert_eq!(playlist_folder_segment("Rock Classics"), "Rock Classics");
+        assert_eq!(playlist_folder_segment("  Jazz Essentials  "), "Jazz Essentials");
+        // Equal names after sanitizing share one folder.
+        assert_eq!(playlist_folder_segment("Rock: Classics?"), "Rock_ Classics");
+        assert_eq!(playlist_folder_segment("Rock_ Classics"), "Rock_ Classics");
+        // Slashes stay part of one folder name instead of drilling into a subfolder.
+        assert_eq!(playlist_folder_segment("AC/DC"), "AC_DC");
+        assert_eq!(playlist_folder_segment("Chill / Focus"), "Chill _ Focus");
+        // Traversal and empty names never escape the download root.
+        assert_eq!(playlist_folder_segment("../Outside"), "Outside");
+        assert_eq!(playlist_folder_segment(".."), PLAYLIST_FOLDER_FALLBACK);
+        assert_eq!(playlist_folder_segment("///"), PLAYLIST_FOLDER_FALLBACK);
+        assert_eq!(playlist_folder_segment(""), PLAYLIST_FOLDER_FALLBACK);
+        assert_eq!(playlist_folder_segment("   "), PLAYLIST_FOLDER_FALLBACK);
+        assert!(!playlist_folder_segment(&"a".repeat(200)).contains('/'));
+        assert!(playlist_folder_segment(&"a".repeat(200)).chars().count() <= 80);
     }
 }

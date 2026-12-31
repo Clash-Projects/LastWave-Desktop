@@ -1,9 +1,12 @@
 <script lang="ts">
+  import { onRowKey } from '$src/app/accessibility';
   import { playTrackRadio } from '$src/app/trackActions';
   import { mapYtAlbum } from '$src/state/library.svelte';
   import type { HomeShelfItem } from '$src/state/types';
+  import ArtistLine from '$src/ui/components/ArtistLine.svelte';
   import Artwork from '$src/ui/components/Artwork.svelte';
   import { contextMenu } from '$src/ui/components/contextMenuState.svelte';
+  import ExplicitBadge from '$src/ui/components/ExplicitBadge.svelte';
   import { openHomeEntity } from '$src/ui/navigation/waveNav';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
 
@@ -12,9 +15,11 @@
 </script>
 
 {#each shelf.trackCards as track (`card-${shelf.title}-${track.id}`)}
-  <button
-    type="button"
+  <div
+    role="button"
+    tabindex="0"
     onclick={() => playTrackRadio(track)}
+    onkeydown={onRowKey(() => playTrackRadio(track))}
     oncontextmenu={(e) => contextMenu.showForTrack(e, track)}
     class="group min-w-0 cursor-pointer text-left"
   >
@@ -26,9 +31,9 @@
         </div>
       </div>
     </div>
-    <div class="mt-2 w-0 min-w-full truncate text-[13px] font-semibold">{track.title}</div>
-    <div class="w-0 min-w-full truncate text-[11.5px] text-[var(--lw-text-secondary)]">{track.artist}</div>
-  </button>
+    <div class="mt-2 w-0 min-w-full truncate text-[13px] font-semibold">{track.title}<ExplicitBadge {track} /></div>
+    <div class="w-0 min-w-full truncate text-[11.5px] text-[var(--lw-text-secondary)]"><ArtistLine artists={track.artists} class="" /></div>
+  </div>
 {/each}
 
 {#each shelf.entities as entity (`ent-${shelf.title}-${entity.id}`)}

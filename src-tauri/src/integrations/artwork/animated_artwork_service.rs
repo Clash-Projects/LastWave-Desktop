@@ -446,6 +446,21 @@ impl AnimatedArtworkService {
         .flatten()
     }
 
+    pub async fn lookup_album_years(
+        &self,
+        artist: &str,
+        track_titles: &[String],
+    ) -> Vec<apple_music_artist::AlbumYear> {
+        tokio::time::timeout(
+            Duration::from_secs(12),
+            apple_music_artist::lookup_album_years(&self.http, artist, track_titles),
+        )
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+    }
+
     fn track_key_id(artist: &str, title: &str) -> String {
         animated_artwork_cache_key(artist, "", title)
     }

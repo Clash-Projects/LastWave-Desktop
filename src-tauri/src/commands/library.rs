@@ -47,6 +47,9 @@ pub struct DownloadEnqueueArgs {
     pub year: String,
     #[serde(default)]
     pub video_id: String,
+    /// Opt-in playlist folder name for playlist downloads.
+    #[serde(default)]
+    pub playlist_folder: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -477,6 +480,7 @@ pub async fn library_downloads_enqueue(
         artwork_url: args.artwork_url,
         year: args.year,
         video_id: args.video_id,
+        playlist_folder: args.playlist_folder,
     };
     tokio::spawn(async move {
         downloads.download_track(&resolver, req).await;

@@ -3,7 +3,9 @@
   import { playTrackNow, playTrackRadio } from '$src/app/trackActions';
   import { featuresStore } from '$src/state/features.svelte';
   import type { Track } from '$src/state/types';
+  import ArtistLine from '$src/ui/components/ArtistLine.svelte';
   import Artwork from '$src/ui/components/Artwork.svelte';
+  import ExplicitBadge from '$src/ui/components/ExplicitBadge.svelte';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
 
   let {
@@ -74,10 +76,10 @@
             id="spotlight-title"
             class="truncate text-[22px] leading-[1.18] font-bold tracking-[-0.02em] sm:text-[24px]"
           >
-            {shortTitle(track.title)}
+            {shortTitle(track.title)}<ExplicitBadge {track} />
           </h2>
           <p class="truncate text-[13.5px] text-[var(--lw-text-secondary)]">
-            {track.artist}
+            <ArtistLine artists={track.artists} class="" />
           </p>
           <div class="flex flex-wrap items-center gap-2.5 pt-2.5">
             <button
