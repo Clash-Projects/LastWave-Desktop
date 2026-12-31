@@ -2,6 +2,7 @@ import { featuresStore } from '$src/state/features.svelte';
 import { libraryStore } from '$src/state/library.svelte';
 import { playerStore } from '$src/state/player.svelte';
 import type { Track } from '$src/state/types';
+import { isActiveDownload } from '$src/ui/collections/downloadsHelper';
 
 export function playTrackNow(track: Track, list?: Track[]) {
   playerStore.playTrack(track, list);
@@ -31,11 +32,21 @@ export function toggleTrackLike(track: Track) {
   });
 }
 
-export function downloadTrack(track: Track) {
-  libraryStore.enqueueDownload(track);
+export async function downloadTrack(track: Track) {
+  let existing = libraryStore.downloadForTrack(track);
+  // The Downloads page stops polling while the user is browsing a playlist.
+  if (existing && isActiveDownload(existing)) {
+    if (!await libraryStore.refreshDownloads(existing)) {
+      featuresStore.showToast({ title: "Couldn't confirm download status", subtitle: track.title, severity: 'warning' });
+      return;
+    }
+    existing = libraryStore.downloadForTrack(track);
+  }
+  const queued = libraryStore.enqueueDownload(track, existing?.playlistFolder);
   featuresStore.showToast({
-    title: 'Saved for offline playback',
-    subtitle: track.codec ? `${track.title} · ${track.codec}` : track.title,
-    severity: 'success',
+    title: queued ? 'Queued for offline playback'
+      : existing?.status === 'completed' ? 'Already downloaded' : 'Download already in progress',
+    subtitle: existing?.localPath || track.title,
+    severity: queued ? 'success' : 'info',
   });
 }
