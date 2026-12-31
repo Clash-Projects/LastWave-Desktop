@@ -135,7 +135,7 @@ export function getSettingsSearchIndex(platform: HostPlatform = 'windows'): Sett
       section: 'audio',
       title: 'Loudness',
       subtitle: 'Track or album normalization',
-      keywords: 'loudness replaygain normalization volume lufs',
+      keywords: 'loudness replaygain normalization volume lufs distorted distortion clipping original level',
     },
     {
       id: 'audio.automix',
