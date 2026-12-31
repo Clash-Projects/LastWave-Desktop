@@ -1,3 +1,4 @@
+import { router } from '$src/app/router.svelte';
 import { featuresStore } from '$src/state/features.svelte';
 import { libraryStore } from '$src/state/library.svelte';
 import type { Track } from '$src/state/types';
@@ -34,18 +35,16 @@ export function enqueuePlaylistDownload(
   const result: PlaylistDownloadResult = { queued, skipped, folder };
   if (tracks.length === 0) return result;
 
-  if (queued > 0) {
-    featuresStore.showToast({
-      title: `Queued ${queued} ${queued === 1 ? 'track' : 'tracks'} for offline playback`,
-      subtitle: label,
-      severity: 'success',
-    });
-  } else {
-    featuresStore.showToast({
-      title: 'No new downloads queued',
-      subtitle: label,
-      severity: 'info',
-    });
-  }
+  featuresStore.showToast({
+    title: queued > 0
+      ? `Queued ${queued} ${queued === 1 ? 'track' : 'tracks'} for offline playback`
+      : 'No new downloads queued',
+    subtitle: skipped ? `${skipped} already offline or in progress. ${label}` : label,
+    severity: queued > 0 ? 'success' : 'info',
+    ...(skipped > 0 && {
+      actionLabel: 'View downloads',
+      onAction: () => router.navigate('/downloads'),
+    }),
+  });
   return result;
 }

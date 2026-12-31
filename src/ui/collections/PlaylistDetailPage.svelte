@@ -2,7 +2,6 @@
   import { dismissDialogOnBackdrop } from '$src/app/accessibility';
   import { router } from '$src/app/router.svelte';
   import { playTrackNow } from '$src/app/trackActions';
-  import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
   import { featuresStore } from '$src/state/features.svelte';
   import { libraryStore } from '$src/state/library.svelte';
   import Buttons from '$src/ui/components/Buttons.svelte';
@@ -15,15 +14,8 @@
   import { matchesTrackFilter } from '$src/ui/search/searchResults';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
   import PlaylistDownloadDialog from './PlaylistDownloadDialog.svelte';
-  import {
-    formatCsvFallback,
-    formatM3uFallback,
-    playlistTransferError,
-    sortPlaylistTracks,
-    toPlaylistFileRows,
-    toSafePlaylistFilename,
-    type PlaylistSortBy,
-  } from './playlistTransfer';
+  import PlaylistExportButtons from './PlaylistExportButtons.svelte';
+  import { sortPlaylistTracks, type PlaylistSortBy } from './playlistTransfer';
 
   interface Props {
     playlistId: string;
@@ -40,7 +32,6 @@
   let filter = $state('');
   let sortBy = $state<PlaylistSortBy>('custom');
   let sortAsc = $state(true);
-  let exporting = $state<'m3u' | 'csv' | null>(null);
   let downloadOpen = $state(false);
 
   let renameOpen = $state(false);
@@ -95,46 +86,6 @@
     if (tracks.length === 0) return;
     const shuffled = [...tracks].sort(() => Math.random() - 0.5);
     playTrackNow(shuffled[0], shuffled);
-  }
-
-  async function exportPlaylist(format: 'm3u' | 'csv') {
-    if (!playlist || sortedTracks.length === 0 || exporting) return;
-    exporting = format;
-    try {
-      const rows = toPlaylistFileRows(sortedTracks);
-      let content: string | null = null;
-      if (isTauriRuntime()) {
-        content = format === 'm3u'
-          ? await ipcInvoke<string>('playlist_export_m3u', { title: playlist.name, rows })
-          : await ipcInvoke<string>('playlist_export_csv', { rows });
-      }
-      if (!content) {
-        content = format === 'm3u' ? formatM3uFallback(playlist.name, rows) : formatCsvFallback(rows);
-      }
-
-      const mime = format === 'csv' ? 'text/csv;charset=utf-8' : 'audio/x-mpegurl;charset=utf-8';
-      const blob = new Blob([content], { type: mime });
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = toSafePlaylistFilename(playlist.name, format);
-      anchor.click();
-      URL.revokeObjectURL(url);
-
-      featuresStore.showToast({
-        title: `Exported ${format.toUpperCase()}`,
-        subtitle: toSafePlaylistFilename(playlist.name, format),
-        severity: 'success',
-      });
-    } catch (err) {
-      featuresStore.showToast({
-        title: `Could not export ${format.toUpperCase()}`,
-        subtitle: playlistTransferError(err, 'Try again.'),
-        severity: 'error',
-      });
-    } finally {
-      exporting = null;
-    }
   }
 
   async function onPickCoverFile(e: Event) {
@@ -238,22 +189,7 @@
         <Buttons variant="secondary" onclick={() => libraryStore.togglePinPlaylist(playlist.id)}>
           <WaveIcon name="pin" size={14} /> {playlist.pinned ? 'Pinned' : 'Pin'}
         </Buttons>
-        <Buttons
-          variant="secondary"
-          disabled={sortedTracks.length === 0 || exporting !== null}
-          tooltip="Export as M3U playlist"
-          onclick={() => exportPlaylist('m3u')}
-        >
-          <WaveIcon name="download" size={14} /> {exporting === 'm3u' ? 'Exporting…' : 'M3U'}
-        </Buttons>
-        <Buttons
-          variant="secondary"
-          disabled={sortedTracks.length === 0 || exporting !== null}
-          tooltip="Export as CSV spreadsheet"
-          onclick={() => exportPlaylist('csv')}
-        >
-          <WaveIcon name="download" size={14} /> {exporting === 'csv' ? 'Exporting…' : 'CSV'}
-        </Buttons>
+        <PlaylistExportButtons title={playlist.name} tracks={sortedTracks} />
         {#if canEdit}
           <Buttons variant="ghost" tooltip="Edit name or cover art" onclick={() => (renameOpen = true)}>
             <WaveIcon name="edit" size={14} /> Edit
