@@ -166,6 +166,13 @@ fn instance_port_path(app_support_dir: &Path) -> PathBuf {
 
 fn signal_existing_instance(app_support_dir: &Path) -> bool {
     let port_path = instance_port_path(app_support_dir);
+    // Without a platform mutex on Linux/macOS, there is no signal that another
+    // instance is launching when the port file does not exist yet — avoid a 2s
+    // cold-start sleep on every normal launch.
+    #[cfg(not(windows))]
+    if !port_path.exists() {
+        return false;
+    }
     for _ in 0..25 {
         if let Ok(raw) = std::fs::read_to_string(&port_path) {
             if let Ok(port) = raw.trim().parse::<u16>() {
@@ -207,7 +214,15 @@ impl Drop for SingleInstanceGuard {
     }
 }
 
-fn acquire_single_instance(app_support_dir: &Path) -> Option<SingleInstanceGuard> {
+enum SingleInstanceResult {
+    Primary {
+        _guard: SingleInstanceGuard,
+        warning: Option<&'static str>,
+    },
+    AlreadyRunning,
+}
+
+fn acquire_single_instance(app_support_dir: &Path) -> SingleInstanceResult {
     let port_path = instance_port_path(app_support_dir);
 
     #[cfg(windows)]
@@ -218,39 +233,40 @@ fn acquire_single_instance(app_support_dir: &Path) -> Option<SingleInstanceGuard
         let name = windows_core::w!("Local\\ClashProjects.LastWave.SingleInstance");
         if let Ok(handle) = unsafe { CreateMutexW(None, true, name) } {
             let already = unsafe { GetLastError() == ERROR_ALREADY_EXISTS };
+            let mut warning = None;
             if already {
                 if signal_existing_instance(app_support_dir) {
-                    DiagnosticsLog::info(
-                        "single-instance: activated existing background instance and exiting",
-                    );
-                    return None;
+                    return SingleInstanceResult::AlreadyRunning;
                 }
-                DiagnosticsLog::info(
+                warning = Some(
                     "single-instance: mutex present but wake socket unreachable; continuing",
                 );
             }
-            return Some(SingleInstanceGuard {
-                _handle: handle,
-                port_path,
-            });
+            return SingleInstanceResult::Primary {
+                _guard: SingleInstanceGuard {
+                    _handle: handle,
+                    port_path,
+                },
+                warning,
+            };
         }
     }
 
     #[cfg(not(windows))]
     {
         if signal_existing_instance(app_support_dir) {
-            DiagnosticsLog::info(
-                "single-instance: activated existing background instance and exiting",
-            );
-            return None;
+            return SingleInstanceResult::AlreadyRunning;
         }
     }
 
-    Some(SingleInstanceGuard {
-        #[cfg(windows)]
-        _handle: windows::Win32::Foundation::HANDLE::default(),
-        port_path,
-    })
+    SingleInstanceResult::Primary {
+        _guard: SingleInstanceGuard {
+            #[cfg(windows)]
+            _handle: windows::Win32::Foundation::HANDLE::default(),
+            port_path,
+        },
+        warning: None,
+    }
 }
 
 fn start_instance_wake_listener(app: tauri::AppHandle, port_path: PathBuf) {
@@ -573,6 +589,15 @@ pub fn apply_linux_wayland_webkit_workaround() {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let support_dir = AppState::default_app_support_dir();
+    let SingleInstanceResult::Primary {
+        _guard: _instance_guard,
+        warning: single_instance_warning,
+    } = acquire_single_instance(&support_dir)
+    else {
+        return;
+    };
+
     #[cfg(target_os = "linux")]
     {
         apply_linux_wayland_webkit_workaround();
@@ -582,9 +607,11 @@ pub fn run() {
         }
     }
     crate::audio::allocator_tuning::apply_allocator_tuning();
-    let support_dir = AppState::default_app_support_dir();
     crate::audio::app_identity::install(&support_dir);
     let app_state = AppState::new(support_dir.clone());
+    if let Some(msg) = single_instance_warning {
+        DiagnosticsLog::info(msg);
+    }
     #[cfg(windows)]
     configure_webview2_args(app_state.prefs.ui_scale());
     crate::integrations::addons::dash_assembler::set_audio_cache_max_bytes(
@@ -592,11 +619,6 @@ pub fn run() {
     );
     install_panic_hook();
     native_crash::install();
-
-    let Some(_instance_guard) = acquire_single_instance(&support_dir) else {
-        DiagnosticsLog::mark_clean_exit();
-        return;
-    };
     crate::audio::allocator_tuning::install_webkit_memory_pressure();
 
     let wake_port_path = instance_port_path(&support_dir);
@@ -1545,5 +1567,78 @@ mod wayland_workaround_tests {
             None,
             Some((2, 54)),
         ));
+    }
+}
+
+#[cfg(test)]
+mod single_instance_tests {
+    use super::{instance_port_path, signal_existing_instance, SingleInstanceGuard};
+    use std::io::Read;
+    use std::net::TcpListener;
+    use std::path::PathBuf;
+
+    fn temp_support_dir(label: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "lastwave_single_instance_{label}_{}_{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn signal_existing_instance_sends_show_to_listener() {
+        let dir = temp_support_dir("signal");
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::fs::write(instance_port_path(&dir), port.to_string()).unwrap();
+
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 16];
+            let n = stream.read(&mut buf).unwrap();
+            buf[..n].to_vec()
+        });
+
+        assert!(signal_existing_instance(&dir));
+        let received = server.join().unwrap();
+        assert_eq!(received, b"SHOW\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn single_instance_guard_removes_port_file_on_drop() {
+        let dir = temp_support_dir("drop");
+        let port_path = instance_port_path(&dir);
+        std::fs::write(&port_path, "12345").unwrap();
+        assert!(port_path.exists());
+
+        {
+            let _guard = SingleInstanceGuard {
+                #[cfg(windows)]
+                _handle: windows::Win32::Foundation::HANDLE::default(),
+                port_path: port_path.clone(),
+            };
+        }
+
+        assert!(!port_path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn signal_existing_instance_returns_immediately_when_port_file_missing() {
+        let dir = temp_support_dir("missing");
+        let start = std::time::Instant::now();
+        assert!(!signal_existing_instance(&dir));
+        assert!(
+            start.elapsed() < std::time::Duration::from_millis(500),
+            "missing port file should not trigger retry sleep"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
