@@ -26,8 +26,9 @@ use super::community_canvas::CommunityCanvas;
 use super::official_artwork_service::OfficialArtworkService;
 use super::tidal_canvas::TidalCanvas;
 use super::{
-    clean_canvas_query, confirmed_album_match, confirmed_artist_match, known_cover_album, primary_canvas_artist,
-    AnimatedArtwork, CanvasSource, CANVAS_USER_AGENT,
+    acquire_inflight, clean_canvas_query, confirmed_album_match, confirmed_artist_match,
+    known_cover_album, primary_canvas_artist, AnimatedArtwork, CanvasSource, InflightMap,
+    InflightSlot, CANVAS_USER_AGENT,
 };
 
 pub const ANIMATED_ARTWORK_BASE_URL: &str = "https://artwork.m8tec.top";
@@ -91,11 +92,11 @@ pub fn headers_for_animated_artwork_url(url: &str) -> HashMap<String, String> {
 
 /// Persistent disk cache for `.mp4` animated cover loops.
 pub struct CanvasDiskCache {
-    inflight: Mutex<HashMap<String, Arc<tokio::sync::Notify>>>,
+    inflight: InflightMap,
 }
 
 static CANVAS_DISK_CACHE: LazyLock<CanvasDiskCache> = LazyLock::new(|| CanvasDiskCache {
-    inflight: Mutex::new(HashMap::new()),
+    inflight: InflightMap::new(HashMap::new()),
 });
 
 impl CanvasDiskCache {
@@ -162,28 +163,15 @@ impl CanvasDiskCache {
             return Some(existing);
         }
 
-        loop {
-            let maybe_notify = {
-                let mut map = self.inflight.lock().await;
-                if let Some(n) = map.get(url) {
-                    Some(Arc::clone(n))
-                } else {
-                    map.insert(url.to_string(), Arc::new(tokio::sync::Notify::new()));
-                    None
-                }
-            };
-            if let Some(notify) = maybe_notify {
-                notify.notified().await;
+        let _inflight_guard = match acquire_inflight(&self.inflight, url) {
+            InflightSlot::Waiter(wait) => {
+                wait.await;
                 return self.peek_file_path(url);
             }
-            break;
-        }
+            InflightSlot::Owner(guard) => guard,
+        };
 
-        let res = self.download(client, url).await;
-        if let Some(notify) = self.inflight.lock().await.remove(url) {
-            notify.notify_waiters();
-        }
-        res
+        self.download(client, url).await
     }
 
     async fn download(&self, client: &reqwest::Client, url: &str) -> Option<String> {
@@ -414,7 +402,7 @@ pub struct AnimatedArtworkService {
     album_lookup: Option<AlbumLookupFn>,
     memory: Mutex<MemoryCache>,
     semaphore: Semaphore,
-    inflight: Mutex<HashMap<String, Arc<tokio::sync::Notify>>>,
+    inflight: InflightMap,
 }
 
 impl AnimatedArtworkService {
@@ -431,7 +419,7 @@ impl AnimatedArtworkService {
             album_lookup,
             memory: Mutex::new(MemoryCache::default()),
             semaphore: Semaphore::new(2),
-            inflight: Mutex::new(HashMap::new()),
+            inflight: InflightMap::new(HashMap::new()),
         }
     }
 
@@ -576,30 +564,16 @@ impl AnimatedArtworkService {
         }
 
         // Dedup concurrent lookups for the same key
-        loop {
-            let maybe_notify = {
-                let mut map = self.inflight.lock().await;
-                if let Some(n) = map.get(&key) {
-                    Some(Arc::clone(n).notified_owned())
-                } else {
-                    map.insert(key.clone(), Arc::new(tokio::sync::Notify::new()));
-                    None
-                }
-            };
-            if let Some(wait) = maybe_notify {
+        let _inflight_guard = match acquire_inflight(&self.inflight, &key) {
+            InflightSlot::Waiter(wait) => {
                 wait.await;
                 return self.memory.lock().await.map.get(&key).cloned().flatten();
             }
-            break;
-        }
+            InflightSlot::Owner(guard) => guard,
+        };
 
         let _permit = self.semaphore.acquire().await.ok();
-        let res = self.fetch_search(query, &key).await;
-
-        if let Some(notify) = self.inflight.lock().await.remove(&key) {
-            notify.notify_waiters();
-        }
-        res
+        self.fetch_search(query, &key).await
     }
 
     fn read_disk(&self, key: &str) -> Option<(Option<AnimatedArtwork>, bool)> {
