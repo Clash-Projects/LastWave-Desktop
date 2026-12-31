@@ -68,6 +68,65 @@ function makeTrack(overrides = {}) {
   };
 }
 
+test('adding a folder loads the scanned songs and playlist without a second scan', async () => {
+  const path = '/Music';
+  const file = '/Music/Night Drive.flac';
+  let finishScan;
+  const { libraryStore, calls } = createHarness({ onInvoke(command) {
+    if (command === 'library_local_add_folder') return new Promise(resolve => { finishScan = resolve; });
+    if (command === 'library_local_folders') return [path];
+    if (command === 'library_playlists_all') return [{
+      id: 7, title: 'Local songs', mode: 'local',
+      tracks: [{ name: 'Night Drive', artist: 'The Midnight', playbackUrl: file }],
+    }];
+  } });
+
+  const adding = libraryStore.addLocalFolder(path);
+  assert.deepEqual(calls, [{ command: 'library_local_add_folder', args: { path } }]);
+  finishScan(1);
+  await adding;
+
+  assert.deepEqual(libraryStore.tracks.map(track => track.localPath), [file]);
+  const playlist = libraryStore.playlists.find(p => p.name === 'Local songs');
+  assert.deepEqual(libraryStore.tracksByIds(playlist.trackIds).map(track => track.title), ['Night Drive']);
+  assert.equal(calls.some(call => call.command === 'library_local_rescan'), false);
+});
+
+test('adding an empty folder uses the saved path and ignores duplicate selections', async () => {
+  const { libraryStore, calls } = createHarness({ onInvoke(command) {
+    if (command === 'library_local_add_folder') return 0;
+    if (command === 'library_local_folders') return ['/Music'];
+    if (command === 'library_playlists_all') return [{ id: 7, title: 'Local songs', mode: 'local', tracks: [] }];
+  } });
+
+  await libraryStore.addLocalFolder('file:///Music');
+  assert.deepEqual(libraryStore.localFolders, ['/Music']);
+  assert.deepEqual(libraryStore.tracks, []);
+  await libraryStore.addLocalFolder(' /Music ');
+  assert.equal(calls.filter(call => call.command === 'library_local_add_folder').length, 1);
+});
+
+test('adding a blank folder leaves the library untouched', async () => {
+  const { libraryStore, calls } = createHarness();
+
+  await libraryStore.addLocalFolder('  ');
+
+  assert.deepEqual(calls, []);
+  assert.deepEqual(libraryStore.localFolders, []);
+});
+
+test('a failed folder import propagates the error without saving an optimistic folder', async () => {
+  const error = new Error('Folder is unavailable');
+  const { libraryStore, calls } = createHarness({ onInvoke(command) {
+    if (command === 'library_local_add_folder') throw error;
+  } });
+
+  await assert.rejects(libraryStore.addLocalFolder('/Music'), error);
+
+  assert.deepEqual(libraryStore.localFolders, []);
+  assert.deepEqual(calls, [{ command: 'library_local_add_folder', args: { path: '/Music' } }]);
+});
+
 test('YouTube library failures preserve liked songs and expose retry guidance', async () => {
   for (const error of [
     'signedOut: Sign in to YouTube Music again',
