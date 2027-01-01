@@ -48,6 +48,24 @@ jobs:
       - name: Cargo test (workspace lib)
         run: cargo test --workspace --lib
 
+  check-windows-arm64:
+    name: Check Windows (ARM64)
+    # cargo check for aarch64-pc-windows-msvc also runs build.rs, so the
+    # ARM64 libmpv pin is downloaded and SHA-256 verified on every PR —
+    # ARM64 regressions no longer surface only at tag time.
+    runs-on: blacksmith-32vcpu-windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust-check-windows-arm64
+          cache-on-failure: true
+      - name: Cargo check (workspace)
+        run: cargo check --workspace --target aarch64-pc-windows-msvc
+
   check-linux:
     name: Check & Test Linux (x64)
     runs-on: blacksmith-32vcpu-ubuntu-2604

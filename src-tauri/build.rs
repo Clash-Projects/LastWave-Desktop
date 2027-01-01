@@ -12,6 +12,10 @@ fn main() {
     match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
         Ok("windows") => {
             println!("cargo:rerun-if-changed={}", native_libs.join("libmpv-2.dll").display());
+            // The guard is arch-agnostic: a DLL staged by an earlier build for
+            // a different arch is reused as-is. CI checks out fresh, but when
+            // switching local targets (x64 <-> aarch64), delete
+            // resources/libmpv/libmpv-2.dll to force a re-fetch.
             if !native_libs.join("libmpv-2.dll").is_file() {
                 match std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
                     Ok("x86_64") => fetch_windows_mpv(&native_libs),
@@ -79,7 +83,7 @@ fn fetch_mpv_7z(url: &str, sha256: &str, tmp_name: &str, out: &Path) {
     // --retry alone skips non-standard failures (CI once got HTTP 618 and the build died).
     run(Command::new("curl").args(["-fL", "--retry", "5", "--retry-all-errors", "--retry-delay", "5", "--connect-timeout", "15", "--max-time", "300", url, "-o"]).arg(&archive), "download libmpv");
     let checksum = format!("{:x}", Sha256::digest(std::fs::read(&archive).expect("read libmpv archive")));
-    assert_eq!(checksum, sha256, "libmpv archive checksum mismatch");
+    assert!(checksum == sha256, "libmpv archive checksum mismatch for {url}: expected {sha256}, got {checksum}");
     // Windows' built-in bsdtar supports 7z; no separate 7-Zip install is needed.
     run(Command::new("tar").arg("-xf").arg(&archive).arg("-C").arg(&tmp).arg("libmpv-2.dll"), "extract libmpv");
     std::fs::create_dir_all(out).unwrap();
