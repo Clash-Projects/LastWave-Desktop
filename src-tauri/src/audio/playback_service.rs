@@ -2865,6 +2865,19 @@ impl PlaybackService {
         {
             return;
         }
+        // `@lwdj` is only part of the graph while the timed-mix DJ chain is
+        // mounted; with the clarity chain (`@lwcl`) active instead, the
+        // af-command below fails and used to latch `dj_eq_live = Some(false)`
+        // for the rest of the session ("automix eq unavailable"), so turning
+        // AutoMix on later never recovered without a restart. Skip while the
+        // stage isn't mounted; the next call after a chain rebuild applies
+        // the EQ for real.
+        let lwdj_mounted = deck
+            .get_property("af")
+            .is_some_and(|af| af.contains("@lwdj"));
+        if !lwdj_mounted {
+            return;
+        }
         let lo = format!("{low_db:.1}");
         let hi = format!("{high_db:.1}");
         let r1 = deck.command(&["af-command", "lwdj", "g", &lo, "equalizer@lwlo"]);
@@ -8140,6 +8153,51 @@ mod tests {
             assert!(d.dj_eq_broken);
             assert!(d.current_audio_filter.is_empty());
         }
+
+        svc.dispose_player().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn set_deck_eq_skips_unmounted_lwdj_without_latching() {
+        let (svc, _factory, dir) = test_service();
+        svc.prefs.raw_prefs().set_auto_mix_spectral(true);
+
+        // Clarity-only graph: `@lwcl` mounted, no `@lwdj` stage. Sending
+        // `af-command lwdj` here used to fail and latch dj_eq_live=false for
+        // the whole session (the "automix eq unavailable" crumb), so enabling
+        // AutoMix later never recovered without a restart.
+        let clarity_deck =
+            FakeMpvDeck::new("format=floatp,@lwcl:lavfi=[equalizer=f=100:g=1]".into());
+        svc.set_deck_eq(Some(clarity_deck.as_ref()), 0.0, 0.0);
+        {
+            let d = svc.data.lock().unwrap();
+            assert_eq!(
+                d.dj_eq_live,
+                None,
+                "a missing @lwdj stage must not latch the session EQ off"
+            );
+        }
+        assert!(
+            clarity_deck
+                .inner
+                .lock()
+                .unwrap()
+                .commands
+                .is_empty(),
+            "no af-command may be sent while @lwdj is unmounted"
+        );
+
+        // Once the DJ chain is mounted, the same call applies and goes live.
+        let dj_deck = FakeMpvDeck::new("format=floatp,@lwdj:lavfi=[equalizer=f=100:g=1]".into());
+        svc.set_deck_eq(Some(dj_deck.as_ref()), 1.5, -0.5);
+        {
+            let d = svc.data.lock().unwrap();
+            assert_eq!(d.dj_eq_live, Some(true));
+        }
+        let cmds = dj_deck.inner.lock().unwrap().commands.clone();
+        assert_eq!(cmds.len(), 2);
+        assert!(cmds.iter().all(|c| c[1] == "lwdj"));
 
         svc.dispose_player().await;
         let _ = std::fs::remove_dir_all(&dir);
