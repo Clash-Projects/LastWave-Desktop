@@ -7422,55 +7422,35 @@ impl InnerTubeMusicApi {
         let _ = tokio::time::timeout(Duration::from_secs(4), self.ensure_config()).await;
         let clean_title = title.map(str::trim).filter(|t| !t.is_empty());
         let mut was_atv = false;
-        let mut direct_attempted = false;
         if !video_id.is_empty() {
             let mvt = if clean_title.is_some() {
                 self.fetch_music_video_type(video_id).await
             } else {
                 None
             };
-            match mvt.as_deref() {
-                Some("MUSIC_VIDEO_TYPE_ATV") => {
-                    was_atv = true;
+            if mvt.as_deref() == Some("MUSIC_VIDEO_TYPE_ATV") {
+                was_atv = true;
+            } else {
+                // Missing metadata and user uploads can still have playable video.
+                // Let the stream clients check the source before searching by title.
+                let (streams, is_atv) = self.resolve_video_id_streams(video_id).await;
+                if !is_atv && !streams.is_empty() {
+                    DiagnosticsLog::info(&format!(
+                        "music-video resolved direct video_id={video_id} streams={}",
+                        streams.len()
+                    ));
+                    return streams;
                 }
-                Some("MUSIC_VIDEO_TYPE_OMV") => {
-                    direct_attempted = true;
-                    let (streams, is_atv) = self.resolve_video_id_streams(video_id).await;
-                    if !streams.is_empty() {
-                        DiagnosticsLog::info(&format!(
-                            "music-video resolved direct video_id={video_id} streams={}",
-                            streams.len()
-                        ));
-                        return streams;
-                    }
-                    was_atv = is_atv;
-                }
-                _ if clean_title.is_none() => {
-                    let (streams, _is_atv) = self.resolve_video_id_streams(video_id).await;
-                    if !streams.is_empty() {
-                        DiagnosticsLog::info(&format!(
-                            "music-video resolved direct video_id={video_id} streams={}",
-                            streams.len()
-                        ));
-                        return streams;
-                    }
-                    return Vec::new();
-                }
-                _ => {}
+                was_atv = is_atv;
             }
         }
         if let Some(title) = clean_title {
-            let exclude = if was_atv || direct_attempted {
-                video_id
-            } else {
-                ""
-            };
             let candidates = self
                 .find_music_video_candidates(
                     title,
                     artist.unwrap_or(""),
                     duration_sec.unwrap_or(0),
-                    exclude,
+                    video_id,
                 )
                 .await;
             if candidates.is_empty() {
@@ -11744,6 +11724,10 @@ fn parse_playlist_summary(r: &Map<String, Value>) -> Option<YouTubePlaylistSumma
 }
 
 // Unit Tests
+
+#[cfg(test)]
+#[path = "music_video_resolution_tests.rs"]
+mod music_video_resolution_tests;
 
 #[cfg(test)]
 mod tests {
