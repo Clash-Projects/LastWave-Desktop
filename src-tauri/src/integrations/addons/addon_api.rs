@@ -165,7 +165,14 @@ impl AddonTrack {
                 _ => None,
             });
         Self {
-            id: str_field("id"),
+            id: obj
+                .and_then(|o| o.get("id"))
+                .and_then(|id| match id {
+                    serde_json::Value::String(id) => Some(id.clone()),
+                    serde_json::Value::Number(id) => id.as_u64().map(|id| id.to_string()),
+                    _ => None,
+                })
+                .unwrap_or_default(),
             title: str_field("title"),
             artist: str_field("artist"),
             album: str_field("album"),
@@ -2637,6 +2644,136 @@ mod tests {
             duration_seconds: dur,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn addon_track_accepts_numeric_ids_without_losing_precision() {
+        for (id, expected) in [
+            (serde_json::json!(42), "42"),
+            (serde_json::json!(u64::MAX), "18446744073709551615"),
+        ] {
+            let item = AddonTrack::from_json(&serde_json::json!({
+                "id": id,
+                "title": "Resolver Fixture",
+                "artist": "Test Artist"
+            }));
+            assert_eq!(item.id, expected);
+        }
+    }
+
+    #[test]
+    fn addon_track_does_not_turn_invalid_ids_into_stream_paths() {
+        for id in [
+            serde_json::Value::Null,
+            serde_json::json!(true),
+            serde_json::json!({"value": 42}),
+            serde_json::json!([42]),
+            serde_json::json!(-42),
+            serde_json::json!(42.5),
+        ] {
+            let item = AddonTrack::from_json(&serde_json::json!({"id": id}));
+            assert!(item.id.is_empty());
+        }
+        let item = AddonTrack::from_json(&serde_json::json!({"id": "catalog:42"}));
+        assert_eq!(item.id, "catalog:42");
+    }
+
+    #[tokio::test]
+    async fn numeric_search_id_resolves_lossless_instead_of_falling_back() {
+        assert_addon_resolves(serde_json::json!(42)).await;
+    }
+
+    #[tokio::test]
+    async fn string_search_id_still_resolves_lossless() {
+        assert_addon_resolves(serde_json::json!("42")).await;
+    }
+
+    async fn assert_addon_resolves(id: serde_json::Value) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let root = format!("http://{}/", listener.local_addr().unwrap());
+        let media_url = format!("{root}fixture.flac");
+        let stream_requests = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&stream_requests);
+        let app = axum::Router::new()
+            .route(
+                "/manifest.json",
+                axum::routing::get(|| async {
+                    axum::Json(serde_json::json!({
+                        "id": "resolver-fixture",
+                        "name": "Resolver Fixture",
+                        "resources": ["search", "stream"]
+                    }))
+                }),
+            )
+            .route(
+                "/search",
+                axum::routing::get(move || {
+                    let id = id.clone();
+                    async move {
+                        axum::Json(serde_json::json!({
+                            "tracks": [{
+                                "id": id,
+                                "title": "Resolver Fixture",
+                                "artist": "Test Artist",
+                                "duration": 180
+                            }]
+                        }))
+                    }
+                }),
+            )
+            .route(
+                "/stream/42",
+                axum::routing::get(move || {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    let media_url = media_url.clone();
+                    async move {
+                        (
+                            [("x-quota-used", "1")],
+                            axum::Json(serde_json::json!({
+                                "url": media_url,
+                                "bitDepth": 24,
+                                "sampleRate": 96000
+                            })),
+                        )
+                    }
+                }),
+            )
+            .route(
+                "/fixture.flac",
+                axum::routing::get(|| async { axum::http::StatusCode::NO_CONTENT }),
+            );
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let api = AddonApi::new(
+            reqwest::Client::builder().no_proxy().build().unwrap(),
+            Arc::new(Prefs::in_memory()),
+        );
+        assert!(api.manifest_for(&root).await.unwrap().is_usable());
+        let result = api
+            .resolve_stream_uncached(
+                std::slice::from_ref(&root),
+                "Resolver Fixture",
+                "Test Artist",
+                "",
+                180,
+                AudioQualityTiers::MAX_HI_RES as i64,
+                "lwd346-fixture",
+            )
+            .await
+            .unwrap();
+        server.abort();
+        assert_eq!(
+            stream_requests.load(Ordering::SeqCst),
+            1,
+            "A usable manifest and matching search result must reach /stream/42"
+        );
+        let (stream, _) = result.expect("A numeric addon ID must not cause a YouTube fallback");
+        assert!(stream.is_lossless);
+        assert_eq!(stream.mime_type, "audio/flac");
+        assert_eq!(stream.bit_depth, 24);
+        assert_eq!(stream.sampling_rate_khz, 96.0);
+        assert_eq!(api.quota_snapshot().get(&root).unwrap().used, 1);
     }
 
     #[test]
