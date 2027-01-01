@@ -3745,7 +3745,7 @@ impl InnerTubeMusicApi {
         }
         let root = self.search_root(q, Some(params)).await?;
         Ok(self
-            .parse_song_renderers(&root)
+            .parse_search_song_renderers(&root)
             .into_iter()
             .take(limit)
             .collect())
@@ -3762,7 +3762,7 @@ impl InnerTubeMusicApi {
         }
         let root = self.search_root(q, None).await?;
         Ok(self
-            .parse_song_renderers(&root)
+            .parse_search_song_renderers(&root)
             .into_iter()
             .take(limit)
             .collect())
@@ -9824,6 +9824,16 @@ impl InnerTubeMusicApi {
         })
     }
 
+    fn parse_search_song_renderers(&self, root: &Value) -> Vec<YouTubeMusicTrack> {
+        let mut songs = self.parse_song_renderers(root);
+        let mut cards = Vec::new();
+        collect_objects(root, "musicTwoRowItemRenderer", &mut cards);
+        songs.extend(cards.iter().filter_map(|r| self.parse_two_row_song(r)));
+        let mut seen = HashSet::new();
+        songs.retain(|song| seen.insert(song.video_id.clone()));
+        songs
+    }
+
     fn parse_song_renderers(&self, root: &Value) -> Vec<YouTubeMusicTrack> {
         let mut renderers = Vec::new();
         collect_objects(root, "musicResponsiveListItemRenderer", &mut renderers);
@@ -10177,6 +10187,19 @@ impl InnerTubeMusicApi {
         let mut out = Vec::new();
         for r in renderers {
             if let Some(e) = self.parse_entity(&r, kind) {
+                if seen.insert(e.browse_id.clone()) {
+                    out.push(e);
+                }
+            }
+        }
+        let mut cards = Vec::new();
+        collect_objects(root, "musicTwoRowItemRenderer", &mut cards);
+        for r in cards {
+            if let Some(e) = self.parse_two_row_entity(&r, kind).filter(|e| match kind {
+                YouTubeEntityKind::Artist => e.browse_id.starts_with("UC"),
+                YouTubeEntityKind::Album => e.browse_id.starts_with("MPRE"),
+                _ => !e.browse_id.is_empty(),
+            }) {
                 if seen.insert(e.browse_id.clone()) {
                     out.push(e);
                 }
@@ -10874,7 +10897,9 @@ fn has_search_results(root: &Value) -> bool {
         Value::Object(map) => map.iter().any(|(key, child)| {
             matches!(
                 key.as_str(),
-                "musicResponsiveListItemRenderer" | "musicCardShelfRenderer"
+                "musicResponsiveListItemRenderer"
+                    | "musicTwoRowItemRenderer"
+                    | "musicCardShelfRenderer"
             ) || has_search_results(child)
         }),
         Value::Array(items) => items.iter().any(has_search_results),
@@ -11760,6 +11785,154 @@ mod tests {
 
     fn auth_response(flag: &str) -> Value {
         json!({"responseContext": {"serviceTrackingParams": [{"params": [{"key": "logged_in", "value": flag}]}]}})
+    }
+
+    fn search_two_row_card(name: &str, endpoint: Value) -> Value {
+        json!({"musicTwoRowItemRenderer": {
+            "title": {"runs": [{"text": name}]},
+            "subtitle": {"runs": [{"text": "Example artist"}]},
+            "navigationEndpoint": endpoint,
+            "thumbnailRenderer": {"musicThumbnailRenderer": {"thumbnail": {
+                "thumbnails": [{"url": "https://example.com/art.jpg"}]
+            }}}
+        }})
+    }
+
+    #[test]
+    fn search_two_row_songs_match_the_home_parser() {
+        let api = test_api();
+        let card = search_two_row_card(
+            "Example song",
+            json!({"watchEndpoint": {"videoId": "song-id"}}),
+        );
+        let root = json!({"sectionListRenderer": {"contents": [{
+            "musicCarouselShelfRenderer": {"contents": [card]}
+        }]}});
+        let home = api.parse_home_shelves(&root, 1, 10);
+        assert_eq!(home.len(), 1);
+        assert_eq!(home[0].track_cards.len(), 1);
+        assert_eq!(home[0].track_cards[0].video_id, "song-id");
+        let songs = api.parse_search_song_renderers(&root);
+        assert_eq!(
+            songs, home[0].track_cards,
+            "search must retain playable Home cards"
+        );
+    }
+
+    #[test]
+    fn search_two_row_entities_keep_only_the_requested_category() {
+        let api = test_api();
+        let artist = search_two_row_card(
+            "Example artist",
+            json!({"browseEndpoint": {"browseId": "UC-artist"}}),
+        );
+        let root = json!({"contents": [
+            artist.clone(),
+            search_two_row_card("Example album", json!({"browseEndpoint": {"browseId": "MPRE-album"}})),
+            search_two_row_card("Example playlist", json!({"browseEndpoint": {"browseId": "VL-playlist"}})),
+            search_two_row_card("Example song", json!({"watchEndpoint": {"videoId": "song-id"}})),
+            search_two_row_card("Missing endpoint", json!({})),
+            artist
+        ]});
+        let artists = api.parse_entity_renderers(&root, YouTubeEntityKind::Artist);
+        assert_eq!(artists.len(), 1);
+        assert_eq!(artists[0].browse_id, "UC-artist");
+        assert_eq!(artists[0].name, "Example artist");
+        assert_eq!(artists[0].kind, YouTubeEntityKind::Artist);
+        let albums = api.parse_entity_renderers(&root, YouTubeEntityKind::Album);
+        assert_eq!(albums.len(), 1);
+        assert_eq!(albums[0].browse_id, "MPRE-album");
+        assert_eq!(albums[0].name, "Example album");
+        assert_eq!(albums[0].kind, YouTubeEntityKind::Album);
+    }
+
+    #[test]
+    fn search_two_row_cards_are_results_for_retry_detection() {
+        for endpoint in [
+            json!({"watchEndpoint": {"videoId": "song-id"}}),
+            json!({"browseEndpoint": {"browseId": "UC-artist"}}),
+            json!({"browseEndpoint": {"browseId": "MPRE-album"}}),
+            json!({"browseEndpoint": {"browseId": "VL-playlist"}}),
+        ] {
+            let root = json!({"contents": [search_two_row_card("Example result", endpoint)]});
+            assert!(
+                has_search_results(&root),
+                "search card must prevent an empty-result retry"
+            );
+        }
+        assert!(!has_search_results(&json!({"contents": []})));
+        assert!(!has_search_results(
+            &json!({"messageRenderer": {"text": "No results"}})
+        ));
+    }
+
+    #[test]
+    fn search_two_row_songs_merge_with_rows_without_duplicates() {
+        let api = test_api();
+        let row = json!({"musicResponsiveListItemRenderer": {
+            "playlistItemData": {"videoId": "row-id"},
+            "flexColumns": [{"musicResponsiveListItemFlexColumnRenderer": {
+                "text": {"runs": [{"text": "Row song"}]}
+            }}]
+        }});
+        let card = search_two_row_card(
+            "Card song",
+            json!({"watchEndpoint": {"videoId": "card-id"}}),
+        );
+        let root = json!({"contents": [
+            row, card.clone(), card,
+            search_two_row_card("Duplicate row", json!({"watchEndpoint": {"videoId": "row-id"}})),
+            search_two_row_card("Artist", json!({"browseEndpoint": {"browseId": "UC-artist"}})),
+            search_two_row_card("Missing ID", json!({"watchEndpoint": {"videoId": ""}}))
+        ]});
+        let songs = api.parse_search_song_renderers(&root);
+        assert_eq!(
+            songs
+                .iter()
+                .map(|s| s.video_id.as_str())
+                .collect::<Vec<_>>(),
+            ["row-id", "card-id"]
+        );
+        assert_eq!(songs[0].title, "Row song");
+        assert_eq!(songs[1].title, "Card song");
+        assert_eq!(songs[1].artist, "Example artist");
+        assert_eq!(songs[1].artwork_url, "https://example.com/art.jpg");
+    }
+
+    #[test]
+    fn search_two_row_cards_do_not_leak_into_playlist_tracks() {
+        let api = test_api();
+        let row = json!({"musicResponsiveListItemRenderer": {
+            "playlistItemData": {"videoId": "playlist-song"},
+            "flexColumns": [{"musicResponsiveListItemFlexColumnRenderer": {
+                "text": {"runs": [{"text": "Playlist song"}]}
+            }}]
+        }});
+        let recommendation = search_two_row_card(
+            "Recommended song",
+            json!({"watchEndpoint": {"videoId": "recommended-song"}}),
+        );
+        let root = json!({"contents": [
+            {"musicPlaylistShelfRenderer": {"contents": [row]}},
+            {"musicCarouselShelfRenderer": {"contents": [recommendation]}}
+        ]});
+        let playlist = api.parse_song_renderers(&root);
+        assert_eq!(
+            playlist
+                .iter()
+                .map(|song| song.video_id.as_str())
+                .collect::<Vec<_>>(),
+            ["playlist-song"],
+            "recommendation cards must not become playlist tracks"
+        );
+        let search = api.parse_search_song_renderers(&root);
+        assert_eq!(
+            search
+                .iter()
+                .map(|song| song.video_id.as_str())
+                .collect::<Vec<_>>(),
+            ["playlist-song", "recommended-song"]
+        );
     }
 
     #[test]
