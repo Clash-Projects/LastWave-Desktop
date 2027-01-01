@@ -12,10 +12,26 @@ fn main() {
     match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
         Ok("windows") => {
             println!("cargo:rerun-if-changed={}", native_libs.join("libmpv-2.dll").display());
+            // The guard is arch-agnostic: a DLL staged by an earlier build for
+            // a different arch is reused as-is. CI checks out fresh, but when
+            // switching local targets (x64 <-> aarch64), delete
+            // resources/libmpv/libmpv-2.dll to force a re-fetch.
             if !native_libs.join("libmpv-2.dll").is_file() {
-                assert_eq!(std::env::var("CARGO_CFG_TARGET_ARCH").as_deref(), Ok("x86_64"),
-                    "Automatic libmpv download supports Windows x64; supply resources/libmpv/libmpv-2.dll for your target architecture");
-                fetch_windows_mpv(&native_libs);
+                match std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+                    Ok("x86_64") => fetch_windows_mpv(&native_libs),
+                    // Same pin the release workflow has shipped for Windows
+                    // ARM64 since v3.0.0 (shinchiro 20261111, mpv
+                    // v0.42.0-38-gbcde6b93c), verified here so local
+                    // `cargo build --target aarch64-pc-windows-msvc` stops
+                    // panicking and CI keeps a single download path.
+                    Ok("aarch64") => fetch_windows_mpv_arm64(&native_libs),
+                    Ok(other) => panic!(
+                        "Automatic libmpv download supports Windows x64 and ARM64, not {other}; supply resources/libmpv/libmpv-2.dll for your target architecture"
+                    ),
+                    Err(_) => panic!(
+                        "CARGO_CFG_TARGET_ARCH is unset; supply resources/libmpv/libmpv-2.dll for your target architecture"
+                    ),
+                }
             }
         }
         _ => {}
@@ -39,17 +55,37 @@ fn main() {
 
 /// Pinned, self-contained audio build: FFmpeg dependencies are linked into the DLL.
 fn fetch_windows_mpv(out: &Path) {
-    const URL: &str = "https://github.com/media-kit/libmpv-win32-audio-build/releases/download/2023-09-24/mpv-dev-x86_64-20230924-git-652a1dd.7z";
-    const SHA256: &str = "583af5a291fc99ae2641794ede1955c368eb4c19dc05f4f0a9c7f9456edeb6a8";
-    let tmp = Path::new(&std::env::var("OUT_DIR").unwrap()).join("libmpv-windows");
+    fetch_mpv_7z(
+        "https://github.com/media-kit/libmpv-win32-audio-build/releases/download/2023-09-24/mpv-dev-x86_64-20230924-git-652a1dd.7z",
+        "583af5a291fc99ae2641794ede1955c368eb4c19dc05f4f0a9c7f9456edeb6a8",
+        "libmpv-windows",
+        out,
+    );
+}
+
+/// Windows on ARM: the archive the release workflow has pinned since v3.0.0
+/// (shinchiro 20261111, mpv v0.42.0-38-gbcde6b93c). `libmpv-2.dll` sits at
+/// the archive root, like the x64 build.
+fn fetch_windows_mpv_arm64(out: &Path) {
+    fetch_mpv_7z(
+        "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261111/mpv-dev-aarch64-20261111-git-bcde6b93cc.7z",
+        "a42c1cebf7366a957c7c321a20df414b80d4a55bbc65ded032d78b749c8d6445",
+        "libmpv-windows-arm64",
+        out,
+    );
+}
+
+/// Download a pinned libmpv 7z, verify its SHA-256, and stage `libmpv-2.dll`.
+fn fetch_mpv_7z(url: &str, sha256: &str, tmp_name: &str, out: &Path) {
+    let tmp = Path::new(&std::env::var("OUT_DIR").unwrap()).join(tmp_name);
     std::fs::create_dir_all(&tmp).unwrap();
     let archive = tmp.join("libmpv.7z");
     // --retry alone skips non-standard failures (CI once got HTTP 618 and the build died).
-    run(Command::new("curl").args(["-fL", "--retry", "5", "--retry-all-errors", "--retry-delay", "5", "--connect-timeout", "15", "--max-time", "300", URL, "-o"]).arg(&archive), "download Windows libmpv");
+    run(Command::new("curl").args(["-fL", "--retry", "5", "--retry-all-errors", "--retry-delay", "5", "--connect-timeout", "15", "--max-time", "300", url, "-o"]).arg(&archive), "download libmpv");
     let checksum = format!("{:x}", Sha256::digest(std::fs::read(&archive).expect("read libmpv archive")));
-    assert_eq!(checksum, SHA256, "Windows libmpv archive checksum mismatch");
+    assert!(checksum == sha256, "libmpv archive checksum mismatch for {url}: expected {sha256}, got {checksum}");
     // Windows' built-in bsdtar supports 7z; no separate 7-Zip install is needed.
-    run(Command::new("tar").arg("-xf").arg(&archive).arg("-C").arg(&tmp).arg("libmpv-2.dll"), "extract Windows libmpv");
+    run(Command::new("tar").arg("-xf").arg(&archive).arg("-C").arg(&tmp).arg("libmpv-2.dll"), "extract libmpv");
     std::fs::create_dir_all(out).unwrap();
     std::fs::copy(tmp.join("libmpv-2.dll"), out.join("libmpv-2.dll")).expect("stage libmpv DLL");
 }
