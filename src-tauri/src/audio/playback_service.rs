@@ -518,6 +518,15 @@ impl LibmpvDeck {
                     let _ = mpv_set_property_string(ctx, ck.as_ptr(), cv.as_ptr());
                 }
             };
+            // Same, but reports whether mpv accepted the property, so callers
+            // that care about renames or rejections can react instead of
+            // failing silently.
+            let set_prop_checked = |k: &str, v: &str| -> bool {
+                if let (Ok(ck), Ok(cv)) = (CString::new(k), CString::new(v)) {
+                    return mpv_set_property_string(ctx, ck.as_ptr(), cv.as_ptr()) == 0;
+                }
+                false
+            };
 
             // 1. Strip unused subsystems on audio deck
             set_prop("vid", "no");
@@ -544,7 +553,23 @@ impl LibmpvDeck {
             set_prop("cache-on-disk", "yes");
             if !config.cache_dir.is_empty() {
                 let _ = std::fs::create_dir_all(&config.cache_dir);
-                set_prop("cache-dir", &config.cache_dir);
+                // mpv 0.37 renamed `cache-dir` to `demuxer-cache-dir` (the
+                // old name lingered as a deprecated alias until 0.39 removed
+                // it). The pinned 2023 x64 build still accepts the alias; the
+                // 2026 ARM64 build (mpv 0.42) only knows the new name, so the
+                // discarded rejection left `cache path: ''` and every open
+                // failed with "Failed to create file cache." on Windows
+                // ARM64. Try the new name first, fall back to the old one
+                // (builds older than 0.37), and surface a breadcrumb only if
+                // neither exists.
+                if !set_prop_checked("demuxer-cache-dir", &config.cache_dir)
+                    && !set_prop_checked("cache-dir", &config.cache_dir)
+                {
+                    eprintln!(
+                        "lastwave: mpv accepted neither demuxer-cache-dir nor cache-dir; \
+                         disk cache disabled for this deck"
+                    );
+                }
             }
             set_prop("demuxer-max-bytes", config.demuxer_max_bytes);
             set_prop("demuxer-max-back-bytes", config.demuxer_max_back_bytes);
