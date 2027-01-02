@@ -17,6 +17,7 @@
   import { tick } from 'svelte';
   import { dismissDialogOnBackdrop } from '$src/app/accessibility';
   import { windowState } from '$src/app/window.svelte';
+  import { t } from '$src/core/l10n/appLocalizations.svelte';
   import { describeOutputPath, getPlatformAudioCopy } from '$src/features/audio_output/platformAudio';
   import EqualizerPanel from '$src/features/equalizer/EqualizerPanel.svelte';
   import { resolveAccent } from '$src/features/settings/accent.svelte';
@@ -120,18 +121,18 @@
     },
   ] as const;
 
-  const SECTIONS: ReadonlyArray<{ id: string; label: string; icon: WaveIconName }> = [
-    { id: 'general', label: 'General', icon: 'settings' },
-    { id: 'integrations', label: 'Integrations', icon: 'link' },
-    { id: 'playback', label: 'Playback', icon: 'play' },
-    { id: 'audio', label: 'Audio', icon: 'speaker' },
-    { id: 'downloads', label: 'Downloads', icon: 'download' },
-    { id: 'library', label: 'Library', icon: 'library' },
-    { id: 'lyrics', label: 'Lyrics', icon: 'lyrics' },
-    { id: 'appearance', label: 'Appearance', icon: 'brush' },
-    { id: 'lastfm', label: 'Scrobbler', icon: 'heart' },
-    { id: 'sources', label: 'Sources', icon: 'cloud' },
-    { id: 'about', label: 'About', icon: 'info' },
+  const SECTIONS: ReadonlyArray<{ id: string; icon: WaveIconName }> = [
+    { id: 'general', icon: 'settings' },
+    { id: 'integrations', icon: 'link' },
+    { id: 'playback', icon: 'play' },
+    { id: 'audio', icon: 'speaker' },
+    { id: 'downloads', icon: 'download' },
+    { id: 'library', icon: 'library' },
+    { id: 'lyrics', icon: 'lyrics' },
+    { id: 'appearance', icon: 'brush' },
+    { id: 'lastfm', icon: 'heart' },
+    { id: 'sources', icon: 'cloud' },
+    { id: 'about', icon: 'info' },
   ];
 
   const ACCENT_PRESETS = [
@@ -145,8 +146,8 @@
     '#E0507A',
   ] as const;
 
-  const APP_LANGUAGES = [
-    { value: 'system', label: 'System default', sub: 'Follows your operating system language' },
+  const appLanguages = $derived([
+    { value: 'system', label: t('settingsLanguageSystem'), sub: t('settingsLanguageSystemSub') },
     { value: 'en', label: 'English', sub: 'English' },
     { value: 'tr', label: 'Türkçe — Turkish', sub: 'Türkçe (Turkish)' },
     { value: 'zh-CN', label: '简体中文 — Chinese (Simplified)', sub: '简体中文 (Chinese Simplified)' },
@@ -162,7 +163,7 @@
     { value: 'ko', label: '한국어 — Korean', sub: '한국어 (Korean)' },
     { value: 'ar', label: 'العربية — Arabic', sub: 'العربية (Arabic)' },
     { value: 'vi', label: 'Tiếng Việt — Vietnamese', sub: 'Tiếng Việt (Vietnamese)' },
-  ] as const;
+  ] as const);
 
   const QUALITY_OPTIONS = [
     { value: 28, label: 'Dolby Atmos', desc: 'Spatial Audio · E-AC-3 JOC' },
@@ -658,23 +659,23 @@
 
       <!-- Language -->
       <div id="settings-group-general.language" class="lw-settings-group" data-spotlight={highlightId === 'general.language'}>
-        {@render groupHeader('Language', 'Select the interface and InnerTube language')}
+        {@render groupHeader(t('settingsLanguage'), t('settingsLanguageSub'))}
         <div class="lw-settings-group-body">
           <div class="settings-behaviour-row">
             <div class="min-w-0 flex-1">
-              <div class="text-[13.5px] font-semibold">Language</div>
+              <div class="text-[13.5px] font-semibold">{t('settingsLanguage')}</div>
               <div class="text-[12px] text-[var(--lw-text-secondary)]">
-                {APP_LANGUAGES.find((l) => l.value === settingsStore.language)?.sub ?? 'System default'}
+                {appLanguages.find((l) => l.value === settingsStore.language)?.sub ?? t('settingsLanguageSystem')}
               </div>
             </div>
             <div class="w-[220px] shrink-0">
               <Select
                 expanded
-                label="Language"
-                value={APP_LANGUAGES.some((l) => l.value === settingsStore.language)
+                label={t('settingsLanguage')}
+                value={appLanguages.some((l) => l.value === settingsStore.language)
                   ? settingsStore.language
                   : 'system'}
-                options={APP_LANGUAGES}
+                options={appLanguages}
                 onchange={(v) => {
                   settingsStore.language = v;
                   const systemLocale = typeof navigator !== 'undefined' ? navigator.language : null;
@@ -2282,7 +2283,7 @@
       type="search"
       bind:value={query}
       prefixIcon="search"
-      placeholder="Search settings"
+      placeholder={t('settingsSearch')}
       oninput={() => {
         if (selectedHitId && !searchHits.some((h) => h.id === selectedHitId)) {
           selectedHitId = null;
@@ -2327,8 +2328,8 @@
 
     <!-- Narrow single-column layout (< 900px, matches settings_page.dart lines 263-296) -->
     <div use:waveSmoothScroll class="lw-scroll min-h-0 flex-1 px-4 pt-4 pb-10">
-      <div class="text-[10.5px] font-bold tracking-[1px] text-[var(--lw-accent-ink)] uppercase">SYSTEM</div>
-      <h1 class="text-[22px] font-bold tracking-[-0.4px]">Settings</h1>
+      <div class="text-[10.5px] font-bold tracking-[1px] text-[var(--lw-accent-ink)] uppercase">{t('settingsSystem')}</div>
+      <h1 class="text-[22px] font-bold tracking-[-0.4px]">{t('navSettings')}</h1>
 
       <div class="mt-2.5 flex flex-wrap gap-1.5">
         {#each SECTIONS as sec (sec.id)}
@@ -2338,7 +2339,7 @@
             active={activeSection === sec.id}
             onclick={() => (activeSection = sec.id)}
           >
-            {sec.label}
+            {sectionDisplayLabel(sec.id)}
           </Buttons>
         {/each}
       </div>
@@ -2358,8 +2359,8 @@
         use:waveSmoothScroll
         class="lw-scroll w-[220px] shrink-0 border-r border-[var(--lw-divider)] pt-[20px] pr-[12px] pb-[20px] pl-[24px]"
       >
-        <div class="text-[10.5px] font-bold tracking-[1px] text-[var(--lw-accent-ink)] uppercase">SYSTEM</div>
-        <h1 class="mb-[12px] text-[22px] font-bold tracking-[-0.4px]">Settings</h1>
+        <div class="text-[10.5px] font-bold tracking-[1px] text-[var(--lw-accent-ink)] uppercase">{t('settingsSystem')}</div>
+        <h1 class="mb-[12px] text-[22px] font-bold tracking-[-0.4px]">{t('navSettings')}</h1>
 
         <!-- Fluent ListTile.selectable: 40px rows, 16px title, 15px icon + 14px gap, 3px accent
              pill at 70% of the row, subtle fill when selected or hovered. -->
@@ -2374,7 +2375,7 @@
             >
               <span class="settings-tile-bar" aria-hidden="true"></span>
               <WaveIcon name={sec.icon} size={15} />
-              <span class="truncate">{sec.label}</span>
+              <span class="truncate">{sectionDisplayLabel(sec.id)}</span>
             </button>
           {/each}
         </nav>

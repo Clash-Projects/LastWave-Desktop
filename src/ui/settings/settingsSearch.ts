@@ -1,3 +1,4 @@
+import { t } from '$src/core/l10n/appLocalizations.svelte';
 import { getPlatformAudioCopy, type HostPlatform } from '$src/features/audio_output/platformAudio';
 
 export interface SettingsSearchEntry {
@@ -37,10 +38,10 @@ export function getSettingsSearchIndex(platform: HostPlatform = 'windows'): Sett
     {
       id: 'general.language',
       section: 'general',
-      title: 'Language',
-      subtitle: 'Select the interface and InnerTube language',
+      title: t('settingsLanguage'),
+      subtitle: t('settingsLanguageSub'),
       keywords:
-        'language locale english hindi spanish french german russian turkish chinese japanese korean arabic vietnamese portuguese indonesian italian translation l10n',
+        'language interface innertube locale english hindi spanish french german russian turkish chinese japanese korean arabic vietnamese portuguese indonesian italian translation l10n',
     },
     {
       id: 'general.backup',
@@ -289,12 +290,9 @@ export function getSettingsSearchIndex(platform: HostPlatform = 'windows'): Sett
 }
 
 export function sectionDisplayLabel(id: string): string {
-  switch (id) {
-    case 'lastfm':
-      return 'Scrobbler';
-    default:
-      return id ? `${id[0].toUpperCase()}${id.slice(1)}` : 'Settings';
-  }
+  if (!id) return t('navSettings');
+  const label = id === 'lastfm' ? 'Scrobbler' : id[0].toUpperCase() + id.slice(1);
+  return t('settings' + label, label);
 }
 
 export function searchSettings(
@@ -314,7 +312,8 @@ export function searchSettings(
   for (const entry of entries) {
     const title = entry.title.toLowerCase();
     const sub = entry.subtitle.toLowerCase();
-    const hay = `${title} ${sub} ${entry.keywords} ${entry.section}`.toLowerCase();
+    const section = sectionDisplayLabel(entry.section);
+    const hay = `${title} ${sub} ${entry.keywords} ${entry.section} ${section}`.toLowerCase();
     if (!words.every((w) => hay.includes(w))) continue;
     const inTitle = words.every((w) => title.includes(w));
     const inSub = words.every((w) => sub.includes(w));
