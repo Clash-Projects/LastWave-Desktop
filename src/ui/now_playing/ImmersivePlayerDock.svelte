@@ -4,6 +4,7 @@
   import { formatDuration, playerStore } from '$src/state/player.svelte';
   import ArtistLine from '$src/ui/components/ArtistLine.svelte';
   import Artwork from '$src/ui/components/Artwork.svelte';
+  import AutoMixWaveform from '$src/ui/player_dock/AutoMixWaveform.svelte';
   import BestPartButton from '$src/ui/player_dock/BestPartButton.svelte';
   import ExplicitBadge from '$src/ui/components/ExplicitBadge.svelte';
   import WaveSlider from '$src/ui/components/WaveSlider.svelte';
@@ -152,7 +153,15 @@
 
         <div data-lw="player-seekbar" class="immersive-progress tabular-nums">
           <span class="lw-live-text immersive-time text-right">{formatDuration(position)}</span>
-          <div class="min-w-0 flex-1">
+          <div
+            role="group"
+            class="relative min-w-0 flex-1"
+            onpointercancel={() => (seekDragSec = null)}
+            onfocusout={() => (seekDragSec = null)}
+          >
+            {#if !immersiveState.controlsIdle}
+              <AutoMixWaveform scrubbing={seekDragSec !== null} />
+            {/if}
             <WaveSlider
               value={position}
               min={0}

@@ -12,6 +12,7 @@
   import { comboFor, comboLabel, type HotkeyAction } from '$src/ui/app_shell/keyBindings';
   import ArtistLine from '$src/ui/components/ArtistLine.svelte';
   import Artwork from '$src/ui/components/Artwork.svelte';
+  import AutoMixWaveform from './AutoMixWaveform.svelte';
   import BestPartButton from './BestPartButton.svelte';
   import ExplicitBadge from '$src/ui/components/ExplicitBadge.svelte';
   import Buttons from '$src/ui/components/Buttons.svelte';
@@ -384,6 +385,7 @@
           </div>
         {/if}
 
+        <AutoMixWaveform scrubbing={seekDragging} />
         <div class="dock-slider-track">
           <div class="dock-slider-fill w-full origin-left" style:transform="scaleX({seekRatio})"></div>
         </div>
