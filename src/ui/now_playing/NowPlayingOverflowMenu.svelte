@@ -159,14 +159,14 @@
     closeMenu();
   }
 
+  let retryVideo = $derived(
+    musicVideoStore.enabled && musicVideoStore.resolved && !musicVideoStore.hasVideo
+  );
   let videoTileTitle = $derived(
-    settingsStore.musicVideoEnabled && musicVideoStore.loading && !musicVideoStore.resolved
-      ? 'Music video: searching…'
-      : settingsStore.musicVideoEnabled && musicVideoStore.resolved && !musicVideoStore.hasVideo
-        ? 'Music video: not found'
-        : musicVideoStore.enabled
-          ? 'Music video: on'
-          : 'Music video: off'
+    retryVideo ? 'Retry music video search'
+      : !musicVideoStore.enabled ? 'Music video: off'
+      : musicVideoStore.loading ? 'Music video: searching…'
+      : 'Music video: on'
   );
 </script>
 
@@ -534,12 +534,11 @@
       <div class="lw-menu-sep"></div>
 
       <!-- 3. View toggles: one row of tiles instead of a row each -->
-      {#snippet tile(icon: WaveIconName, label: string, on: boolean, title: string, onclick: () => void, disabled = false)}
+      {#snippet tile(icon: WaveIconName, label: string, on: boolean | undefined, title: string, onclick: () => void)}
         <button
           type="button"
           onpointerenter={scheduleCloseSubmenu}
           {onclick}
-          {disabled}
           aria-pressed={on}
           aria-label={title}
           use:waveTooltip={title}
@@ -567,11 +566,10 @@
         })}
         {@render tile(
           'video',
-          'Video',
-          musicVideoStore.enabled && musicVideoStore.hasVideo,
+          retryVideo ? 'Retry' : 'Video',
+          retryVideo ? undefined : musicVideoStore.enabled && musicVideoStore.hasVideo,
           videoTileTitle,
-          () => musicVideoStore.toggleVideo(),
-          settingsStore.musicVideoEnabled && musicVideoStore.resolved && !musicVideoStore.hasVideo
+          () => retryVideo ? musicVideoStore.resolveForTrack(track, { retry: true }) : musicVideoStore.toggleVideo()
         )}
       </div>
 
@@ -779,7 +777,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .np-tile:hover:enabled {
+  .np-tile:hover {
     background: rgba(255, 255, 255, 0.1);
     color: var(--lw-text-primary);
   }
@@ -788,10 +786,6 @@
     background: color-mix(in srgb, var(--lw-accent) 16%, transparent);
     color: var(--lw-accent-ink);
     font-weight: 600;
-  }
-  .np-tile:disabled {
-    cursor: default;
-    opacity: 0.45;
   }
   .np-share-btn {
     display: flex;
