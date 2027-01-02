@@ -1,5 +1,17 @@
 import { untrack } from 'svelte';
-import { ipcInvoke, ipcListen, isTauriRuntime } from '$src/lib/ipc';
+import { ipcInvoke, ipcInvokeOrThrow, ipcListen, isTauriRuntime } from '$src/lib/ipc';
+import {
+  isSameTrack,
+  mapRadioSpotifyTrack,
+  mapRadioYtTrack,
+  refillSongRadio,
+  shouldRefillRadio,
+  trackRadioSeedKey,
+  type RadioFetchDeps,
+  type RawSpotifyRadioTrack,
+  type RawYtRadioTrack,
+} from '$src/app/songRadio';
+import { settingsStore } from './settings.svelte';
 import type { RepeatMode, Track } from './types';
 import { renderGovernor } from '$src/app/renderGovernor.svelte';
 import { splitArtistNames } from '$src/lib/artistNames';
@@ -34,6 +46,7 @@ interface BackendPlayerSnapshot {
   speed?: number;
   pitch?: number;
   sleepMinutes?: number | null;
+  sourceLabel?: string;
   error?: string | null;
   /** Live ticks: what is actually playing. */
   quality?: BackendStreamQuality | null;
@@ -159,6 +172,11 @@ class PlayerStore {
   private snapAnchorMs = 0;
   private snapAnchorTime = 0;
   private listeners = new Map<PlayerEventType, Set<Listener>>();
+  private frontendRadioActive = false;
+  private backendRadioActive = false;
+  private radioSeedKeys = new Set<string>();
+  private radioGeneration = 0;
+  private radioRefillInFlight = false;
 
   currentTrack = $derived<Track | null>(this.queue[this.currentIndex] ?? null);
   /** Songs after the current one, in the order they will play (shuffled when shuffle is on). */
@@ -196,6 +214,7 @@ class PlayerStore {
       // so UI actions that already emitted optimistically don't fire twice.
       const prevTrackId = this.currentTrack?.id ?? null;
       const prevPlaying = this.isPlaying;
+      const prevIndex = this.currentIndex;
       let queueChanged = false;
       if (Array.isArray(snap.queue)) {
         const incoming = snap.queue.map(fromPlayableTrack);
@@ -261,6 +280,10 @@ class PlayerStore {
       if (snap.repeatMode === 'off' || snap.repeatMode === 'all' || snap.repeatMode === 'one') {
         this.repeat = snap.repeatMode;
       }
+      if (typeof snap.sourceLabel === 'string') {
+        this.backendRadioActive = snap.sourceLabel === 'Radio';
+        if (this.backendRadioActive) this.frontendRadioActive = false;
+      }
       const quality: BackendStreamQuality | null | undefined =
         snap.quality ??
         (snap.stream
@@ -282,6 +305,13 @@ class PlayerStore {
       if (this.isPlaying !== prevPlaying) this.emit('playState', { isPlaying: this.isPlaying });
       if (typeof snap.positionMs === 'number') {
         this.emit('progress', { positionSec: this.positionSec, durationSec: this.durationSec });
+      }
+      if (
+        queueChanged ||
+        (this.currentTrack?.id ?? null) !== prevTrackId ||
+        this.currentIndex !== prevIndex
+      ) {
+        this.maybeRefillFrontendRadio();
       }
       syncSmoothTimer?.();
     };
@@ -380,8 +410,91 @@ class PlayerStore {
     this.emit('playState', { isPlaying: true });
   }
 
+  private clearFrontendRadio() {
+    this.frontendRadioActive = false;
+    this.radioSeedKeys.clear();
+    this.radioGeneration += 1;
+    this.radioRefillInFlight = false;
+  }
+
+  isCurrentTrack(track: Track): boolean {
+    return isSameTrack(this.currentTrack, track);
+  }
+
+  beginRadioGeneration(): number {
+    this.radioGeneration += 1;
+    this.radioRefillInFlight = false;
+    return this.radioGeneration;
+  }
+
+  isRadioGenerationCurrent(generation: number): boolean {
+    return this.radioGeneration === generation;
+  }
+
+  async replaceUpcomingWithRadio(
+    seedTrack: Track,
+    tracks: Track[],
+    seedKey: string,
+    expectedGeneration?: number
+  ): Promise<boolean> {
+    if (tracks.length === 0) return false;
+    if (expectedGeneration !== undefined && this.radioGeneration !== expectedGeneration) {
+      return false;
+    }
+    if (!this.isCurrentTrack(seedTrack)) return false;
+
+    this.replaceUpcomingLocally(tracks);
+    // If backend endless_radio already owns refills for this playback session, do not run
+    // a second frontend refiller alongside it (both would race and append duplicate tracks).
+    this.frontendRadioActive = !this.backendRadioActive;
+    this.radioSeedKeys = new Set([seedKey]);
+    const vid = seedTrack.videoId?.trim();
+    if (vid) this.radioSeedKeys.add(vid);
+    this.radioRefillInFlight = true;
+    this.emit('queueUpdate', this.queue);
+
+    try {
+      await ipcInvoke('player_clear_upcoming');
+      if (expectedGeneration !== undefined && this.radioGeneration !== expectedGeneration) {
+        return false;
+      }
+      await ipcInvoke('player_add_to_queue_all', { tracks: tracks.map(toPlayableTrack) });
+      return true;
+    } finally {
+      if (expectedGeneration === undefined || this.radioGeneration === expectedGeneration) {
+        this.radioRefillInFlight = false;
+      }
+    }
+  }
+
+  private maybeRefillFrontendRadio() {
+    if (!this.frontendRadioActive || this.radioRefillInFlight) return;
+    const playPosition = this.queue.length - this.upcoming.length - 1;
+    if (!shouldRefillRadio(this.queue.length, playPosition)) return;
+    const current = this.currentTrack;
+    if (!current || current.isPodcast) return;
+    if (this.radioSeedKeys.has(trackRadioSeedKey(current))) return;
+
+    const generation = this.radioGeneration;
+    this.radioRefillInFlight = true;
+    void refillSongRadio(current, this.queue, playPosition, this.radioSeedKeys, {
+      ...createRadioFetchDeps(),
+      isStillActive: () => this.frontendRadioActive && this.radioGeneration === generation,
+      appendTracks: (fresh) => {
+        if (!this.frontendRadioActive || this.radioGeneration !== generation) return;
+        this.addToQueueAll(fresh);
+      },
+    }).finally(() => {
+      if (this.radioGeneration === generation) {
+        this.radioRefillInFlight = false;
+      }
+    });
+  }
+
   playTrack(track: Track, list?: Track[]) {
     if (list && list.length > 0) {
+      this.clearFrontendRadio();
+      this.backendRadioActive = false;
       this.queue = [...list];
       const idx = this.queue.findIndex((t) => t.id === track.id);
       this.currentIndex = idx >= 0 ? idx : 0;
@@ -400,11 +513,14 @@ class PlayerStore {
       // Already queued: jump to it and keep the queue intact.
       this.currentIndex = idx;
       void ipcInvoke('player_seek_to_queue_item', { index: idx });
+      this.maybeRefillFrontendRadio();
     }
     this.resetPlaybackState(track);
   }
 
   playRadio(track: Track, sourceLabel = 'Radio') {
+    this.clearFrontendRadio();
+    this.backendRadioActive = true;
     this.queue = [track];
     this.currentIndex = 0;
     this.emit('queueUpdate', this.queue);
@@ -461,6 +577,7 @@ class PlayerStore {
     }
     this.positionSec = 0;
     this.emit('trackChange', this.currentTrack);
+    this.maybeRefillFrontendRadio();
   }
 
   previous() {
@@ -477,6 +594,7 @@ class PlayerStore {
     }
     this.positionSec = 0;
     this.emit('trackChange', this.currentTrack);
+    this.maybeRefillFrontendRadio();
   }
 
   private volumeTouchedAt = 0;
@@ -550,10 +668,12 @@ class PlayerStore {
     const copy = [...this.queue];
     copy.splice(index, 1);
     this.queue = copy;
+    if (this.queue.length === 0) this.clearFrontendRadio();
     if (index < this.currentIndex) this.currentIndex -= 1;
     if (this.currentIndex >= this.queue.length) this.currentIndex = Math.max(0, this.queue.length - 1);
     void ipcInvoke('player_remove_at', { index });
     this.emit('queueUpdate', this.queue);
+    this.maybeRefillFrontendRadio();
   }
 
   moveQueueItem(from: number, to: number) {
@@ -584,11 +704,34 @@ class PlayerStore {
     this.emit('queueUpdate', this.queue);
   }
 
-  clearUpcoming() {
+  private replaceUpcomingLocally(tracks: Track[]) {
+    const position = this.shuffle ? this.shuffleOrder.indexOf(this.currentIndex) : -1;
+    if (position < 0) {
+      this.queue = [...this.queue.slice(0, this.currentIndex + 1), ...tracks];
+      return;
+    }
+
+    // Match the backend: keep played tracks in queue order and remap their shuffle indices.
     const cleared = new Set(this.upcoming.map((item) => item.queueIndex));
-    const clearedBefore = [...cleared].filter((index) => index < this.currentIndex).length;
-    this.queue = this.queue.filter((_, index) => !cleared.has(index));
-    this.currentIndex -= clearedBefore;
+    const kept: Track[] = [];
+    const newIndex = new Map<number, number>();
+    this.queue.forEach((track, index) => {
+      if (cleared.has(index)) return;
+      newIndex.set(index, kept.length);
+      kept.push(track);
+    });
+    const played = this.shuffleOrder.slice(0, position + 1).filter((i) => newIndex.has(i));
+    this.shuffleOrder = [
+      ...played.map((i) => newIndex.get(i)!),
+      ...tracks.map((_, i) => kept.length + i),
+    ];
+    this.currentIndex = newIndex.get(this.currentIndex)!;
+    this.queue = [...kept, ...tracks];
+  }
+
+  clearUpcoming() {
+    this.clearFrontendRadio();
+    this.replaceUpcomingLocally([]);
     void ipcInvoke('player_clear_upcoming');
     this.emit('queueUpdate', this.queue);
   }
@@ -598,8 +741,7 @@ class PlayerStore {
     if (expectedCurrentId !== undefined && this.currentTrack?.id !== expectedCurrentId) {
       return false;
     }
-    const keepCount = this.queue.length > 0 ? this.currentIndex + 1 : 0;
-    this.queue = [...this.queue.slice(0, keepCount), ...tracks];
+    this.replaceUpcomingLocally(tracks);
     void ipcInvoke('player_add_to_queue_all', { tracks: tracks.map(toPlayableTrack) });
     this.emit('queueUpdate', this.queue);
     return true;
@@ -628,6 +770,38 @@ class PlayerStore {
     this.sleepTimerMin = minutes;
     void ipcInvoke('player_set_sleep_timer', { minutes });
   }
+}
+
+export function createRadioFetchDeps(): RadioFetchDeps {
+  return {
+    recommendationSource: settingsStore.recommendationSource,
+    spotifyConnected: settingsStore.spotifyConnected,
+    fetchSpotifyRadio: async (track) => {
+      if (!isTauriRuntime()) return [];
+      const rows = await ipcInvokeOrThrow<RawSpotifyRadioTrack[]>('spotify_song_radio', {
+        title: track.title,
+        artist: track.artist,
+        durationMs: Math.round(Math.max(0, track.durationSec) * 1000),
+      });
+      return (rows ?? []).map(mapRadioSpotifyTrack);
+    },
+    findBestMatch: async (track) => {
+      if (!isTauriRuntime()) return null;
+      const matched = await ipcInvokeOrThrow<RawYtRadioTrack>('yt_find_best_match', {
+        title: track.title,
+        artist: track.artist,
+      });
+      return matched?.videoId?.trim() || null;
+    },
+    fetchRelated: async (videoId, limit) => {
+      if (!isTauriRuntime()) throw new Error('Radio recommendations require desktop runtime');
+      const rows = await ipcInvokeOrThrow<RawYtRadioTrack[]>('yt_fetch_related_songs', {
+        videoId,
+        limit,
+      });
+      return (rows ?? []).map(mapRadioYtTrack);
+    },
+  };
 }
 
 export const playerStore = new PlayerStore();

@@ -7,6 +7,7 @@
     enqueueTrack,
     playTrackNext,
     playTrackNow,
+    startTrackRadio,
     toggleTrackLike,
   } from '$src/app/trackActions';
   import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
@@ -427,6 +428,19 @@
     >
       <WaveIcon name="list" size={16} />
       <span class="min-w-0 flex-1 truncate">Add to queue</span>
+    </button>
+
+    <button
+      type="button"
+      role="menuitem"
+      tabindex="-1"
+      disabled={Boolean(track.isPodcast)}
+      onpointerenter={scheduleCloseSubmenu}
+      onclick={() => run(() => void startTrackRadio(track))}
+      class="lw-menu-row"
+    >
+      <WaveIcon name="radio" size={16} />
+      <span class="min-w-0 flex-1 truncate">Start radio</span>
     </button>
 
     <div class="lw-menu-sep"></div>
