@@ -28,6 +28,8 @@ export const VIDEO_LYRICS_SCRIM_OPTIONS = [
   { value: 'high', label: 'High', desc: 'Stronger contrast for bright videos' },
 ] as const;
 
+export const VIDEO_SYNC_LIMIT_MS = 2000;
+
 export const VIDEO_QUALITY_OPTIONS = [
   { value: 0, label: 'Auto (Highest)', desc: 'Always pick the highest resolution available' },
   { value: 2160, label: '2160p (4K)', desc: 'Ultra HD · steps down if unavailable' },
@@ -97,6 +99,7 @@ class SettingsStore {
   canvasEnabled = $state(true);
   musicVideoEnabled = $state(false);
   videoQuality = $state(1080);
+  videoSyncOffsetMs = $state(0);
   videoLyricsScrim = $state<VideoLyricsScrim>('medium');
   crossfadeEnabled = $state(false);
   crossfadeSeconds = $state(6);
@@ -321,6 +324,9 @@ class SettingsStore {
         if ([0, 2160, 1440, 1080, 720, 480, 360].includes(vq)) {
           this.videoQuality = vq;
         }
+      }
+      if (typeof all.videoSyncOffsetMs === 'number') {
+        this.videoSyncOffsetMs = Math.max(-VIDEO_SYNC_LIMIT_MS, Math.min(VIDEO_SYNC_LIMIT_MS, all.videoSyncOffsetMs));
       }
       if (typeof all.videoLyricsScrim === 'string') {
         const vls = all.videoLyricsScrim as VideoLyricsScrim;

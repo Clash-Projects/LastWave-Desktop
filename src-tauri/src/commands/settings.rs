@@ -221,6 +221,10 @@ pub fn prefs_get_all_settings(state: State<'_, AppState>) -> Value {
     m.insert("canvasEnabled".into(), Value::Bool(p.canvas_enabled()));
     m.insert("musicVideoEnabled".into(), Value::Bool(p.music_video_enabled()));
     m.insert("videoQuality".into(), Value::from(p.video_quality()));
+    m.insert(
+        "videoSyncOffsetMs".into(),
+        Value::from(p.get_int("lw_video_sync_offset_ms").unwrap_or_default()),
+    );
     m.insert("videoLyricsScrim".into(), Value::String(p.video_lyrics_scrim()));
     m.insert("spotifyCanvasEnabled".into(), Value::Bool(p.spotify_canvas_enabled()));
     m.insert("preferSpotifyCanvas".into(), Value::Bool(p.prefer_spotify_canvas()));
