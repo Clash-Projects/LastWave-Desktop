@@ -35,7 +35,7 @@ env:
 jobs:
   check-windows:
     name: Check & Test Windows (x64)
-    runs-on: blacksmith-32vcpu-windows-2025
+    runs-on: blacksmith-16vcpu-windows-2025
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -44,16 +44,16 @@ jobs:
           shared-key: rust-check-windows-x64
           cache-on-failure: true
       - name: Cargo check (workspace)
-        run: cargo check --workspace
+        run: mold -run cargo check --workspace
       - name: Cargo test (workspace lib)
-        run: cargo test --workspace --lib
+        run: mold -run cargo test --workspace --lib
 
   check-windows-arm64:
     name: Check Windows (ARM64)
     # cargo check for aarch64-pc-windows-msvc also runs build.rs, so the
     # ARM64 libmpv pin is downloaded and SHA-256 verified on every PR —
     # ARM64 regressions no longer surface only at tag time.
-    runs-on: blacksmith-32vcpu-windows-2025
+    runs-on: blacksmith-16vcpu-windows-2025
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -68,10 +68,11 @@ jobs:
 
   check-linux:
     name: Check & Test Linux (x64)
-    runs-on: blacksmith-32vcpu-ubuntu-2604
+    runs-on: blacksmith-16vcpu-ubuntu-2604
     steps:
       - uses: useblacksmith/checkout@v1
       - uses: dtolnay/rust-toolchain@stable
+      - uses: rui314/setup-mold@v1
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: rust-check-linux-x64
@@ -87,13 +88,13 @@ jobs:
             libmpv-dev
             libdbus-1-dev
       - name: Cargo check (workspace)
-        run: cargo check --workspace
+        run: mold -run cargo check --workspace
       - name: Cargo test (workspace lib)
-        run: cargo test --workspace --lib
+        run: mold -run cargo test --workspace --lib
 
   check-frontend:
     name: Check & Test Frontend
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -108,7 +109,7 @@ jobs:
 
   check-macos:
     name: Check & Test macOS (Apple Silicon)
-    runs-on: blacksmith-12vcpu-macos-latest
+    runs-on: blacksmith-6vcpu-macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -117,13 +118,13 @@ jobs:
           shared-key: rust-check-macos-arm64
           cache-on-failure: true
       - name: Cargo check (workspace)
-        run: cargo check --workspace
+        run: mold -run cargo check --workspace
       - name: Cargo test (workspace lib)
-        run: cargo test --workspace --lib
+        run: mold -run cargo test --workspace --lib
 
   build-windows:
     name: Build Windows (x64)
-    runs-on: blacksmith-32vcpu-windows-2025
+    runs-on: blacksmith-16vcpu-windows-2025
     env:
       ADDON_CLIENT_SECRET: ${{ secrets.ADDON_CLIENT_SECRET }}
     steps:
@@ -157,7 +158,7 @@ jobs:
 
       - name: Build Tauri app (portable)
         if: "!startsWith(github.ref, 'refs/tags/v')"
-        run: bun run tauri build --no-bundle
+        run: mold -run bun run tauri build --no-bundle
 
       - name: Build Tauri app (release installers)
         if: startsWith(github.ref, 'refs/tags/v')
@@ -214,7 +215,7 @@ jobs:
   build-windows-arm64:
     name: Build Windows (ARM64, tags only)
     if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: blacksmith-32vcpu-windows-2025
+    runs-on: blacksmith-16vcpu-windows-2025
     env:
       ADDON_CLIENT_SECRET: ${{ secrets.ADDON_CLIENT_SECRET }}
     steps:
@@ -307,7 +308,7 @@ jobs:
 
   build-linux:
     name: Build Linux (x64)
-    runs-on: blacksmith-32vcpu-ubuntu-2204
+    runs-on: blacksmith-16vcpu-ubuntu-2204
     env:
       ADDON_CLIENT_SECRET: ${{ secrets.ADDON_CLIENT_SECRET }}
     steps:
@@ -329,6 +330,9 @@ jobs:
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup mold linker
+        uses: rui314/setup-mold@v1
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
@@ -354,7 +358,7 @@ jobs:
 
       - name: Build Tauri app (portable)
         if: "!startsWith(github.ref, 'refs/tags/v')"
-        run: bun run tauri build --no-bundle
+        run: mold -run bun run tauri build --no-bundle
 
       - name: Build Tauri app (release installers)
         if: startsWith(github.ref, 'refs/tags/v')
@@ -373,7 +377,7 @@ jobs:
         run: bash scripts/prepare-libmpv-linux.sh
 
       - name: Test bundled Linux libmpv
-        run: cargo test -p lastwave bundled_libmpv_loads_with_its_dependencies --lib -- --ignored
+        run: mold -run cargo test --release -p lastwave bundled_libmpv_loads_with_its_dependencies --lib -- --ignored
 
       - name: Build Tauri AppImage (tags only)
         if: startsWith(github.ref, 'refs/tags/v')
@@ -426,7 +430,7 @@ jobs:
 
   build-macos:
     name: Build macOS (Apple Silicon)
-    runs-on: blacksmith-12vcpu-macos-latest
+    runs-on: ${{ startsWith(github.ref, 'refs/tags/v') && 'blacksmith-12vcpu-macos-latest' || 'blacksmith-6vcpu-macos-latest' }}
     env:
       ADDON_CLIENT_SECRET: ${{ secrets.ADDON_CLIENT_SECRET }}
     steps:
@@ -506,7 +510,7 @@ jobs:
     name: Publish PKGBUILD (tags only)
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [build-linux]
-    runs-on: blacksmith-32vcpu-ubuntu-2604
+    runs-on: blacksmith-2vcpu-ubuntu-2604
     steps:
       - uses: useblacksmith/checkout@v1
       - name: Generate and upload PKGBUILD
@@ -536,7 +540,7 @@ jobs:
     name: Publish update manifest
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [build-windows, build-windows-arm64, build-linux, build-macos]
-    runs-on: blacksmith-32vcpu-ubuntu-2604
+    runs-on: blacksmith-2vcpu-ubuntu-2604
     steps:
       - uses: useblacksmith/checkout@v1
       - name: Generate and upload manifest
