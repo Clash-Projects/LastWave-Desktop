@@ -2,7 +2,7 @@
   import { getVersion } from '@tauri-apps/api/app';
   import { dismissDialogOnBackdrop } from '$src/app/accessibility';
   import { windowState } from '$src/app/window.svelte';
-  import { ipcInvoke, ipcListen, isTauriRuntime } from '$src/lib/ipc';
+  import { ipcInvoke, ipcInvokeOrThrow, ipcListen, isTauriRuntime } from '$src/lib/ipc';
   import { settingsStore } from '$src/state/settings.svelte';
   import { openUrl } from '@tauri-apps/plugin-opener';
   import Buttons from '$src/ui/components/Buttons.svelte';
@@ -18,6 +18,7 @@
   let assetName = $state('');
   let dontShowAgain = $state(false);
   let downloading = $state(false);
+  let cancelling = $state(false);
   let received = $state(0);
   let total = $state(0);
   let errorMsg = $state('');
@@ -44,6 +45,9 @@
     let active = true;
     let unlisten: (() => void) | undefined;
     void ipcListen<{ received: number; total: number }>('updates:progress', (p) => {
+      if (!active || !downloading) return;
+      // The updater resets its cancel flag after checking the release, before the first chunk.
+      if (cancelling && received === 0) void ipcInvoke('updates_cancel');
       received = p.received;
       total = p.total;
     }).then((u) => {
@@ -104,24 +108,34 @@
   );
 
   async function install() {
+    if (downloading) return;
     downloading = true;
     errorMsg = '';
     received = 0;
     total = 0;
     try {
       // Installers (.exe / AppImage) quit the app once launched; other packages are revealed.
-      await ipcInvoke('updates_install', { assetName: chosen || null });
-      downloading = false;
+      await ipcInvokeOrThrow('updates_install', { assetName: chosen || null });
     } catch (e) {
+      const msg = String(e ?? '').trim();
+      if (cancelling || msg === 'update download cancelled') return;
+      const percent = Math.round(progress * 100);
+      const at = percent > 0 && percent < 100 ? ` at ${percent}%` : '';
+      // HTTP errors may include a signed asset URL.
+      const retry = update?.htmlUrl ? 'Try again or download the package from GitHub.' : 'Try again.';
+      const detail = !msg || /^http error:/i.test(msg) ? retry : msg;
+      errorMsg = `Download failed${at}. ${detail}`;
+    } finally {
       downloading = false;
-      const msg = String(e ?? '');
-      if (!/cancel/i.test(msg)) errorMsg = `Download failed: ${msg}`;
+      cancelling = false;
     }
   }
 
   function cancelDownload() {
+    // Progress events and the cancel flag are shared. Wait for this install to settle before retrying.
+    if (!downloading || cancelling) return;
+    cancelling = true;
     void ipcInvoke('updates_cancel');
-    downloading = false;
   }
 
   function remindLater() {
@@ -190,7 +204,7 @@
       </div>
 
       {#if errorMsg}
-        <div class="mt-3 flex items-center gap-2 rounded-[6px] bg-[color-mix(in_srgb,var(--lw-danger)_15%,transparent)] px-2.5 py-2 text-[12px] text-[var(--lw-danger)]">
+        <div role="alert" class="mt-3 flex items-center gap-2 rounded-[6px] bg-[color-mix(in_srgb,var(--lw-danger)_15%,transparent)] px-2.5 py-2 text-[12px] text-[var(--lw-danger)]">
           <WaveIcon name="error" size={14} />
           <span class="min-w-0 flex-1">{errorMsg}</span>
         </div>
@@ -210,7 +224,9 @@
           </div>
         </div>
         <div class="mt-5 flex justify-end">
-          <Buttons variant="secondary" onclick={cancelDownload}>Cancel download</Buttons>
+          <Buttons variant="secondary" disabled={cancelling} onclick={cancelDownload}>
+            {cancelling ? 'Cancelling…' : 'Cancel download'}
+          </Buttons>
         </div>
       {:else}
         {#if assetOptions.length > 1}
@@ -235,13 +251,13 @@
           {#if update.htmlUrl}
             <Buttons variant="ghost" onclick={() => openUrl(update.htmlUrl)}>
               <WaveIcon name="external" size={13} />
-              GitHub
+              {errorMsg ? 'View on GitHub' : 'GitHub'}
             </Buttons>
           {/if}
           <Buttons variant="secondary" onclick={remindLater}>Remind me later</Buttons>
           <Buttons variant="primary" onclick={() => void install()}>
             <WaveIcon name="download" size={14} />
-            {actionLabel}
+            {errorMsg ? 'Retry download' : actionLabel}
           </Buttons>
         </div>
       {/if}
