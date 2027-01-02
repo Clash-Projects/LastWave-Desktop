@@ -20,7 +20,7 @@
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
   import { loadAlbumYears, originalAlbumYear, type AlbumYear } from './albumYears';
   import ArtistPopularTracksPage from './ArtistPopularTracksPage.svelte';
-  import { loadArtistBannerMotion, resolveArtistBrowseId, subscribeToArtistPage, type ArtistPageResponse } from './artistPageLoader';
+  import { loadArtistBannerMotion, resolveArtistBrowseId, setArtistSubscribed, subscribeToArtistPage, type ArtistPageResponse } from './artistPageLoader';
   import { readArtistReleases, selectEssentialAlbums, selectLatestAlbum } from './artistReleases';
 
   const TRACKS_PER_COLUMN = 3;
@@ -44,6 +44,9 @@
   let subscribed = $state(false);
   let followBusy = $state(false);
   let descriptionExpanded = $state(false);
+  let accountScope = $derived(settingsStore.ytConnected
+    ? JSON.stringify([settingsStore.ytAccountEmail, settingsStore.ytAccountName])
+    : '');
 
   let effectiveArtistId = $derived(artistId.startsWith('name:') ? resolvedBrowseId : artistId);
   let artist = $derived(effectiveArtistId ? libraryStore.artists.find((entry) => entry.id === effectiveArtistId) : undefined);
@@ -178,9 +181,7 @@
   $effect(() => {
     const rawId = artistId;
     const allTracksPage = showPopularTracks;
-    const accountScope = settingsStore.ytConnected
-      ? JSON.stringify([settingsStore.ytAccountEmail, settingsStore.ytAccountName])
-      : '';
+    const scope = accountScope;
     remoteSongs = [];
     remoteCatalog = null;
     bannerUrl = '';
@@ -206,7 +207,7 @@
       if (cancelled) return;
       let previousSongs: ArtistPageResponse['songs'];
       let previousShelves: ArtistPageResponse['shelves'];
-      unsubscribe = untrack(() => subscribeToArtistPage(browseId, accountScope, (page, complete) => {
+      unsubscribe = untrack(() => subscribeToArtistPage(browseId, scope, (page, complete) => {
         if (cancelled) return;
         loading = !complete;
         if (!page) return;
@@ -291,7 +292,7 @@
     const next = !subscribed;
     followBusy = true;
     subscribed = next;
-    const ok = await ipcInvoke<boolean>('yt_set_artist_subscribed', { channelId, subscribed: next }).catch(() => false);
+    const ok = await setArtistSubscribed(effectiveArtistId, accountScope, channelId, next);
     followBusy = false;
     if (!ok) {
       subscribed = !next;
