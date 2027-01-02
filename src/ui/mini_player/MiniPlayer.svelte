@@ -79,6 +79,46 @@
   </button>
 {/snippet}
 
+{#snippet windowControls(variant: 'default' | 'dark' | 'compact' = 'default')}
+  {@const onDark = variant === 'dark'}
+  {@const showWindowButtons = !settingsStore.tilingWindowManager}
+  {#if showWindowButtons && variant !== 'compact'}
+    <button
+      type="button"
+      onclick={() => appWindow?.minimize()}
+      use:waveTooltip={'Minimize'}
+      aria-label="Minimize"
+      class="mini-glyph"
+      class:on-dark={onDark}
+    >
+      <span class="h-[1px] w-2 bg-current"></span>
+    </button>
+  {/if}
+  <!-- Expand switches back to the main player even when the compositor manages the window. -->
+  <button
+    type="button"
+    onclick={expand}
+    use:waveTooltip={'Expand to window'}
+    aria-label={variant === 'compact' ? 'Expand to window' : 'Expand'}
+    class="mini-glyph"
+    class:on-dark={onDark}
+  >
+    <WaveIcon name="maximize" size={12} />
+  </button>
+  {#if showWindowButtons}
+    <button
+      type="button"
+      onclick={closeMini}
+      use:waveTooltip={'Close mini player'}
+      aria-label="Close"
+      class="mini-glyph danger"
+      class:on-dark={onDark}
+    >
+      <WaveIcon name="close" size={12} />
+    </button>
+  {/if}
+{/snippet}
+
 {#snippet seekSlider()}
   <div class="mini-seek flex min-w-0 flex-1 items-center gap-1.5 text-[10px] text-white/75 tabular-nums">
     <span class="lw-live-text">{formatDuration(seekPosition)}</span>
@@ -126,15 +166,7 @@
         No track playing
       </button>
       <div class="flex items-center">
-        <button type="button" onclick={() => appWindow?.minimize()} use:waveTooltip={'Minimize'} aria-label="Minimize" class="mini-glyph">
-          <span class="h-[1px] w-2 bg-current"></span>
-        </button>
-        <button type="button" onclick={expand} use:waveTooltip={'Expand to window'} aria-label="Expand" class="mini-glyph">
-          <WaveIcon name="maximize" size={12} />
-        </button>
-        <button type="button" onclick={closeMini} use:waveTooltip={'Close mini player'} aria-label="Close" class="mini-glyph danger">
-          <WaveIcon name="close" size={12} />
-        </button>
+        {@render windowControls()}
       </div>
     </div>
   {:else if style === 'card'}
@@ -148,15 +180,7 @@
       <div class="mini-card-top-shade pointer-events-none absolute inset-0" class:visible={hover}></div>
 
       <div class="mini-window-controls card-controls absolute top-1.5 right-1.5 flex items-center gap-0.5" class:visible={hover}>
-        <button type="button" onclick={() => appWindow?.minimize()} use:waveTooltip={'Minimize'} aria-label="Minimize" class="mini-glyph on-dark">
-          <span class="h-[1px] w-2 bg-current"></span>
-        </button>
-        <button type="button" onclick={expand} use:waveTooltip={'Expand to window'} aria-label="Expand" class="mini-glyph on-dark">
-          <WaveIcon name="maximize" size={12} />
-        </button>
-        <button type="button" onclick={closeMini} use:waveTooltip={'Close mini player'} aria-label="Close" class="mini-glyph on-dark danger">
-          <WaveIcon name="close" size={12} />
-        </button>
+        {@render windowControls('dark')}
       </div>
 
       <div class="absolute inset-x-3 bottom-2.5 space-y-1.5">
@@ -205,15 +229,7 @@
               <div class="truncate text-[11.5px] text-white/75">{track.artist}</div>
             </button>
             <div class="mini-window-controls flex shrink-0 items-center" class:visible={hover}>
-              <button type="button" onclick={() => appWindow?.minimize()} use:waveTooltip={'Minimize'} aria-label="Minimize" class="mini-glyph on-dark">
-                <span class="h-[1px] w-2 bg-current"></span>
-              </button>
-              <button type="button" onclick={expand} use:waveTooltip={'Expand to window'} aria-label="Expand" class="mini-glyph on-dark">
-                <WaveIcon name="maximize" size={12} />
-              </button>
-              <button type="button" onclick={closeMini} use:waveTooltip={'Close mini player'} aria-label="Close" class="mini-glyph on-dark danger">
-                <WaveIcon name="close" size={12} />
-              </button>
+              {@render windowControls('dark')}
             </div>
           </div>
 
@@ -251,12 +267,7 @@
         </button>
       </div>
       <div class="mini-window-controls compact-controls flex shrink-0 items-center" class:visible={hover}>
-        <button type="button" onclick={expand} use:waveTooltip={'Expand to window'} aria-label="Expand to window" class="mini-glyph">
-          <WaveIcon name="maximize" size={12} />
-        </button>
-        <button type="button" onclick={closeMini} use:waveTooltip={'Close mini player'} aria-label="Close" class="mini-glyph danger">
-          <WaveIcon name="close" size={12} />
-        </button>
+        {@render windowControls('compact')}
       </div>
     </div>
     <div class="h-[2px] w-full bg-[var(--lw-wash-hover)]" aria-hidden="true">
@@ -286,15 +297,7 @@
       </div>
       <div class="mx-0.5 h-4 w-px bg-[var(--lw-divider)]"></div>
       <div class="flex shrink-0 items-center">
-        <button type="button" onclick={() => appWindow?.minimize()} use:waveTooltip={'Minimize'} aria-label="Minimize" class="mini-glyph">
-          <span class="h-[1px] w-2 bg-current"></span>
-        </button>
-        <button type="button" onclick={expand} use:waveTooltip={'Expand to window'} aria-label="Expand" class="mini-glyph">
-          <WaveIcon name="maximize" size={12} />
-        </button>
-        <button type="button" onclick={closeMini} use:waveTooltip={'Close mini player'} aria-label="Close" class="mini-glyph danger">
-          <WaveIcon name="close" size={12} />
-        </button>
+        {@render windowControls()}
       </div>
     </div>
     <div class="h-[3px] w-full bg-[var(--lw-wash-hover)]" aria-hidden="true">
