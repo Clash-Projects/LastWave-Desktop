@@ -5,7 +5,18 @@ import { stripTypeScriptTypes } from 'node:module';
 import { test } from 'node:test';
 import { compileModule } from 'svelte/compiler';
 import * as runtime from 'svelte/internal/client';
+import { SvelteMap } from 'svelte/reactivity';
+import { pruneExpiredAndCap } from '../lib/boundedCache.ts';
 import { downloadEntryKey, mapBackendDownloadEntry } from '../ui/collections/downloadsHelper.ts';
+
+const metadataSource = stripTypeScriptTypes(
+  readFileSync(new URL('./trackMetadata.ts', import.meta.url), 'utf8'),
+).replace(/^import .*$/gm, '').replace(/\bexport /g, '');
+
+const createMetadata = new Function(
+  'SvelteMap', 'pruneExpiredAndCap', 'isTauriRuntime', 'ipcInvoke', 'localStorage',
+  metadataSource + '\nreturn { mergeTrackMetadata, prefetchTrackMetadata, loadTrackMetadata, trackMetadataCache };',
+);
 
 const librarySource = stripTypeScriptTypes(
   readFileSync(new URL('./library.svelte.ts', import.meta.url), 'utf8'),
@@ -32,20 +43,22 @@ function createHarness({ desktop = true, ytConnected = true, onInvoke } = {}) {
       return onInvoke ? onInvoke(command, args) : null;
     },
     settingsStore,
-    mergeTrackMetadata: (track, known) => (known ? { ...known, ...track } : track),
-    prefetchTrackMetadata: () => {},
-    trackMetadataCache: new Map(),
     rememberSongFacts: () => {},
     splitArtistNames: (credit) => credit.split(', '),
     downloadEntryKey,
     mapBackendDownloadEntry,
   };
+  const metadata = createMetadata(SvelteMap, pruneExpiredAndCap, bindings.isTauriRuntime, bindings.ipcInvoke, {
+    getItem: () => null,
+    setItem: () => {},
+  });
+  Object.assign(bindings, metadata);
   const exports = new Function(
     '$',
     ...Object.keys(bindings),
     `${compiledLibrary}\nreturn { libraryStore, storedTrackKey, toBackendStoredTrack };`,
   )(runtime, ...Object.values(bindings));
-  return { ...exports, calls, settingsStore };
+  return { ...exports, ...metadata, calls, settingsStore };
 }
 
 function makeTrack(overrides = {}) {
@@ -67,6 +80,80 @@ function makeTrack(overrides = {}) {
     ...overrides,
   };
 }
+
+async function flushMetadata(t) {
+  await new Promise(setImmediate);
+  t.mock.timers.tick(250);
+}
+
+test('saved songs with an album still recover their missing duration by video ID', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const saved = { name: 'Night Drive', artist: 'The Midnight', album: 'Endless Summer', videoId: 'original' };
+  const { libraryStore, loadTrackMetadata, calls } = createHarness({
+    onInvoke(command) {
+      if (command === 'library_playlists_all') return [{ id: 1, title: 'Saved', tracks: [saved] }];
+      if (command === 'yt_fetch_song_details') return { videoId: 'original', durationSeconds: 215 };
+    },
+  });
+  await libraryStore.loadLocalStorage();
+  const [track] = libraryStore.tracks;
+  assert.equal(track.durationSec, 0);
+  assert.equal(calls.some(({ command }) => command.startsWith('yt_')), false);
+  loadTrackMetadata(libraryStore.trackWithMetadata(track));
+  await flushMetadata(t);
+  const resolved = libraryStore.trackWithMetadata(track);
+  assert.equal(resolved.durationSec, 215);
+  assert.equal(resolved.album, saved.album);
+  assert.deepEqual(calls.filter(({ command }) => command.startsWith('yt_')), [
+    { command: 'yt_fetch_song_details', args: { videoId: 'original' } },
+  ]);
+});
+
+test('a duration lookup preserves the cached release and skips complete and local songs', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { libraryStore, loadTrackMetadata, trackMetadataCache, calls } = createHarness({
+    onInvoke: () => ({ videoId: 'partial', durationSeconds: 186 }),
+  });
+  trackMetadataCache.set('partial', { album: 'Cached', albumId: 'release', durationSec: 0 });
+  const track = makeTrack({ videoId: 'partial', album: '', durationSec: 0 });
+  loadTrackMetadata(libraryStore.trackWithMetadata(track));
+  loadTrackMetadata(makeTrack({ videoId: 'complete' }));
+  loadTrackMetadata(makeTrack({ videoId: 'local', durationSec: 0, isLocal: true }));
+  loadTrackMetadata(makeTrack({ videoId: '', durationSec: 0 }));
+  await flushMetadata(t);
+  assert.deepEqual(libraryStore.trackWithMetadata(track), {
+    ...track, album: 'Cached', albumId: 'release', durationSec: 186,
+  });
+  assert.equal(calls.length, 1);
+});
+
+test('an exact search hit can supply a duration without an album', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const track = makeTrack({ videoId: 'original', album: '', durationSec: 0 });
+  const { libraryStore, loadTrackMetadata, calls } = createHarness({
+    onInvoke: () => [{ ...track, durationSeconds: 180 }],
+  });
+  loadTrackMetadata(track);
+  await flushMetadata(t);
+  assert.equal(libraryStore.trackWithMetadata(track).durationSec, 180);
+  assert.deepEqual(calls.map(({ command }) => command), ['yt_search_songs']);
+});
+
+test('a different upload can identify the album but cannot supply the runtime', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const track = makeTrack({ videoId: 'original', album: '', durationSec: 0 });
+  const other = { ...track, videoId: 'alternate', album: 'Live', durationSeconds: 321 };
+  const { libraryStore, loadTrackMetadata, calls } = createHarness({
+    onInvoke: (command) => command === 'yt_search_songs' ? [other] : other,
+  });
+  loadTrackMetadata(track);
+  await flushMetadata(t);
+  const resolved = libraryStore.trackWithMetadata(track);
+  assert.equal(resolved.album, 'Live');
+  assert.equal(resolved.durationSec, 0);
+  loadTrackMetadata(resolved);
+  assert.deepEqual(calls.map(({ command }) => command), ['yt_search_songs', 'yt_fetch_song_details']);
+});
 
 test('YouTube library failures preserve liked songs and expose retry guidance', async () => {
   for (const error of [

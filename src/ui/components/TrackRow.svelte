@@ -57,7 +57,7 @@
   data-active={isCurrent}
   data-selected={selected}
   data-focused={focused}
-  use:observeTrackMetadata={(showAlbum || artistRow) && !track.album && track.videoId ? track : null}
+  use:observeTrackMetadata={(showAlbum || artistRow) && (!track.album || !track.durationSec) && track.videoId ? track : null}
   onclick={(e) => (onRowClick ? onRowClick(e) : onPlay())}
   onkeydown={(e) => e.target === e.currentTarget && e.key === 'Enter' && onPlay()}
   oncontextmenu={(e) =>
@@ -184,7 +184,7 @@
     </button>
 
     <span class="{artistRow ? 'text-[var(--lw-text-secondary)]' : 'w-11 text-[var(--lw-text-tertiary)]'} text-right text-[12px] tabular-nums">
-      {formatDuration(track.durationSec)}
+      {track.durationSec > 0 ? formatDuration(track.durationSec) : '--:--'}
     </span>
   </div>
 </div>
