@@ -10,6 +10,7 @@ import { createPluginStorage } from './storage';
 import { getThemeVariant, onThemeVariantChange } from './themeVariant';
 import type {
   CustomAppRouteSlot,
+  DisplayTransform,
   LastWaveAPI,
   OverrideViewSlot,
   PlayerBarControlSlot,
@@ -87,6 +88,10 @@ export function installLastWaveApi(): LastWaveAPI {
 
   const api: LastWaveAPI = Object.freeze({
     version: APP_VERSION,
+    metadata: Object.freeze({
+      onBeforeDisplay: (transform: DisplayTransform, pluginId: string) =>
+        uiSlots.registerDisplayTransform(transform, pluginId),
+    }),
     player: Object.freeze({
       play: () => {
         if (!playerStore.currentTrack && playerStore.queue.length > 0) {

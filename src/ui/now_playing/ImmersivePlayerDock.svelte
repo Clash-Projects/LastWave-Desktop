@@ -1,5 +1,6 @@
 <script lang="ts">
   import { toggleTrackLike } from '$src/app/trackActions';
+  import { uiSlots } from '$src/lib/plugins/uiSlots.svelte';
   import { libraryStore } from '$src/state/library.svelte';
   import { formatDuration, playerStore } from '$src/state/player.svelte';
   import ArtistLine from '$src/ui/components/ArtistLine.svelte';
@@ -12,6 +13,7 @@
   import { immersiveState } from './immersive.svelte';
 
   let track = $derived(playerStore.currentTrack);
+  let display = $derived(uiSlots.displayMetadata);
   let liked = $derived(track ? libraryStore.isLiked(track.id, track) : false);
 
   let seekDragSec = $state<number | null>(null);
@@ -28,7 +30,7 @@
   }
 </script>
 
-{#if track}
+{#if track && display}
   <div class="pointer-events-none absolute inset-x-0 bottom-5 z-30 flex justify-center px-5">
     <BestPartButton />
     <div
@@ -48,16 +50,16 @@
         <Artwork
           src={track.artworkUrl}
           label={track.title}
-          alt={`Cover art for ${track.title}`}
+          alt={`Cover art for ${display.title}`}
           size={36}
           radius={8}
         />
         <div class="min-w-0 flex-1">
           <div class="truncate text-[12.5px] font-semibold leading-tight text-[var(--lw-text-primary)]">
-            {track.title}<ExplicitBadge {track} />
+            {display.title}<ExplicitBadge {track} />
           </div>
           <div class="truncate text-[11px] leading-tight text-[var(--lw-text-secondary)]">
-            <ArtistLine artists={track.artists} class="" />
+            <ArtistLine artists={display.artists} class="" />
           </div>
         </div>
         <button

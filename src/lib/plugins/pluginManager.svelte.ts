@@ -555,6 +555,7 @@ class PluginManager {
     }
     const target = this.plugins.find((p) => p.manifest.id === id && p.manifest.type === 'palette');
     applyPaletteCss(this.safeMode || this.allDisabled ? null : (target?.cssCode ?? null));
+    this.syncPluginScripts();
     savePluginRecords(this.plugins);
   }
 
@@ -629,6 +630,7 @@ class PluginManager {
     if (rec.manifest.type === 'snippet') {
       this.syncSnippets();
     }
+    this.syncPluginScripts();
     savePluginRecords(this.plugins);
   }
 
@@ -692,8 +694,9 @@ class PluginManager {
       if (enabled) this.activatePalette(manifest.id);
     } else if (manifest.type === 'theme') {
       if (enabled) this.activateTheme(manifest.id);
-    } else if (manifest.type === 'snippet') {
-      this.syncSnippets();
+    } else {
+      if (manifest.type === 'snippet') this.syncSnippets();
+      this.syncPluginScripts();
     }
     savePluginRecords(this.plugins);
   }

@@ -1,5 +1,10 @@
+import { untrack } from 'svelte';
+import { splitArtistNames } from '$src/lib/artistNames';
+import { playerStore } from '$src/state/player.svelte';
 import type {
   CustomAppRouteSlot,
+  DisplayMetadata,
+  DisplayTransform,
   OverrideViewSlot,
   PlayerBarControlSlot,
   SidebarSlotItem,
@@ -23,7 +28,54 @@ function buildSvgMaskUrl(svg: string): string | null {
   return `url("data:image/svg+xml,${encoded}")`;
 }
 
+function displayText(value: unknown, fallback: string): string {
+  return typeof value === 'string' && value.trim() ? value.trim() : fallback;
+}
+
+function transformLabels(metadata: DisplayMetadata, transform: DisplayTransform): DisplayMetadata {
+  try {
+    const patch = transform({ ...metadata });
+    if (patch instanceof Promise) {
+      // Display rules are synchronous. A rejected async rule must not escape into the player.
+      void patch.catch(() => {});
+      return metadata;
+    }
+    if (!patch || typeof patch !== 'object') return metadata;
+    return {
+      title: displayText(patch.title, metadata.title),
+      artist: displayText(patch.artist, metadata.artist),
+      album: displayText(patch.album, metadata.album),
+    };
+  } catch {
+    return metadata;
+  }
+}
+
 class UiSlotsRegistry {
+  private displayRules = $state.raw<{ pluginId: string; transform: DisplayTransform }[]>([]);
+  displayMetadata = $derived.by(() => {
+    const track = playerStore.currentTrack;
+    if (!track) return null;
+    const { title, artist, album, artists } = track;
+    const rules = this.displayRules;
+    // Reads inside a plugin, such as the playback clock, must not invalidate every label.
+    const labels = untrack(() => rules.reduce(
+      (current, rule) => transformLabels(current, rule.transform), { title, artist, album }
+    ));
+    return { ...labels, artists: labels.artist === artist ? artists : splitArtistNames(labels.artist) };
+  });
+
+  registerDisplayTransform(transform: DisplayTransform, pluginId: string): () => void {
+    if (typeof transform !== 'function' || typeof pluginId !== 'string' || !pluginId.trim()) {
+      throw new TypeError('A display rule needs a function and a plugin ID');
+    }
+    const rule = { pluginId, transform };
+    this.displayRules = [...this.displayRules.filter((r) => r.pluginId !== pluginId), rule];
+    return () => {
+      if (this.displayRules.includes(rule)) this.displayRules = this.displayRules.filter((r) => r !== rule);
+    };
+  }
+
   sidebarItems = $state<SidebarSlotItem[]>([]);
   playerBarControls = $state<PlayerBarControlSlot[]>([]);
   trackContextMenuItems = $state<TrackContextMenuItemSlot[]>([]);
@@ -124,6 +176,9 @@ class UiSlotsRegistry {
   }
 
   clearForPlugin(pluginId: string) {
+    if (this.displayRules.some((r) => r.pluginId === pluginId)) {
+      this.displayRules = this.displayRules.filter((r) => r.pluginId !== pluginId);
+    }
     this.sidebarItems = this.sidebarItems.filter((x) => x.pluginId !== pluginId);
     this.playerBarControls = this.playerBarControls.filter((x) => x.pluginId !== pluginId);
     this.trackContextMenuItems = this.trackContextMenuItems.filter((x) => x.pluginId !== pluginId);

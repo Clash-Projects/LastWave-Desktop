@@ -3,6 +3,7 @@
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { windowState } from '$src/app/window.svelte';
   import { isTauriRuntime } from '$src/lib/ipc';
+  import { uiSlots } from '$src/lib/plugins/uiSlots.svelte';
   import { formatDuration, playerStore } from '$src/state/player.svelte';
   import { settingsStore } from '$src/state/settings.svelte';
   import Artwork from '$src/ui/components/Artwork.svelte';
@@ -22,6 +23,7 @@
   let hover = $state(false);
   let seekPreview = $state<number | null>(null);
   let track = $derived(playerStore.currentTrack);
+  let display = $derived(uiSlots.displayMetadata);
   let style = $derived(settingsStore.miniPlayerStyle);
   let duration = $derived(playerStore.durationSec);
   let seekPosition = $derived(seekPreview ?? playerStore.positionSec);
@@ -115,7 +117,7 @@
     ? 'border-white/10 bg-black text-white'
     : 'border-[var(--lw-outline)] bg-[var(--lw-surface-raised)] text-[var(--lw-text-primary)]'}"
 >
-  {#if !track}
+  {#if !track || !display}
     <div class="flex h-full items-center gap-2 px-2.5" data-tauri-drag-region>
       <WaveIcon name="music" size={15} class="shrink-0 text-[var(--lw-text-secondary)]" />
       <button
@@ -140,7 +142,7 @@
   {:else if style === 'card'}
     <div class="relative h-full w-full" data-tauri-drag-region>
       {#key track.artworkUrl}
-        <img src={sizedArtworkUrl(track.artworkUrl, 220)} alt={track.title} decoding="async" class="absolute inset-0 h-full w-full object-cover" draggable="false" in:waveSlide={{}} />
+        <img src={sizedArtworkUrl(track.artworkUrl, 220)} alt={display.title} decoding="async" class="absolute inset-0 h-full w-full object-cover" draggable="false" in:waveSlide={{}} />
       {/key}
       <div
         class="mini-card-shade pointer-events-none absolute inset-0"
@@ -161,8 +163,8 @@
 
       <div class="absolute inset-x-3 bottom-2.5 space-y-1.5">
         <button type="button" onclick={expand} class="block w-full cursor-pointer text-left">
-          <div class="truncate text-[14px] font-bold text-white">{track.title}<ExplicitBadge {track} /></div>
-          <div class="truncate text-[11.5px] text-white/75">{track.artist}</div>
+          <div class="truncate text-[14px] font-bold text-white">{display.title}<ExplicitBadge {track} /></div>
+          <div class="truncate text-[11.5px] text-white/75">{display.artist}</div>
         </button>
 
         {@render seekSlider()}
@@ -193,7 +195,7 @@
         <button type="button" onclick={expand} use:waveTooltip={'Expand to window'} aria-label="Expand to window" class="shrink-0 cursor-pointer rounded-[10px] lw-press">
           {#key track.artworkUrl}
             <div in:waveSlide={{}}>
-              <Artwork src={track.artworkUrl} label={track.title} artist={track.artist} kind="track" alt={track.title} size={showLyrics ? 96 : 86} radius={10} shadow="lift" />
+              <Artwork src={track.artworkUrl} label={track.title} artist={track.artist} kind="track" alt={display.title} size={showLyrics ? 96 : 86} radius={10} shadow="lift" />
             </div>
           {/key}
         </button>
@@ -201,8 +203,8 @@
         <div class="flex min-w-0 flex-1 flex-col justify-between self-stretch">
           <div class="flex items-start justify-between gap-2" data-tauri-drag-region>
             <button type="button" onclick={expand} class="min-w-0 flex-1 cursor-pointer text-left">
-              <div class="truncate text-[13.5px] font-bold text-white">{track.title}<ExplicitBadge {track} /></div>
-              <div class="truncate text-[11.5px] text-white/75">{track.artist}</div>
+              <div class="truncate text-[13.5px] font-bold text-white">{display.title}<ExplicitBadge {track} /></div>
+              <div class="truncate text-[11.5px] text-white/75">{display.artist}</div>
             </button>
             <div class="mini-window-controls flex shrink-0 items-center" class:visible={hover}>
               <button type="button" onclick={() => appWindow?.minimize()} use:waveTooltip={'Minimize'} aria-label="Minimize" class="mini-glyph on-dark">
@@ -238,11 +240,11 @@
   {:else if style === 'compact'}
     <div class="flex flex-1 items-center gap-2.5 px-2" data-tauri-drag-region>
       <button type="button" onclick={expand} class="shrink-0 cursor-pointer">
-        <Artwork src={track.artworkUrl} label={track.title} artist={track.artist} kind="track" alt={track.title} size={36} radius={8} />
+        <Artwork src={track.artworkUrl} label={track.title} artist={track.artist} kind="track" alt={display.title} size={36} radius={8} />
       </button>
       <button type="button" onclick={expand} class="min-w-0 flex-1 cursor-pointer text-left">
-        <div class="truncate text-[12px] font-semibold">{track.title}<ExplicitBadge {track} /></div>
-        <div class="truncate text-[11px] text-[var(--lw-text-secondary)]">{track.artist}</div>
+        <div class="truncate text-[12px] font-semibold">{display.title}<ExplicitBadge {track} /></div>
+        <div class="truncate text-[11px] text-[var(--lw-text-secondary)]">{display.artist}</div>
       </button>
       <div class="flex shrink-0 items-center gap-0.5">
         {@render playButton(28, 13)}
@@ -269,11 +271,11 @@
         ⋮
       </span>
       <button type="button" onclick={expand} class="shrink-0 cursor-pointer">
-        <Artwork src={track.artworkUrl} label={track.title} artist={track.artist} kind="track" alt={track.title} size={46} radius={8} />
+        <Artwork src={track.artworkUrl} label={track.title} artist={track.artist} kind="track" alt={display.title} size={46} radius={8} />
       </button>
       <button type="button" onclick={expand} class="min-w-0 flex-1 cursor-pointer text-left">
-        <div class="truncate text-[12px] font-semibold">{track.title}<ExplicitBadge {track} /></div>
-        <div class="truncate text-[11px] text-[var(--lw-text-secondary)]">{track.artist}</div>
+        <div class="truncate text-[12px] font-semibold">{display.title}<ExplicitBadge {track} /></div>
+        <div class="truncate text-[11px] text-[var(--lw-text-secondary)]">{display.artist}</div>
       </button>
       <div class="flex shrink-0 items-center gap-0.5">
         <button type="button" onclick={() => playerStore.previous()} use:waveTooltip={'Previous'} aria-label="Previous" class="mini-glyph">

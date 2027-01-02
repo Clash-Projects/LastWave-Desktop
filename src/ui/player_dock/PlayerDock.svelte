@@ -24,6 +24,7 @@
   import WaveIcon, { type WaveIconName } from '$src/ui/theme/WaveIcon.svelte';
 
   let track = $derived(playerStore.currentTrack);
+  let display = $derived(uiSlots.displayMetadata);
   let liked = $derived(track ? libraryStore.isLiked(track.id, track) : false);
   let glass = $derived(!settingsStore.performanceMode && settingsStore.glassmorphism);
   const shortcutHint = (action: HotkeyAction) => {
@@ -223,7 +224,7 @@
   <BestPartButton />
   <!-- LEFT: Track Identity (290px matching player_dock.dart, 48px artwork radius 12) -->
   <div class="dock-left">
-    {#if track}
+    {#if track && display}
       <button
         type="button"
         class="dock-cover dock-press"
@@ -233,7 +234,7 @@
       >
         {#key track.id}
           <div class="lw-route-enter">
-            <Artwork src={track.artworkUrl} label={track.title} alt={`Cover art for ${track.title}`} size={48} radius={12} />
+            <Artwork src={track.artworkUrl} label={track.title} alt={`Cover art for ${display.title}`} size={48} radius={12} />
           </div>
         {/key}
       </button>
@@ -242,9 +243,10 @@
         <button
           type="button"
           class="dock-title"
+          use:waveTooltip={display.album}
           onclick={() => router.navigate(router.path === '/now-playing' ? '/home' : '/now-playing')}
-        >{track.title}<ExplicitBadge {track} /></button>
-        <div class="dock-artist"><ArtistLine artists={track.artists} class="" /></div>
+        >{display.title}<ExplicitBadge {track} /></button>
+        <div class="dock-artist"><ArtistLine artists={display.artists} class="" /></div>
       </div>
 
       <button
