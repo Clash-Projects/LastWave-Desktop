@@ -8,16 +8,19 @@
   let scanning = $state(false);
 
   async function pickFolder() {
-    if (!isTauriRuntime()) return;
+    if (!isTauriRuntime() || scanning) return;
     try {
       const picked = await ipcInvoke<string | null>('dialog_pick_folder', {
         title: 'Choose music folder',
       });
       if (picked && picked.trim()) {
-        libraryStore.addLocalFolder(picked.trim());
+        scanning = true;
+        await libraryStore.addLocalFolder(picked.trim());
       }
     } catch {
-      featuresStore.showToast({ title: 'Could not open folder picker', severity: 'warning' });
+      featuresStore.showToast({ title: 'Could not add music folder', severity: 'warning' });
+    } finally {
+      scanning = false;
     }
   }
 
@@ -40,9 +43,9 @@
 
 <div class="space-y-3">
   <div class="flex flex-wrap items-center gap-2">
-    <Buttons variant="primary" size="sm" onclick={() => void pickFolder()}>
+    <Buttons variant="primary" size="sm" disabled={scanning} onclick={() => void pickFolder()}>
       <WaveIcon name="folderOpen" size={14} />
-      Add folder
+      {scanning ? 'Scanning…' : 'Add folder'}
     </Buttons>
     {#if libraryStore.localFolders.length > 0}
       <Buttons variant="secondary" size="sm" disabled={scanning} onclick={() => void rescanAll()}>

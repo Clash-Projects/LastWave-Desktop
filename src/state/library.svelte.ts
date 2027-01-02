@@ -859,13 +859,11 @@ class LibraryStore {
     }
   }
 
-  addLocalFolder(path: string) {
+  async addLocalFolder(path: string) {
     const clean = path.trim();
     if (clean && !this.localFolders.includes(clean)) {
-      this.localFolders = [...this.localFolders, clean];
-      void ipcInvoke('library_local_add_folder', { path: clean }).then(() =>
-        ipcInvoke('library_local_rescan')
-      );
+      await ipcInvokeOrThrow('library_local_add_folder', { path: clean });
+      await this.loadLocalStorage();
     }
   }
 
