@@ -44,9 +44,9 @@ jobs:
           shared-key: rust-check-windows-x64
           cache-on-failure: true
       - name: Cargo check (workspace)
-        run: mold -run cargo check --workspace
+        run: cargo check --workspace
       - name: Cargo test (workspace lib)
-        run: mold -run cargo test --workspace --lib
+        run: cargo test --workspace --lib
 
   check-windows-arm64:
     name: Check Windows (ARM64)
@@ -118,9 +118,9 @@ jobs:
           shared-key: rust-check-macos-arm64
           cache-on-failure: true
       - name: Cargo check (workspace)
-        run: mold -run cargo check --workspace
+        run: cargo check --workspace
       - name: Cargo test (workspace lib)
-        run: mold -run cargo test --workspace --lib
+        run: cargo test --workspace --lib
 
   build-windows:
     name: Build Windows (x64)
@@ -158,7 +158,7 @@ jobs:
 
       - name: Build Tauri app (portable)
         if: "!startsWith(github.ref, 'refs/tags/v')"
-        run: mold -run bun run tauri build --no-bundle
+        run: bun run tauri build --no-bundle
 
       - name: Build Tauri app (release installers)
         if: startsWith(github.ref, 'refs/tags/v')
@@ -377,7 +377,7 @@ jobs:
         run: bash scripts/prepare-libmpv-linux.sh
 
       - name: Test bundled Linux libmpv
-        run: mold -run cargo test --release -p lastwave bundled_libmpv_loads_with_its_dependencies --lib -- --ignored
+        run: mold -run cargo test -p lastwave bundled_libmpv_loads_with_its_dependencies --lib -- --ignored
 
       - name: Build Tauri AppImage (tags only)
         if: startsWith(github.ref, 'refs/tags/v')
