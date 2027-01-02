@@ -1,3 +1,27 @@
+<script module lang="ts">
+  // Native lazy loading covers the <img>, but not our IPC lookup or detached preloader.
+  const pending = new WeakMap<Element, () => void>();
+  let observer: IntersectionObserver | undefined;
+
+  function whenVisible(node: Element, start: () => void) {
+    observer ??= new IntersectionObserver((entries) => {
+      for (const { target, isIntersecting } of entries) {
+        if (isIntersecting) pending.get(target)?.();
+      }
+    });
+    const stop = () => {
+      observer?.unobserve(node);
+      pending.delete(node);
+    };
+    pending.set(node, () => {
+      stop();
+      start();
+    });
+    observer.observe(node);
+    return stop;
+  }
+</script>
+
 <script lang="ts">
   import { largerArtworkUrl, localArtworkUrl, sizedArtworkUrl, ytimgSdUrl } from '$src/lib/artworkUrl';
   import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
@@ -82,8 +106,8 @@
   let ytSdUrl = $derived(highResolution && baseSrc ? ytimgSdUrl(baseSrc) : '');
   let ytFallbackUrl = $derived(baseSrc ? ytimgFallbackUrl(baseSrc) : '');
   let imgEl = $state<HTMLImageElement | null>(null);
+  let tile = $state<HTMLDivElement | null>(null);
   let lastActiveUrl = '';
-  let resolveSeq = 0;
 
   let displayLabel = $derived((label || album || alt || artist || '').trim());
 
@@ -133,7 +157,6 @@
     const heroMaxEdge = maxEdge;
     const targetSize = size;
     const verifiedCover = isHighRes && ((currentKind === 'track' && Boolean(currentArtist)) || currentKind === 'album');
-    const seq = ++resolveSeq;
     const formatResolved = (url: string) =>
       isHighRes ? (largerArtworkUrl(url, heroMaxEdge) || localArtworkUrl(url)) : sizedArtworkUrl(url, targetSize);
 
@@ -158,7 +181,7 @@
     const missed = missedAt.get(cacheKey);
     if (missed !== undefined && Date.now() - missed < MISS_RETRY_MS) return;
 
-    const req =
+    const lookup = () =>
       currentKind === 'artist'
         ? ipcInvoke<{ artworkUrl?: string } | null>('artwork_resolve_artist', { artist: currentLabel })
         : currentKind === 'album'
@@ -173,9 +196,11 @@
               verified: verifiedCover || undefined,
             });
 
-    req
+    let cancelled = false;
+    let preloader: HTMLImageElement | undefined;
+    const resolveCover = () => lookup()
       .then((res) => {
-        if (seq !== resolveSeq) return;
+        if (cancelled) return;
         const url = res?.artworkUrl?.trim() ?? '';
         if (!url) {
           if (missedAt.size >= UPGRADED_CAP) missedAt.clear();
@@ -188,27 +213,39 @@
           if (oldest !== undefined) upgradedCache.delete(oldest);
         }
         upgradedCache.set(cacheKey, url);
-        if (url && !failedResolved) {
-          const targetUrl = formatResolved(url);
-          const rawUrl = localArtworkUrl(url);
-          const preloader = new Image();
-          preloader.referrerPolicy = 'no-referrer';
-          preloader.onload = () => {
-            if (seq === resolveSeq && !failedResolved) resolvedUrl = targetUrl;
-          };
-          preloader.onerror = () => {
-            if (seq !== resolveSeq || failedResolved || !rawUrl || rawUrl === targetUrl) return;
-            const fallbackPreloader = new Image();
-            fallbackPreloader.referrerPolicy = 'no-referrer';
-            fallbackPreloader.onload = () => {
-              if (seq === resolveSeq && !failedResolved) resolvedUrl = rawUrl;
-            };
-            fallbackPreloader.src = rawUrl;
-          };
-          preloader.src = targetUrl;
-        }
+        const rawUrl = localArtworkUrl(url);
+        let targetUrl = formatResolved(url);
+        const image = new Image();
+        preloader = image;
+        image.referrerPolicy = 'no-referrer';
+        image.onload = () => {
+          preloader = undefined;
+          if (!cancelled && !failedResolved) resolvedUrl = targetUrl;
+        };
+        image.onerror = () => {
+          if (cancelled || failedResolved || !rawUrl || rawUrl === targetUrl) {
+            preloader = undefined;
+            return;
+          }
+          targetUrl = rawUrl;
+          image.src = rawUrl;
+        };
+        image.src = targetUrl;
       })
       .catch(() => {});
+
+    let stop: (() => void) | undefined;
+    if (isHighRes || typeof IntersectionObserver === 'undefined') void resolveCover();
+    else if (tile) stop = whenVisible(tile, resolveCover);
+
+    return () => {
+      cancelled = true;
+      stop?.();
+      if (preloader) {
+        preloader.onload = preloader.onerror = null;
+        preloader.removeAttribute('src');
+      }
+    };
   });
 
   let activeUrl = $derived.by(() => {
@@ -259,6 +296,7 @@
 </script>
 
 <div
+  bind:this={tile}
   data-lw="artwork"
   class="relative shrink-0 overflow-hidden bg-[var(--lw-surface-overlay)] {className}"
   style:width={preserveAspect ? (activeUrl && loaded ? 'auto' : size ? `${size}px` : undefined) : size ? `${size}px` : undefined}
