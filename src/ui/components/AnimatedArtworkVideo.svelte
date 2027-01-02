@@ -192,28 +192,33 @@
   function syncVideoWithPlayer(el: HTMLVideoElement, forceSeek = false) {
     if (!isSyncedVideo) return;
     const rate = playerStore.speed > 0 ? playerStore.speed : 1;
-    if (Math.abs(el.playbackRate - rate) > 0.01) {
-      el.playbackRate = rate;
-    }
     const targetSec = Math.max(0, playerStore.positionSec);
     const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0;
     const pastEnd = dur > 0 && targetSec >= Math.max(0, dur - 0.15);
+    const clampedTarget = dur > 0 ? Math.min(targetSec, Math.max(0, dur - 0.1)) : targetSec;
+    // Video decode is the costliest thing on screen: hold the frame while nobody is looking.
+    const shouldPlay =
+      playbackActive && playerStore.isPlaying && !playerStore.isBuffering && !pastEnd && renderGovernor.focused && renderGovernor.visible;
+    let drift = clampedTarget - el.currentTime;
 
     if (el.readyState >= 1) {
-      const clampedTarget = dur > 0 ? Math.min(targetSec, Math.max(0, dur - 0.1)) : targetSec;
-      const drift = Math.abs(el.currentTime - clampedTarget);
-      if (forceSeek || drift > 0.55) {
+      if (forceSeek || (shouldPlay && el.paused) || Math.abs(drift) > 0.55) {
         try {
           el.currentTime = clampedTarget;
+          drift = 0;
         } catch {
           // Ignore seek errors before media buffer is ready.
         }
       }
     }
 
-    // Video decode is the costliest thing on screen: hold the frame while nobody is looking.
-    const shouldPlay =
-      playbackActive && playerStore.isPlaying && !playerStore.isBuffering && !pastEnd && renderGovernor.focused && renderGovernor.visible;
+    // Small stalls otherwise leave a permanent offset inside the hard-seek tolerance.
+    // Correct them without repeated seeks, and return to the chosen speed within 80 ms.
+    const correction = shouldPlay && Math.abs(drift) > 0.08 ? Math.max(-0.05, Math.min(0.05, drift * 0.25)) : 0;
+    const videoRate = rate * (1 + correction);
+    if (Math.abs(el.playbackRate - videoRate) > 0.001) {
+      el.playbackRate = videoRate;
+    }
     if (shouldPlay) {
       if (el.paused) {
         void el.play().catch(() => {});
