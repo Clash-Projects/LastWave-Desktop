@@ -2065,13 +2065,22 @@
       ? settingsStore.addonUrls.filter((u) => !settingsStore.disabledAddonUrls.includes(u)).length
       : 0}
     <div id="settings-group-sources.jiosaavn" class="lw-settings-group" data-spotlight={highlightId === 'sources.jiosaavn'}>
-      {@render groupHeader('JioSaavn', 'Strict matching: unsure songs fall back to YouTube')}
+      {@render groupHeader(
+        'JioSaavn',
+        settingsStore.jiosaavnEnabled
+          ? 'LastWave tries YouTube Music if it cannot find a close match.'
+          : 'JioSaavn is off. LastWave can still try YouTube Music.'
+      )}
       <div class="lw-settings-group-body">
         <div class="flex items-center justify-between gap-3 py-1">
           <div class="min-w-0 flex-1">
             <div class="text-[13.5px] font-semibold">JioSaavn</div>
             <div class="text-[12px] text-[var(--lw-text-secondary)]">
-              Play songs from JioSaavn at 320 kbps before falling back to YouTube
+              {#if !settingsStore.jiosaavnEnabled && settingsStore.spotifyConnected}
+                Spotify syncs your playlists and Liked Songs. LastWave gets the audio from other sources.
+              {:else}
+                Play songs from JioSaavn at 320 kbps before falling back to YouTube Music
+              {/if}
             </div>
           </div>
           <Switch

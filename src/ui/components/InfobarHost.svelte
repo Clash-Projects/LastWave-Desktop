@@ -2,6 +2,7 @@
   import { flip } from 'svelte/animate';
   import { cubicOut } from 'svelte/easing';
   import { prefersReducedMotion } from 'svelte/motion';
+  import { router } from '$src/app/router.svelte';
   import { featuresStore } from '$src/state/features.svelte';
   import { settingsStore } from '$src/state/settings.svelte';
   import { playerStore } from '$src/state/player.svelte';
@@ -22,39 +23,88 @@
     settingsStore.reduceMotion || prefersReducedMotion.current ? 0 : WaveMotion.normalMs,
   );
 
-  let dismissedPlayerError = $state<string | null>(null);
+  let dismissedPlayerError = $state(false);
   $effect(() => {
-    if (!playerStore.lastError) dismissedPlayerError = null;
+    // Successive songs can fail with the same message.
+    void playerStore.currentTrack;
+    void playerStore.lastError;
+    dismissedPlayerError = false;
   });
+
+  let engineError = $derived(playerStore.lastError?.includes('could not load libmpv'));
+  let recoveryTrack = $derived.by(() => {
+    if (!playerStore.lastError || engineError) return null;
+    if (!settingsStore.spotifyConnected || settingsStore.jiosaavnEnabled) return null;
+    const track = playerStore.currentTrack;
+    if (!track || track.isLocal || track.localPath || track.isDownloaded || track.isPodcast) return null;
+    return track;
+  });
+
+  let searchQuery = $derived.by(() => {
+    const title = recoveryTrack?.title.trim();
+    if (!title || title === 'Unknown Title') return '';
+    const artist = recoveryTrack?.artist.trim();
+    return artist && artist !== 'Unknown Artist' ? `${title} ${artist}` : title;
+  });
+
+  function openRecovery(path: string) {
+    dismissedPlayerError = true;
+    router.navigate(path);
+  }
 </script>
 
 <div data-lw="infobar-host" class="notification-stack">
-  {#if playerStore.lastError && playerStore.lastError !== dismissedPlayerError}
+  {#if playerStore.lastError && !dismissedPlayerError}
     <div class="notification-slot">
       <div class="notification" style:--notification-tone={'var(--lw-danger)'}>
         <div class="notification-icon" aria-hidden="true">
           <WaveIcon name="error" size={16} />
         </div>
-        <div class="notification-content" role="alert" aria-atomic="true">
-          <div class="notification-title">Playback unavailable</div>
-          {#if playerStore.lastError.includes('could not load libmpv')}
-            <p class="playback-error-detail">
-              LastWave could not load its audio engine (libmpv). Reinstall LastWave or restore
-              the missing libmpv library and its dependencies, then restart the app.
-            </p>
-            <details class="playback-error-detail">
-              <summary>Technical details</summary>
-              <pre class="playback-error-diagnostics">{playerStore.lastError}</pre>
-            </details>
-          {:else}
-            <p class="playback-error-detail">{playerStore.lastError}</p>
+        <div class="notification-content">
+          <div role="alert" aria-atomic="true">
+            <div class="notification-title">Playback unavailable</div>
+            {#if engineError}
+              <p class="playback-error-detail">
+                LastWave could not load its audio engine (libmpv). Reinstall LastWave or restore
+                the missing libmpv library and its dependencies, then restart the app.
+              </p>
+              <details class="playback-error-detail">
+                <summary>Technical details</summary>
+                <pre class="playback-error-diagnostics">{playerStore.lastError}</pre>
+              </details>
+            {:else}
+              <p class="playback-error-detail">{playerStore.lastError}</p>
+            {/if}
+            {#if recoveryTrack}
+              <p class="playback-error-detail">
+                JioSaavn is off. Spotify syncs playlists but doesn't stream audio here.
+                {#if searchQuery}Try another recording on YouTube Music.{/if}
+              </p>
+            {/if}
+          </div>
+          {#if recoveryTrack}
+            <div class="flex flex-wrap gap-x-3">
+              {#if searchQuery}
+                <button
+                  type="button"
+                  class="notification-action lw-press"
+                  aria-label="Find another version of {searchQuery}"
+                  onclick={() => openRecovery('/search/' + encodeURIComponent(searchQuery))}
+                >Find another version</button>
+              {/if}
+              <button
+                type="button"
+                class="notification-action lw-press"
+                onclick={() => openRecovery('/settings/sources')}
+              >Open Sources</button>
+            </div>
           {/if}
         </div>
         <button
           type="button"
           class="notification-dismiss lw-press"
           use:waveTooltip={'Dismiss'}
-          onclick={() => { dismissedPlayerError = playerStore.lastError; }}
+          onclick={() => { dismissedPlayerError = true; }}
           aria-label="Dismiss playback error"
         >
           <WaveIcon name="close" size={12} />
