@@ -19,9 +19,12 @@ class ArtworkPaletteStore {
 
   private cache = new Map<string, ArtworkPalette | null>();
   private current = '';
+  private pendingImage: HTMLImageElement | null = null;
 
   load(url: string) {
+    if (url === this.current && this.pendingImage) return;
     this.current = url;
+    this.releaseImage();
     if (!url) {
       this.palette = null;
       return;
@@ -36,9 +39,28 @@ class ArtworkPaletteStore {
     const img = new Image();
     img.crossOrigin = 'anonymous'; // YouTube/Google CDNs send ACAO: *, so the canvas stays readable
     img.decoding = 'async';
-    img.onload = () => this.finish(url, this.extract(img));
-    img.onerror = () => this.finish(url, null);
+    img.onload = () => {
+      if (this.pendingImage !== img) return;
+      const palette = this.extract(img);
+      this.releaseImage();
+      this.finish(url, palette);
+    };
+    img.onerror = () => {
+      if (this.pendingImage !== img) return;
+      this.releaseImage();
+      this.finish(url, null);
+    };
+    this.pendingImage = img;
     img.src = sizedArtworkUrl(url, SAMPLE);
+  }
+
+  private releaseImage() {
+    const img = this.pendingImage;
+    this.pendingImage = null;
+    if (!img) return;
+    img.onload = null;
+    img.onerror = null;
+    img.removeAttribute('src');
   }
 
   private extract(img: HTMLImageElement): ArtworkPalette | null {

@@ -1,3 +1,4 @@
+import { setBoundedMap } from '../lib/boundedCache';
 import type { Track } from './types';
 
 /** What YouTube Music says about a song that queues, playlists and history don't store. */
@@ -13,7 +14,7 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null;
 function readFacts(): Map<string, SongFacts> {
   try {
     const entries: unknown = JSON.parse(localStorage.getItem(cacheKey) ?? '[]');
-    if (Array.isArray(entries)) return new Map(entries as [string, SongFacts][]);
+    if (Array.isArray(entries)) return new Map(entries.slice(-cacheLimit) as [string, SongFacts][]);
   } catch {
     // Refilled as songs are listed again.
   }
@@ -25,7 +26,7 @@ const facts = readFacts();
 function save() {
   saveTimer = null;
   try {
-    localStorage.setItem(cacheKey, JSON.stringify([...facts].slice(-cacheLimit)));
+    localStorage.setItem(cacheKey, JSON.stringify([...facts]));
   } catch {
     // Still available for this session.
   }
@@ -36,7 +37,7 @@ export function rememberSongFacts(videoId: string, explicit?: boolean, plays?: s
   const known = facts.get(videoId);
   const next = { explicit: explicit || known?.explicit, plays: plays || known?.plays };
   if (known && known.explicit === next.explicit && known.plays === next.plays) return;
-  facts.set(videoId, next);
+  setBoundedMap(facts, videoId, next, cacheLimit);
   saveTimer ??= setTimeout(save, 2000);
 }
 
