@@ -2865,6 +2865,19 @@ impl PlaybackService {
         {
             return;
         }
+        // `@lwdj` is only part of the graph while the timed-mix DJ chain is
+        // mounted; with the clarity chain (`@lwcl`) active instead, the
+        // af-command below fails and used to latch `dj_eq_live = Some(false)`
+        // for the rest of the session ("automix eq unavailable"), so turning
+        // AutoMix on later never recovered without a restart. Skip while the
+        // stage isn't mounted; the next call after a chain rebuild applies
+        // the EQ for real.
+        let lwdj_mounted = deck
+            .get_property("af")
+            .is_some_and(|af| af.contains("@lwdj"));
+        if !lwdj_mounted {
+            return;
+        }
         let lo = format!("{low_db:.1}");
         let hi = format!("{high_db:.1}");
         let r1 = deck.command(&["af-command", "lwdj", "g", &lo, "equalizer@lwlo"]);
@@ -2882,7 +2895,13 @@ impl PlaybackService {
             if became_live {
                 self.crumb("automix eq live");
             }
-        } else {
+        } else if deck
+            .get_property("af")
+            .is_some_and(|af| af.contains("@lwdj"))
+        {
+            // The stage may have been unmounted between the mount check above
+            // and these commands (chain rebuilds are debounced); only latch
+            // when @lwdj is still mounted and the failure is genuine.
             let became_unavail = {
                 let mut d = self.data.lock().expect("playback lock poisoned");
                 if d.dj_eq_live.is_none() {
@@ -8139,6 +8158,73 @@ mod tests {
             let d = svc.data.lock().unwrap();
             assert!(d.dj_eq_broken);
             assert!(d.current_audio_filter.is_empty());
+        }
+
+        svc.dispose_player().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn set_deck_eq_skips_unmounted_lwdj_without_latching() {
+        let (svc, _factory, dir) = test_service();
+        svc.prefs.raw_prefs().set_auto_mix_spectral(true);
+
+        // Clarity-only graph: `@lwcl` mounted, no `@lwdj` stage. Sending
+        // `af-command lwdj` here used to fail and latch dj_eq_live=false for
+        // the whole session (the "automix eq unavailable" crumb), so enabling
+        // AutoMix later never recovered without a restart.
+        let clarity_deck =
+            FakeMpvDeck::new("format=floatp,@lwcl:lavfi=[equalizer=f=100:g=1]".into());
+        svc.set_deck_eq(Some(clarity_deck.as_ref()), 0.0, 0.0);
+        {
+            let d = svc.data.lock().unwrap();
+            assert_eq!(
+                d.dj_eq_live,
+                None,
+                "a missing @lwdj stage must not latch the session EQ off"
+            );
+        }
+        assert!(
+            clarity_deck
+                .inner
+                .lock()
+                .unwrap()
+                .commands
+                .is_empty(),
+            "no af-command may be sent while @lwdj is unmounted"
+        );
+
+        // Once the DJ chain is mounted, the same call applies and goes live.
+        let dj_deck = FakeMpvDeck::new("format=floatp,@lwdj:lavfi=[equalizer=f=100:g=1]".into());
+        svc.set_deck_eq(Some(dj_deck.as_ref()), 1.5, -0.5);
+        {
+            let d = svc.data.lock().unwrap();
+            assert_eq!(d.dj_eq_live, Some(true));
+        }
+        let cmds = dj_deck.inner.lock().unwrap().commands.clone();
+        assert_eq!(cmds.len(), 2);
+        assert!(cmds.iter().all(|c| c[1] == "lwdj"));
+
+        svc.dispose_player().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn set_deck_eq_respects_existing_session_latch() {
+        let (svc, _factory, dir) = test_service();
+        svc.prefs.raw_prefs().set_auto_mix_spectral(true);
+        {
+            let mut d = svc.data.lock().unwrap();
+            d.dj_eq_live = Some(false);
+        }
+        // Even with @lwdj mounted, a latched-off session sends nothing —
+        // the deliberate on_filter_graph_error latch must keep working.
+        let deck = FakeMpvDeck::new("format=floatp,@lwdj:lavfi=[equalizer=f=100:g=1]".into());
+        svc.set_deck_eq(Some(deck.as_ref()), 1.0, 1.0);
+        assert!(deck.inner.lock().unwrap().commands.is_empty());
+        {
+            let d = svc.data.lock().unwrap();
+            assert_eq!(d.dj_eq_live, Some(false));
         }
 
         svc.dispose_player().await;
