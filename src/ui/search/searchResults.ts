@@ -256,6 +256,13 @@ export async function fetchSearchResults(
   return mapped;
 }
 
+/** An unfiltered search can still return songs when the category filters return nothing. */
+export async function fetchMixedTracks(query: string, limit: number, isCurrent: () => boolean): Promise<Track[]> {
+  const tracks = await ipcInvokeOrThrow<Parameters<typeof mapYtTrack>[0][]>('yt_search_mixed', { query, limit });
+  // Mapping also saves song metadata, so discard superseded responses first.
+  return isCurrent() ? (tracks ?? []).map(mapYtTrack) : [];
+}
+
 export function rememberSearchResults(results: SearchResults) {
   libraryStore.upsertTracks(results.tracks);
   libraryStore.upsertAlbums(results.albums);

@@ -20,6 +20,7 @@
   import MoodTile from '$src/ui/moods/MoodTile.svelte';
   import { clearMoodChipsCache, fetchMoodChips, moodPath, MOOD_TILE_COUNT, type MoodChip } from '$src/ui/moods/moods';
   import {
+    fetchMixedTracks,
     fetchPlaylistResults,
     fetchSearchResults,
     fetchTopResult,
@@ -87,6 +88,11 @@
     top: TopResult | null;
     playlists: PlaylistResult[];
   }
+
+  function hasResults({ results, top, playlists }: RemoteResults) {
+    return Boolean(top || playlists.length || results.tracks.length || results.albums.length || results.artists.length);
+  }
+
   // The last finished search stays on screen while a new one loads, so results never flash away.
   let remote = $state<RemoteResults | null>(null);
   let searching = $state(false);
@@ -142,21 +148,28 @@
       // Each group shows as soon as it lands; the last search stays up until then.
       const show = (part: Partial<RemoteResults>) => {
         Object.assign(next, part);
-        if (current) remote = { ...next };
+        if (current && hasResults(next)) remote = { ...next };
       };
-      const [main] = await Promise.allSettled([
+      const responses = await Promise.allSettled([
         fetchSearchResults(trimmed, limits, (results) => show({ results })),
         fetchTopResult(trimmed).then((top) => top && show({ top })),
         fetchPlaylistResults(trimmed, 20).then((playlists) => playlists.length && show({ playlists })),
       ]);
       if (!current) return;
-      if (main.status === 'fulfilled') {
-        rememberSearchResults(main.value);
-        show({ results: main.value });
-      } else if (!next.top && !next.playlists.length) {
-        remote = null;
-        failedQuery = trimmed;
+      const [main] = responses;
+      if (main.status === 'fulfilled') show({ results: main.value });
+      if (!hasResults(next)) {
+        const tracks = await fetchMixedTracks(trimmed, limits.tracks, () => current).catch(() => null);
+        if (!current) return;
+        if (tracks?.length) {
+          show({ results: { ...next.results, tracks } });
+        } else {
+          // Let the library match this query instead of covering it with an empty response.
+          remote = null;
+          if (!tracks || responses.some((response) => response.status === 'rejected')) failedQuery = trimmed;
+        }
       }
+      rememberSearchResults(next.results);
       searching = false;
     }, 140);
     return () => {
@@ -191,7 +204,7 @@
   let sectionEmpty = $derived(
     filter !== 'all' && { songs: tracks, albums, artists, playlists }[filter].length === 0
   );
-  let empty = $derived(!top && tracks.length + albums.length + artists.length + playlists.length === 0);
+  let empty = $derived(!hasResults(shown));
 
   /** Songs beside the top result: skip the top song itself so nothing repeats. */
   let sideSongs = $derived(tracks.filter((t) => !(top?.videoId && t.videoId === top.videoId)).slice(0, 4));
