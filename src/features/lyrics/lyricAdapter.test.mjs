@@ -13,9 +13,42 @@ const src = stripTypeScriptTypes(readFileSync(new URL('./lyricAdapter.ts', impor
 );
 const file = join(mkdtempSync(join(tmpdir(), 'lw-lyrics-')), 'lyricAdapter.mjs');
 writeFileSync(file, src);
-const { withStanzaBreaks, romanizedWordsForKaraoke } = await import(pathToFileURL(file).href);
+const { activeLineIndex, nextDistinctLineIndex, withStanzaBreaks, romanizedWordsForKaraoke } =
+  await import(pathToFileURL(file).href);
 
 const L = (text, startMs = 0, endMs = startMs) => ({ text, startMs, endMs });
+
+test('a playback hint keeps the opening line active until the first distinct cue', () => {
+  const lines = [L('a', 1000), L('b', 1000), L('c', 3000)];
+  const opening = activeLineIndex(lines, 1000);
+  assert.equal(opening, 0);
+  assert.equal(activeLineIndex(lines, 2999, true, opening), 0);
+  assert.equal(activeLineIndex(lines, 3000, true, opening), 2);
+});
+
+test('a stale hint within a shared opening timestamp still selects the first line', () => {
+  const lines = [L('a', 500), L('b', 500), L('c', 500), L('d', 2000)];
+  assert.equal(activeLineIndex(lines, 499, true, 2), -1);
+  assert.equal(activeLineIndex(lines, 500, true, 2), 0);
+});
+
+test('the line timer advances past simultaneous opening lines to the next cue', () => {
+  const lines = [L('a', 1000), L('b', 1000), L('c', 1000), L('d', 3000), L('e', 5000)];
+  assert.equal(nextDistinctLineIndex(lines, -1), 0);
+  const opening = activeLineIndex(lines, 1000);
+  const next = nextDistinctLineIndex(lines, opening);
+  assert.equal(next, 3);
+  assert.equal(activeLineIndex(lines, lines[next].startMs, true, opening), 3);
+  assert.equal(nextDistinctLineIndex(lines, next), 4);
+  assert.equal(nextDistinctLineIndex(lines, 4), lines.length);
+});
+
+test('later simultaneous lines keep the last match and untimed lyrics stay inactive', () => {
+  const lines = [L('a', 0), L('b', 1000), L('c', 1000)];
+  assert.equal(activeLineIndex(lines, 1000, true, 0), 2);
+  assert.equal(activeLineIndex(lines, 1000, false), -1);
+  assert.equal(activeLineIndex([L('a'), L('b')], 1000), -1);
+});
 
 test('blank lines become a stanza break on the next line and are dropped', () => {
   const out = withStanzaBreaks([L('a'), L('b'), L(''), L('  '), L('c'), L('d')]);
