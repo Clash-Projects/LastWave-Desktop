@@ -16,6 +16,7 @@ import type {
   SidebarSlotItem,
   SpectrumFrame,
   TrackContextMenuItemSlot,
+  ExternalTrack,
 } from './types';
 import { uiSlots } from './uiSlots.svelte';
 import { APP_VERSION } from './version';
@@ -189,4 +190,42 @@ export function installLastWaveApi(): LastWaveAPI {
   window.LastWave = api;
   cachedApi = api;
   return api;
+}
+
+function httpUrl(value: string): string {
+  const url = typeof value === 'string' ? value.trim() : '';
+  // URL alone accepts inputs such as https:example.org and silently repairs backslashes.
+  const parsed = /^https?:\/\/[^/]/i.test(url) && !/[\\\u0000-\u001f\u007f]/.test(url) && URL.canParse(url)
+    ? new URL(url) : null;
+  if (!parsed?.hostname || parsed.username || parsed.password) {
+    throw new TypeError('Expected an HTTP or HTTPS URL without credentials.');
+  }
+  return parsed.href;
+}
+
+function externalTrack(input: ExternalTrack): Required<ExternalTrack> {
+  if (!input || typeof input !== 'object') throw new TypeError('Expected a stream with a URL.');
+  const text = (value?: string) => {
+    if (value === undefined) return '';
+    if (typeof value !== 'string') throw new TypeError('Expected text for stream metadata.');
+    return value.trim();
+  };
+  const { url, title, artist, album, artworkUrl, mimeType, durationMs = 0 } = input;
+  if (!Number.isSafeInteger(durationMs) || durationMs < 0) throw new RangeError('Invalid durationMs.');
+  const mime = text(mimeType);
+  if (mime && !/^audio\/[\w.+-]+(?:;[^\r\n]*)?$/i.test(mime)) throw new TypeError('Invalid audio MIME type.');
+  return {
+    url: httpUrl(url), mimeType: mime, durationMs,
+    title: text(title), artist: text(artist), album: text(album),
+    artworkUrl: artworkUrl === undefined || artworkUrl === '' ? '' : httpUrl(artworkUrl),
+  };
+}
+
+export async function playExternalQueue(signal: AbortSignal, tracks: readonly ExternalTrack[], startIndex = 0) {
+  signal.throwIfAborted();
+  if (!Array.isArray(tracks) || !tracks.length) throw new TypeError('Expected a nonempty stream queue.');
+  if (!Number.isInteger(startIndex) || startIndex < 0 || startIndex >= tracks.length) {
+    throw new RangeError('Invalid queue start index.');
+  }
+  await playerStore.playExternalQueue(Array.from(tracks, externalTrack), startIndex, signal);
 }
