@@ -4,6 +4,7 @@ import type { RepeatMode, Track } from './types';
 import { renderGovernor } from '$src/app/renderGovernor.svelte';
 import { splitArtistNames } from '$src/lib/artistNames';
 import { isExplicit } from './songFacts';
+import { metadataTrackId } from './trackIdentity';
 import { upcomingIndices } from './upNext';
 
 interface BackendPlayableTrack {
@@ -104,10 +105,14 @@ export function toPlayableTrack(track: Track): BackendPlayableTrack {
   };
 }
 
-function fromPlayableTrack(item: BackendPlayableTrack, fallbackIdx: number): Track {
-  const id = item.videoId || item.playbackUrl || `track-${fallbackIdx}`;
+function playableTrackId(item: BackendPlayableTrack): string {
+  return item.videoId || item.playbackUrl ||
+    metadataTrackId(item.title, item.artist, item.album, (item.durationMs || 0) / 1000);
+}
+
+function fromPlayableTrack(item: BackendPlayableTrack): Track {
   return {
-    id,
+    id: playableTrackId(item),
     videoId: item.videoId,
     title: item.title || 'Unknown Title',
     artist: item.artist || 'Unknown Artist',
@@ -211,8 +216,7 @@ class PlayerStore {
         Array.isArray(snap.queue) && typeof snap.currentIndex === 'number'
           ? snap.queue[snap.currentIndex]
           : snap.current;
-      const incomingId = incomingCurrent?.videoId || incomingCurrent?.playbackUrl || '';
-      const sameTrack = !incomingId || incomingId === this.currentTrack?.id;
+      const sameTrack = !incomingCurrent || playableTrackId(incomingCurrent) === prevTrackId;
       const wasContinuous =
         sameTrack &&
         Boolean(snap.isPlaying) &&
@@ -381,9 +385,12 @@ class PlayerStore {
   }
 
   playTrack(track: Track, list?: Track[]) {
+    // Repeated songs share an ID. Prefer the selected occurrence when the row is available.
+    const tracks = list?.length ? list : this.queue;
+    const row = tracks.indexOf(track);
+    const idx = row >= 0 ? row : tracks.findIndex((t) => t.id === track.id);
     if (list && list.length > 0) {
       this.queue = [...list];
-      const idx = this.queue.findIndex((t) => t.id === track.id);
       this.currentIndex = idx >= 0 ? idx : 0;
       this.emit('queueUpdate', this.queue);
       void ipcInvoke('player_play_queue', {
@@ -391,7 +398,6 @@ class PlayerStore {
         startIndex: this.currentIndex
       });
     } else {
-      const idx = this.queue.findIndex((t) => t.id === track.id);
       if (idx < 0) {
         // A lone song gets a radio queue so Next/Up next work (player_play alone wipes the queue to 1 track).
         this.playRadio(track);

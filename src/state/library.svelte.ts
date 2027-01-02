@@ -11,6 +11,7 @@ import {
 import { mergeTrackMetadata, prefetchTrackMetadata, trackMetadataCache } from './trackMetadata';
 import { splitArtistNames } from '$src/lib/artistNames';
 import { rememberSongFacts } from './songFacts';
+import { metadataTrackId } from './trackIdentity';
 import type {
   Album,
   Artist,
@@ -156,8 +157,8 @@ export function mapYtArtist(e: BackendYtEntity): Artist {
   };
 }
 
-function mapStoredTrack(t: BackendStoredTrack, idx: number): Track {
-  const id = t.videoId || t.playbackUrl || `stored-${idx}-${t.name}`;
+function mapStoredTrack(t: BackendStoredTrack): Track {
+  const id = t.videoId || t.playbackUrl || metadataTrackId(t.name, t.artist, t.album, t.durationSeconds);
   return {
     id,
     videoId: t.videoId || '',
@@ -287,7 +288,7 @@ class LibraryStore {
       const liked: string[] = [];
 
       for (const pl of savedPlaylists) {
-        const plTracks = (pl.tracks ?? []).map((t, idx) => mapStoredTrack(t, idx));
+        const plTracks = (pl.tracks ?? []).map(mapStoredTrack);
         collectedTracks.push(...plTracks);
         const trackIds = plTracks.map((t) => t.id);
         if (pl.mode === 'liked') {
@@ -663,7 +664,7 @@ class LibraryStore {
       return this.playlists.find((playlist) => playlist.id === `pl-${saved.id}`) ?? null;
     }
 
-    const tracks = payload.matchedTracks.map((t, idx) => mapStoredTrack(t, idx));
+    const tracks = payload.matchedTracks.map(mapStoredTrack);
     this.upsertTracks(tracks);
     const pl: Playlist = {
       id: `pl-${Date.now()}`,
