@@ -159,6 +159,19 @@ pub async fn yt_search_songs(
 }
 
 #[tauri::command]
+pub async fn yt_search_videos(
+    state: State<'_, AppState>,
+    query: String,
+    limit: Option<usize>,
+) -> Result<Vec<YouTubeMusicTrack>, String> {
+    state
+        .tube
+        .search_videos(&query, limit.unwrap_or(30))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn yt_song_moments(
     state: State<'_, AppState>,
     video_id: String,

@@ -147,6 +147,7 @@ export interface PlaylistResult {
 const TOP_CACHE_MAX = 64;
 const topResultCache = new Map<string, TopResult | null>();
 const playlistResultCache = new Map<string, PlaylistResult[]>();
+const videoResultCache = new Map<string, Track[]>();
 const searchResultsCache = new Map<string, SearchResults>();
 
 function touchLru<T>(cache: Map<string, T>, key: string): T | undefined {
@@ -191,6 +192,16 @@ export async function fetchPlaylistResults(query: string, limit: number): Promis
   const mapped = Array.isArray(res) ? res.filter((p) => p.id) : [];
   if (mapped.length) setLru(playlistResultCache, key, mapped);
   return mapped;
+}
+
+export async function fetchVideoResults(query: string, limit: number): Promise<Track[]> {
+  const key = `${query}|${limit}`;
+  const hit = touchLru(videoResultCache, key);
+  if (hit !== undefined) return hit;
+  const res = await ipcInvokeOrThrow<Parameters<typeof mapYtTrack>[0][]>('yt_search_videos', { query, limit });
+  const videos = (res ?? []).filter((video) => video.videoId).map(mapYtTrack);
+  if (videos.length) setLru(videoResultCache, key, videos);
+  return videos;
 }
 
 /** Turns the top result into the app's own entity so it opens/plays like any other result. */

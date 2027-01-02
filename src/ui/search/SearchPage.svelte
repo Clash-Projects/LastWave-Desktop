@@ -23,6 +23,7 @@
     fetchPlaylistResults,
     fetchSearchResults,
     fetchTopResult,
+    fetchVideoResults,
     openSearchResult,
     peekPlaylistResults,
     peekSearchResults,
@@ -36,10 +37,11 @@
     type TopResult,
   } from './searchResults';
 
-  type Filter = 'all' | 'songs' | 'albums' | 'artists' | 'playlists';
+  type Filter = 'all' | 'songs' | 'videos' | 'albums' | 'artists' | 'playlists';
   let filters = $derived<ReadonlyArray<{ id: Filter; label: string }>>([
     { id: 'all', label: t('searchFilterAll', 'All') },
     { id: 'songs', label: t('searchFilterSongs', 'Songs') },
+    { id: 'videos', label: t('searchFilterVideos', 'Videos') },
     { id: 'albums', label: t('searchFilterAlbums', 'Albums') },
     { id: 'artists', label: t('searchFilterArtists', 'Artists') },
     { id: 'playlists', label: t('searchFilterPlaylists', 'Playlists') },
@@ -66,6 +68,7 @@
     router.navigate(t ? `/search/${encodeURIComponent(t)}` : '/search');
   }
   let filter = $state<Filter>('all');
+  let searchingVideos = $derived(filter === 'videos');
 
   // YT Music's own mood chips, each opening the page YT Music itself opens.
   let moods = $state<MoodChip[] | null>(null);
@@ -98,7 +101,7 @@
   $effect(() => {
     const trimmed = q;
     void attempt;
-    if (!trimmed || !isTauriRuntime()) {
+    if (!trimmed || searchingVideos || !isTauriRuntime()) {
       searching = false;
       return;
     }
@@ -189,7 +192,7 @@
   let topEntity = $derived(top ? topResultEntity(top, shown.results) : null);
   let stale = $derived(searching && shown.query !== q);
   let sectionEmpty = $derived(
-    filter !== 'all' && { songs: tracks, albums, artists, playlists }[filter].length === 0
+    filter !== 'all' && filter !== 'videos' && { songs: tracks, albums, artists, playlists }[filter].length === 0
   );
   let empty = $derived(!top && tracks.length + albums.length + artists.length + playlists.length === 0);
 
@@ -223,6 +226,14 @@
     video: t('searchActionPlay', 'Play'),
   });
 </script>
+
+{#snippet searchFailure()}
+  <States icon="search" title={t('searchFailed', "Couldn't search")} description={t('searchFailedDesc', 'YouTube Music did not answer. Check your connection and try again.')}>
+    {#snippet action()}
+      <Buttons variant="secondary" onclick={() => (attempt += 1)}>{t('searchRetry', 'Try again')}</Buttons>
+    {/snippet}
+  </States>
+{/snippet}
 
 {#snippet seeAll(target: Filter, count: number)}
   {#if count > 0}
@@ -278,7 +289,7 @@
       bind:this={searchInput}
       bind:value={draft}
       type="search"
-      placeholder={t('searchPlaceholder', 'Search songs, albums, artists, playlists')}
+      placeholder={t('searchPlaceholder', 'Search songs, videos, albums, artists, playlists')}
       aria-label={t('searchShort', 'Search')}
       enterkeyhint="search"
       oncompositionstart={() => (searchComposing = true)}
@@ -353,6 +364,22 @@
         </div>
       </Shelf>
     {/if}
+  {:else if searchingVideos}
+    {#key attempt}
+      {#await fetchVideoResults(q, 40)}
+        <div class="space-y-2" role="status" aria-label={tFmt('searchSearchingFor', { query: q }, `Searching for ${q}`)}>
+          {#each Array(4) as _, i (i)}<div class="lw-skeleton h-[52px] rounded-[10px]"></div>{/each}
+        </div>
+      {:then videos}
+        {#if videos.length}
+          <DesktopTable tracks={videos} showAlbum={false} onPlay={playSong} />
+        {:else}
+          <States icon="search" title={t('searchNoVideos', 'No videos')} description={tFmt('searchNoVideosDesc', { query: q }, `No videos match “${q}”.`)} />
+        {/if}
+      {:catch}
+        {@render searchFailure()}
+      {/await}
+    {/key}
   {:else if searching && (empty || sectionEmpty)}
     <div class="grid gap-5 lg:grid-cols-[minmax(0,420px)_1fr]" role="status" aria-label={tFmt('searchSearchingFor', { query: q }, `Searching for ${q}`)}>
       <div class="lw-skeleton h-[200px] rounded-[16px]"></div>
@@ -361,11 +388,7 @@
       </div>
     </div>
   {:else if empty && failedQuery === q}
-    <States icon="search" title={t('searchFailed', "Couldn't search")} description={t('searchFailedDesc', 'YouTube Music did not answer. Check your connection and try again.')}>
-      {#snippet action()}
-        <Buttons variant="secondary" onclick={() => (attempt += 1)}>{t('searchRetry', 'Try again')}</Buttons>
-      {/snippet}
-    </States>
+    {@render searchFailure()}
   {:else if empty}
     <States icon="search" title={t('searchNoResults', 'No results')} description={tFmt('searchNoResultsDesc', { query: q }, `Nothing found for “${q}”. Check the spelling or try fewer words.`)} />
   {:else}
