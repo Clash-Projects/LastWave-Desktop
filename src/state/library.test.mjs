@@ -5,7 +5,7 @@ import { stripTypeScriptTypes } from 'node:module';
 import { test } from 'node:test';
 import { compileModule } from 'svelte/compiler';
 import * as runtime from 'svelte/internal/client';
-import { downloadEntryKey, mapBackendDownloadEntry } from '../ui/collections/downloadsHelper.ts';
+import { downloadEntryKey, isActiveDownload, mapBackendDownloadEntry } from '../ui/collections/downloadsHelper.ts';
 
 const librarySource = stripTypeScriptTypes(
   readFileSync(new URL('./library.svelte.ts', import.meta.url), 'utf8'),
@@ -25,7 +25,11 @@ function createHarness({ desktop = true, ytConnected = true, onInvoke } = {}) {
     isTauriRuntime: () => desktop,
     ipcInvoke: async (command, args) => {
       calls.push({ command, args });
-      return onInvoke ? onInvoke(command, args) : null;
+      try {
+        return onInvoke ? await onInvoke(command, args) : null;
+      } catch {
+        return null;
+      }
     },
     ipcInvokeOrThrow: async (command, args) => {
       calls.push({ command, args });
@@ -38,6 +42,7 @@ function createHarness({ desktop = true, ytConnected = true, onInvoke } = {}) {
     rememberSongFacts: () => {},
     splitArtistNames: (credit) => credit.split(', '),
     downloadEntryKey,
+    isActiveDownload,
     mapBackendDownloadEntry,
   };
   const exports = new Function(
@@ -471,4 +476,132 @@ test('retryDownload keeps the playlist folder', async () => {
   assert.equal(retried[0].playlistFolder, 'Rock Classics');
   const requeued = libraryStore.downloads.find((d) => d.trackId === 'retry-1');
   assert.equal(requeued.playlistFolder, 'Rock Classics');
+});
+
+const trackActions = stripTypeScriptTypes(
+  readFileSync(new URL('../app/trackActions.ts', import.meta.url), 'utf8'),
+).replace(/^import .*from ['"][^'"]+['"];?\r?\n/gm, '').replace(/\bexport /g, '');
+
+function singleDownload(status, { readDownloads } = {}) {
+  const track = makeTrack({ id: 'video-1', videoId: 'video-1' });
+  const entry = {
+    key: 'the midnight|night drive', title: track.title, artist: track.artist,
+    playlistFolder: 'Road Trip', status,
+  };
+  const { libraryStore, calls } = createHarness({
+    onInvoke: (cmd) => cmd === 'library_downloads_all'
+      ? readDownloads ? readDownloads() : [{ ...entry }]
+      : null,
+  });
+  const toasts = [];
+  const downloadTrack = new Function('libraryStore', 'featuresStore', 'isActiveDownload',
+    trackActions + '\nreturn downloadTrack;',
+  )(libraryStore, { showToast: (toast) => toasts.push(toast) }, isActiveDownload);
+  libraryStore.downloads = [mapBackendDownloadEntry(entry)];
+  const requests = () => calls.filter(c => c.command === 'library_downloads_enqueue').map(c => c.args.args);
+  return { download: () => downloadTrack(track), track, entry, requests, toasts, libraryStore, calls };
+}
+
+test('Download on a playlist track retries a failure that happened away from Downloads', async () => {
+  const { download, entry, requests, toasts } = singleDownload('downloading');
+  entry.status = 'error';
+  await download();
+  assert.equal(requests().length, 1);
+  assert.equal(requests()[0].videoId, 'video-1');
+  assert.equal(requests()[0].playlistFolder, 'Road Trip');
+  assert.match(toasts[0].title, /queued/i);
+});
+
+test('Download on an already failed track keeps the original playlist folder', async () => {
+  const { download, requests } = singleDownload('error');
+  await download();
+  assert.equal(requests()[0].playlistFolder, 'Road Trip');
+});
+
+test('Download distinguishes ongoing and completed work without queuing a duplicate', async () => {
+  for (const status of ['queued', 'downloading', 'done']) {
+    const { download, entry, requests, toasts } = singleDownload('queued');
+    entry.status = status;
+    await download();
+    assert.deepEqual(requests(), []);
+    assert.equal(toasts.length, 1);
+    assert.match(toasts[0].title, status === 'done' ? /already downloaded/i : /in progress|already queued/i);
+  }
+});
+
+test('Download leaves a cancelled track removed when its status reply arrives late', async () => {
+  for (const cancel of ['cancelDownload', 'cancelAllDownloads', 'removeDownload']) {
+    let reply;
+    let reads = 0;
+    const { download, entry, requests, libraryStore } = singleDownload('downloading', {
+      readDownloads: () => ++reads === 1 ? new Promise(resolve => { reply = resolve; }) : [],
+    });
+    const pending = download();
+    const item = libraryStore.downloads[0];
+    libraryStore[cancel](cancel === 'removeDownload' ? item.trackId : item);
+    reply([{ ...entry, status: 'error' }]);
+    await pending;
+    assert.deepEqual(requests(), [], cancel);
+    assert.deepEqual(libraryStore.downloads, [], cancel);
+  }
+});
+
+test('Download does not replace a newer attempt with a late failure reply', async () => {
+  let reply;
+  let reads = 0;
+  const { download, track, entry, requests, libraryStore } = singleDownload('downloading', {
+    readDownloads: () => ++reads === 1 ? new Promise(resolve => { reply = resolve; }) : null,
+  });
+  const pending = download();
+  libraryStore.downloads = [];
+  libraryStore.enqueueDownload(track, 'New playlist');
+  reply([{ ...entry, status: 'error' }]);
+  await pending;
+  assert.equal(requests().length, 1);
+  assert.equal(requests()[0].playlistFolder, 'New playlist');
+  assert.equal(libraryStore.downloads[0].status, 'queued');
+  assert.equal(libraryStore.downloads[0].playlistFolder, 'New playlist');
+});
+
+test('concurrent Download actions queue at most one retry', async () => {
+  const replies = [];
+  const { download, entry, requests } = singleDownload('downloading', {
+    readDownloads: () => new Promise(resolve => replies.push(resolve)),
+  });
+  const first = download();
+  const second = download();
+  replies[1]([{ ...entry, status: 'error' }]);
+  await second;
+  replies[0]([{ ...entry, status: 'error' }]);
+  await first;
+  assert.equal(requests().length, 1);
+  assert.equal(requests()[0].videoId, 'video-1');
+  assert.equal(requests()[0].playlistFolder, 'Road Trip');
+});
+
+test('Download preserves the existing entry and warns when status cannot be confirmed', async () => {
+  for (const readDownloads of [
+    () => null,
+    () => ({ status: 'error' }),
+    () => Promise.reject(new Error('Status unavailable')),
+  ]) {
+    const { download, requests, toasts, libraryStore } = singleDownload('downloading', { readDownloads });
+    const original = libraryStore.downloads[0];
+    await download();
+    assert.deepEqual(requests(), []);
+    assert.equal(libraryStore.downloads[0], original);
+    assert.equal(toasts.length, 1);
+    assert.equal(toasts[0].severity, 'warning');
+    assert.equal(toasts[0].title, "Couldn't confirm download status");
+  }
+});
+
+test('Download queues a new track without a status request or playlist folder', async () => {
+  const { download, requests, toasts, libraryStore, calls } = singleDownload('queued');
+  libraryStore.downloads = [];
+  await download();
+  assert.equal(calls[0].command, 'library_downloads_enqueue');
+  assert.equal(requests().length, 1);
+  assert.equal('playlistFolder' in requests()[0], false);
+  assert.equal(toasts[0].title, 'Queued for offline playback');
 });

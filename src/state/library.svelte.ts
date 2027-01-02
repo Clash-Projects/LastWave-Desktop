@@ -944,25 +944,31 @@ class LibraryStore {
     void ipcInvoke('library_search_history_clear');
   }
 
-  async refreshDownloads() {
-    if (!isTauriRuntime()) return;
+  async refreshDownloads(pending?: DownloadItem) {
+    if (!isTauriRuntime()) return false;
     const downloads = await ipcInvoke<BackendDownloadEntry[]>('library_downloads_all');
-    if (Array.isArray(downloads)) {
-      this.downloads = downloads
-        .filter((d) => Boolean(d.key || d.videoId || d.trackKey))
-        .map(mapBackendDownloadEntry);
-    }
+    if (!Array.isArray(downloads)) return false;
+    // A cancelled or replaced download must not be retried by a late status reply.
+    if (pending && !this.downloads.includes(pending)) return false;
+    this.downloads = downloads
+      .filter((d) => Boolean(d.key || d.videoId || d.trackKey))
+      .map(mapBackendDownloadEntry);
+    return true;
+  }
+
+  downloadForTrack(track: Track) {
+    const key = downloadEntryKey(track.title, track.artist);
+    return this.downloads.find((d) => d.trackId === track.id || d.key === key);
   }
 
   enqueueDownload(track: Track, playlistFolder?: string): boolean {
-    const key = downloadEntryKey(track.title, track.artist);
-    const existing = this.downloads.find((d) => d.trackId === track.id || d.key === key);
+    const existing = this.downloadForTrack(track);
     if (existing && existing.status !== 'failed') return false;
     const folder = playlistFolder?.trim();
     this.downloads = [
       {
         trackId: track.id,
-        key,
+        key: downloadEntryKey(track.title, track.artist),
         title: track.title,
         artist: track.artist,
         artworkUrl: track.artworkUrl,
