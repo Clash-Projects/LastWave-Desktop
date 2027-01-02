@@ -90,9 +90,11 @@
   }
 
   // Keep the box showing the query of the results page (genre tiles and history open it too).
+  let lastRoutedQuery = '';
   $effect(() => {
-    if (!router.matches('/search') || searchComposing) return;
-    const routed = decodeURIComponent(router.segment(1));
+    const routed = router.matches('/search') ? decodeURIComponent(router.segment(1)) : '';
+    if (routed === lastRoutedQuery || searchComposing) return;
+    lastRoutedQuery = routed;
     if (routed && routed !== untrack(() => searchQuery.trim())) searchQuery = routed;
   });
 
