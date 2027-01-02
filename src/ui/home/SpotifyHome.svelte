@@ -1,47 +1,32 @@
-<script module lang="ts">
-  export interface SpotifyHomeItem {
-    kind: string;
-    id: string;
-    name: string;
-    subtitle: string;
-    artworkUrl: string;
-  }
-  export interface SpotifyHomeSection {
-    title: string;
-    items: SpotifyHomeItem[];
-  }
-  // Spotify Home changes slowly: keep it for the session so returning to Home is instant.
-  let cached: SpotifyHomeSection[] | null = null;
-</script>
-
 <script lang="ts">
   import { router } from '$src/app/router.svelte';
-  import { ipcInvoke } from '$src/lib/ipc';
+  import { mapYtTrack } from '$src/state/library.svelte';
+  import type { Track } from '$src/state/types';
   import Artwork from '$src/ui/components/Artwork.svelte';
   import ShelfRail from '$src/ui/components/ShelfRail.svelte';
   import { goPlaylist } from '$src/ui/navigation/waveNav';
   import WaveEntrance from '$src/ui/theme/WaveEntrance.svelte';
   import WaveIcon from '$src/ui/theme/WaveIcon.svelte';
   import type { Snippet } from 'svelte';
+  import HomeSpotlight from './HomeSpotlight.svelte';
+  import { loadSpotifyHome, type SpotifyHomeFeed, type SpotifyHomeItem } from './spotifyHome';
 
-  // Flutter `SpotifyHomeSlivers`: Spotify as the recommendation source replaces the YouTube Music
-  // feed with Spotify's own Home sections (never blended), one row of cards per section.
-  let { loading: loadingView, hero }: { loading: Snippet; hero?: Snippet } = $props();
+  let { loading: loadingView }: { loading: Snippet } = $props();
 
-  let sections = $state<SpotifyHomeSection[] | null>(cached);
-  let failed = $state(false);
+  let home = $state.raw<SpotifyHomeFeed | null>();
+  let queue = $state.raw<Track[]>();
 
-  async function load(force = false) {
-    if (cached && !force) return;
-    failed = false;
-    sections = null;
-    const res = await ipcInvoke<SpotifyHomeSection[]>('spotify_home').catch(() => null);
-    if (res) {
-      cached = res.filter((s) => s.items.length > 0);
-      sections = cached;
-    } else {
-      failed = true;
-    }
+  async function load() {
+    home = undefined;
+    const feed = await loadSpotifyHome();
+    home = feed;
+    if (!feed?.playlist) return;
+    // Spotify supplies metadata only. Leave videoId empty for the normal playback resolver.
+    const playlistId = feed.playlist.id;
+    queue = (await feed.tracks).map((row, index) => ({
+      ...mapYtTrack({ ...row, title: row.name, videoId: '' }),
+      id: `sp:${playlistId}:${index}`,
+    }));
   }
 
   $effect(() => {
@@ -59,7 +44,7 @@
   }
 </script>
 
-{#if failed || (sections && sections.length === 0)}
+{#if home === null}
   <WaveEntrance index={2}>
     <section class="rounded-[14px] bg-[var(--lw-surface)] p-5">
       <h2 class="text-[16px] font-bold">Spotify Home didn't load</h2>
@@ -68,18 +53,24 @@
       </p>
       <button
         type="button"
-        onclick={() => void load(true)}
+        onclick={() => void load()}
         class="mt-3 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] bg-[var(--lw-accent)] px-3 text-[12px] font-bold text-[var(--lw-on-accent)]"
       >
         <WaveIcon name="refresh" size={13} /> Retry
       </button>
     </section>
   </WaveEntrance>
-{:else if !sections}
+{:else if !home}
   {@render loadingView()}
 {:else}
-  {@render hero?.()}
-  {#each sections as section, i (`${section.title}-${i}`)}
+  {#if home.playlist && !queue}
+    <div class="h-[188px] rounded-[12px] bg-[var(--lw-surface)] sm:h-[208px]" role="status" aria-label="Loading Spotify playlist"></div>
+  {:else if queue?.length && home.playlist}
+    <WaveEntrance index={1}>
+      <HomeSpotlight track={queue[0]} {queue} kicker={`From ${home.playlist.name} on Spotify`} />
+    </WaveEntrance>
+  {/if}
+  {#each home.sections as section, i (`${section.title}-${i}`)}
     <WaveEntrance index={Math.min(i + 2, 6)}>
       <ShelfRail title={section.title}>
         {#each section.items as item (`${item.kind}-${item.id}`)}

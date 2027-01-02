@@ -4,6 +4,7 @@
   import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
   import { featuresStore } from '$src/state/features.svelte';
   import { settingsStore } from '$src/state/settings.svelte';
+  import { clearSpotifyHome } from '$src/ui/home/spotifyHome';
   import { openUrl } from '@tauri-apps/plugin-opener';
   import Buttons from '$src/ui/components/Buttons.svelte';
   import Input from '$src/ui/components/Input.svelte';
@@ -19,6 +20,7 @@
   onMount(async () => {
     if (!isTauriRuntime()) return;
     const connected = await ipcInvoke<boolean>('spotify_connected');
+    if (connected === false) clearSpotifyHome();
     if (typeof connected === 'boolean') settingsStore.spotifyConnected = connected;
   });
 
@@ -30,6 +32,7 @@
     try {
       const status = await ipcInvoke<string>('spotify_connect_sp_dc', { raw: token });
       if (status === 'ok') {
+        clearSpotifyHome();
         settingsStore.spotifyConnected = true;
         cookieDialog?.close();
         spDcInput = '';
@@ -50,6 +53,7 @@
     busy = true;
     try {
       await ipcInvoke('spotify_disconnect');
+      clearSpotifyHome();
       settingsStore.spotifyConnected = false;
       settingsStore.spotifyUser = '';
     } finally {

@@ -89,9 +89,9 @@ export function getSettingsSearchIndex(platform: HostPlatform = 'windows'): Sett
       id: 'integrations.spotify',
       section: 'integrations',
       title: 'Spotify',
-      subtitle: 'Your playlists, Liked Songs and Canvas',
+      subtitle: 'Recommendation provider, playlists, Liked Songs and Canvas',
       keywords:
-        'spotify sp_dc cookie sign in login webview canvas playlists liked songs recommendations algorithm radio autoplay',
+        'spotify sp_dc cookie sign in login webview canvas playlists liked songs recommendations algorithm radio autoplay home discover mixes youtube music',
     },
     {
       id: 'integrations.discord',
