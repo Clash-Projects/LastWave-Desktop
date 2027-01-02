@@ -497,11 +497,11 @@
   function loudnessSubtitle(mode: string): string {
     switch (mode) {
       case 'track':
-        return 'Every song plays at the same loudness (-14 LUFS)';
+        return 'Adjust each track toward the same loudness (-14 LUFS)';
       case 'album':
-        return 'One level per album, so its quiet and loud songs keep their difference';
+        return 'Adjust each album as a whole to preserve differences between tracks';
       default:
-        return 'Every song plays at its original level';
+        return 'Keep the original level of each track';
     }
   }
 
@@ -1159,21 +1159,52 @@
       <div id="settings-group-audio.loudness" class="lw-settings-group" data-spotlight={highlightId === 'audio.loudness'}>
         {@render groupHeader('Loudness', loudnessSubtitle(settingsStore.loudnessMode))}
         <div class="lw-settings-group-body">
-          <div class="mb-1.5 text-[13.5px] font-semibold">Normalization</div>
-          <Select
-            label="Normalization"
-            value={settingsStore.loudnessMode}
-            options={[
-              { value: 'off', label: 'Off', hint: 'Original level, untouched' },
-              { value: 'track', label: 'Track', hint: 'Same loudness for every song' },
-              { value: 'album', label: 'Album', hint: 'Same loudness per album' },
-            ]}
-            onchange={(mode) => {
-              settingsStore.loudnessMode = mode as typeof settingsStore.loudnessMode;
-              settingsStore.saveStringPref('lw_loudness_mode', mode);
-              void ipcInvoke('player_apply_audio_prefs');
-            }}
-          />
+          <div class="settings-behaviour-row">
+            <div class="min-w-0 flex-1">
+              <div class="text-[13.5px] font-semibold">Normalization</div>
+              <div class="text-[12px] text-[var(--lw-text-secondary)]">
+                {#if settingsStore.pendingLoudnessMode}
+                  <span role="status">Updating normalization...</span>
+                {:else if settingsStore.loudnessError}
+                  {@const error = settingsStore.loudnessError}
+                  <span role="alert">
+                    {error.stage === 'save'
+                      ? 'Could not save the change.'
+                      : 'Saved, but the player could not apply the change.'}
+                  </span>
+                  <button
+                    type="button"
+                    class="cursor-pointer text-[var(--lw-accent-ink)] underline"
+                    onclick={() => settingsStore.setLoudnessMode(error.mode)}
+                  >Retry</button>
+                {:else if settingsStore.loudnessMode !== 'off'}
+                  If a song sounds distorted, lower the volume and
+                  <button
+                    type="button"
+                    class="cursor-pointer text-[var(--lw-accent-ink)] underline"
+                    onclick={() => settingsStore.setLoudnessMode('off')}
+                  >turn off normalization</button>
+                  for all tracks.
+                {:else}
+                  Volume may vary between tracks.
+                {/if}
+              </div>
+            </div>
+            <div class="w-[160px] shrink-0">
+              <Select
+                expanded
+                label="Normalization"
+                disabled={settingsStore.pendingLoudnessMode !== null}
+                value={settingsStore.pendingLoudnessMode ?? settingsStore.loudnessMode}
+                options={[
+                  { value: 'off', label: 'Off', hint: 'Original level' },
+                  { value: 'track', label: 'Track', hint: 'Match tracks' },
+                  { value: 'album', label: 'Album', hint: 'Match albums' },
+                ]}
+                onchange={(mode: typeof settingsStore.loudnessMode) => settingsStore.setLoudnessMode(mode)}
+              />
+            </div>
+          </div>
         </div>
       </div>
 

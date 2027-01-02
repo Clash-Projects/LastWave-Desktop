@@ -1,7 +1,7 @@
 import { parseKeyBindings, type KeyBindings } from '$src/ui/app_shell/keyBindings';
 import type { SwipeAction } from '$src/ui/app_shell/swipeNavigation';
 import { detectHostPlatform, type HostPlatform } from '$src/features/audio_output/platformAudio';
-import { ipcInvoke, isTauriRuntime } from '$src/lib/ipc';
+import { ipcInvoke, ipcInvokeOrThrow, isTauriRuntime } from '$src/lib/ipc';
 import type { NowPlayingStyle } from './types';
 
 export const THEME_MODES = [
@@ -20,6 +20,7 @@ export type HazeIntensity = 'low' | 'medium' | 'high';
 export type VideoLyricsScrim = 'off' | 'low' | 'medium' | 'high';
 export type AmbientStyle = 'apple' | 'soft' | 'aurora' | 'wash' | 'mesh' | 'off';
 export type MiniPlayerStyle = 'classic' | 'compact' | 'card' | 'ambient' | 'lyrics';
+type LoudnessMode = 'off' | 'track' | 'album';
 
 export const VIDEO_LYRICS_SCRIM_OPTIONS = [
   { value: 'off', label: 'Off', desc: 'Keep the video bright with no extra dark fade' },
@@ -89,7 +90,10 @@ class SettingsStore {
   audioCacheLimitMb = $state(1024);
   preferLossless = $state(true);
   jiosaavnEnabled = $state(true);
-  loudnessMode = $state<'off' | 'track' | 'album'>('track');
+  loudnessMode = $state<LoudnessMode>('track');
+  pendingLoudnessMode = $state<LoudnessMode | null>(null);
+  loudnessError = $state<{ mode: LoudnessMode; stage: 'save' | 'apply' } | null>(null);
+  private loudnessRevision = 0;
   exclusiveMode = $state(false);
   bitPerfectEnabled = $state(false);
   gaplessPlayback = $state(true);
@@ -227,8 +231,30 @@ class SettingsStore {
     this.saveStringPref('lw_accent_mode', 'custom');
   }
 
+  async setLoudnessMode(mode: LoudnessMode) {
+    if (this.pendingLoudnessMode) return;
+    this.pendingLoudnessMode = mode;
+    this.loudnessError = null;
+    let stage: 'save' | 'apply' = 'save';
+    try {
+      // The player reads the persisted mode when applying audio preferences.
+      if (mode !== this.loudnessMode) {
+        await ipcInvokeOrThrow('prefs_set_string', { key: 'lw_loudness_mode', value: mode });
+        this.loudnessRevision++;
+        this.loudnessMode = mode;
+      }
+      stage = 'apply';
+      await ipcInvokeOrThrow('player_apply_audio_prefs');
+    } catch {
+      this.loudnessError = { mode, stage };
+    } finally {
+      this.pendingLoudnessMode = null;
+    }
+  }
+
   async loadFromBackend(): Promise<Record<string, unknown> | null> {
     if (!isTauriRuntime()) return null;
+    const loudnessRevision = this.loudnessRevision;
     const [all, lastfm, perfPref] = await Promise.all([
       ipcInvoke<Record<string, unknown>>('prefs_get_all_settings'),
       ipcInvoke<{ status?: string; username?: string }>('lastfm_auth_state'),
@@ -287,11 +313,9 @@ class SettingsStore {
           this.miniPlayerStyle = ms;
         }
       }
-      if (typeof all.loudnessMode === 'string') {
-        const lm = all.loudnessMode as 'off' | 'track' | 'album';
-        if (lm === 'off' || lm === 'track' || lm === 'album') {
-          this.loudnessMode = lm;
-        }
+      const lm = all.loudnessMode;
+      if (loudnessRevision === this.loudnessRevision && (lm === 'off' || lm === 'track' || lm === 'album')) {
+        this.loudnessMode = lm;
       }
       if (typeof all.wasapiExclusive === 'boolean') this.exclusiveMode = all.wasapiExclusive;
       if (typeof all.bitPerfect === 'boolean') this.bitPerfectEnabled = all.bitPerfect;
